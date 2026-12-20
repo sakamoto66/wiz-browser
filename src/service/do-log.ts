@@ -16,6 +16,17 @@ const STRUCTURAL = new Set(["id", "requires", "exempt", "remove", "kind", "type"
 
 type Mask = (text: string) => string;
 
+/**
+ * A value is not replaced inside a longer word or number: "on" stays in "done", "16" stays in "2016". A letter next
+ * to a digit is a boundary, so "16GB" is still masked.
+ */
+function bounded(value: string): string {
+  const escaped = value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const kind = (char: string) => (/[A-Za-z]/.test(char) ? "[A-Za-z]" : /[0-9]/.test(char) ? "[0-9]" : null);
+  const [before, after] = [kind(value[0]), kind(value[value.length - 1])];
+  return `${before ? `(?<!${before})` : ""}${escaped}${after ? `(?!${after})` : ""}`;
+}
+
 /** The first label given for a value wins, so parameter names come before field labels. */
 function masker(values: Value[]): Mask {
   const names = new Map<string, string>();
@@ -27,7 +38,7 @@ function masker(values: Value[]): Mask {
   const pattern = new RegExp(
     [...names.keys()]
       .sort((a, b) => b.length - a.length)
-      .map((value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+      .map(bounded)
       .join("|"),
     "g",
   );
