@@ -1,6 +1,6 @@
 /** Unit tests for unified Playbooks, Site Profiles (`_site.toml`), distillation, migration, and 1.0 bug fixes. */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { expect, test } from "vitest";

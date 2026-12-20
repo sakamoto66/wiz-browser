@@ -5,7 +5,6 @@ import { type AddressInfo, createServer } from "node:net";
 import { delimiter, join } from "node:path";
 import { sleep } from "../core/format.ts";
 import { isFile } from "../core/fs.ts";
-import type { State } from "../storage/state.ts";
 
 export { isFile };
 

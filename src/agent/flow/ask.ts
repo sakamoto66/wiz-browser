@@ -47,7 +47,7 @@ export async function runScan({ run, checklist, options }: Loop, item: Item): Pr
 
 /** J: one request for the operation, its target and value, and the `done_<id>` judgments. */
 export async function askJev({ run, checklist, options }: Loop, focus: string | null): Promise<Decision> {
-  const { recorder, history, number: attempt } = run;
+  const { history } = run;
   run.decisions += 1;
   options.onDecision?.(run.decisions);
   const active = checklist

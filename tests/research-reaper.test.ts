@@ -1,8 +1,7 @@
 /** Which processes research/session-reaper.ts may stop, with stand-in processes: no Chrome. */
 
-import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname } from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { reapSession, spawnWatcher } from "../research/session-reaper.ts";
 import { fileFor, use as useSession } from "../src/storage/session-paths.ts";

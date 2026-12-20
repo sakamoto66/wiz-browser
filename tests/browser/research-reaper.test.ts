@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { reapSession } from "../../research/session-reaper.ts";
 import { OK } from "../../src/commands/context.ts";
 import * as session from "../../src/storage/session.ts";
 import { file as sessionFile } from "../../src/storage/session-paths.ts";
