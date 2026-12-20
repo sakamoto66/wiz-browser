@@ -94,6 +94,7 @@ Each session writes one JSONL file, `~/.wiz-browser/runs/<stamp>-<hex>/<name>.js
 | Event `type` | Contents |
 | --- | --- |
 | `run_start` | Goal, masked start URL, task, playbook, safety mode |
+| `host_input` / `host_reply` | What the host sent with each `browser_do` call (checklist, edits, note, value and parameter labels) and how the call ended (`outcome`, stop reason). A value of 2 or more characters found in those texts is written as `{label}` |
 | `page` | Region outline at start and after page changes (counts only, no text) |
 | `call` | Tokens and latency per Jev API call |
 | `step` / `step_result` | Executed action, region, typed value label & `text_chars` (never value text), `decided_by`, confidence, `page_changed` |
