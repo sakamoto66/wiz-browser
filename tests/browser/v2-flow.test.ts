@@ -98,8 +98,13 @@ test("v2 tells what kind of page it is", async () => {
   expect((await browser.observe()).status).toMatchObject({ kind: "ready" });
   await browser.evaluate("document.body.append(Object.assign(document.createElement('input'), {type: 'password'}))");
   expect((await browser.observe()).status.kind).toBe("sign_in");
+  // A widget nobody can see asks nothing of a person.
   await browser.evaluate(
-    "document.body.append(Object.assign(document.createElement('div'), {className: 'g-recaptcha'}))",
+    "document.body.append(Object.assign(document.createElement('iframe'), {src: 'about:blank#recaptcha', style: 'display:none'}))",
+  );
+  expect((await browser.observe()).status.kind).toBe("sign_in");
+  await browser.evaluate(
+    "document.body.append(Object.assign(document.createElement('div'), {className: 'g-recaptcha', style: 'width:300px;height:80px'}))",
   );
   expect((await browser.observe()).status).toMatchObject({ kind: "check", signs: ["recaptcha"] });
 });
