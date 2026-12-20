@@ -8,7 +8,8 @@ import type { ExpectationHandler } from "../types.ts";
 export const countHandler: ExpectationHandler = {
   kind: "count",
   parse: (rest, raw) => {
-    const { subject, expected } = parseKeyValue("count", rest, raw);
+    const { subject, expected: written } = parseKeyValue("count", rest, raw);
+    const expected = written.trim();
     if (!/^\d+$/.test(expected)) throw new ExpectationError(`count takes a whole number, got ${quote(raw)}`);
     return { kind: "count", subject, expected, raw };
   },
