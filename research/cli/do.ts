@@ -63,7 +63,6 @@ export const doCommand: CommandDef = {
       { name: "screenshots", type: "boolean", default: false, help: "Save step PNG screenshots beside log" },
       { name: "download-dir", type: "string", help: "Directory for downloaded files" },
       { name: "max-actions", type: "int", help: "Max actions per attempt" },
-      { name: "recover", type: "boolean", default: false, help: "Allow tactical recovery before STUCK" },
       { name: "close", type: "boolean", default: false, help: "Auto-close session if status is done" },
     ],
   }),
@@ -98,7 +97,6 @@ export const doCommand: CommandDef = {
       screenshots: args.screenshots ? true : undefined,
       download_dir: args.download_dir,
       max_actions: args.max_actions,
-      recover: Boolean(args.recover),
       close: Boolean(args.close),
     };
 

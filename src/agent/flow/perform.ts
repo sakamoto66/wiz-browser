@@ -76,7 +76,7 @@ async function guardAction(loop: Loop, decision: Decision): Promise<AgentResult 
   }
   if (noEffect.repeats(action, run.page)) {
     recorder.event("repeat_refused", { attempt, target: action.label });
-    return loop.recovery.stopOrRecover(STUCK, REPEATED_CLICK);
+    return run.finish(STUCK, REPEATED_CLICK);
   }
   const guarded = loop.values.check(decision);
   if (guarded) return guarded;

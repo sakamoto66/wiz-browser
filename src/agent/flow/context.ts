@@ -8,7 +8,6 @@ import type { DeadEnd } from "../dead-end.ts";
 import type { Decline } from "../decline.ts";
 import type { OnChange } from "../execute.ts";
 import type { ReadOnly } from "../readonly.ts";
-import type { Recovery } from "../recovery.ts";
 import type { NoEffectClicks } from "../repeat.ts";
 import type { SelfVerify } from "../self-verify.ts";
 import type { ValueGuard } from "../value-guard.ts";
@@ -41,7 +40,6 @@ export interface RunOptions {
 export interface Loop {
   run: Attempt;
   checklist: Checklist | null;
-  recovery: Recovery;
   selfVerify: SelfVerify;
   values: ValueGuard;
   decline: Decline;

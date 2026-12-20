@@ -283,7 +283,6 @@ test("executeRead, executeVerify, executeInspect, executePlaybook, and executeSe
     "footer",
     "--read",
     "text",
-    "--recover",
   );
   expect(doFlags.code).toBe(OK);
 

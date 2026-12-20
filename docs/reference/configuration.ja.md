@@ -100,7 +100,7 @@ CLI のコマンドは2つです。ブラウザの操作はすべて MCP ツー�
 | `step` / `step_result` | 実行操作、領域、入力値のラベルと `text_chars`（入力本文なし）、`decided_by`、確信度、`page_changed` |
 | `into_view` / `not_visible` / `stale` / `decision_dropped` | 要素へのスクロール、見つからない選択、鮮度切れ拒否（`changed` 箇所）、再取得による破棄 |
 | `vision_fallback` | Jev Vision フォールバックの `attempt`・`visible`・`confidence`・`found` |
-| `self_verify` / `tactical_recovery` | 自己検証と回復の結果 |
+| `self_verify` | 自己検証の結果 |
 | `needs_plan` / `needs_value` / `checklist_scan` / `item_verdicts` / `pick_item` | 計画待ち、値の不足、チェックリスト項目の判定と選択 |
 | `value_guard` / `scan_guard` / `decline` / `dead_end` | 入力値や走査結果による拒否、辞退、行き止まりからの復帰 |
 | `exemption_suggestion_failed` | 停止後に、免除できそうな項目を Jev に聞けなかった |

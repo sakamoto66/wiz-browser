@@ -262,7 +262,6 @@ export function describePlan(plan: Plan, view: ViewChoice | null = null): string
   for (const key of ["focus", "skip", "read"] as const) {
     if (view?.[key]?.length) lines.push(`${key.toUpperCase()}: ${view[key].join(", ")}`);
   }
-  if (plan.recover) lines.push("RECOVER: on");
   return lines.join("\n");
 }
 

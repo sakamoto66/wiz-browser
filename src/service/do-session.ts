@@ -230,7 +230,6 @@ export async function openNewSession(
       notes: [],
       attempt: 1,
       ...(facts.length ? { service: { description: serviceDesc, facts } } : {}),
-      ...(input.recover ? { recover: true } : {}),
       ...(items.length ? { items, checklist: { done: [] } } : {}),
     };
 

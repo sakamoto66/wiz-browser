@@ -326,8 +326,6 @@ export function describe(event: Event): string | null {
       const left = num(event.remaining_tabs) === null ? "" : ` (remaining tabs: ${event.remaining_tabs})`;
       return url ? `page closed itself:${url}${left}` : `page closed itself${left}`;
     }
-    case "tactical_recovery":
-      return `recovery${at}: ${clip(event.strategy, 30)}`;
     case "self_verify":
       return `self-check${at}: met ${event.met ?? "?"}, unmet ${event.unmet ?? "?"}, unknown ${event.unknown ?? "?"}`;
     case "read_only_refused":

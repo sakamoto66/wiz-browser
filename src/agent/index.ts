@@ -32,7 +32,6 @@ import {
   STUCK,
   UNCERTAIN,
 } from "./outcomes.ts";
-import { Recovery } from "./recovery.ts";
 import { NoEffectClicks } from "./repeat.ts";
 import { SelfVerify } from "./self-verify.ts";
 import { ValueGuard } from "./value-guard.ts";
@@ -94,7 +93,6 @@ export async function runAgent(
   const loop: Loop = {
     run,
     checklist,
-    recovery: new Recovery(run),
     selfVerify: new SelfVerify(run, checklist),
     values: new ValueGuard(run),
     decline: new Decline(run),

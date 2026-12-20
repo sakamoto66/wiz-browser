@@ -139,8 +139,6 @@ export interface Plan {
   scan_resume?: Record<string, unknown>;
   /** Row texts from the last completed collect scan in this attempt, for cross-checking compare results. */
   collected_rows?: string[];
-  /** Allow Jev to pick a non-destructive tactical recovery strategy before stopping as STUCK. */
-  recover?: boolean;
   /** The host agent's checklist. With items, the attempt works toward them; without, toward the goal and steps. */
   items?: Item[];
   checklist?: ChecklistState;
@@ -260,8 +258,6 @@ export interface Policy {
   suggestExemptions?(page: Page, plan: Plan, ids: string[]): Promise<ExemptionSuggestion[]>;
   /** Parallel self-verification of completion claims before DONE returns to Claude. */
   verifyClaims?(page: Page, plan: Plan, claims: string[]): Promise<Map<string, ClaimVerdict>>;
-  /** Non-destructive tactical recovery choice when an attempt is about to stop as STUCK. */
-  recover?(page: Page, plan: Plan, history: HistoryEntry[]): Promise<{ strategy: string; confidence: number }>;
   /** The control that declines what the page asks for, asked before an ESCALATE reaches the host. */
   decline?(page: Page, plan: Plan, controls: { key: string; label: string }[]): Promise<{ key: string; noul: number }>;
   /** Parallel selection of text blocks relevant to a read-only query. */

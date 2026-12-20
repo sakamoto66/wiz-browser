@@ -60,7 +60,6 @@ export interface DoInput {
   focus?: string[];
   skip?: string[];
   read?: string[];
-  recover?: boolean;
   max_actions?: number;
   download_dir?: string;
   har?: string | boolean;
