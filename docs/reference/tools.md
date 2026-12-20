@@ -191,7 +191,7 @@ Pass `checks`, or `playbook` (with `params`) to run its checks. `read_whole: tru
 | --- | --- |
 | `text:WORDS` | The text is on the page |
 | `no-text:WORDS` | The text is not on the page, and the whole page was seen |
-| `field:LABEL=VALUE` | The field has exactly this value |
+| `field:LABEL=VALUE` | The field has exactly this value. Spaces around `=` are not part of the value. |
 | `checked:LABEL=true` | The checkbox or radio is in this state (`true` or `false`) |
 | `count:ROLE=N` | Exactly N elements have this role, and the whole page was seen |
 | `url:URL` or `url:/path` | The address, or only its path, is equal |

@@ -16,7 +16,8 @@ function evaluateControl(ctx: EvalContext, item: Expectation, key: "value" | "ch
   }
   const [element] = found;
   const observed = String(element[key]);
-  const same = observed === item.expected;
+  // "NAME = VALUE" is how hosts often write it: the space after "=" is not part of the value unless the field has it.
+  const same = observed === item.expected || observed === item.expected?.trim();
   return {
     verdict: same ? "PASS" : "FAIL",
     evidence: `${same ? "" : `expected ${quote(item.expected)} `}observed ${quote(observed)} (${element.role} [${element.index}])`,
@@ -35,7 +36,8 @@ export const fieldHandler: ExpectationHandler = {
 export const checkedHandler: ExpectationHandler = {
   kind: "checked",
   parse: (rest, raw) => {
-    const { subject, expected } = parseKeyValue("checked", rest, raw);
+    const { subject, expected: written } = parseKeyValue("checked", rest, raw);
+    const expected = written.trim();
     if (expected !== "true" && expected !== "false") {
       throw new ExpectationError(`checked takes true or false, got ${quote(raw)}`);
     }

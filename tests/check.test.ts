@@ -33,6 +33,8 @@ describe("parseExpectation", () => {
   it("splits subject and value at the last =", () => {
     expect(parseExpectation("field:合計 = 15,000").subject).toBe("合計");
     expect(parseExpectation("field:a=b=c")).toMatchObject({ subject: "a=b", expected: "c" });
+    expect(parseExpectation("checked:同意 = true").expected).toBe("true");
+    expect(parseExpectation("count:行 = 3").expected).toBe("3");
   });
   it.each(["nope:x", "text:", "field:x", "checked:a=maybe", "count:button=two"])("rejects %s", (raw) => {
     expect(() => parseExpectation(raw)).toThrow(ExpectationError);
@@ -58,6 +60,8 @@ describe("evaluate", () => {
   });
   it("field: exact value, shows both on FAIL", () => {
     expect(check("field:クーポン=SAVE10").verdict).toBe("PASS");
+    expect(check("field:クーポン = SAVE10").verdict).toBe("PASS");
+    expect(check("field:クーポン = SAVE20").verdict).toBe("FAIL");
     expect(check("field:クーポン=").evidence).toBe('expected "" observed "SAVE10" (textbox [1])');
   });
   it("field: unobserved or repeated labels are INCONCLUSIVE, not FAIL", () => {
