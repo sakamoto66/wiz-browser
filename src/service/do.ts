@@ -17,6 +17,7 @@ import { memoryEnabled, memoryUseEnabled, SiteMemory } from "../storage/memory.t
 import { brokenPlaybooks, resolvePlaybookUrl } from "../storage/playbook.ts";
 import * as session from "../storage/session.ts";
 import { firstCall, laterCall, type Prepared } from "./do-entry.ts";
+import { recordHostInput, recordHostReply } from "./do-log.ts";
 import { decideNextAction, type NextAction } from "./do-next-action.ts";
 import { planRequest } from "./do-plan-request.ts";
 import { addDelta, buildDoResult, snapshotSession } from "./do-result.ts";
@@ -165,9 +166,11 @@ async function runAttempt(
   const { recorder, signal } = deps;
   const ctx = { input, prepared, targetUrl, deps };
   try {
+    recordHostInput(recorder, state.plan.attempt ?? 1, input, state.plan.values ?? []);
     let handled: AttemptHandled = { next: "open_page" };
     while ("next" in handled)
       handled = await (attemptHandlers[handled.next] as AttemptHandlers[typeof handled.next])(ctx, handled as never);
+    recordHostReply(recorder, state.plan.attempt ?? 1, input, state.plan.values ?? [], handled);
     return handled;
   } catch (error) {
     if (!signal.aborted && !isSessionClosing(sid) && session.load(sid)) {
