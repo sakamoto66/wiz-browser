@@ -60,7 +60,8 @@ export interface InspectResult {
   exit_code?: number;
 }
 
-export type PlaybookAction = "list" | "get" | "save" | "approve" | "record" | "record_start" | "record_stop" | "memory";
+export type PlaybookAction =
+  "list" | "get" | "save" | "approve" | "record" | "record_start" | "record_stop" | "memory" | "runs";
 
 export interface PlaybookInput {
   action: PlaybookAction;
@@ -93,15 +94,30 @@ export interface PlaybookInput {
   chrome?: string;
   save?: boolean;
   max_minutes?: number;
-  /** memory options */
+  /** memory options, and the site of `runs` when there is no id */
   host?: string;
   clear?: boolean;
   /** With approve (and url): the candidate lesson that becomes a fact. With memory + clear: the one to reject. */
   lesson?: string;
 }
 
+export interface RunSummary {
+  log: string;
+  playbook?: string;
+  status: string;
+  browser_do: number;
+  browser_act: number;
+  jev_steps: number;
+  jev_calls: number;
+  jev_input_tokens: number;
+  acts: Array<{ operation: string; target: string; value?: string; path: string; page_changed?: boolean }>;
+  stops: Array<{ outcome: string; detail: string }>;
+  replans: Array<{ checklist_edits?: string; note?: string }>;
+}
+
 export interface PlaybookResult {
   action: PlaybookAction;
+  runs?: RunSummary[];
   sites?: Array<{
     site: string;
     title: string;

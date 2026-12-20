@@ -35,6 +35,7 @@ import {
   validateSiteId,
 } from "../storage/playbook.ts";
 import * as session from "../storage/session.ts";
+import { runSummaries } from "./run-summary.ts";
 import {
   defaultLog,
   isPersistentMode,
@@ -686,6 +687,19 @@ export async function stopAllActiveRecordings(): Promise<boolean> {
   return true;
 }
 
+function handleRuns(input: PlaybookInput): PlaybookResult {
+  const key = input.id || input.host;
+  if (!key) throw new CliExit('action="runs" needs `id` (a playbook) or `host`.');
+  const runs = runSummaries(key);
+  return {
+    action: "runs",
+    runs,
+    ...(runs.length
+      ? {}
+      : { note: `No run log matches "${key}". Old run folders are removed (WIZ_BROWSER_RUNS_KEEP_DAYS).` }),
+  };
+}
+
 const PLAYBOOK_HANDLERS: Record<PlaybookAction, (input: PlaybookInput) => PlaybookResult | Promise<PlaybookResult>> = {
   list: handleList,
   get: handleGet,
@@ -695,6 +709,7 @@ const PLAYBOOK_HANDLERS: Record<PlaybookAction, (input: PlaybookInput) => Playbo
   record_start: handleRecordStart,
   record_stop: handleRecordStop,
   memory: handleMemory,
+  runs: handleRuns,
 };
 
 export async function executePlaybook(input: PlaybookInput): Promise<PlaybookResult> {

@@ -224,6 +224,7 @@ browser_do(
 | `record_start`・`record_stop` | 人の実演を録画する | `id`、`url`、`profile` |
 | `record` | 同じことを1回で行い、窓が閉じるまで待つ | `id`、`url`、`save` |
 | `memory` | サイト記憶を表示・消去する。教訓の候補を足す・却下する | `host`、`clear`、`url`、`lesson` |
+| `runs` | 直近5回の実行を要約する。呼び出し回数、Jev の利用量、`browser_act`、停止、計画の直し | `id` か `host` |
 
 [Playbook とサイト記憶](playbooks.ja.md)を参照してください。
 

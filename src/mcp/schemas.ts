@@ -238,14 +238,14 @@ export const MCP_TOOLS: Tool[] = [
   {
     name: "browser_playbook",
     description:
-      "Manage site profiles (`kind: 'site'` -> `_site.toml`), playbooks, recordings, migration, or memory. Teaching flow: gather (`record_start`/`record_stop`, `from_session`, or `from_log`) -> save `draft` (no secrets/PII; use `params` & `[person]` steps) -> trial via `browser_do(allow_draft: true)` -> `approve` only after user confirmation.",
+      "Manage site profiles (`kind: 'site'` -> `_site.toml`), playbooks, recordings, migration, or memory. Teaching flow: gather (`record_start`/`record_stop`, `from_session`, or `from_log`) -> save `draft` (no secrets/PII; use `params` & `[person]` steps) -> trial via `browser_do(allow_draft: true)` -> `approve` only after user confirmation. `runs` (with `id` or `host`) shows what recent runs cost and where the host had to step in.",
     inputSchema: {
       type: "object",
       required: ["action"],
       properties: {
         action: {
           type: "string",
-          enum: ["list", "get", "save", "approve", "record", "record_start", "record_stop", "memory"],
+          enum: ["list", "get", "save", "approve", "record", "record_start", "record_stop", "memory", "runs"],
         },
         id: { type: "string" },
         kind: { type: "string", enum: ["playbook", "site"] },

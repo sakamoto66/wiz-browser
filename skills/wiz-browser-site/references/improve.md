@@ -7,8 +7,8 @@ The purpose in `facts` limits what may change. For a UI test, keep every operati
 ## One round
 
 1. Count the cost of the current version. Run it once if there is no log.
-   `node scripts/runs.mjs <playbook-id | host>` (the script is in this skill's folder)
-   `act` (where `browser_act` was used), `stop` (where a run stopped) and `replan` (where the plan was corrected) are what to improve.
+   `browser_playbook(action: "runs", id: <playbook-id>)`, or `host: <host>` to include runs made before the playbook existed.
+   `acts` (where `browser_act` was used), `stops` (where a run stopped) and `replans` (where the plan was corrected) are what to improve.
 2. First see whether `skip` can narrow what is read. The log's `page` events list `regions`: look for one that is large and that no step uses. Put it in `skip` only if nothing a step presses, and no text a `done_when` or `checks` reads, is in it, on every page the run goes through.
 3. For each remaining point take the cheapest fix that the purpose allows:
    - **URL**: if the state after an operation can be opened by URL, put `{param}` in `start_url`. Look at the result page's URL first.
