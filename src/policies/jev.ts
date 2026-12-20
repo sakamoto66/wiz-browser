@@ -27,7 +27,7 @@ import type { FieldMatch, LabelView, LinkView } from "../scans/drilldown.ts";
 import { fileChoices, modelState, valueChoices } from "./base.ts";
 import { type BinaryPart, type Fetch, type Json, postJson, postMultipart, validateChoice } from "./jev-client.ts";
 import { estimateTokens, FIT_TRIES, fitChoose, OVER_LIMIT, requestSize, SHRINK, TOKEN_BUDGET } from "./jev-fit.ts";
-import { buildRecoveryQuestion, buildVerifyClaims, parseRecovery, parseVerifyClaims } from "./tasks/attempt.ts";
+import { buildVerifyClaims, parseVerifyClaims } from "./tasks/attempt.ts";
 import { ASK_WHOLE, chooseRequest, parseChoice, viewportSkipReason, visibleOnly } from "./tasks/choose.ts";
 import { buildDecline, type DeclineAnswer, parseDecline } from "./tasks/decline.ts";
 import { buildDetailLink, buildFieldMatch, parseDetailLink, parseFieldMatch } from "./tasks/drilldown.ts";
@@ -156,13 +156,6 @@ export class JevPolicy implements Policy {
     if (!ids.length) return [];
     const answers = await this.ask(modelState(page, [], plan), buildExemptionSuggestions(plan, ids), "exemptions");
     return parseExemptionSuggestions(answers, ids);
-  }
-
-  async recover(page: Page, plan: Plan, history: HistoryEntry[]): Promise<{ strategy: string; confidence: number }> {
-    const state = modelState(page, history, plan);
-    delete state.elements;
-    const answers = await this.ask(state, buildRecoveryQuestion(plan), "recover");
-    return parseRecovery(answers);
   }
 
   async selectBlocks(

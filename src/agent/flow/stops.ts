@@ -65,7 +65,7 @@ export async function stopWithExemptions(loop: Loop, reason: string): Promise<Ag
   return run.finish(STUCK, reason, { checklist: checklist.report(reason) });
 }
 
-/** VR: a stop of the attempt, after Vision and a tactical recovery had their turn. "retry" goes back to E. */
+/** VR: a stop of the attempt, after Vision had its turn. "retry" goes back to E. */
 export async function recoverFromStop(loop: Loop, stop: [string, string]): Promise<AgentResult | "retry"> {
   const { run, checklist, options } = loop;
   if (stop[0] === STUCK && loop.vision.canTry(run)) {
@@ -78,9 +78,8 @@ export async function recoverFromStop(loop: Loop, stop: [string, string]): Promi
     if (visual.result) return visual.result;
     if (visual.handled) return "retry";
   }
-  const stopped = await loop.recovery.stopOrRecover(...stop);
   throwIfAborted(options.signal);
-  if (!stopped) return "retry";
+  const stopped = run.finish(...stop);
   if (checklist) {
     checklist.setStop(stop[1]);
     await suggestExemptions(loop);

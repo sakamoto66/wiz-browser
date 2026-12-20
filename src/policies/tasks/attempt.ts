@@ -1,15 +1,8 @@
-/** The tasks about a running attempt: verify Claude's completion claims, and recover from no progress. */
+/** The task about a running attempt: verify Claude's completion claims. */
 
 import type { ClaimVerdict, Plan } from "../../core/types.ts";
 import { type Json, validateChoice } from "../jev-client.ts";
-import {
-  CLAIM_MET,
-  CLAIM_NOT_MET,
-  CLAIM_UNKNOWN,
-  RECOVERY_RULES,
-  RECOVERY_STRATEGIES,
-  VERIFY_CLAIMS_RULES,
-} from "../prompts.ts";
+import { CLAIM_MET, CLAIM_NOT_MET, CLAIM_UNKNOWN, VERIFY_CLAIMS_RULES } from "../prompts.ts";
 import { taskBrief } from "./brief.ts";
 
 const CLAIM_VERDICTS: ClaimVerdict[] = [CLAIM_MET, CLAIM_NOT_MET, CLAIM_UNKNOWN];
@@ -39,20 +32,4 @@ export function parseVerifyClaims(answers: Json, claims: string[]): Map<string, 
     verdicts.set(claim, choice);
   });
   return verdicts;
-}
-
-/** Non-destructive tactical recovery choice before stopping an attempt as STUCK. */
-export function buildRecoveryQuestion(plan: Plan): Record<string, unknown> {
-  return {
-    recovery: {
-      type: "choice",
-      criteria: new Map(Object.entries(RECOVERY_STRATEGIES)),
-      instructions: { ...taskBrief(plan), rules: RECOVERY_RULES },
-    },
-  };
-}
-
-export function parseRecovery(answers: Json): { strategy: string; confidence: number } {
-  const parsed = validateChoice(answers.recovery ?? {}, Object.keys(RECOVERY_STRATEGIES));
-  return { strategy: parsed.choice, confidence: parsed.confidence };
 }

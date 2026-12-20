@@ -205,9 +205,8 @@ test("VisionFallback enforces read-only refusal when inspectPoint finds a mutati
   expect(result.detail).toContain("Buy Now");
 });
 
-test("JevPolicy.verifyClaims, recover, and selectBlocks parse structured Jev answers", async () => {
+test("JevPolicy.verifyClaims and selectBlocks parse structured Jev answers", async () => {
   vi.stubEnv("TYPESAFE_API_KEY", "test-key");
-  const { RECOVERY_STRATEGIES } = await import("../src/policies/prompts.ts");
   const page: Page = { url: "https://shop.test/", title: "Shop", text: "Order confirmed #42", actions: [] };
   const plan: Plan = { goal: "Confirm order", values: [] };
 
@@ -223,21 +222,6 @@ test("JevPolicy.verifyClaims, recover, and selectBlocks parse structured Jev ans
   const verdicts = await pVerify.verifyClaims(page, plan, ["Order confirmed", "Receipt downloaded"]);
   expect(verdicts.get("Order confirmed")).toBe("MET");
   expect(verdicts.get("Receipt downloaded")).toBe("NOT_MET");
-
-  const strategyKeys = Object.keys(RECOVERY_STRATEGIES);
-  const firstStrategy = strategyKeys[0];
-  const probs = Object.fromEntries(
-    strategyKeys.map((k, i) => [k, i === 0 ? 0.8 : 0.2 / Math.max(1, strategyKeys.length - 1)]),
-  );
-  const pRecover = new JevPolicy({
-    fetch: fakeFetch({
-      model: "jev-latest",
-      answers: {
-        recovery: { choice: firstStrategy, probabilities: probs, confidence: 0.8 },
-      },
-    }).fetch,
-  });
-  expect(await pRecover.recover(page, plan, [])).toEqual({ strategy: firstStrategy, confidence: 0.8 });
 
   const pBlocks = new JevPolicy({
     fetch: fakeFetch({

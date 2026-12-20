@@ -19,7 +19,7 @@ function stuck(history: HistoryEntry[], attempt = 1): boolean {
   return recent.length === 3 && recent.every((s) => s.page_changed === false && s.kind !== "wait");
 }
 
-/** Entries of this attempt after Claude's last answer or a tactical recovery: restarts the count so Jev can act again. */
+/** Entries of this attempt after Claude's last answer or a dead-end recovery: restarts the count so Jev can act again. */
 function sinceAnswer(history: HistoryEntry[], attempt: number): HistoryEntry[] {
   const own = history.filter((h) => (h.attempt ?? 1) === attempt && h.kind !== "human");
   let last = -1;
