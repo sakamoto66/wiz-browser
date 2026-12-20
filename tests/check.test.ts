@@ -86,6 +86,8 @@ describe("evaluate", () => {
     expect(check("url:https://example.test/complete?x=1").verdict).toBe("PASS");
     expect(check("title:完了").verdict).toBe("PASS");
     expect(check("title:完").verdict).toBe("FAIL");
+    expect(check("url: /complete").verdict).toBe("PASS");
+    expect(check("title: 完了 ").verdict).toBe("PASS");
   });
 });
 
