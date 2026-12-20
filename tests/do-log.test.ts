@@ -36,6 +36,14 @@ describe("host instructions in the run log", () => {
     });
   });
 
+  it("leaves a value that is only part of a longer word or number", () => {
+    const { events, recorder } = fakeRecorder();
+
+    recordHostInput(recorder, 1, { values: { box: "on", size: "16" }, note: "done in 2016: 16GB, on" }, []);
+
+    expect(events[0]).toMatchObject({ note: "done in 2016: {size}GB, {box}" });
+  });
+
   it("logs why the call stopped", () => {
     const { events, recorder } = fakeRecorder();
     const result = { outcome: "stuck", detail: 'item "x" was chosen 3 times', actions: 2 } as unknown as AgentResult;
