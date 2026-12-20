@@ -108,7 +108,7 @@ nights = "Number of nights"
 | `mode` | `normal` または `read_only` |
 | `steps` | 順番に並べた手順。`[person] ` で始まる手順は人が行う |
 | `checks` | `browser_verify(playbook)` で使う[期待の書式](tools.ja.md#期待の書式) |
-| `focus`・`skip` | 先に読む領域と、本文から外す領域 |
+| `focus`・`skip` | 先に読む領域と、本文から外す領域（その領域の操作も選べなくなる） |
 | `[params]` | パラメーターとその説明。`start_url`・`title`・`steps`・`checks` の `{name}` を置き換える |
 
 ## 自動での一致

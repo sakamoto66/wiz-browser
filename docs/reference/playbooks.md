@@ -108,7 +108,7 @@ nights = "Number of nights"
 | `mode` | `normal` or `read_only` |
 | `steps` | The procedure in order. A step that starts with `[person] ` is for a person |
 | `checks` | [Expectations](tools.md#expectations) for `browser_verify(playbook)` |
-| `focus`, `skip` | Regions to read first, and regions to leave out of the page text |
+| `focus`, `skip` | Regions to read first, and regions to leave out of the page text (their operations are not offered either) |
 | `[params]` | Each parameter and what it is. `{name}` in `start_url`, `title`, `steps` and `checks` is replaced |
 
 ## Matching

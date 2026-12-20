@@ -242,7 +242,7 @@ Closing does not press any button on the page. Always close a session you opened
 
 One observation holds up to 6,000 characters of visible text, 250 operations (off-screen ones nearest first, up to 200) and 40 regions such as `main/form:Reservation` or `nav#2`.
 
-- A playbook's `focus` regions come first, with text from the whole page. `skip` regions appear only in the summary. Operations and freshness always cover the whole page.
+- A playbook's `focus` regions come first, with text from the whole page. `skip` regions appear only in the summary, and their operations are not offered for selection. Operations beyond the viewport are also offered, up to the limit. The freshness check is the same whatever `focus` and `skip` say.
 - `read_kinds` adds a whole-page layer of up to 12,000 characters: `outline`, `text`, `table`, `list`, `link`, `control`, `media`; `none` turns it off. Field values are not in it.
 
 ## Long lists
