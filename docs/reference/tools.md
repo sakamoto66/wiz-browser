@@ -224,6 +224,7 @@ A check that could not be judged, for example because part of the page was not s
 | `record_start`, `record_stop` | Records a person's demonstration | `id`, `url`, `profile` |
 | `record` | The same in one call that waits for the window to close | `id`, `url`, `save` |
 | `memory` | Shows or clears site memory; adds or rejects a candidate lesson | `host`, `clear`, `url`, `lesson` |
+| `runs` | Summarizes the last five runs: calls, Jev use, `browser_act`, stops and replans | `id` or `host` |
 
 See [Playbooks and site memory](playbooks.md).
 
