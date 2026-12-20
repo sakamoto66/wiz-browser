@@ -194,8 +194,8 @@ Pass `checks`, or `playbook` (with `params`) to run its checks. `read_whole: tru
 | `field:LABEL=VALUE` | The field has exactly this value. Spaces around `=` are not part of the value. |
 | `checked:LABEL=true` | The checkbox or radio is in this state (`true` or `false`) |
 | `count:ROLE=N` | Exactly N elements have this role, and the whole page was seen |
-| `url:URL` or `url:/path` | The address, or only its path, is equal |
-| `title:TITLE` | The title is equal |
+| `url:URL` or `url:/path` | The address, or only its path, is equal. Spaces after `:` are ignored |
+| `title:TITLE` | The title is equal. Spaces after `:` are ignored |
 | `visual:CLAIM` | Jev Vision judges the claim true on a viewport JPEG. In `checks` only, not in `done_when` |
 
 A check that could not be judged, for example because part of the page was not seen, is `INCONCLUSIVE`, not `FAIL`.
