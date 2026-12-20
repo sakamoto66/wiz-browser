@@ -706,7 +706,6 @@ describe("research/webarena CLI integration", () => {
   });
 
   afterEach(async () => {
-    const state = session.load();
     await cleanup();
     await new Promise((done) => server.close(done));
     rmSync(workDir, { recursive: true, force: true });

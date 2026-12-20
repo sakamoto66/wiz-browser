@@ -1,6 +1,5 @@
 /** Site memory schema types, env toggles, directory migration, and URL/label/lesson sanitizers. */
 
-import { existsSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import type { NormalizedBox } from "../core/types.ts";
 import { home } from "../core/workspace.ts";

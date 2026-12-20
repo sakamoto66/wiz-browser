@@ -1,7 +1,6 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
-import { home } from "../src/core/workspace.ts";
 import { executePlaybook } from "../src/service/playbook.ts";
 import { memoryEnabled, memoryUseEnabled, pageShape, plainLabel, SiteMemory } from "../src/storage/memory.ts";
 import { call, tmpPath } from "./helpers.ts";
