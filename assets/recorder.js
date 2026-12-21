@@ -53,8 +53,10 @@
     if (!element) return null;
     read();
     const lab = window.__browserLab;
-    const found = lab?.describe(element) ??
-      {role: 'none', label: (element.innerText || '').trim().slice(0, 80), element};
+    // Only what the snapshot offers is recorded, under the name the agent sees. A plain
+    // paragraph or the page margin has no such action, and its innerText is the page, not a label.
+    const found = lab?.describe(element);
+    if (!found) return null;
     return {...found, region: safeRegion(lab?.region?.(found.element))};
   };
   let timer = null;

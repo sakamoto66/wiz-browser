@@ -92,6 +92,23 @@ test("actions use the names the agent sees", async () => {
   expect(steps.find((s) => s.label === "City").value).toBe("Lisbon");
 });
 
+test("plain-area clicks and Enter are not recorded, and a select keeps its value", async () => {
+  await play([
+    (p) => p.getByRole("heading").click(),
+    async (p) => {
+      await p.mouse.click(5, 5);
+      await p.keyboard.press("Enter");
+    },
+    choosePlan,
+    (p) => p.getByRole("button").click(),
+  ]);
+  const { steps } = actions();
+  expect(steps.some((s) => s.role === "none")).toBe(false);
+  expect(steps.some((s) => s.operation === "press_enter")).toBe(false);
+  expect(steps.find((s) => s.operation === "select")).toMatchObject({ label: "Plan", value: "Pro" });
+  expect(steps.map((s) => s.label)).toContain("Continue");
+});
+
 test("secrets never reach the record", async () => {
   await play(MOVES);
   expect(readFileSync(log, "utf8")).not.toContain(SECRET);

@@ -317,7 +317,28 @@ test("distillFromLog parses both recording logs and run logs safely", () => {
         region: "main/form:<redacted>",
       }),
       JSON.stringify({ type: "action", operation: "toggle", label: "Remember", checked: true, region: "main/form" }),
-      JSON.stringify({ type: "action", operation: "select", label: "Role", region: "main/form" }),
+      JSON.stringify({
+        type: "action",
+        operation: "click",
+        role: "none",
+        label: "Sign in Email Password Remember Role Admin User Sign in whole page text",
+        region: "main",
+      }),
+      JSON.stringify({
+        type: "action",
+        operation: "press_enter",
+        role: "none",
+        label: "Sign in Email Password whole page text",
+        region: "main",
+      }),
+      JSON.stringify({
+        type: "action",
+        operation: "select",
+        role: "combobox",
+        label: "Role",
+        value: "Admin",
+        region: "main/form",
+      }),
       JSON.stringify({ type: "action", operation: "click", label: "Sign in", region: "main/form" }),
       JSON.stringify({ type: "action", operation: "submit", label: "login" }),
       JSON.stringify({ type: "tab", change: "opened" }),
@@ -330,12 +351,14 @@ test("distillFromLog parses both recording logs and run logs safely", () => {
   expect(recRes.summary.source).toBe("record");
   expect(recRes.summary.redacted_count).toBe(1);
   expect(recRes.summary.unsupported_count).toBe(1);
-  expect(recRes.summary.regions_used).toEqual(["main/form"]);
+  expect(recRes.summary.regions_used).toEqual(["main/form", "main"]);
   expect(recRes.spec.start_url).toBe("https://app.test/login");
   expect(recRes.spec.steps.filter((s) => s.includes('Fill "Email"'))).toHaveLength(1);
   expect(recRes.spec.steps.join("\n")).not.toContain("alice@example.com");
   expect(recRes.spec.steps).toContain("[person] Enter Password");
   expect(recRes.spec.steps).toContain('Set "Remember" to checked');
+  expect(recRes.spec.steps).toContain('Select "Role → Admin"');
+  expect(recRes.spec.steps.join("\n")).not.toContain("whole page text");
   expect(recRes.spec.steps).toContain("Switch to the newly opened tab");
   expect(recRes.spec.steps).toContain("[person] Handle unsupported file_input (Attachment)");
   expect(recRes.summary.warnings.length).toBeGreaterThanOrEqual(2);
