@@ -103,7 +103,7 @@ function openLines(batch: BatchRecord, kept: Kept, now: number): string[] {
   const starting = batch.phase === "starting";
   return [
     `${starting ? "▷" : "▶"} #${batch.id}  ${num(summary.done)}/${num(summary.total)}  OK ${num(summary.ok)}  NG ${num(summary.ng)}${pending(summary)}  ${batchLabel(batch)}`,
-    `  started ${time(batch.startedAt, now)}  tool ${batch.agent}  model ${batch.model ?? "-"}`,
+    `  started ${time(batch.startedAt, now)}  tool ${batch.agent}  model ${batch.model ?? "-"}  browser ${clip(batch.browser ?? "-", 40)}`,
     ...batch.runs.filter((run) => run.state === "running").map((run) => runningLine(batch, run, kept, now)),
     ...(waiting > 0 ? [`  … waiting ${waiting}`] : []),
   ];
