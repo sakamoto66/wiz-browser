@@ -60,6 +60,7 @@ export class Browser {
   private keepsTab = true;
   private tracksWindows = false;
   private compat = false;
+  private ownContext = false;
   private onPageClosed: ((info: PageClosedInfo) => void) | null = null;
   private closing = false;
   private browserDisconnected = false;
@@ -122,6 +123,7 @@ export class Browser {
       instance.context = opened.context;
       instance.page = opened.page;
       instance.cdp = opened.cdp;
+      instance.ownContext = opened.ownContext;
       opened.browser.on("disconnected", () => {
         if (!instance.closing) instance.browserDisconnected = true;
         instance.cancelPendingPageCloses();
@@ -519,8 +521,10 @@ export class Browser {
     this.cancelPendingPageCloses();
     if (!this.browser) return;
     // Closing the connection ends its sessions. While one intercepts requests, detaching it first makes Lightpanda 1.1.0
-    // nightly answer out of turn, and Playwright ends the process on that.
-    if (this.attached && !this.guarded) await this.cdp?.detach().catch(() => {});
+    // nightly answer out of turn, and Playwright ends the process on that. A context made for this session alone is
+    // closed as a context: the endpoint and the sessions sharing it are not this session's to end.
+    if (this.ownContext) await this.context?.close().catch(() => {});
+    else if (this.attached && !this.guarded) await this.cdp?.detach().catch(() => {});
     await this.browser.close().catch(() => {});
   }
 }

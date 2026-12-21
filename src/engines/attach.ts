@@ -14,6 +14,8 @@ export interface Address {
 
 export interface Served {
   address: Address;
+  /** The endpoint is shared by parallel sessions: a persistent session takes a fresh context of it. */
+  shared?: boolean;
   compat: boolean;
   /** Drop repeated Target.attachedToTarget events through a localhost relay. */
   dedupe: boolean;
@@ -54,6 +56,8 @@ export interface AttachOptions {
   onPageClosed?: (info: PageClosedInfo) => void;
   sessionId?: string;
   rememberTab?: boolean;
+  /** true: take a fresh context of the shared endpoint for this session. */
+  sharedContext?: boolean;
   onStuckTabsClosed?: (count: number) => void;
 }
 
@@ -68,6 +72,7 @@ export async function attachServed(served: Served, options: AttachOptions): Prom
   try {
     browser = await Browser.open(null, {
       endpoint: relay ? { ...served.address, url: relay.url } : served.address,
+      freshContext: Boolean(served.shared && options.sharedContext),
       view: options.view ?? null,
       sessionId: options.sessionId,
       rememberTab: options.rememberTab,

@@ -224,6 +224,7 @@ export function localEngine(name: string, def: LocalDef, label?: string): Engine
       files: true,
       downloads: !windows, // The Windows side cannot save to this side's paths.
       allowedDomains: def.allowed_domains ?? false,
+      ...(def.url && !windows && !def.compat ? { sharedContext: true } : {}),
     },
     async start(options: StartOptions): Promise<State> {
       requireWsl();
@@ -232,6 +233,23 @@ export function localEngine(name: string, def: LocalDef, label?: string): Engine
         profile: def.profile ? null : options.profile,
       });
       if (options.signal?.aborted) throw new SessionError(`${label ?? name} startup aborted`);
+      if (def.url && !windows && !options.profile && !options.headed) {
+        // A Chrome started elsewhere, serving every session: they share it, each in its own context.
+        const sharedViewport = options.viewport ?? DEFAULT_VIEWPORT;
+        await untilServing(label ?? name, addressOf(def, { port: 0, id: "" }), {
+          startupMs: Math.max(options.startupMs, def.startup_ms ?? 0),
+          signal: options.signal,
+        });
+        return {
+          profile: "",
+          saved_profile: null,
+          chrome: "linux",
+          ...(label && name === "chrome" ? {} : { engine: name }),
+          headed: false,
+          viewport: { width: sharedViewport.width, height: sharedViewport.height },
+          ...(label ? {} : { browser: def }),
+        };
+      }
       const instance: Instance = { port: windows ? 0 : await freePort(), id: randomBytes(4).toString("hex") };
       const viewport = options.viewport ?? DEFAULT_VIEWPORT;
       const saved = options.profile ? profileFolder(name, def, options.profile) : null;
@@ -300,16 +318,18 @@ export function localEngine(name: string, def: LocalDef, label?: string): Engine
       };
     },
     async stop(state: State): Promise<void> {
+      if (def.url && !state.pid && !state.saved_profile) return; // Shared endpoint: started elsewhere.
       // The pid of a Windows browser is only the WSL proxy: it closes over CDP.
       if (state.saved_profile || windows) await closeBrowser(addressOf(def, instanceOf(state)), state.pid);
       await terminateProcessGroup(state.pid, windows ? 5000 : undefined);
       await runStop(def, instanceOf(state));
       if (!state.saved_profile && state.profile) removeFolder(state.profile);
     },
-    attach: (state, url, view, onStuckTabsClosed, onPageClosed, sessionId, rememberTab) =>
+    attach: (state, url, view, onStuckTabsClosed, onPageClosed, sessionId, rememberTab, sharedContext) =>
       attachServed(
         {
           address: addressOf(def, instanceOf(state)),
+          ...(def.url && !state.pid ? { shared: true } : {}),
           compat: def.compat ?? false,
           dedupe: def.dedupe_targets ?? false,
           // Uploads go as paths: some browsers cannot be given a file's contents (Obscura 0.2.8). A Windows browser
@@ -324,6 +344,7 @@ export function localEngine(name: string, def: LocalDef, label?: string): Engine
           onPageClosed,
           sessionId,
           rememberTab,
+          sharedContext,
         },
       ),
   };

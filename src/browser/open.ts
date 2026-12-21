@@ -19,6 +19,8 @@ export interface OpenedBrowser {
   context: BrowserContext;
   page: PlaywrightPage;
   cdp: CDPSession;
+  /** True when this session created the context for itself: closing it must not close a shared default one. */
+  ownContext: boolean;
 }
 
 async function selectRunTab(context: BrowserContext, tabs: TabManager, fresh: boolean): Promise<PlaywrightPage> {
@@ -48,7 +50,18 @@ export async function openAttachedBrowser(
   );
   let cdp: CDPSession | undefined;
   try {
-    const context = browser.contexts()[0] ?? (await browser.newContext());
+    let context: BrowserContext;
+    let ownContext = false;
+    if (options.freshContext) {
+      try {
+        context = await browser.newContext(options.viewport ? { viewport: { ...options.viewport } } : undefined);
+        ownContext = true;
+      } catch {
+        context = browser.contexts()[0] ?? (await browser.newContext());
+      }
+    } else {
+      context = browser.contexts()[0] ?? (await browser.newContext());
+    }
     await tabs.findPlaceholder(context);
     if (options.har) await startHar(context, options.har); // Before anything is asked for.
     if (options.allowedDomains?.length) {
@@ -62,7 +75,7 @@ export async function openAttachedBrowser(
     watchContext(context);
     if (url) await page.goto(url, { waitUntil: "load" });
     await tabs.rememberTab(context, page, attached, keepsTab);
-    return { browser, context, page, cdp };
+    return { browser, context, page, cdp, ownContext };
   } catch (error) {
     if (attached) await cdp?.detach().catch(() => {});
     await browser.close().catch(() => {});
@@ -84,7 +97,7 @@ export async function openThrowawayBrowser(
     const cdp = await context.newCDPSession(page);
     watchContext(context);
     if (url) await page.goto(url, { waitUntil: "load" });
-    return { browser, context, page, cdp };
+    return { browser, context, page, cdp, ownContext: false };
   } catch (error) {
     await browser.close().catch(() => {});
     throw error;

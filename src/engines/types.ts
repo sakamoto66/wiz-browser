@@ -23,6 +23,11 @@ interface EngineCapabilities {
   downloads: boolean;
   /** Can keep a run inside a service's allowed_domains. A run that has them is refused without it. */
   allowedDomains: boolean;
+  /**
+   * One CDP endpoint serves many sessions in parallel, each in its own context: a remote `url`, or a local
+   * definition with a `url` (a Chrome started elsewhere). Absent: every session has a browser of its own.
+   */
+  sharedContext?: boolean;
 }
 
 export interface Engine {
@@ -50,6 +55,11 @@ export interface Engine {
     sessionId?: string,
     /** false: the tab the run ends on is not remembered for the session. */
     rememberTab?: boolean,
+    /**
+     * true (a persistent runtime only): take a fresh context of the shared endpoint for this session instead of
+     * its default one, so parallel sessions on one CDP do not share pages or storage.
+     */
+    sharedContext?: boolean,
   ): Promise<Driver>;
 }
 

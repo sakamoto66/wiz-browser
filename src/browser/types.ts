@@ -28,6 +28,11 @@ export interface OpenOptions {
   onPageClosed?: (info: PageClosedInfo) => void;
   /** Attach to a Chrome on another host (Browser Run) by its CDP URL, with the headers it asks for. Instead of port. */
   endpoint?: { url: string; headers: Record<string, string>; timeout?: number } | null;
+  /**
+   * With endpoint: give this session its own new context instead of the browser's default one, so several sessions
+   * can share one CDP endpoint in parallel. Falls back to the default context when the browser refuses a new one.
+   */
+  freshContext?: boolean;
   /** Claude's choice of regions to focus on or skip when observing. */
   view?: ViewChoice | null;
   /** Keep the current tab in the session's tab file so later commands return to it. Off for a browser that is never re-attached. */
