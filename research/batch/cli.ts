@@ -20,7 +20,7 @@ import type { AgentAdapter, Deps, Job, Json, MemoryArm } from "./types.ts";
 const USAGE =
   `usage: node research/batch.ts [--tasks A,B,webarena/0] [--webarena 0,11] (give one or both) [--model MODEL] --out DIR ` +
   `[--agent ${AGENT_CHOICES.join("|")}] [--repeat N] [--parallel N] [--serial A,B,webarena/0] [--reset-serial] [--full] ` +
-  "[--eval-every N] [--max-ng N] [--memory cold|warmup | --memory-from DIR]";
+  "[--eval-every N] [--max-ng N] [--memory cold|warmup | --memory-from DIR] [--playbooks on|off]";
 
 const split = (text: string | undefined) => (text ?? "").split(",").filter(Boolean);
 
@@ -43,6 +43,7 @@ function readOptions(argv: string[], deps: Deps) {
       "max-ng": { type: "string" },
       memory: { type: "string" },
       "memory-from": { type: "string" },
+      playbooks: { type: "string" },
     },
   });
   const { full } = values;
@@ -65,6 +66,9 @@ function readOptions(argv: string[], deps: Deps) {
   const specs = [...split(values.tasks), ...split(values.webarena).map((id) => `webarena/${id}`)];
   if (specs.length === 0) throw new Error(USAGE);
   const memory = readMemory(values.memory, values["memory-from"]);
+  const playbooksArg = values.playbooks ?? "off";
+  if (playbooksArg !== "on" && playbooksArg !== "off") throw new Error(USAGE);
+  const playbooks: "on" | "off" = playbooksArg;
   // Runs that share one memory folder take turns, so that no run's record is lost to another's.
   const parallel = memory?.arm === "warmup" ? 1 : Math.min(asked, MAX_RUNNING);
   if (memory?.arm === "warmup" && asked > 1) deps.out("NOTE: --memory warmup runs one at a time");
@@ -84,6 +88,7 @@ function readOptions(argv: string[], deps: Deps) {
     evalEvery,
     maxNg,
     memory,
+    playbooks,
     out: values.out,
   };
 }
@@ -129,7 +134,7 @@ function serialSpecs(text: string | undefined, all: Job[]): Set<string> {
 }
 
 /** HEAD and the runs already in results.jsonl, which have to be of this commit and agent. */
-function checkResults(out: string, results: string, agent: string, arm: string, deps: Deps) {
+function checkResults(out: string, results: string, agent: string, arm: string, playbooksArm: string, deps: Deps) {
   if (!relative(process.cwd(), out).startsWith("..")) {
     try {
       deps.git("check-ignore", "-q", results);
@@ -150,6 +155,13 @@ function checkResults(out: string, results: string, agent: string, arm: string, 
   const otherArm = existing.find((row) => (row.memory ?? "none") !== arm);
   if (otherArm) {
     throw new Error(`${results} has a run of memory arm ${otherArm.memory ?? "none"}, not ${arm}. Use a new --out.`);
+  }
+  // Rows written before --playbooks existed carry no arm; only recorded arms must not mix.
+  const otherPlaybooks = existing.find((row) => row.playbooks !== undefined && row.playbooks !== playbooksArm);
+  if (otherPlaybooks) {
+    throw new Error(
+      `${results} has a run of playbooks arm ${otherPlaybooks.playbooks}, not ${playbooksArm}. Use a new --out.`,
+    );
   }
   return { commit, existing };
 }
@@ -193,6 +205,8 @@ interface Batch {
   evalEvery: number;
   /** How the runs treat site memory; absent when each starts empty. */
   memory: MemoryArm | undefined;
+  /** Whether the checkout's approved playbooks reach the runs; off unless --playbooks on. */
+  playbooks: "on" | "off";
   /** Start no more runs once this many runs of this batch are NG (--max-ng); null never stops. */
   maxNg: number | null;
   /** The runs this batch has made, and those of them not scored yet by evalEvery. */
@@ -260,7 +274,7 @@ async function runQueued(
   }
   deps.out(`RUN ${job.task} #${key.n} (${profile})`);
   started(home);
-  const options = { model, full, out, ...(batch.memory ? { memory: batch.memory } : {}) };
+  const options = { model, full, out, playbooks: batch.playbooks, ...(batch.memory ? { memory: batch.memory } : {}) };
   const guarded = Boolean(source.guard?.(job, source.env(job, options), out));
   const launch = describeLaunch(adapter, deps, guarded, full);
   const run = await runTask(
@@ -282,6 +296,7 @@ async function runQueued(
     ...launch,
     serial,
     ...(batch.memory ? { memory: batch.memory.arm } : {}),
+    playbooks: batch.playbooks,
     ...run,
     home,
     ...(sessions ? { sessions } : {}),
@@ -491,12 +506,12 @@ function report(batch: Batch, all: Job[]): void {
 export async function batch(argv: string[], deps: Deps = defaults): Promise<void> {
   const read = readOptions(argv, deps);
   const options = { ...read, adapter: onceLaunched(read.adapter) };
-  const { adapter, agent, model, full, repeat, parallel, resetSerial, evalEvery, maxNg, memory } = options;
+  const { adapter, agent, model, full, repeat, parallel, resetSerial, evalEvery, maxNg, memory, playbooks } = options;
   const all = readJobs(options.specs, repeat, deps);
   const serial = serialSpecs(options.serial, all);
   const out = resolve(options.out);
   const results = join(out, "results.jsonl");
-  const { commit, existing } = checkResults(out, results, agent, memory?.arm ?? "none", deps);
+  const { commit, existing } = checkResults(out, results, agent, memory?.arm ?? "none", playbooks, deps);
   // Stops here, with nothing recorded, when the pinned acpx cannot run; also fetches it before the parallel runs do.
   deps.out(`ACPX ${deps.acpxVersion()}`);
   try {
@@ -538,6 +553,7 @@ export async function batch(argv: string[], deps: Deps = defaults): Promise<void
     evalEvery,
     maxNg,
     memory,
+    playbooks,
     made: [],
     unscored: [],
     stop: null,

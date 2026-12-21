@@ -192,7 +192,7 @@ export async function runTask(
       }
       return adapterFiles;
     };
-    dir = deps.runDir(settings, files, workspace);
+    dir = deps.runDir(settings, files, workspace, options.playbooks === "on");
     const mcp = workspace ? mcpSpecFor(dir.dir) : null;
     const guardEnv = {
       ...(guard ? (adapter.guardEnv?.(dir.dir) ?? {}) : {}),
