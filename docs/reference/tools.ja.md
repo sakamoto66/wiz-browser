@@ -16,7 +16,7 @@
 | [`browser_playbook`](#browser_playbook) | サイトプロファイル、Playbook、録画、サイト記憶 |
 | [`browser_session`](#browser_session) | セッションの終了と一覧、保存プロファイル、保存ログイン |
 
-どのツールも `session`（既定 `"default"`）を受け取ります。[セッションとログイン](configuration.ja.md#セッションとログイン)を参照してください。
+どのツールも `session`（既定は MCP サーバーのプロセスごとに固有の ID。別プロセスがロック中の名前を明示すると busy エラー）を受け取ります。[セッションとログイン](configuration.ja.md#セッションとログイン)を参照してください。
 
 ### 役割分担
 

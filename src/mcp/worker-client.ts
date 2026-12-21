@@ -77,16 +77,30 @@ export function sessionWorker(spec: WorkerSpec) {
     async call(name: string, args: Record<string, unknown>): Promise<unknown> {
       if (closing) throw new Error("MCP server is shutting down");
       await cleaning;
-      sessions.add(typeof args.session === "string" ? args.session : session.id());
-      return await new Promise((resolve, reject) => {
-        const id = nextId++;
-        pending.set(id, { resolve, reject });
-        running().send({ id, name, args } satisfies WorkerRequest, (error) => {
-          if (!error) return;
-          pending.delete(id);
-          reject(error);
+      const sid = typeof args.session === "string" && args.session.trim() ? args.session.trim() : session.id();
+      const tracksSession =
+        name !== "browser_playbook" &&
+        !(name === "browser_session" && args.action !== "close" && args.action !== "auth_save");
+      const alreadyTracked = sessions.has(sid);
+      if (tracksSession) sessions.add(sid);
+      try {
+        return await new Promise((resolve, reject) => {
+          const id = nextId++;
+          pending.set(id, { resolve, reject });
+          running().send({ id, name, args } satisfies WorkerRequest, (error) => {
+            if (!error) return;
+            pending.delete(id);
+            if (tracksSession && !alreadyTracked) sessions.delete(sid);
+            reject(error);
+          });
         });
-      });
+      } catch (error) {
+        // A busy error means another process owns the session; never clean it up if this worker dies.
+        if (tracksSession && !alreadyTracked && error instanceof Error && /is busy:/.test(error.message)) {
+          sessions.delete(sid);
+        }
+        throw error;
+      }
     },
     /** Has the process close its sessions and end. */
     async close(): Promise<void> {

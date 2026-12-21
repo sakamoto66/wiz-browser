@@ -41,7 +41,7 @@ browser_do(auth: "work", goal: "...", url: "https://example.com/")
 
 ### Several sessions
 
-Give each its own `session` name (1–40 letters, digits, `_` or `-`). Each has its own browser, state and tab. Calls on the same session run one at a time. Sessions end with the MCP server.
+When omitted, each MCP server process uses its own unique session id so separate clients do not share a browser. Give each concurrent session inside one server its own `session` name (1–40 letters, digits, `_` or `-`). Each has its own browser, state and tab. Calls on the same session run one at a time, and a session locked by another process fails with a busy error. Sessions end with the MCP server.
 
 ## Environment variables
 

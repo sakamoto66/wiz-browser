@@ -59,19 +59,33 @@ export function active(): [string, State][] {
  * One command at a time per session: two `run`s on the same Chrome would act twice. The lock holds the pid of the
  * command, so one left by a command that died is taken over. Returns the release function.
  */
-export function lock(): () => void {
+export function lock(sid?: string): () => void {
+  const targetId = sid ?? id();
   mkdirSync(home(), { recursive: true });
-  const target = file("session", ".lock");
+  const target = fileFor(targetId, "session", ".lock");
   for (let attempt = 0; ; attempt++) {
     try {
       writeFileSync(target, String(process.pid), { flag: "wx", mode: 0o600 });
-      return () => rmSync(target, { force: true });
+      return () => {
+        try {
+          if (readFileSync(target, "utf8") === String(process.pid)) rmSync(target, { force: true });
+        } catch {
+          // Already removed or replaced by another process.
+        }
+      };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      const holder = Number.parseInt(readFileSync(target, "utf8"), 10);
+      let holderText: string;
+      try {
+        holderText = readFileSync(target, "utf8");
+      } catch (readError) {
+        if ((readError as NodeJS.ErrnoException).code === "ENOENT") continue;
+        throw readError;
+      }
+      const holder = Number.parseInt(holderText, 10);
       if (attempt > 0 || (Number.isInteger(holder) && holder !== process.pid && alive(holder))) {
         throw new SessionError(
-          `Session ${quote(id())} is busy: another wiz-browser command is using it (pid ${holder}). Wait for it, or use another --id`,
+          `Session ${quote(targetId)} is busy: another wiz-browser command is using it (pid ${holder}). Wait for it, or use another --id`,
         );
       }
       rmSync(target, { force: true });

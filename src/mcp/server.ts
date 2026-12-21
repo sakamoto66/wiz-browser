@@ -4,6 +4,7 @@
  * throwaway browsers on exit.
  */
 
+import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { Readable, Writable } from "node:stream";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
@@ -34,6 +35,17 @@ function packageVersion(): string {
 
 const inFlightClosesFor = new WeakMap<Set<Promise<unknown>>, Set<Promise<unknown>>>();
 
+/** Generates a session id unique to one MCP server process (matches session-paths ID_PATTERN). */
+export function newMcpSessionId(): string {
+  return `mcp-${process.pid}-${randomBytes(4).toString("hex")}`;
+}
+
+function withDefaultSession(args: Record<string, unknown>, defaultSessionId?: string): Record<string, unknown> {
+  if (!defaultSessionId) return args;
+  if (typeof args.session === "string" && args.session.trim()) return args;
+  return { ...args, session: defaultSessionId };
+}
+
 export function createMcpServer(options?: {
   toolHooks?: McpToolHooks;
   inFlight?: Set<Promise<unknown>>;
@@ -42,6 +54,8 @@ export function createMcpServer(options?: {
   /** Tools removed from the advertised list and rejected when called (research runs only). */
   disabledTools?: ReadonlySet<string>;
   instructions?: string;
+  /** Session id used when a tool call omits `session`. */
+  defaultSessionId?: string;
   /** Runs the tool calls in a process of their own; toolHooks are then that process's. */
   worker?: ReturnType<typeof sessionWorker>;
 }): Server {
@@ -82,7 +96,7 @@ export function createMcpServer(options?: {
         content: [{ type: "text", text: JSON.stringify({ error: `Tool ${name} is not available in this run` }) }],
       };
     }
-    const args = (rawArgs ?? {}) as Record<string, unknown>;
+    const args = withDefaultSession((rawArgs ?? {}) as Record<string, unknown>, options?.defaultSessionId);
     const closeSet = options?.inFlight ? inFlightClosesFor.get(options.inFlight) : undefined;
     let isClose = isCloseToolCall(name, args);
     let run!: Promise<{ isError?: boolean; content: Array<{ type: string; text: string }> }>;
@@ -129,10 +143,13 @@ export async function runMcpStdioServer(options?: {
   stdout?: Writable;
   disabledTools?: ReadonlySet<string>;
   instructions?: string;
+  /** Session id used when a tool call omits `session`. Defaults to a unique ID per MCP server process. */
+  defaultSessionId?: string;
   /** Run the sessions in a child process (what the shipped server does). Absent: in this process (tests). */
   worker?: WorkerSpec;
 }): Promise<void> {
   enablePersistentMode(true);
+  const defaultSessionId = options?.defaultSessionId ?? newMcpSessionId();
   const stdin = options?.stdin ?? process.stdin;
   const stdout = options?.stdout ?? process.stdout;
   const inFlight = new Set<Promise<unknown>>();
@@ -149,6 +166,7 @@ export async function runMcpStdioServer(options?: {
     isAbortingShutdown: () => abortingShutdown,
     disabledTools: options?.disabledTools,
     instructions: options?.instructions,
+    defaultSessionId,
   });
   const transport = new StdioServerTransport(stdin, stdout);
 
