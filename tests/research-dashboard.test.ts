@@ -74,14 +74,14 @@ describe("the dashboard", () => {
     const shown = screenOf(registry);
     expect(shown).toContain("Running 1/3　waiting 2");
     expect(shown).toMatch(
-      /batch #2 hab-B {2}claude\/haiku {2}started \d\d:\d\d {2}done 2\/3 {2}OK 1 {2}NG 1\n {2}▶ plan_lowest +step 6 /,
+      /batch #2 hab-B {2}claude\/haiku {2}started \d\d:\d\d {2}done 2\/3 {2}OK 1 {2}NG 1 {2}pending 1\n {2}▶ plan_lowest +step 6 /,
     );
-    expect(shown).toMatch(/batch #3 ng10 .*done 0\/2 {2}OK 0 {2}NG 0\n {2}… waiting 2\n/);
+    expect(shown).toMatch(/batch #3 ng10 .*done 0\/2 {2}OK 0 {2}NG 0 {2}pending 2\n {2}… waiting 2\n/);
     expect(shown).toContain("  #1 hab-A  2/2  OK 1  NG 1\n");
     expect(shown).not.toContain("SECRET");
     hab.batch.end("stopped");
     ten.batch.end("stopped");
-    expect(screenOf(registry)).toContain("  #2 hab-B  2/3  OK 1  NG 1  stopped with error\n");
+    expect(screenOf(registry)).toContain("  #2 hab-B  2/3  OK 1  NG 1  pending 1  stopped with error\n");
   });
 
   it("marks a stale running step with the English no-update label", () => {
@@ -93,14 +93,14 @@ describe("the dashboard", () => {
     expect(shown).toMatch(/▶ hotel_filter\s+step 0\s+\d+m\d{2}s\s+\d+m\d{2}s no update/);
   });
 
-  it("renders WebArena score and unscored counts in English", () => {
+  it("renders the unified verify() counts in English", () => {
     const registry = join(tmpPath(), "b.db");
     const batch = made(registry, "arena", [plan("webarena_94", 1, "webarena"), plan("webarena_95", 1, "webarena")], 2);
     batch.line(0, null);
     batch.line(1, null);
     write(join(batch.out, "94", "eval_result.json"), { score: 1, status: "success" });
 
-    expect(screenOf(registry)).toContain("WebArena score 1/1 (unscored 1)");
+    expect(screenOf(registry)).toContain("OK 1  NG 0  pending 1");
   });
 
   it("shows the English process-disappeared label when a batch process is gone", () => {
@@ -110,7 +110,7 @@ describe("the dashboard", () => {
     db.prepare("UPDATE batches SET pid = 2147483647, pid_start = NULL").run();
     db.close();
 
-    expect(screenOf(registry)).toContain("  #1 dead  0/1  OK 0  NG 0  process disappeared\n");
+    expect(screenOf(registry)).toContain("  #1 dead  0/1  OK 0  NG 0  pending 1  process disappeared\n");
   });
 
   it("shows the English results-file-missing label", () => {
@@ -120,7 +120,7 @@ describe("the dashboard", () => {
     batch.batch.end("finished");
     rmSync(batch.out, { recursive: true });
 
-    expect(screenOf(registry)).toContain("  #1 missing  0/1  OK 0  NG 0  results file missing\n");
+    expect(screenOf(registry)).toContain("  #1 missing  0/1  OK 0  NG 0  pending 1  results file missing\n");
   });
 
   it("renders manual-run result labels in English without changing task names", () => {
@@ -136,10 +136,10 @@ describe("the dashboard", () => {
     manual("webarena_96");
 
     const shown = screenOf(join(tmpPath(), "none.db"), [root]);
-    expect(shown).toMatch(/hotel_filter\s+done no verify\(\)/);
-    expect(shown).toMatch(/webarena_94\s+done Score OK/);
-    expect(shown).toMatch(/webarena_95\s+done Score NG/);
-    expect(shown).toMatch(/webarena_96\s+done unscored/);
+    expect(shown).toMatch(/hotel_filter\s+done NG/);
+    expect(shown).toMatch(/webarena_94\s+done OK/);
+    expect(shown).toMatch(/webarena_95\s+done NG/);
+    expect(shown).toMatch(/webarena_96\s+done pending/);
   });
 
   it("lists runs made without a batch, and none of a batch's runs among them", () => {
@@ -197,7 +197,7 @@ describe("the dashboard", () => {
 });
 
 describe("research/batches.ts", () => {
-  it("lists the latest batches one a line, with WebArena scores apart from OK", () => {
+  it("lists the latest batches one a line, with every run's verify() in one count", () => {
     const registry = join(tmpPath(), "b.db");
     const first = made(registry, "old", [plan("hotel_filter", 1)], 1);
     first.line(0, true);
@@ -213,17 +213,17 @@ describe("research/batches.ts", () => {
     const lines = batchReport([], registry);
     expect(lines).toHaveLength(2);
     expect(lines[0]).toMatch(
-      /^#2 mixed {2}\d\d-\d\d \d\d:\d\d {2}claude\/haiku {2}4件 {2}OK 0 {2}NG 1 {2}RUN_CLEAN 0\/0 {2}CLEAN_UNCHECKED 1 {2}未完了 1 {2}WebArena得点 1\/1 未採点1 {2}エラーで停止 {2}\//,
+      /^#2 mixed {2}\d\d-\d\d \d\d:\d\d {2}claude\/haiku {2}4件 {2}OK 1 {2}NG 1 {2}RUN_CLEAN 0\/0 {2}CLEAN_UNCHECKED 1 {2}未判定 2 {2}エラーで停止 {2}\//,
     );
-    expect(lines[1]).toContain("1件  OK 1  NG 0  RUN_CLEAN 0/0  CLEAN_UNCHECKED 1  未完了 0  WebArena得点 -  終了");
+    expect(lines[1]).toContain("1件  OK 1  NG 0  RUN_CLEAN 0/0  CLEAN_UNCHECKED 1  未判定 0  終了");
     expect(batchReport(["--last", "1"], registry)).toHaveLength(1);
 
     const one = batchReport(["2"], registry);
     expect(one.slice(1).map((line) => line.trim().replace(/ +/g, " "))).toEqual([
       "hotel_filter #1 NG end_reason=run_end status=done run_clean=unchecked",
-      "webarena_0 #1 得点OK end_reason=run_end status=done",
-      "webarena_11 #1 未採点 end_reason=run_end status=done",
-      "qty_stepper #1 未完了 実行せず",
+      "webarena_0 #1 OK end_reason=run_end status=done",
+      "webarena_11 #1 未判定 end_reason=run_end status=done",
+      "qty_stepper #1 未判定 実行せず",
     ]);
     expect(one.join("\n")).not.toContain("SECRET");
   });
@@ -254,7 +254,7 @@ describe("research/batches.ts", () => {
     const lines = batchReport([], registry);
     expect(lines).toHaveLength(1);
     expect(lines[0]).toMatch(
-      /^#2 resumed .* 3件 {2}OK 1 {2}NG 1 {2}RUN_CLEAN 0\/0 {2}CLEAN_UNCHECKED 2 {2}未完了 1 .* 終了 /,
+      /^#2 resumed .* 3件 {2}OK 1 {2}NG 1 {2}RUN_CLEAN 0\/0 {2}CLEAN_UNCHECKED 2 {2}未判定 1 .* 終了 /,
     );
     expect(batchReport(["2"], registry).join("\n")).not.toContain("claude/haiku end");
     // Either start's ID names the folder.
@@ -315,7 +315,7 @@ describe("research/batches.ts", () => {
     gone.batch.end("finished");
     rmSync(gone.out, { recursive: true });
     expect(batchReport([], registry)[0]).toContain(
-      "OK 0  NG 0  RUN_CLEAN 0/0  CLEAN_UNCHECKED 0  未完了 1  WebArena得点 -  終了（結果ファイルなし）",
+      "OK 0  NG 0  RUN_CLEAN 0/0  CLEAN_UNCHECKED 0  未判定 1  終了（結果ファイルなし）",
     );
     expect(() => batchReport(["9"], registry)).toThrow("No batch 9");
     expect(() => batchReport(["--last", "0"], registry)).toThrow("usage:");

@@ -447,7 +447,7 @@ function taskPage(
   return { html: page(`Task ${row.task_id}`, body, "task"), indexRow };
 }
 
-/** Writes DIR/index.html and DIR/ID/ID.html, and returns the index's path. Failed and unscored tasks are listed first. */
+/** Writes DIR/index.html and DIR/ID/ID.html, and returns the index's path. Failed and pending tasks are listed first. */
 export function writeHtmlReport(outputDir: string, config: WebArenaConfig, notesFile?: string | null): string {
   const report = summarizeRunDir(outputDir, config);
   const reportDir = report.output_dir;
@@ -461,7 +461,7 @@ export function writeHtmlReport(outputDir: string, config: WebArenaConfig, notes
     write(join(String(row.task_id), `${row.task_id}.html`), made.html);
     return made.indexRow;
   });
-  const summary = `Total ${report.total}: success ${report.success} / failure ${report.failure} / evaluation error ${report.error} / not scored ${report.unevaluated} (webarena_verified_score; a separate metric from verify() in tasks/)`;
+  const summary = `Total ${report.total}: success ${report.success} / failure ${report.failure} / evaluation error ${report.error} / not scored ${report.unevaluated} (verify() by WebArena eval)`;
   write(
     "index.html",
     page(

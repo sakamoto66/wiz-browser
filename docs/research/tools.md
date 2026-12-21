@@ -151,7 +151,7 @@ npm run batch -- [--tasks A,B,webarena/0] [--webarena 0,11] [--model MODEL] --ou
 
 ### 結果（`results.jsonl`）
 
-結果は `DIR/results.jsonl` に 1 実行 1 行です（`tasks/` の成功は `verified` のみ。WebArena の行の `verified` は null で、得点は別の指標です）。再実行すると行のある実行は飛ばします。
+結果は `DIR/results.jsonl` に 1 実行 1 行です（検証は出典によらず同じ `verify()` として数えます。`tasks/` は `verified`、WebArena は評価器の得点で `verified` は null。結果は `ok` / `ng` / `pending`（未判定）に統一します）。再実行すると行のある実行は飛ばします。
 
 行のフィールド:
 
@@ -253,7 +253,7 @@ guard の実装:
 表示するもの:
 
 - スキルごとの予定・完了・実行中・未開始
-- `verify()` の結果（`verified` が true のときだけ OK）と WebArena の得点（`eval_result.json` の score だけ）を別に数えたもの
+- `verify()` の結果（`tasks/` は `verified` が true のときだけ OK、WebArena は `eval_result.json` の score）を出典によらず統一して数えたもの（OK / NG / 未判定）
 - OK でなかったランの種別
 - 実行中のランごとに動いているか止まっていそうか
 - 予定を渡したときは完了予定時刻

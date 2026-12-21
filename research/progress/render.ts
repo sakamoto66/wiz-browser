@@ -46,16 +46,10 @@ function resultText(run: Run): string {
   switch (run.result) {
     case "ok":
       return "OK";
-    case "score_ok":
-      return "score OK";
     case "ng":
       return `NG ${run.kind ?? ""}`.trim();
-    case "score_ng":
-      return `score NG ${run.kind ?? ""}`.trim();
-    case "unscored":
-      return `unscored ${run.kind ?? ""}`.trim();
-    case "no_verify":
-      return `no verify() ${run.kind ?? ""}`.trim();
+    case "pending":
+      return `pending ${run.kind ?? ""}`.trim();
     default:
       return "";
   }
@@ -122,12 +116,9 @@ function summaryLines(board: Board, plan: Plan | null, counted: Run[]): string[]
   const execDone = counted.filter((r) => r.state === "done" && r.status !== "blocked").length;
   const blocked = counted.filter((r) => r.state === "done" && r.status === "blocked").length;
   const interrupted = counted.filter((r) => r.state === "interrupted").length;
-  const evalOk = count("ok") + count("score_ok");
-  const evalNg = count("ng") + count("score_ng");
-  const unscored = count("unscored") + count("no_verify");
   const total = plan ? `[${planned} tasks]` : "[tasks unknown: give --tasks or --total]";
   lines.push(
-    `${total} exec: done ${execDone}, running ${counted.filter((r) => r.state === "running").length}, interrupted ${interrupted}, blocked ${blocked} | eval: OK ${evalOk}, NG ${evalNg}, unscored ${unscored} (eval later)`,
+    `${total} exec: done ${execDone}, running ${counted.filter((r) => r.state === "running").length}, interrupted ${interrupted}, blocked ${blocked} | verify: OK ${count("ok")}, NG ${count("ng")}, pending ${count("pending")}`,
   );
   const waiting = slots.filter((s) => !s.run && s.task).map((s) => s.task as string);
   if (waiting.length > 5) lines.push(`Pending: ${waiting.slice(0, 5).join(", ")}, ... ${waiting.length - 5} more`);

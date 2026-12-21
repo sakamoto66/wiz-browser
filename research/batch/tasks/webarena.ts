@@ -1,14 +1,16 @@
-/** WebArena-Verified tasks: IDs from the dataset, scored by webarena.ts eval, not by a tasks/ verify(). */
+/** WebArena-Verified tasks: IDs from the dataset, verified by webarena.ts eval — the same verify() verdict, judged from the eval score. */
 
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { scoreFailed } from "../../progress/board.ts";
+import { scoreFailed, scoreOf } from "../../progress/board.ts";
 import { answerOf } from "../../webarena/answer.ts";
-import { webarenaDir } from "../summary.ts";
 import type { Deps, Job, Json, TaskGuard, TaskSource } from "../types.ts";
 
 const WEBARENA_ID = /^\d+$/;
+
+/** The folder of a WebArena run's log and score, one per task in the batch's out. */
+export const webarenaDir = (out: string, task: string): string => join(out, task.slice("webarena_".length));
 
 interface WebArenaData {
   id: number;
@@ -166,7 +168,13 @@ export const webarenaSource: TaskSource = {
   evalSome(jobs, out, deps) {
     deps.webarena(["eval", "--output-dir", out, "--task-ids", jobs.map(idOf).join(",")]);
   },
-  failed: (row, out) => scoreFailed(webarenaDir(out, row.task)),
+  verify: (row, out) => {
+    const dir = webarenaDir(out, row.task);
+    const failed = scoreFailed(dir);
+    if (failed === null) return { verdict: "pending" };
+    if (!failed) return { verdict: "ok" };
+    return { verdict: "ng", detail: `score ${scoreOf(dir)?.score ?? "?"}` };
+  },
   resultLine: (row) => `status=${row.status}`,
   serialAlias: (name, selected) => {
     if (!WEBARENA_ID.test(name)) return null;

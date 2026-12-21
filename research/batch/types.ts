@@ -6,6 +6,18 @@ export type AgentName = "claude" | "codex" | "agy" | "opencode" | "pi";
 // biome-ignore lint/suspicious/noExplicitAny: log, transcript and result lines are untyped JSON.
 export type Json = any;
 
+/**
+ * The verdict every verifier returns, whatever it judges from: `ok` passed, `ng` failed, `pending` not judged yet.
+ * Which verifier judged a run is provenance for the record, never a separate result.
+ */
+export type Verdict = "ok" | "ng" | "pending";
+
+/** A verifier's verdict on one run, with its own note (a WebArena score, say) that never changes the vocabulary. */
+interface Verification {
+  verdict: Verdict;
+  detail?: string;
+}
+
 /** One run. `data` belongs to its task source and nothing outside that source reads it. */
 export interface Job {
   /** The selector as the batch names it: a tasks/ name, or webarena/ID. */
@@ -82,10 +94,10 @@ export interface TaskSource {
   ): void;
   /** After all runs: scores and summary lines, in report order. */
   afterAll?(jobs: Job[], rows: Json[], out: string, deps: Deps): string[];
-  /** Scores these finished runs now, during the batch (--eval-every); absent when a run is scored as it ends. */
+  /** Scores these finished runs now, during the batch (--eval-every); absent when a run is verified as it ends. */
   evalSome?(jobs: Job[], out: string, deps: Deps): void;
-  /** Whether a run's line counts as NG for --max-ng: true NG, false OK, null not scored yet. */
-  failed?(row: Json, out: string): boolean | null;
+  /** Verifies one run from its line: the same verdict for every source; only how it judges differs. */
+  verify?(row: Json, out: string): Verification;
   resultLine(row: Json): string;
   /** A legacy selector that means this source's spec, when selected. */
   serialAlias?(name: string, selected: ReadonlySet<string>): string | null;

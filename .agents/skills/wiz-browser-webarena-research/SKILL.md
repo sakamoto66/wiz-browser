@@ -13,7 +13,7 @@ Do not run tasks in this session, even one task named once: this session may hol
 
 `research/batch.ts` starts each task's host with a plain MCP-only request (`Use wiz-browser. ...` with the task's intent, its start URL, and the shape of the answer) and places no skills in the run's directory, pinning the `wiz-browser` MCP server to `research/webarena-wiz-browser.ts mcp` so HAR recording, auto-login, and `wiz-browser.jsonl` run as an ordinary user uses wiz-browser MCP. **Never open or read** the WebArena dataset JSON (`state/webarena/*.json`) or `state/webarena/config.json`: the dataset holds every task's expected answer, and the config file may hold test-environment auto-login credentials.
 
-Keep `webarena_verified_score` distinct from `tasks/`'s `verify()` — never call it `verify()`.
+WebArena's eval score is its `verify()` — the same ok/ng/pending verdict as `tasks/`'s `verify()`, judged from the eval result instead.
 
 ## Checking answers after scoring
 

@@ -331,7 +331,7 @@ describe("research/batch.ts", () => {
     for (const gone of ["blocked", "tokens", "auto_answers", "session_id", "restarts"])
       expect(rows[0]).not.toHaveProperty(gone);
     expect(host.output).toContain(`ACPX ${ACPX_VERSION}`);
-    expect(host.output).toContain("VERIFIED 2/2 (100%)");
+    expect(host.output).toContain("VERIFY ok=2 ng=0 pending=0 (2 run(s))");
     expect(host.output).toContain(
       "USAGE inputTokens=4 outputTokens=18 cachedReadTokens=40 cachedWriteTokens=10 totalTokens=72",
     );
@@ -430,7 +430,7 @@ describe("research/batch.ts", () => {
     await batch(args(out), host.deps);
     const [row] = readEvents(join(out, "results.jsonl"));
     expect(row).toMatchObject({ verified: null, status: null, end_reason: reason, exit_code: how.code ?? null });
-    expect(host.output).toContain("VERIFIED 0/1 (0%)");
+    expect(host.output).toContain("VERIFY ok=0 ng=1 pending=0 (1 run(s))");
     expect(host.output.some((line) => line.startsWith("NEEDS_INPUT"))).toBe(reason === "needs_input");
   });
 
@@ -512,7 +512,7 @@ describe("research/batch.ts", () => {
     });
     expect(base.output.some((line) => line.startsWith("NEEDS_INPUT"))).toBe(expectNeedsInput);
     if (endFields.verified === true) {
-      expect(base.output).toContain("VERIFIED 1/1 (100%)");
+      expect(base.output).toContain("VERIFY ok=1 ng=0 pending=0 (1 run(s))");
       expect(base.output).toContain("RUN_CLEAN 0/1 (all sessions ended done and verified)");
     }
   });
@@ -671,7 +671,7 @@ describe("research/batch.ts", () => {
     ]);
     expect(order).toEqual(["0", "0", "0", "0", "0", "reset1", "1", "2"]);
     expect(fakes.map((one) => one.output.filter((line) => line.startsWith("WAIT:")).length)).toEqual([0, 1, 1]);
-    expect(fakes[2].output).toContain("VERIFIED 1/1 (100%)");
+    expect(fakes[2].output).toContain("VERIFY ok=1 ng=0 pending=0 (1 run(s))");
   });
 
   it("does not count the time in the queue as the run's", async () => {
@@ -1243,7 +1243,7 @@ describe("research/batch.ts", () => {
     await batch(args(out, "--repeat", "2"), host.deps);
     expect(host.commands()).toHaveLength(1);
     expect(readEvents(join(out, "results.jsonl")).map((row) => row.verified)).toEqual([false, true]);
-    expect(host.output).toContain("VERIFIED 1/2 (50%)");
+    expect(host.output).toContain("VERIFY ok=1 ng=1 pending=0 (2 run(s))");
   });
 
   /** The fake deps with another answer to one git command. */
@@ -1332,7 +1332,7 @@ describe("research/batch.ts", () => {
     expect(byTask.webarena_11).toMatchObject({ verified: null, status: "done", serial: true });
     expect(host.scored.map((args) => args[0])).toEqual(["eval", "report"]);
     expect(host.scored[0].at(-1)).toBe("0,11");
-    expect(host.output).toContain("VERIFIED 1/1 (100%)");
+    expect(host.output).toContain("VERIFY ok=1 ng=0 pending=2 (3 run(s))");
     expect(host.output).toContain("RUNS 2/2 reached run_end");
     // Only the WebArena runs are kept from the answer files.
     const guarded = host.calls.filter((call) => call.settings?.permissions);
@@ -1352,7 +1352,7 @@ describe("research/batch.ts", () => {
       ["eval", "0,11,423"],
       ["report", out],
     ]);
-    expect(host.output).toContain("EVAL 2 run(s): ok=0 ng=0 unscored=2");
+    expect(host.output).toContain("EVAL 2 run(s): ok=0 ng=0 pending=2");
   });
 
   it("scores WebArena runs only at the end with --eval-every 0", async () => {
@@ -1713,7 +1713,7 @@ describe("research/batch.ts sessions of a run", () => {
         run_end: true,
       },
     ]);
-    expect(output).toContain("VERIFIED 1/1 (100%)");
+    expect(output).toContain("VERIFY ok=1 ng=0 pending=0 (1 run(s))");
     expect(output).toContain("RUN_CLEAN 0/1 (all sessions ended done and verified)");
     expect(output).toContain("RUN_CLEAN_UNCHECKED 0/1");
     expect(output).toContain("RUN_NOT_CLEAN 1: hotel_filter #1");

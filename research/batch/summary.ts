@@ -1,21 +1,18 @@
 /**
- * How a recorded batch's runs came out, from its results.jsonl: a run has the line written from its home. OK and NG are
- * for tasks/ runs, from a successful verifier in the row or any recorded task session; WebArena uses its eval score.
+ * How a recorded batch's runs came out, from its results.jsonl: a run has the line written from its home. Every run
+ * carries the same verify() verdict — ok, ng or pending (no line yet, or not judged yet); how a source judges its
+ * runs is its own verify(), and this file never branches on the source.
  */
 
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { scoreFailed } from "../progress/board.ts";
 import type { BatchRecord, RunRecord } from "./registry.ts";
-import { runCleanOf, taskVerifiedOf } from "./sessions.ts";
+import { runCleanOf } from "./sessions.ts";
 import { jsonLines } from "./shared.ts";
-import type { Json } from "./types.ts";
+import { sourceFor } from "./tasks/index.ts";
+import type { Json, Verdict } from "./types.ts";
 
-/**
- * ok and ng: a tasks/ run with a line, verified or not. scored_ok, scored_ng, unscored: a WebArena run with a line.
- * none: no line (waiting, running, interrupted, dropped, or the results are gone).
- */
-type Result = "ok" | "ng" | "scored_ok" | "scored_ng" | "unscored" | "none";
+type Result = Verdict;
 
 export interface Outcome {
   run: RunRecord;
@@ -35,23 +32,18 @@ export interface Summary {
   done: number;
   ok: number;
   ng: number;
+  /** Runs not judged yet: no line, or their verifier has not judged them. */
+  pending: number;
   clean: number;
   cleanChecked: number;
   cleanUnchecked: number;
-  webarena: { ok: number; ng: number; unscored: number };
   /** Set when runs are done but results.jsonl is not there any more. */
   missing: boolean;
 }
 
-/** The folder of a WebArena run's log and score, one per task in the batch's out. */
-export const webarenaDir = (out: string, task: string): string => join(out, task.slice("webarena_".length));
-
 function resultOf(out: string, run: RunRecord, row: Json): Result {
-  if (!row) return "none";
-  if (run.kind !== "webarena") return taskVerifiedOf(row) === true ? "ok" : "ng";
-  const failed = scoreFailed(webarenaDir(out, run.task));
-  if (failed === null) return "unscored";
-  return failed ? "scored_ng" : "scored_ok";
+  if (!row) return "pending";
+  return sourceFor(run.kind).verify?.(row, out)?.verdict ?? "pending";
 }
 
 function cleanOf(run: RunRecord, row: Json): boolean | null {
@@ -88,13 +80,13 @@ export function summarize(...starts: BatchRecord[]): Summary {
   return {
     outcomes,
     total: outcomes.length,
-    done: outcomes.length - count("none"),
+    done: outcomes.filter((one) => one.row).length,
     ok: count("ok"),
     ng: count("ng"),
+    pending: count("pending"),
     clean: cleanChecked.filter((one) => one.clean === true).length,
     cleanChecked: cleanChecked.length,
     cleanUnchecked: outcomes.filter((one) => one.row && one.run.kind !== "webarena" && one.clean === null).length,
-    webarena: { ok: count("scored_ok"), ng: count("scored_ng"), unscored: count("unscored") },
     missing: starts.some(
       (batch) => batch.runs.some((run) => run.state === "done") && !existsSync(join(batch.out, "results.jsonl")),
     ),

@@ -179,7 +179,7 @@ function summarizeEvalResult(evalResultPath: string): string | null {
       status?: string;
       task_id?: number;
     };
-    return `WEBARENA_VERIFIED_SCORE: task_id=${data.task_id ?? "?"} status=${data.status ?? "?"} score=${data.score ?? "?"} (separate from tasks/ verify())`;
+    return `VERIFY: task_id=${data.task_id ?? "?"} status=${data.status ?? "?"} score=${data.score ?? "?"} (WebArena eval)`;
   } catch {
     return null;
   }

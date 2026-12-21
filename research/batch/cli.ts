@@ -209,9 +209,9 @@ interface Batch {
   playbooks: "on" | "off";
   /** Start no more runs once this many runs of this batch are NG (--max-ng); null never stops. */
   maxNg: number | null;
-  /** The runs this batch has made, and those of them not scored yet by evalEvery. */
+  /** The runs this batch has made, and those of them not yet handed to evalEvery. */
   made: { job: Job; row: Json }[];
-  unscored: Job[];
+  pendingEval: Job[];
   /** Set when --max-ng is reached: why no more runs start. */
   stop: string | null;
 }
@@ -309,8 +309,8 @@ async function runQueued(
   }
   rows.push(row);
   batch.made.push({ job, row });
-  batch.unscored.push(job);
-  if (batch.evalEvery > 0 && batch.unscored.length >= batch.evalEvery) evalNow(batch);
+  batch.pendingEval.push(job);
+  if (batch.evalEvery > 0 && batch.pendingEval.length >= batch.evalEvery) evalNow(batch);
   checkNg(batch);
   return home;
 }
@@ -318,7 +318,7 @@ async function runQueued(
 /** Scores the runs made since the last time, so a weak batch shows early; a failed eval does not stop the batch. */
 function evalNow(batch: Batch): void {
   const { out, deps } = batch;
-  const jobs = batch.unscored.splice(0);
+  const jobs = batch.pendingEval.splice(0);
   for (const source of TASK_SOURCES) {
     const some = jobs.filter((job) => job.kind === source.kind);
     if (some.length === 0 || !source.evalSome) continue;
@@ -330,17 +330,17 @@ function evalNow(batch: Batch): void {
       );
     }
   }
-  const { ok, ng, unscored } = tally(batch);
-  deps.out(`EVAL ${batch.made.length} run(s): ok=${ok} ng=${ng} unscored=${unscored}`);
+  const { ok, ng, pending } = tally(batch);
+  deps.out(`EVAL ${batch.made.length} run(s): ok=${ok} ng=${ng} pending=${pending}`);
 }
 
-/** OK, NG and not-yet-scored runs among those this batch has made. */
+/** OK, NG and not-yet-verified runs among those this batch has made, by each source's verify(). */
 function tally(batch: Batch) {
-  const results = batch.made.map(({ job, row }) => sourceFor(job.kind).failed?.(row, batch.out) ?? null);
+  const results = batch.made.map(({ job, row }) => sourceFor(job.kind).verify?.(row, batch.out)?.verdict ?? "pending");
   return {
-    ok: results.filter((one) => one === false).length,
-    ng: results.filter((one) => one === true).length,
-    unscored: results.filter((one) => one === null).length,
+    ok: results.filter((one) => one === "ok").length,
+    ng: results.filter((one) => one === "ng").length,
+    pending: results.filter((one) => one === "pending").length,
   };
 }
 
@@ -479,15 +479,20 @@ function recordLateSessions(batch: Batch, all: Job[]): void {
   saveKey(batch.results, rows, "sessions");
 }
 
-/** Each source's summary, then the tokens of all the runs. */
+/** Each source's own summary, the one verify() tally over every run of the batch, then the tokens. */
 function report(batch: Batch, all: Job[]): void {
   const { rows, out, deps } = batch;
   for (const source of TASK_SOURCES) {
     const jobs = all.filter((job) => job.kind === source.kind);
     if (jobs.length === 0) continue;
-    // WebArena's scores are its own eval, not tasks/' verify().
     for (const line of source.afterAll?.(jobs, rows, out, deps) ?? []) deps.out(line);
   }
+  const kindOfTask = new Map(all.map((job) => [job.task, job.kind]));
+  const verdicts = rows
+    .filter((row) => kindOfTask.has(row.task))
+    .map((row) => sourceFor(kindOfTask.get(row.task) as string).verify?.(row, out)?.verdict ?? "pending");
+  const count = (verdict: string) => verdicts.filter((one) => one === verdict).length;
+  deps.out(`VERIFY ok=${count("ok")} ng=${count("ng")} pending=${count("pending")} (${verdicts.length} run(s))`);
   const total = totalUsage(rows);
   deps.out(
     `USAGE ${
@@ -555,7 +560,7 @@ export async function batch(argv: string[], deps: Deps = defaults): Promise<void
     memory,
     playbooks,
     made: [],
-    unscored: [],
+    pendingEval: [],
     stop: null,
   };
   await runPending(state, all, queued, exclusiveQueued, later);
