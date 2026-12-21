@@ -391,7 +391,8 @@ export async function attachDriver(
       }
     }
   };
-  const driver = await engineFor(state.engine, state.browser ?? null)
+  const engine = engineFor(state.engine, state.browser ?? null);
+  const driver = await engine
     .attach(
       state,
       url,
@@ -401,6 +402,8 @@ export async function attachDriver(
       },
       onPageClosed,
       id,
+      undefined,
+      persistentMode && engine.capabilities.sharedContext ? true : undefined,
     )
     .catch((error: unknown) => {
       throw refusedBrowser(error, id);

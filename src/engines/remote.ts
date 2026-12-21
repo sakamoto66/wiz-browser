@@ -84,7 +84,12 @@ export function remoteEngine(name: string, def: RemoteDef): Engine {
   return {
     id: name,
     label: name,
-    capabilities: { files: false, downloads: false, allowedDomains: false },
+    capabilities: {
+      files: false,
+      downloads: false,
+      allowedDomains: false,
+      sharedContext: !def.session && !def.compat,
+    },
     async start(options: StartOptions): Promise<State> {
       rejectWindowAndProfile(name, options);
       if (options.signal?.aborted) throw new SessionError(`${name} startup aborted`);
@@ -112,16 +117,17 @@ export function remoteEngine(name: string, def: RemoteDef): Engine {
     async stop(state: State): Promise<void> {
       if (def.session) await deleteSession(def, state.session_id);
     },
-    async attach(state, url, view, onStuckTabsClosed, onPageClosed, sessionId) {
+    async attach(state, url, view, onStuckTabsClosed, onPageClosed, sessionId, _rememberTab, sharedContext) {
       if (!def.session) {
         return attachServed(
           {
             address: remoteEndpoint(def, name),
+            shared: true,
             compat: def.compat ?? false,
             dedupe: def.dedupe_targets ?? false,
             sameHost: false,
           },
-          { state, url, view, onStuckTabsClosed, onPageClosed, sessionId },
+          { state, url, view, onStuckTabsClosed, onPageClosed, sessionId, sharedContext },
         );
       }
       const connect = headers(def);

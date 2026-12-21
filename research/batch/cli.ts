@@ -34,7 +34,7 @@ function readOptions(argv: string[], deps: Deps) {
       webarena: { type: "string" },
       agent: { type: "string" },
       repeat: { type: "string", default: "1" },
-      parallel: { type: "string", default: "3" },
+      parallel: { type: "string", default: String(MAX_RUNNING) },
       serial: { type: "string" },
       "reset-serial": { type: "boolean", default: false },
       model: { type: "string" },
@@ -71,11 +71,8 @@ function readOptions(argv: string[], deps: Deps) {
   if (playbooksArg !== "on" && playbooksArg !== "off") throw new Error(USAGE);
   const playbooks: "on" | "off" = playbooksArg;
   // Runs that share one memory folder take turns, so that no run's record is lost to another's.
-  const parallel = memory?.arm === "warmup" ? 1 : Math.min(asked, MAX_RUNNING);
+  const parallel = memory?.arm === "warmup" ? 1 : asked;
   if (memory?.arm === "warmup" && asked > 1) deps.out("NOTE: --memory warmup runs one at a time");
-  if (asked > MAX_RUNNING) {
-    deps.out(`NOTE: --parallel ${asked} is ${MAX_RUNNING}: a batch has no more than ${MAX_RUNNING} runs under way`);
-  }
   return {
     adapter,
     agent,

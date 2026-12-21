@@ -22,8 +22,7 @@
  * caller's session has selected when the batch starts (from /api/session/{OPENCODE_SESSION_ID}). Opencode without a
  * caller session, codex and pi pass no model unless one is named.
  * --serial names the tasks that run one at a time after all the others (those that change data a site shares).
- * The batches of the machine run one at a time, in the order they started (research/batch/registry.ts); a batch has at
- * most three runs under way, whatever --parallel says. The dashboard's table (research/progress.ts) is printed after each
+ * The batches of the machine run one at a time, in the order they started (research/batch/registry.ts); a batch runs --parallel at a time (default MAX_RUNNING, bounded by physical cores and memory). The dashboard's table (research/progress.ts) is printed after each
  * run; `node research/progress.ts` shows it live from another terminal.
  * --eval-every N (default 10, 0 = only at the end) verifies the runs made so far every N runs (WebArena's eval runs
  * then; tasks/ runs verify as they end) and prints an EVAL line. --max-ng N (off unless given) starts no more runs once N runs of

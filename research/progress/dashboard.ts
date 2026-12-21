@@ -9,7 +9,7 @@
 
 import { execFileSync } from "node:child_process";
 import { basename, join, sep } from "node:path";
-import { type BatchRecord, MAX_RUNNING, type RunRecord, readBatches } from "../batch/registry.ts";
+import { type BatchRecord, type RunRecord, readBatches } from "../batch/registry.ts";
 import { list } from "../batch/shared.ts";
 import { type Summary, summarize } from "../batch/summary.ts";
 import { webarenaDir } from "../batch/tasks/webarena.ts";
@@ -98,14 +98,15 @@ const batchLabel = (batch: BatchRecord): string => clip(basename(batch.out), 30)
 
 function openLines(batch: BatchRecord, kept: Kept, now: number): string[] {
   const summary = summarize(batch);
+  const running = batch.runs.filter((run) => run.state === "running");
   const waiting = batch.runs.filter((run) => run.state === "waiting").length;
   // ▷ while beforeAll runs (sites starting, bookmarks resetting), ▶ once the runs themselves are under way.
   const starting = batch.phase === "starting";
   return [
     `${starting ? "▷" : "▶"} #${batch.id}  ${num(summary.done)}/${num(summary.total)}  OK ${num(summary.ok)}  NG ${num(summary.ng)}${pending(summary)}  ${batchLabel(batch)}`,
     `  started ${time(batch.startedAt, now)}  tool ${batch.agent}  model ${batch.model ?? "-"}  browser ${clip(batch.browser ?? "-", 40)}`,
-    ...batch.runs.filter((run) => run.state === "running").map((run) => runningLine(batch, run, kept, now)),
-    ...(waiting > 0 ? [`  … waiting ${waiting}`] : []),
+    `  tasks ${running.length}/${batch.parallel} running${waiting > 0 ? `, ${waiting} waiting` : ""}`,
+    ...running.map((run) => runningLine(batch, run, kept, now)),
   ];
 }
 
@@ -167,7 +168,7 @@ export function screen(kept: Kept, now: number): string {
   const ended = batches.filter((batch) => batch.endReason !== null).slice(0, ENDED_SHOWN);
   // One blank line between the screen's major sections.
   const lines = [
-    `Running tasks ${count("running")}/${MAX_RUNNING}　waiting ${count("waiting")}`,
+    `Running tasks ${count("running")}　waiting ${count("waiting")}`,
     "",
     "Running batches",
     ...(current ? openLines(current, kept, now) : ["  None"]),
