@@ -5,13 +5,45 @@
  * the turn of a batch whose process is gone is taken back by the next batch that looks.
  */
 
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { cpus, homedir, totalmem } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-/** The runs a batch may have under way at once: more browsers than this are not stable. */
-export const MAX_RUNNING = 3;
+/**
+ * Physical cores, not SMT threads (runs are processes; their browsers have threads of their own): unique
+ * (socket, core) pairs on Linux, sysctl on macOS, the logical count elsewhere.
+ */
+function physicalCores(): number {
+  const logical = Math.max(1, cpus().length);
+  try {
+    if (process.platform === "linux") {
+      const cores = new Set<string>();
+      let socket = "0";
+      for (const line of readFileSync("/proc/cpuinfo", "utf8").split("\n")) {
+        if (line.startsWith("physical id")) socket = line.split(":")[1]?.trim() ?? socket;
+        else if (line.startsWith("core id")) cores.add(`${socket}:${line.split(":")[1]?.trim()}`);
+      }
+      if (cores.size > 0) return cores.size;
+    } else if (process.platform === "darwin") {
+      const n = Number(execFileSync("sysctl", ["-n", "hw.physicalcpu"], { encoding: "utf8", timeout: 2000 }).trim());
+      if (Number.isInteger(n) && n >= 1) return n;
+    }
+  } catch {
+    return logical;
+  }
+  return logical;
+}
+
+/** Memory one run under way may use: a host agent, its MCP worker and a browser. */
+const RUN_BYTES = 2 * 1024 ** 3;
+
+/**
+ * The runs a batch may have under way at once: bounded by physical cores and by memory, so a bigger machine runs
+ * more in parallel and a small one does not swap itself to death.
+ */
+export const MAX_RUNNING = Math.max(1, Math.min(physicalCores(), Math.floor(totalmem() / RUN_BYTES)));
 const BUSY_MS = 60_000;
 
 /** Not under WIZ_BROWSER_HOME, which a batch replaces for each run. The variable is for tests. */

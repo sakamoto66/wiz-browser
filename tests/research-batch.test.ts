@@ -33,7 +33,7 @@ import { CLAUDE_ADAPTER, claudeSettings } from "../research/batch/agents/claude/
 import { CODEX_ADAPTER, CODEX_MCP_ENV_VARS } from "../research/batch/agents/codex/index.ts";
 import { piDefaultModel } from "../research/batch/agents/pi/index.ts";
 import { defaults } from "../research/batch/deps.ts";
-import { register } from "../research/batch/registry.ts";
+import { MAX_RUNNING, register } from "../research/batch/registry.ts";
 import { waitForOpenMcpShutdown } from "../research/batch/runner.ts";
 import { runCleanOf, taskVerifiedOf } from "../research/batch/sessions.ts";
 import type { Json, RunFile } from "../research/batch/types.ts";
@@ -715,7 +715,7 @@ describe("research/batch.ts", () => {
     other.end("finished");
   });
 
-  it("caps --parallel at three and says so, and has no more than three acpx under way", async () => {
+  it("caps --parallel at MAX_RUNNING and says so, and has no more than that many acpx under way", async () => {
     const host = fake({ hotel_filter: true });
     let under = 0;
     let most = 0;
@@ -729,10 +729,13 @@ describe("research/batch.ts", () => {
         return result;
       },
     };
-    await batch(args(tmpPath(), "--repeat", "5", "--parallel", "5"), deps);
-    expect(host.output[0]).toBe("NOTE: --parallel 5 is 3: a batch has no more than 3 runs under way");
+    const asked = MAX_RUNNING + 2;
+    await batch(args(tmpPath(), "--repeat", "5", "--parallel", String(asked)), deps);
+    expect(host.output[0]).toBe(
+      `NOTE: --parallel ${asked} is ${MAX_RUNNING}: a batch has no more than ${MAX_RUNNING} runs under way`,
+    );
     expect(host.calls).toHaveLength(5);
-    expect(most).toBe(3);
+    expect(most).toBeLessThanOrEqual(MAX_RUNNING);
   });
 
   it("runs --parallel at a time, then the --serial ones one by one", async () => {

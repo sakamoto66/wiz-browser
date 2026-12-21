@@ -34,7 +34,7 @@ function readOptions(argv: string[], deps: Deps) {
       webarena: { type: "string" },
       agent: { type: "string" },
       repeat: { type: "string", default: "1" },
-      parallel: { type: "string", default: "3" },
+      parallel: { type: "string", default: String(MAX_RUNNING) },
       serial: { type: "string" },
       "reset-serial": { type: "boolean", default: false },
       model: { type: "string" },
