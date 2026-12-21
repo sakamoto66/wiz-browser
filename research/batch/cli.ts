@@ -5,6 +5,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { writeFileAtomic } from "../../src/core/fs.ts";
+import { resolveEngine } from "../../src/service/runtime.ts";
 import { reapSession } from "../session-reaper.ts";
 import { releaseResearchWeb } from "../web.ts";
 import { ACPX_VERSION, totalUsage } from "./acpx.ts";
@@ -407,9 +408,13 @@ async function runPending(
   const { adapter, parallel, out, deps } = batch;
   const pending = [...queued, ...exclusiveQueued, ...later];
   if (pending.length === 0) return;
+  // The browser a normal run resolves to (WIZ_BROWSER_ENGINE, then the browsers.json default, then auto), recorded
+  // like the tool and model so the dashboard can show it from registration on. A temporary headed Chrome login
+  // does not change it, and neither does a browser a host asks for in one call.
+  const browser = resolveEngine({});
   const registration = register(
     deps.registry(),
-    { out, cwd: process.cwd(), agent: adapter.name, model: batch.model, commit: batch.commit, parallel },
+    { out, cwd: process.cwd(), agent: adapter.name, model: batch.model, browser, commit: batch.commit, parallel },
     pending.map((one) => ({ task: one.job.task, n: one.key.n, kind: one.job.kind, serial: later.includes(one) })),
   );
   let reason: "finished" | "stopped" = "stopped";

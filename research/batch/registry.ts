@@ -21,7 +21,8 @@ export const registryFile = (): string =>
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS batches (
   id INTEGER PRIMARY KEY AUTOINCREMENT, pid INTEGER NOT NULL, pid_start TEXT, started_at TEXT NOT NULL, ended_at TEXT,
-  end_reason TEXT, out TEXT NOT NULL, cwd TEXT NOT NULL, agent TEXT NOT NULL, model TEXT, commit_hash TEXT NOT NULL,
+  end_reason TEXT, out TEXT NOT NULL, cwd TEXT NOT NULL, agent TEXT NOT NULL, model TEXT, browser TEXT,
+  commit_hash TEXT NOT NULL,
   parallel INTEGER NOT NULL, phase TEXT NOT NULL DEFAULT 'waiting');
 CREATE TABLE IF NOT EXISTS runs (
   batch INTEGER NOT NULL, seq INTEGER NOT NULL, task TEXT NOT NULL, n INTEGER NOT NULL, kind TEXT NOT NULL,
@@ -35,6 +36,8 @@ export interface BatchInfo {
   cwd: string;
   agent: string;
   model: string | null;
+  /** The browser a normal run of this batch resolves to, as the dashboard shows it beside the tool and model. */
+  browser: string | null;
   commit: string;
   /** The runs the batch has under way at once, at most MAX_RUNNING. */
   parallel: number;
@@ -128,9 +131,13 @@ function open(file: string): DatabaseSync {
   db.exec(`PRAGMA busy_timeout = ${BUSY_MS}`);
   db.exec(SCHEMA);
   // Databases from before the phase column: add it in place, every open row reading as still waiting its turn.
+  // Browsers from before the browser column read as not recorded (null), shown as "-".
   const columns = db.prepare("PRAGMA table_info(batches)").all() as Array<{ name: string }>;
   if (!columns.some((column) => column.name === "phase")) {
     db.exec("ALTER TABLE batches ADD COLUMN phase TEXT NOT NULL DEFAULT 'waiting'");
+  }
+  if (!columns.some((column) => column.name === "browser")) {
+    db.exec("ALTER TABLE batches ADD COLUMN browser TEXT");
   }
   return db;
 }
@@ -160,8 +167,8 @@ export function register(file: string, info: BatchInfo, runs: PlannedRun[]): Reg
     refuseSame(db, info.out);
     const added = db
       .prepare(
-        `INSERT INTO batches (pid, pid_start, started_at, out, cwd, agent, model, commit_hash, parallel)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO batches (pid, pid_start, started_at, out, cwd, agent, model, browser, commit_hash, parallel)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         process.pid,
@@ -171,6 +178,7 @@ export function register(file: string, info: BatchInfo, runs: PlannedRun[]): Reg
         info.cwd,
         info.agent,
         info.model,
+        info.browser,
         info.commit,
         info.parallel,
       );
@@ -260,6 +268,7 @@ function batchRecord(row: Record<string, unknown>, runs: Record<string, unknown>
     cwd: row.cwd as string,
     agent: row.agent as string,
     model: row.model as string | null,
+    browser: (row.browser as string | null) ?? null,
     commit: row.commit_hash as string,
     parallel: row.parallel as number,
     startedAt: row.started_at as string,

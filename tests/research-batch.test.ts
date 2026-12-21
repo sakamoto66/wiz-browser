@@ -706,7 +706,7 @@ describe("research/batch.ts", () => {
     const host = fake({ hotel_filter: true });
     const other = register(
       host.deps.registry(),
-      { out, cwd: "/", agent: "claude", model: "m", commit: HEAD, parallel: 3 },
+      { out, cwd: "/", agent: "claude", model: "m", browser: null, commit: HEAD, parallel: 3 },
       [{ task: "hotel_filter", n: 2, kind: "research", serial: false }],
     );
     const before = readFileSync(join(out, "results.jsonl"), "utf8");

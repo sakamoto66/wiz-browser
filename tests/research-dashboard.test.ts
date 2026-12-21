@@ -31,7 +31,7 @@ function made(registry: string, name: string, runs: PlannedRun[], started: numbe
   mkdirSync(out, { recursive: true });
   const batch = register(
     registry,
-    { out, cwd: "/repo", agent: "claude", model: "haiku", commit: "c", parallel: 3 },
+    { out, cwd: "/repo", agent: "claude", model: "haiku", browser: "obscura", commit: "c", parallel: 3 },
     runs,
   );
   const homes = runs.map((run, seq) => join(out, "homes", `${run.task}-${run.n}-${seq}`));
@@ -75,7 +75,7 @@ describe("the dashboard", () => {
     const shown = screenOf(registry);
     expect(shown).toContain("Running tasks 1/3　waiting 2");
     expect(shown).toMatch(
-      /▶ #2 {2} 2\/ 3 {2}OK {2}1 {2}NG {2}1 {2}pending {2}1 {2}hab-B\n {2}started \d\d:\d\d {2}tool claude {2}model haiku\n {2}▶ plan_lowest +step 6 /,
+      /▶ #2 {2} 2\/ 3 {2}OK {2}1 {2}NG {2}1 {2}pending {2}1 {2}hab-B\n {2}started \d\d:\d\d {2}tool claude {2}model haiku {2}browser obscura\n {2}▶ plan_lowest +step 6 /,
     );
     expect(shown).toContain("Scheduled batches\n  #3   0/ 2  OK  0  NG  0  pending  2  ng10\n\nEnded batches (latest)");
     expect(shown).toContain("  #1   2/ 2  OK  1  NG  1  hab-A\n");
@@ -273,7 +273,7 @@ describe("research/batches.ts", () => {
     const runs = [plan("qty_stepper", 1), plan("cookie_wall", 1)];
     const again = register(
       registry,
-      { out: first.out, cwd: "/repo", agent: "claude", model: "haiku", commit: "c", parallel: 3 },
+      { out: first.out, cwd: "/repo", agent: "claude", model: "haiku", browser: null, commit: "c", parallel: 3 },
       runs,
     );
     again.start(0, join(first.out, "homes", "again"));
@@ -301,7 +301,7 @@ describe("research/batches.ts", () => {
     first.batch.end("finished");
     const again = register(
       registry,
-      { out: first.out, cwd: "/repo", agent: "claude", model: "haiku", commit: "c", parallel: 3 },
+      { out: first.out, cwd: "/repo", agent: "claude", model: "haiku", browser: null, commit: "c", parallel: 3 },
       [plan("hotel_filter", 1)],
     );
     const home = join(first.out, "homes", "full");

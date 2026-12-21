@@ -11,7 +11,15 @@ import { describe, expect, it, vi } from "vitest";
 import { type PlannedRun, register, registryFile } from "../research/batch/registry.ts";
 import { tmpPath } from "./helpers.ts";
 
-const info = (out: string, parallel = 3) => ({ out, cwd: "/repo", agent: "claude", model: "m", commit: "c", parallel });
+const info = (out: string, parallel = 3) => ({
+  out,
+  cwd: "/repo",
+  agent: "claude",
+  model: "m",
+  browser: "chrome",
+  commit: "c",
+  parallel,
+});
 const runs = (count: number): PlannedRun[] =>
   Array.from({ length: count }, (_, i) => ({ task: `t${i}`, n: 1, kind: "research", serial: false }));
 const rows = (file: string, sql: string) => {
