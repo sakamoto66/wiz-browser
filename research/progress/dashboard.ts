@@ -88,7 +88,13 @@ function runningLine(batch: BatchRecord, run: RunRecord, kept: Kept, now: number
   return `  ▶ ${clip(run.task, 30).padEnd(24)} step ${step.padEnd(4)} ${duration(now - started)}${alone}${still}`;
 }
 
-const pending = ({ pending }: Summary) => (pending > 0 ? `  pending ${pending}` : "");
+/** A count in two columns: one space before a single digit, so the numbers line up across batches. */
+const num = (n: number): string => String(n).padStart(2, " ");
+
+const pending = ({ pending }: Summary) => (pending > 0 ? `  pending ${num(pending)}` : "");
+
+/** A batch's folder name, clipped for one line. */
+const batchLabel = (batch: BatchRecord): string => clip(basename(batch.out), 30);
 
 function openLines(batch: BatchRecord, kept: Kept, now: number): string[] {
   const summary = summarize(batch);
@@ -96,15 +102,16 @@ function openLines(batch: BatchRecord, kept: Kept, now: number): string[] {
   // ▷ while beforeAll runs (sites starting, bookmarks resetting), ▶ once the runs themselves are under way.
   const starting = batch.phase === "starting";
   return [
-    `${starting ? "▷" : "▶"} batch ${batchName(batch)}  ${hostOf(batch)}  started ${time(batch.startedAt, now)}  done ${summary.done}/${summary.total}  OK ${summary.ok}  NG ${summary.ng}${pending(summary)}`,
+    `${starting ? "▷" : "▶"} #${batch.id}  ${num(summary.done)}/${num(summary.total)}  OK ${num(summary.ok)}  NG ${num(summary.ng)}${pending(summary)}  ${batchLabel(batch)}`,
+    `  started ${time(batch.startedAt, now)}  tool ${batch.agent}  model ${batch.model ?? "-"}`,
     ...batch.runs.filter((run) => run.state === "running").map((run) => runningLine(batch, run, kept, now)),
     ...(waiting > 0 ? [`  … waiting ${waiting}`] : []),
   ];
 }
 
-/** One batch on one line, headed by its state icon: its name and how its verify()s stand. */
-function batchLine(batch: BatchRecord, summary: Summary, icon: string): string {
-  return `  ${icon} ${batchName(batch)}  ${summary.done}/${summary.total}  OK ${summary.ok}  NG ${summary.ng}${pending(summary)}`;
+/** One batch on one line: its id, how its verify()s stand, then its name. */
+function batchLine(batch: BatchRecord, summary: Summary): string {
+  return `  #${batch.id}  ${num(summary.done)}/${num(summary.total)}  OK ${num(summary.ok)}  NG ${num(summary.ng)}${pending(summary)}  ${batchLabel(batch)}`;
 }
 
 const ENDS: Record<string, string> = { stopped: "  stopped with error", dead: "  process disappeared" };
@@ -113,11 +120,11 @@ function endedLine(batch: BatchRecord): string {
   const summary = summarize(batch);
   const gone = summary.missing ? "  results file missing" : "";
   const how = ENDS[batch.endReason ?? ""] ?? "";
-  return `${batchLine(batch, summary, "■")}${how}${gone}`;
+  return `${batchLine(batch, summary)}${how}${gone}`;
 }
 
 /** A batch waiting for its turn: the same one line as an ended batch, without how it ended. */
-const scheduledLine = (batch: BatchRecord): string => batchLine(batch, summarize(batch), "◷");
+const scheduledLine = (batch: BatchRecord): string => batchLine(batch, summarize(batch));
 
 const MANUAL_RESULT: Record<string, string> = {
   ok: "✓",
@@ -160,9 +167,10 @@ export function screen(kept: Kept, now: number): string {
   const ended = batches.filter((batch) => batch.endReason !== null).slice(0, ENDED_SHOWN);
   // One blank line between the screen's major sections.
   const lines = [
-    `Running ${count("running")}/${MAX_RUNNING}　waiting ${count("waiting")}`,
+    `Running tasks ${count("running")}/${MAX_RUNNING}　waiting ${count("waiting")}`,
     "",
-    ...(current ? openLines(current, kept, now) : ["No batches running"]),
+    "Running batches",
+    ...(current ? openLines(current, kept, now) : ["  None"]),
     "",
     "Runs outside batches",
     ...(manual.length > 0 ? manual.map((run) => manualLine(run, now)) : ["  None"]),
