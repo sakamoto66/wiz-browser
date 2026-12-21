@@ -218,15 +218,20 @@ function distillRecordEvents(
         }
       } else {
         lastFillStep = null;
+        // Recordings made before plain-area clicks were dropped carry them as role "none" with
+        // the page's text as the label; no action on replay matches that, so they make no row.
+        const unnamed = ev.role === "none";
         if (op === "select") {
-          if (label) steps.push(`Select "${label}"`);
+          const value = cleanLabel(ev.value);
+          const chosen = value && value !== "<redacted>" ? `${label} → ${value}` : label;
+          if (chosen) steps.push(`Select "${chosen}"`);
         } else if (op === "toggle") {
           const state = ev.checked ? "checked" : "unchecked";
           if (label) steps.push(`Set "${label}" to ${state}`);
         } else if (op === "click") {
-          if (label) steps.push(`Click "${label}"`);
+          if (label && !unnamed) steps.push(`Click "${label}"`);
         } else if (op === "press_enter") {
-          steps.push(`Press Enter on "${label || "field"}"`);
+          if (!unnamed) steps.push(`Press Enter on "${label || "field"}"`);
         } else if (op === "submit") {
           if (lastOp !== "click" && lastOp !== "press_enter") {
             steps.push(`Submit form "${label || "form"}"`);
