@@ -14,15 +14,16 @@ import { checkWindowsChrome, probes as chromeProbes, listProfiles } from "../eng
 import { shellProbe } from "../engines/headless-shell.ts";
 import { defaultChromeEngine } from "../engines/index.ts";
 import { which } from "../engines/process.ts";
+import { JevPolicy } from "../policies/jev.ts";
 import * as auth from "../storage/auth.ts";
 import { SiteMemory } from "../storage/memory.ts";
 import { brokenPlaybooks, listPlaybooks, listSites } from "../storage/playbook.ts";
 import * as session from "../storage/session.ts";
-import { deps, FAILED, OK, print } from "./context.ts";
+import { deps, FAILED, initDefaultPolicy, OK, print } from "./context.ts";
 import { checkBrowsers, checkLiveBrowser, type DoctorCheck } from "./doctor-browser.ts";
-import type { CommandDef } from "./types.ts";
 
 const MIN_NODE_MAJOR = 22;
+initDefaultPolicy((options) => new JevPolicy(options));
 
 /** Builds a valid 320x320 PNG (Jev requires 280..1568px per side) with a centered blue square for `--vision`. */
 function makeProbePngDataUri(): string {
@@ -284,39 +285,19 @@ async function runBrowserCheck(name: string): Promise<DoctorReport> {
   return report(config.status === "FAIL" ? [config] : [config, ...(await checkLiveBrowser(name))]);
 }
 
-export const doctorCommand: CommandDef = {
-  name: "doctor",
-  spec: () => ({
-    help: "Check Node.js, Chrome, browsers.json, TYPESAFE_API_KEY, playbooks; --browser NAME tries a browser",
-    options: [
-      {
-        name: "browser",
-        type: "string",
-        help: "Start this browser (built-in or from browsers.json), try what it can do, and stop it",
-      },
-      {
-        name: "vision",
-        type: "boolean",
-        default: false,
-        help: "Send a 320x320 test image to verify Jev Vision box API",
-      },
-      { name: "json", type: "boolean", default: false, help: "Output diagnostics as JSON" },
-    ],
-  }),
-  async run(args: Args) {
-    const report = args.browser ? await runBrowserCheck(args.browser) : await runDoctor(Boolean(args.vision));
-    if (args.json) {
-      print(JSON.stringify(report, null, 2));
-    } else {
-      print(`wiz-browser ${report.version} doctor`);
-      for (const c of report.checks) {
-        print(`  [${c.status.padEnd(4)}] ${c.name}: ${c.detail}`);
-        if (c.fix) print(`         fix: ${c.fix}`);
-      }
-      const warnings = report.checks.filter((c) => c.status === "WARN").length;
-      const noted = warnings ? ` (${warnings} warning${warnings > 1 ? "s" : ""})` : "";
-      print(`${report.ready ? "READY" : "NOT READY"}${noted}`);
+export async function runDoctorCommand(args: Args): Promise<number> {
+  const report = args.browser ? await runBrowserCheck(args.browser) : await runDoctor(Boolean(args.vision));
+  if (args.json) {
+    print(JSON.stringify(report, null, 2));
+  } else {
+    print(`wiz-browser ${report.version} doctor`);
+    for (const c of report.checks) {
+      print(`  [${c.status.padEnd(4)}] ${c.name}: ${c.detail}`);
+      if (c.fix) print(`         fix: ${c.fix}`);
     }
-    return report.ready ? OK : FAILED;
-  },
-};
+    const warnings = report.checks.filter((c) => c.status === "WARN").length;
+    const noted = warnings ? ` (${warnings} warning${warnings > 1 ? "s" : ""})` : "";
+    print(`${report.ready ? "READY" : "NOT READY"}${noted}`);
+  }
+  return report.ready ? OK : FAILED;
+}

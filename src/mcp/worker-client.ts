@@ -2,7 +2,7 @@
 
 import { type ChildProcess, fork } from "node:child_process";
 import { sleep } from "../core/format.ts";
-import * as session from "../storage/session.ts";
+import { id as currentSessionId } from "../storage/session-paths.ts";
 
 /** What to run as the session process: worker.ts, or an entry that calls its runWorker with hooks of its own. */
 export interface WorkerSpec {
@@ -23,6 +23,8 @@ interface Waiting {
 
 /** A dead process could not stop its browsers: the saved state of each session says what to stop. */
 async function cleanUp(sessions: Set<string>): Promise<void> {
+  if (sessions.size === 0) return;
+  const session = await import("../storage/session.ts");
   for (const sid of sessions) {
     const state = session.load(sid);
     if (!state) continue;
@@ -77,7 +79,7 @@ export function sessionWorker(spec: WorkerSpec) {
     async call(name: string, args: Record<string, unknown>): Promise<unknown> {
       if (closing) throw new Error("MCP server is shutting down");
       await cleaning;
-      const sid = typeof args.session === "string" && args.session.trim() ? args.session.trim() : session.id();
+      const sid = typeof args.session === "string" && args.session.trim() ? args.session.trim() : currentSessionId();
       const tracksSession =
         name !== "browser_playbook" &&
         !(name === "browser_session" && args.action !== "close" && args.action !== "auth_save");
