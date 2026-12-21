@@ -30,9 +30,9 @@ uvx webarena-verified dataset-get --output state/webarena/webarena-verified.json
 uvx webarena-verified subset-export --name webarena-verified-hard --output state/webarena/webarena-verified-hard.json
 ```
 
-## 3. ローカル設定（任意・Auto-Login 対応）
+## 3. 設定（同梱・Auto-Login 対応）
 
-`state/webarena/config.json`（または `WEBARENA_CONFIG` で指定するパス）を `WebArenaVerifiedConfig` 互換 JSON で作成すると、カスタムポートや最適化 Docker イメージの Auto-Login ヘッダー事前認証が使えます（コミット禁止）。
+既定の設定はリポジトリに同梱する `research/webarena/config.json` です。資格情報は upstream（webarena-verified / web-arena-x）が公開しているテスト環境のアカウントのみで、秘密情報ではありません。pull しただけではこのファイルがそのまま使われ、カスタムポートや別環境で上書きしたい場合は `WEBARENA_CONFIG` で別パスを指定するか、コマンドの `--config` を渡します（旧 `state/webarena/config.json` も、環境変数も明示パスも無い場合の最終フォールバックとして残します）。以下は同梱ファイルの内容です。
 
 ```json
 {

@@ -213,7 +213,7 @@ guard の実装:
 ### WebArena
 
 - WebArena のタスクは `--repeat` を指定できません。
-- `WEBARENA_DATASET`・`WEBARENA_CONFIG` を各セッションに渡します。
+- `WEBARENA_DATASET` と、解決した設定ファイルのパス（既定は同梱の `research/webarena/config.json`、`WEBARENA_CONFIG` で上書き）を各セッションに渡します。
 - データセット・設定・他の実行記録の読み取りを拒否します。
 - 最後に `eval` と `report` を実行します。
 
