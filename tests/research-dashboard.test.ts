@@ -75,14 +75,16 @@ describe("the dashboard", () => {
     const shown = screenOf(registry);
     expect(shown).toContain("Running tasks 1/3　waiting 2");
     expect(shown).toMatch(
-      /▶ #2 {2}2\/3 {2}OK 1 {2}NG 1 {2}pending 1 {2}hab-B\n {2}started \d\d:\d\d {2}tool claude {2}model haiku\n {2}▶ plan_lowest +step 6 /,
+      /▶ #2 {2} 2\/ 3 {2}OK {2}1 {2}NG {2}1 {2}pending {2}1 {2}hab-B\n {2}started \d\d:\d\d {2}tool claude {2}model haiku\n {2}▶ plan_lowest +step 6 /,
     );
-    expect(shown).toContain("Scheduled batches\n  ◷ #3  0/2  OK 0  NG 0  pending 2  ng10\n\nEnded batches (latest)");
-    expect(shown).toContain("  ■ #1  2/2  OK 1  NG 1  hab-A\n");
+    expect(shown).toContain(
+      "Scheduled batches\n  ◷ #3   0/ 2  OK  0  NG  0  pending  2  ng10\n\nEnded batches (latest)",
+    );
+    expect(shown).toContain("  ■ #1   2/ 2  OK  1  NG  1  hab-A\n");
     expect(shown).not.toContain("SECRET");
     hab.batch.end("stopped");
     ten.batch.end("stopped");
-    expect(screenOf(registry)).toContain("  ■ #2  2/3  OK 1  NG 1  pending 1  hab-B  stopped with error\n");
+    expect(screenOf(registry)).toContain("  ■ #2   2/ 3  OK  1  NG  1  pending  1  hab-B  stopped with error\n");
   });
 
   it("lists the batches waiting for their turn, one line each in queue order", () => {
@@ -92,9 +94,9 @@ describe("the dashboard", () => {
     made(registry, "later", [plan("webarena_94", 1, "webarena")], 0);
 
     const shown = screenOf(registry);
-    expect(shown).toContain("Running batches\n▶ #1  0/1  OK 0  NG 0  pending 1  first");
+    expect(shown).toContain("Running batches\n▶ #1   0/ 1  OK  0  NG  0  pending  1  first");
     expect(shown).toContain(
-      "Scheduled batches\n  ◷ #2  0/2  OK 0  NG 0  pending 2  next\n  ◷ #3  0/1  OK 0  NG 0  pending 1  later\n\nEnded batches (latest)",
+      "Scheduled batches\n  ◷ #2   0/ 2  OK  0  NG  0  pending  2  next\n  ◷ #3   0/ 1  OK  0  NG  0  pending  1  later\n\nEnded batches (latest)",
     );
   });
 
@@ -106,13 +108,13 @@ describe("the dashboard", () => {
     first.batch.starting();
     expect(readBatches(registry)[0].phase).toBe("starting");
     const starting = screenOf(registry);
-    expect(starting).toContain("▷ #1  0/1");
+    expect(starting).toContain("▷ #1   0/ 1");
     expect(starting).not.toContain("(beforeAll)");
 
     first.batch.running();
     expect(readBatches(registry)[0].phase).toBe("running");
     const running = screenOf(registry);
-    expect(running).toContain("▶ #1  0/1");
+    expect(running).toContain("▶ #1   0/ 1");
     expect(running).not.toContain("(beforeAll)");
   });
 
@@ -132,7 +134,7 @@ describe("the dashboard", () => {
     batch.line(1, null);
     write(join(batch.out, "94", "eval_result.json"), { score: 1, status: "success" });
 
-    expect(screenOf(registry)).toContain("OK 1  NG 0  pending 1");
+    expect(screenOf(registry)).toContain("OK  1  NG  0  pending  1");
   });
 
   it("shows the English process-disappeared label when a batch process is gone", () => {
@@ -142,7 +144,7 @@ describe("the dashboard", () => {
     db.prepare("UPDATE batches SET pid = 2147483647, pid_start = NULL").run();
     db.close();
 
-    expect(screenOf(registry)).toContain("  ■ #1  0/1  OK 0  NG 0  pending 1  dead  process disappeared\n");
+    expect(screenOf(registry)).toContain("  ■ #1   0/ 1  OK  0  NG  0  pending  1  dead  process disappeared\n");
   });
 
   it("shows the English results-file-missing label", () => {
@@ -152,7 +154,7 @@ describe("the dashboard", () => {
     batch.batch.end("finished");
     rmSync(batch.out, { recursive: true });
 
-    expect(screenOf(registry)).toContain("  ■ #1  0/1  OK 0  NG 0  pending 1  missing  results file missing\n");
+    expect(screenOf(registry)).toContain("  ■ #1   0/ 1  OK  0  NG  0  pending  1  missing  results file missing\n");
   });
 
   it("renders manual-run result labels in English without changing task names", () => {

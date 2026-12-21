@@ -88,7 +88,10 @@ function runningLine(batch: BatchRecord, run: RunRecord, kept: Kept, now: number
   return `  ▶ ${clip(run.task, 30).padEnd(24)} step ${step.padEnd(4)} ${duration(now - started)}${alone}${still}`;
 }
 
-const pending = ({ pending }: Summary) => (pending > 0 ? `  pending ${pending}` : "");
+/** A count in two columns: one space before a single digit, so the numbers line up across batches. */
+const num = (n: number): string => String(n).padStart(2, " ");
+
+const pending = ({ pending }: Summary) => (pending > 0 ? `  pending ${num(pending)}` : "");
 
 /** A batch's folder name, clipped for one line. */
 const batchLabel = (batch: BatchRecord): string => clip(basename(batch.out), 30);
@@ -99,7 +102,7 @@ function openLines(batch: BatchRecord, kept: Kept, now: number): string[] {
   // ▷ while beforeAll runs (sites starting, bookmarks resetting), ▶ once the runs themselves are under way.
   const starting = batch.phase === "starting";
   return [
-    `${starting ? "▷" : "▶"} #${batch.id}  ${summary.done}/${summary.total}  OK ${summary.ok}  NG ${summary.ng}${pending(summary)}  ${batchLabel(batch)}`,
+    `${starting ? "▷" : "▶"} #${batch.id}  ${num(summary.done)}/${num(summary.total)}  OK ${num(summary.ok)}  NG ${num(summary.ng)}${pending(summary)}  ${batchLabel(batch)}`,
     `  started ${time(batch.startedAt, now)}  tool ${batch.agent}  model ${batch.model ?? "-"}`,
     ...batch.runs.filter((run) => run.state === "running").map((run) => runningLine(batch, run, kept, now)),
     ...(waiting > 0 ? [`  … waiting ${waiting}`] : []),
@@ -108,7 +111,7 @@ function openLines(batch: BatchRecord, kept: Kept, now: number): string[] {
 
 /** One batch on one line, headed by its state icon: its id, how its verify()s stand, then its name. */
 function batchLine(batch: BatchRecord, summary: Summary, icon: string): string {
-  return `  ${icon} #${batch.id}  ${summary.done}/${summary.total}  OK ${summary.ok}  NG ${summary.ng}${pending(summary)}  ${batchLabel(batch)}`;
+  return `  ${icon} #${batch.id}  ${num(summary.done)}/${num(summary.total)}  OK ${num(summary.ok)}  NG ${num(summary.ng)}${pending(summary)}  ${batchLabel(batch)}`;
 }
 
 const ENDS: Record<string, string> = { stopped: "  stopped with error", dead: "  process disappeared" };
