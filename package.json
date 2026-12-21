@@ -1,6 +1,6 @@
 {
   "name": "wiz-browser",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Token-efficient browser MCP server & CLI for coding agents, powered by Jev (DOM + Vision) with reusable playbooks.",
   "license": "MIT",
   "author": "sakamoto66",
