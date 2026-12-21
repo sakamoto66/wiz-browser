@@ -15,7 +15,7 @@ import { DatabaseSync } from "node:sqlite";
  * Physical cores, not SMT threads (runs are processes; their browsers have threads of their own): unique
  * (socket, core) pairs on Linux, sysctl on macOS, the logical count elsewhere.
  */
-function physicalCores(): number {
+export function physicalCores(): number {
   const logical = Math.max(1, cpus().length);
   try {
     if (process.platform === "linux") {
