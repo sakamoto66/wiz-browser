@@ -55,6 +55,7 @@ CLI は2つだけです。`wiz-browser mcp` がサーバーを起動し、`wiz-b
 | 文書 | 読む場面 |
 | --- | --- |
 | [利用ガイド](docs/guide/usage.ja.md) | 作業を任せる、ログインする、困ったとき |
+| [サイトを自動で検証しやすくする](docs/guide/site-testing.ja.md) | 自分のサイトを止まらずに検証する、`navigator.webdriver` の扱い |
 | [1.0 から 2.0 への移行](docs/guide/migration-v2.ja.md) | コマンド、ブラウザ、環境変数を更新する |
 | [ツール](docs/reference/tools.ja.md) | 引数、チェックリスト、status を調べる |
 | [Playbook](docs/reference/playbooks.ja.md) | Playbook とサイトプロファイルを書く、共有する |

@@ -9,6 +9,7 @@ wiz-browser 2.0 の文書です。設計と研究の文書は日本語だけで�
 | --- | --- | --- |
 | [README](../README.md) | [README](../README.ja.md) | Overview, installation, safety / 概要、導入、安全 |
 | [Usage guide](guide/usage.md) | [利用ガイド](guide/usage.ja.md) | Tasks, sign-in, troubleshooting / 仕事別の使い方、ログイン、困ったとき |
+| [Making sites easy to test automatically](guide/site-testing.md) | [サイトを自動で検証しやすくする](guide/site-testing.ja.md) | `navigator.webdriver` in tests / 検証での `navigator.webdriver` の扱い |
 | [Moving from 1.0 to 2.0](guide/migration-v2.md) | [1.0 から 2.0 への移行](guide/migration-v2.ja.md) | What to change / 変えるところ |
 
 ## Look it up / 調べる

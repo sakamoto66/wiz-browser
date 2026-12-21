@@ -94,4 +94,5 @@ npx skills add sakamoto66/wiz-browser   # wiz-browser-site（教える・保守�
 | Playbook が使われない | 返答の `broken_files` を見るか、`wiz-browser doctor` を実行する |
 | ページの移動が拒否される | そのホストとログインで経由するホストを、`allowed_domains` か `allow_domains` に足す |
 | WSL から Windows の Chrome が起動しない | [ネットワークのミラー化](../reference/browsers.ja.md#wsl-から-windows-の-chrome-を使う)を有効にする |
+| Google ログインなどが自動操作のブラウザを断る | [ブラウザから印を消す](site-testing.ja.md#ブラウザから印を消す) |
 | `browsers.json` のブラウザが動かない | `wiz-browser doctor --browser NAME` を実行する |

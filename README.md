@@ -55,6 +55,7 @@ The CLI has two commands: `wiz-browser mcp` starts the server, and `wiz-browser 
 | Page | Read it to |
 | --- | --- |
 | [Usage guide](docs/guide/usage.md) | Delegate tasks, sign in, and fix common problems |
+| [Making sites easy to test automatically](docs/guide/site-testing.md) | Test your own site without stops, and handle `navigator.webdriver` |
 | [Moving from 1.0 to 2.0](docs/guide/migration-v2.md) | Update commands, browsers, and environment variables |
 | [Tools](docs/reference/tools.md) | Look up inputs, the checklist, and statuses |
 | [Playbooks](docs/reference/playbooks.md) | Write and share playbooks and site profiles |
