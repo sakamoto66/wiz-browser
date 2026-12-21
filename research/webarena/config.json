@@ -1,0 +1,53 @@
+{
+  "test_data_file": "state/webarena/webarena-verified.json",
+  "agent_response_file_name": "agent_response.json",
+  "trace_file_name": "network.har",
+  "eval_result_file_name": "eval_result.json",
+  "environments": {
+    "shopping_admin": {
+      "urls": [
+        "http://localhost:7780/admin"
+      ],
+      "active_url_idx": 0,
+      "use_header_login": true,
+      "credentials": {
+        "username": "admin",
+        "password": "admin1234"
+      }
+    },
+    "shopping": {
+      "urls": [
+        "http://localhost:7770"
+      ],
+      "active_url_idx": 0,
+      "use_header_login": false,
+      "credentials": {
+        "email": "emma.lopez@gmail.com",
+        "password": "Password.123"
+      }
+    },
+    "reddit": {
+      "urls": ["http://localhost:9999"],
+      "active_url_idx": 0,
+      "use_header_login": false,
+      "credentials": {
+        "username": "MarvelsGrantMan136",
+        "password": "test1234"
+      }
+    },
+    "gitlab": {
+      "urls": ["http://localhost:8023"],
+      "active_url_idx": 0,
+      "use_header_login": false,
+      "credentials": {
+        "username": "byteblaze",
+        "password": "hello1234"
+      }
+    },
+    "map": {
+      "urls": ["http://localhost:3000"],
+      "active_url_idx": 0,
+      "use_header_login": false
+    }
+  }
+}

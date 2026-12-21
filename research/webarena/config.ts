@@ -1,7 +1,8 @@
 /** WebArenaVerifiedConfig loading, URL rendering, Auto-Login resolution, and site inspection. */
 
 import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { normalizeSiteKey, SITES, SITES_BY_ID, WebArenaError } from "./sites.ts";
 
 interface EnvironmentEntry {
@@ -49,7 +50,9 @@ interface SiteConfigSummary {
   auth_error?: string;
 }
 
-const DEFAULT_CONFIG_PATH = "state/webarena/config.json";
+/** Committed config beside this module. Its credentials are the upstream-public WebArena test accounts. */
+const COMMITTED_CONFIG_PATH = join(dirname(fileURLToPath(import.meta.url)), "config.json");
+const LEGACY_CONFIG_PATH = "state/webarena/config.json";
 
 export function defaultConfig(): WebArenaConfig {
   const environments: Record<string, EnvironmentEntry> = {};
@@ -66,13 +69,15 @@ export function defaultConfig(): WebArenaConfig {
 
 /** Loads WebArenaVerifiedConfig-compatible JSON, merging defaults for any omitted sites or filenames. */
 export function loadConfig(explicitPath?: string | null): { config: WebArenaConfig; path: string | null } {
-  const candidate = explicitPath ?? process.env.WEBARENA_CONFIG ?? DEFAULT_CONFIG_PATH;
-  const resolved = resolve(candidate);
+  const candidates = [process.env.WEBARENA_CONFIG, COMMITTED_CONFIG_PATH, LEGACY_CONFIG_PATH].filter(
+    (candidate): candidate is string => Boolean(candidate),
+  );
+  const resolved = explicitPath
+    ? resolve(explicitPath)
+    : candidates.map((candidate) => resolve(candidate)).find((candidate) => existsSync(candidate));
   const base = defaultConfig();
-  if (!existsSync(resolved)) {
-    if (explicitPath) throw new WebArenaError(`WebArena config not found: ${resolved}`);
-    return { config: base, path: null };
-  }
+  if (!resolved) return { config: base, path: null };
+  if (!existsSync(resolved)) throw new WebArenaError(`WebArena config not found: ${resolved}`);
   let raw: Record<string, unknown>;
   try {
     raw = JSON.parse(readFileSync(resolved, "utf8")) as Record<string, unknown>;

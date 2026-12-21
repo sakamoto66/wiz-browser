@@ -21,7 +21,7 @@ import {
   startSiteContainer,
   stripTaskSuppliedStartOptions,
 } from "../research/webarena/commands.ts";
-import { loadConfig } from "../research/webarena/config.ts";
+import { loadConfig, resolveAutoLoginTargets } from "../research/webarena/config.ts";
 import { materializeHar, newestHarFile, uniqueHarPath } from "../research/webarena/har.ts";
 import { writeHtmlReport } from "../research/webarena/html.ts";
 import { summarizeRunDir } from "../research/webarena/report.ts";
@@ -30,6 +30,36 @@ import { run as runWebArenaWizBrowser } from "../research/webarena-wiz-browser.t
 import { UsageError } from "../src/args.ts";
 import * as session from "../src/storage/session.ts";
 import { tmpPath } from "./helpers.ts";
+
+describe("loadConfig", () => {
+  test("falls back to the committed config with the public shopping_admin header login", () => {
+    vi.stubEnv("WEBARENA_CONFIG", "");
+    const { config, path } = loadConfig(null);
+    expect(path?.endsWith(join("research", "webarena", "config.json"))).toBe(true);
+    expect(resolveAutoLoginTargets(config, ["shopping_admin"])).toEqual([
+      {
+        mode: "header",
+        site: "shopping_admin",
+        url: "http://localhost:7780/admin",
+        header: { name: "X-M2-Admin-Auto-Login", value: "admin:admin1234" },
+      },
+    ]);
+  });
+
+  test("WEBARENA_CONFIG overrides the committed config", () => {
+    const override = join(tmpPath(), "config.json");
+    writeFileSync(
+      override,
+      JSON.stringify({
+        environments: { shopping_admin: { urls: ["http://127.0.0.1:7780/admin"], use_header_login: false } },
+      }),
+    );
+    vi.stubEnv("WEBARENA_CONFIG", override);
+    const { config, path } = loadConfig(null);
+    expect(path).toBe(override);
+    expect(resolveAutoLoginTargets(config, ["shopping_admin"])).toEqual([]);
+  });
+});
 
 describe("stripTaskSuppliedStartOptions", () => {
   test("preserves clean start arguments without ignored flags", () => {
