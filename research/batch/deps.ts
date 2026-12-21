@@ -14,6 +14,7 @@ import { opencodeParentModel } from "./agents/opencode/index.ts";
 import { piDefaultModel } from "./agents/pi/index.ts";
 import { detectCallerAgent } from "./detect.ts";
 import { registryFile } from "./registry.ts";
+import { startSharedChrome } from "./shared-browser.ts";
 import type { Deps } from "./types.ts";
 
 let webarenaSitesCache: Map<number, string[]> | null = null;
@@ -106,6 +107,7 @@ export const defaults: Deps = {
   resetWebArenaSite: (site) => webarenaSiteCommand("resetWebArenaSite", "reset-site", site),
   startWebArenaSite: (site) => webarenaSiteCommand("startWebArenaSite", "start-site", site),
   startCloakBrowser: (options) => startCloakBrowserContainer(options),
+  startSharedBrowser: () => startSharedChrome(),
   // trimEnd only: a status line's leading space is porcelain's first status column, and cleanCommit parses it.
   git: (...args) => execFileSync("git", args, { encoding: "utf8", stdio: "pipe" }).trimEnd(),
   out: (text) => process.stdout.write(`${text}\n`),

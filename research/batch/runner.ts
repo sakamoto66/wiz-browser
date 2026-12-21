@@ -17,6 +17,7 @@ import {
   workspaceEnv,
 } from "./acpx.ts";
 import { jsonLines, list } from "./shared.ts";
+import { writeSharedBrowserConfig } from "./shared-browser.ts";
 import type { AcpxExit, AgentAdapter, Deps, Job, Json, McpServerSpec, Options, RunFile, TaskSource } from "./types.ts";
 
 const ACPX_MCP_FILE = ".wiz-browser-mcp.json";
@@ -159,6 +160,7 @@ export async function runTask(
   adapter: AgentAdapter,
   deps: Deps,
   web: Awaited<ReturnType<typeof leaseWeb>> = null,
+  sharedBrowserUrl: string | null = null,
 ) {
   const started = deps.now();
   let managedBrowser: Awaited<ReturnType<typeof startManagedBrowser>> | null = null;
@@ -170,6 +172,7 @@ export async function runTask(
   try {
     mkdirSync(home, { recursive: true });
     prepareMemory(home, options);
+    if (sharedBrowserUrl) writeSharedBrowserConfig(home, sharedBrowserUrl);
     mkdirSync(dirname(acpxLog), { recursive: true });
     const run = runEnv(job, home, options, task);
     // Awaited only when needed: the browser is only started for the run that uses it.
