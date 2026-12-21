@@ -10,15 +10,17 @@ import { UsageError } from "../src/args.ts";
 import type { IO } from "../src/cli.ts";
 import { CliExit, OK } from "../src/commands/context.ts";
 import { WizBrowserError } from "../src/core/errors.ts";
-import { runMcpStdioServer } from "../src/mcp/server.ts";
 import type { McpToolHooks } from "../src/mcp/tools.ts";
-import { runWorker } from "../src/mcp/worker.ts";
-import * as session from "../src/storage/session.ts";
-import { registerResearchBrowsers } from "./lib/cloakbrowser.ts";
-import { spawnWatcher, startWatched } from "./session-reaper.ts";
-import { COMMANDS, prepareWebArenaSession } from "./webarena/commands.ts";
-import { materializeHar } from "./webarena/har.ts";
-import { WebArenaError } from "./webarena/sites.ts";
+import { DEFAULT_ID } from "../src/storage/session-paths.ts";
+
+const loadSession = () => import("../src/storage/session.ts");
+const loadReaper = () => import("./session-reaper.ts");
+const loadCommands = () => import("./webarena/commands.ts");
+const loadHar = () => import("./webarena/har.ts");
+async function ensureResearchBrowsers() {
+  const { registerResearchBrowsers } = await import("./lib/cloakbrowser.ts");
+  registerResearchBrowsers();
+}
 
 /** The lines `do --task-id` adds, which would tell the host of the benchmark. */
 const ABOUT_TASK = /^(WARNING: ignored |WEBARENA_TASK:|START_URLS:|AUTO_LOGIN:|RESET_BOOKMARKS )/;
@@ -37,9 +39,10 @@ interface WebArenaHarMeta {
   har_file_name?: string;
 }
 
-function materializeFromMeta(meta: unknown): void {
+async function materializeFromMeta(meta: unknown): Promise<void> {
   const wa = (meta as { webarena?: WebArenaHarMeta } | null | undefined)?.webarena;
   if (wa?.task_dir && wa.trace_file_name) {
+    const { materializeHar } = await loadHar();
     materializeHar(wa.task_dir, wa.trace_file_name);
   }
 }
@@ -51,17 +54,19 @@ function materializeFromMeta(meta: unknown): void {
 export function createWebArenaMcpHooks(taskIdRaw?: string, outDirRaw?: string): McpToolHooks {
   return {
     async beforeTool(name, args) {
-      const sid = typeof args.session === "string" && args.session.trim() ? args.session.trim() : session.DEFAULT_ID;
+      const sid = typeof args.session === "string" && args.session.trim() ? args.session.trim() : DEFAULT_ID;
       if (name === "browser_session" && args.action === "close") {
+        const session = await loadSession();
         const meta = session.load(sid)?.meta;
         return {
           args,
-          after: () => {
-            if (!session.load(sid)) materializeFromMeta(meta);
+          after: async () => {
+            if (!session.load(sid)) await materializeFromMeta(meta);
           },
         };
       }
       if (name !== "browser_do") return { args };
+      const session = await loadSession();
       const existing = session.load(sid);
       if (existing || !taskIdRaw || !outDirRaw) {
         const meta = existing?.meta;
@@ -69,18 +74,20 @@ export function createWebArenaMcpHooks(taskIdRaw?: string, outDirRaw?: string): 
           args,
           hooks: {
             beforeStart: async (chromeState, attachedSid) => {
+              const { spawnWatcher } = await loadReaper();
               spawnWatcher(chromeState, attachedSid ?? sid);
             },
           },
           ...(args.close
             ? {
-                after: () => {
-                  if (!session.load(sid)) materializeFromMeta(meta);
+                after: async () => {
+                  if (!session.load(sid)) await materializeFromMeta(meta);
                 },
               }
             : {}),
         };
       }
+      const { prepareWebArenaSession } = await loadCommands();
       const prepared = prepareWebArenaSession(taskIdRaw, outDirRaw, {
         explicitAuth: Boolean(args.auth),
         io: quietMcpIO,
@@ -92,8 +99,8 @@ export function createWebArenaMcpHooks(taskIdRaw?: string, outDirRaw?: string): 
         hooks: prepared.hooks,
         ...(args.close
           ? {
-              after: () => {
-                if (!session.load(sid) && existsSync(prepared.harPath)) materializeFromMeta(prepared.hooks.meta);
+              after: async () => {
+                if (!session.load(sid) && existsSync(prepared.harPath)) await materializeFromMeta(prepared.hooks.meta);
               },
             }
           : {}),
@@ -101,8 +108,9 @@ export function createWebArenaMcpHooks(taskIdRaw?: string, outDirRaw?: string): 
     },
     onCloseFallback(sid, state) {
       return {
-        after: () => {
-          if (!session.load(sid)) materializeFromMeta(state.meta);
+        after: async () => {
+          const session = await loadSession();
+          if (!session.load(sid)) await materializeFromMeta(state.meta);
         },
       };
     },
@@ -114,17 +122,24 @@ export async function run(argv: string[], io?: IO): Promise<number> {
   const out = process.env.WIZ_BROWSER_WEBARENA_OUT;
   if (argv[0] === "mcp") {
     // This file again, as the session process: the hooks are functions, so they are made there.
+    const { runMcpStdioServer } = await import("../src/mcp/server.ts");
     await runMcpStdioServer({ worker: { script: fileURLToPath(import.meta.url), args: ["mcp-worker"] } });
     return OK;
   }
-  if (argv[0] === "mcp-worker") return await runWorker(createWebArenaMcpHooks(id, out));
+  await ensureResearchBrowsers();
+  if (argv[0] === "mcp-worker") {
+    const { runWorker } = await import("../src/mcp/worker.ts");
+    return await runWorker(createWebArenaMcpHooks(id, out));
+  }
+  const session = await loadSession();
+  const { startWatched } = await loadReaper();
   const isFinish = argv[0] === "finish";
   if (isFinish || (argv[0] === "session" && argv[1] === "close")) {
     const closeArgs = isFinish ? ["session", "close", ...argv.slice(1)] : argv;
     const closeSid = session.idFrom(closeArgs.slice(2));
     const meta = session.load(closeSid)?.meta;
     const code = await startWatched(closeArgs, io);
-    if (!session.load(closeSid)) materializeFromMeta(meta);
+    if (!session.load(closeSid)) await materializeFromMeta(meta);
     return code;
   }
   const sid = session.idFrom(argv.slice(1));
@@ -134,7 +149,7 @@ export async function run(argv: string[], io?: IO): Promise<number> {
   if (argv[0] === "do" && session.load(sid)) {
     const meta = session.load(sid)?.meta;
     const code = await startWatched(argv, io);
-    if (!session.load(sid)) materializeFromMeta(meta);
+    if (!session.load(sid)) await materializeFromMeta(meta);
     return code;
   }
   const write = io?.out ?? ((text: string) => process.stdout.write(text));
@@ -144,16 +159,16 @@ export async function run(argv: string[], io?: IO): Promise<number> {
     out: (text) => void (ABOUT_TASK.test(text) || write(text)),
     err: (text) => void (ABOUT_TASK.test(text) || warn(text)),
   };
+  const { COMMANDS } = await loadCommands();
   return COMMANDS.do(["--task-id", id, "--out-dir", out, ...argv.slice(1)], quiet);
 }
-
-registerResearchBrowsers();
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   let code: number;
   try {
     code = await run(process.argv.slice(2));
   } catch (error) {
+    const { WebArenaError } = await import("./webarena/sites.ts");
     const known =
       error instanceof CliExit ||
       error instanceof UsageError ||

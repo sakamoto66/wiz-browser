@@ -12,22 +12,25 @@
 
 import { resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { Checklist } from "../src/agent/checklist.ts";
 import { UsageError } from "../src/args.ts";
 import type { Browser } from "../src/browser/index.ts";
 import type { IO } from "../src/cli.ts";
 import { CliExit, type Hooks, OK } from "../src/commands/context.ts";
 import { WizBrowserError } from "../src/core/errors.ts";
 import type { Item } from "../src/core/types.ts";
-import { runMcpStdioServer } from "../src/mcp/server.ts";
 import type { McpToolHooks } from "../src/mcp/tools.ts";
-import { runWorker } from "../src/mcp/worker.ts";
-import * as session from "../src/storage/session.ts";
-import { runCommand } from "./cli/run.ts";
-import { registerResearchBrowsers } from "./lib/cloakbrowser.ts";
-import { spawnWatcher, startWatched } from "./session-reaper.ts";
-import { listTasks, loadTask, TaskError } from "./tasks.ts";
-import { acquireResearchWeb, type ResearchWebLease, releaseResearchWeb } from "./web.ts";
+import { DEFAULT_ID } from "../src/storage/session-paths.ts";
+import type { State as SessionState } from "../src/storage/state.ts";
+import type { ResearchWebLease } from "./web.ts";
+
+const loadSession = () => import("../src/storage/session.ts");
+const loadTasks = () => import("./tasks.ts");
+const loadWeb = () => import("./web.ts");
+const loadReaper = () => import("./session-reaper.ts");
+async function ensureResearchBrowsers() {
+  const { registerResearchBrowsers } = await import("./lib/cloakbrowser.ts");
+  registerResearchBrowsers();
+}
 
 /** Takes `--task NAME` or `--task=NAME` out of the arguments. */
 function takeTask(argv: string[]): [string | null, string[]] {
@@ -48,6 +51,7 @@ function takeTask(argv: string[]): [string | null, string[]] {
 }
 
 async function load(name: string) {
+  const { loadTask, TaskError } = await loadTasks();
   try {
     return await loadTask(name);
   } catch (error) {
@@ -80,7 +84,13 @@ function output(io: IO | undefined, text: string): void {
 }
 
 /** Remembers the lease in the session so a separate finish process can release exactly that server. */
-function rememberLease(name: string, rest: string[], lease: ResearchWebLease, io: IO | undefined): boolean {
+async function rememberLease(
+  name: string,
+  rest: string[],
+  lease: ResearchWebLease,
+  io: IO | undefined,
+): Promise<boolean> {
+  const session = await loadSession();
   session.use(session.idFrom(rest));
   const state = session.load();
   if (state?.task !== name) return false;
@@ -91,7 +101,7 @@ function rememberLease(name: string, rest: string[], lease: ResearchWebLease, io
 }
 
 /** `tasks`: the research task names. */
-function runTasks(args: string[], io: IO | undefined): number {
+async function runTasks(args: string[], io: IO | undefined): Promise<number> {
   const out = io?.out ?? ((text: string) => process.stdout.write(text));
   if (args.includes("--help") || args.includes("-h")) {
     out(
@@ -100,6 +110,7 @@ function runTasks(args: string[], io: IO | undefined): number {
     return OK;
   }
   if (args.length > 0) throw new UsageError(`unrecognized arguments: ${args.join(" ")}`);
+  const { listTasks } = await loadTasks();
   const names = listTasks();
   if (names.length > 0) out(`${names.join("\n")}\n`);
   return OK;
@@ -114,7 +125,7 @@ export function taskGoalLine(args: string[], goal: string): string | null {
 }
 
 function sessionIdArg(args: Record<string, unknown>): string {
-  return typeof args.session === "string" && args.session.trim() ? args.session.trim() : session.DEFAULT_ID;
+  return typeof args.session === "string" && args.session.trim() ? args.session.trim() : DEFAULT_ID;
 }
 
 /**
@@ -148,13 +159,17 @@ export const RESEARCH_RESTRICTED_INSTRUCTIONS = [
  * Production session close is unchanged; hosts that finish work outside `browser_do` are not
  * blocked there. The refusal carries scan evidence when the plan has it.
  */
-export function researchDoneCloseBlockers(args: Record<string, unknown>, state: session.State): string | null {
+export function researchDoneCloseBlockers(
+  args: Record<string, unknown>,
+  state: SessionState,
+  ChecklistCtor: typeof import("../src/agent/checklist.ts").Checklist,
+): string | null {
   if ((args.status ?? "done") !== "done") return null;
   const items = state.plan?.items ?? [];
   if (!items.length) return null;
   // Read before constructing Checklist: its constructor re-syncs plan.checklist to event items only.
   const judgedDone = new Set(state.plan.checklist?.done ?? []);
-  const checklist = new Checklist(state.plan);
+  const checklist = new ChecklistCtor(state.plan);
   if (state.page) checklist.evaluate(state.page);
   const exempt = new Set(
     Array.isArray(args.exempt_items)
@@ -192,24 +207,27 @@ export function createResearchMcpHooks(taskName: string | null, options?: { rest
   const releasedLeases = new Set<string>();
   const releaseLeaseOnce = async (
     sid: string,
-    state: session.State | null,
+    state: SessionState | null,
     researchWeb: ResearchWebMeta | undefined,
   ) => {
-    if (!researchWeb || session.load(sid)) return;
+    if (!researchWeb) return;
+    const session = await loadSession();
+    if (session.load(sid)) return;
     const key = `${sid}:${researchWeb.pid}:${state?.log ?? ""}`;
     if (releasedLeases.has(key)) return;
     releasedLeases.add(key);
+    const { releaseResearchWeb } = await loadWeb();
     await releaseResearchWeb(process.cwd(), researchWeb.pid);
   };
 
-  const closeHooksFor = (sid: string, state: session.State | null) => {
+  const closeHooksFor = (sid: string, state: SessionState | null) => {
     const activeTask = state?.task ?? null;
     const researchWeb = state?.meta?.research_web as ResearchWebMeta | undefined;
     return {
       hooks: activeTask
         ? {
             hideVerified: true,
-            verify: async (browser: Browser) => (await loadTask(activeTask)).verify(browser),
+            verify: async (browser: Browser) => (await (await loadTasks()).loadTask(activeTask)).verify(browser),
           }
         : {},
       after: () => releaseLeaseOnce(sid, state, researchWeb),
@@ -231,12 +249,17 @@ export function createResearchMcpHooks(taskName: string | null, options?: { rest
       }
       if (options?.restricted && name === "browser_session" && args.action === "close") {
         const sid = sessionIdArg(args);
+        const session = await loadSession();
         const state = session.load(sid);
-        const blockers = state ? researchDoneCloseBlockers(args, state) : null;
-        if (blockers) throw new CliExit(blockers);
+        if (state) {
+          const { Checklist } = await import("../src/agent/checklist.ts");
+          const blockers = researchDoneCloseBlockers(args, state, Checklist);
+          if (blockers) throw new CliExit(blockers);
+        }
       }
       if (name === "browser_do") {
         const sid = sessionIdArg(args);
+        const session = await loadSession();
         const existing = session.load(sid);
         const activeTask = existing ? (existing.task ?? null) : taskName;
         const researchWeb = existing?.meta?.research_web as ResearchWebMeta | undefined;
@@ -245,10 +268,11 @@ export function createResearchMcpHooks(taskName: string | null, options?: { rest
             ? {
                 ...(existing ? {} : { task: activeTask }),
                 hideVerified: true,
-                verify: async (browser) => (await loadTask(activeTask)).verify(browser),
+                verify: async (browser) => (await (await loadTasks()).loadTask(activeTask)).verify(browser),
               }
             : {}),
           beforeStart: async (launched, attachedSid) => {
+            const { spawnWatcher } = await loadReaper();
             spawnWatcher(launched, attachedSid ?? sid);
           },
         };
@@ -264,6 +288,7 @@ export function createResearchMcpHooks(taskName: string | null, options?: { rest
       }
       if (name === "browser_session" && args.action === "close") {
         const sid = sessionIdArg(args);
+        const session = await loadSession();
         const { hooks, after } = closeHooksFor(sid, session.load(sid));
         return { args, hooks, after };
       }
@@ -281,6 +306,7 @@ async function runMcp(): Promise<number> {
   if (taskName) await load(taskName);
   const restricted = taskName !== null;
   // This file again, as the session process: the hooks are functions, so they are made there.
+  const { runMcpStdioServer } = await import("../src/mcp/server.ts");
   await runMcpStdioServer({
     worker: { script: fileURLToPath(import.meta.url), args: ["mcp-worker"] },
     ...(restricted ? { disabledTools: RESEARCH_DISABLED_TOOLS, instructions: RESEARCH_RESTRICTED_INSTRUCTIONS } : {}),
@@ -290,12 +316,17 @@ async function runMcp(): Promise<number> {
 
 /** The session process of `mcp`: the same environment names the same task. */
 async function runMcpWorker(): Promise<never> {
+  await ensureResearchBrowsers();
+  const { runWorker } = await import("../src/mcp/worker.ts");
   const taskName = process.env.WIZ_BROWSER_TASK || null;
   return await runWorker(createResearchMcpHooks(taskName, { restricted: taskName !== null }));
 }
 
 /** `do` (or `start`): with --task or WIZ_BROWSER_TASK, supplies the verify() hook; explicit --task also supplies goal and start URL. */
 async function runStart(argv: string[], io: IO | undefined): Promise<number> {
+  await ensureResearchBrowsers();
+  const { startWatched } = await loadReaper();
+  const { acquireResearchWeb, releaseResearchWeb } = await loadWeb();
   const args = argv.slice(1).filter((a) => a !== "--run");
   const [given, others] = takeTask(args);
   const fromEnv = given === null ? process.env.WIZ_BROWSER_TASK || null : null;
@@ -304,6 +335,7 @@ async function runStart(argv: string[], io: IO | undefined): Promise<number> {
   if (given !== null && others.some((arg) => /^--(goal|url)(=|$)/.test(arg))) {
     throw new CliExit("A task supplies its own goal and start URL. Drop --goal and --url");
   }
+  const session = await loadSession();
   session.use(session.idFrom(others));
   const existing = session.load();
   if (existing) {
@@ -315,7 +347,7 @@ async function runStart(argv: string[], io: IO | undefined): Promise<number> {
     const hooks: Hooks = existing.task
       ? {
           hideVerified: Boolean(fromEnv),
-          verify: async (browser) => (await loadTask(existing.task)).verify(browser),
+          verify: async (browser) => (await (await loadTasks()).loadTask(existing.task)).verify(browser),
         }
       : {};
     try {
@@ -359,11 +391,11 @@ async function runStart(argv: string[], io: IO | undefined): Promise<number> {
       },
       verify: async (browser) => task.verify(browser),
     });
-    if (lease && opened && session.load()) remembered = rememberLease(name, others, lease, io);
+    if (lease && opened && session.load()) remembered = await rememberLease(name, others, lease, io);
     return code;
   } finally {
     if (lease && !remembered) {
-      if (opened && session.load()) remembered = rememberLease(name, others, lease, io);
+      if (opened && session.load()) remembered = await rememberLease(name, others, lease, io);
       if (!remembered) await lease.release();
     }
   }
@@ -371,8 +403,10 @@ async function runStart(argv: string[], io: IO | undefined): Promise<number> {
 
 /** `session close` (or `finish`): runs the session's task verify() and releases its research web server. */
 async function runFinish(argv: string[], io: IO | undefined): Promise<number> {
+  await ensureResearchBrowsers();
   const isSessionClose = argv[0] === "session" && argv[1] === "close";
   const args = isSessionClose ? argv.slice(2) : argv.slice(1);
+  const session = await loadSession();
   session.use(session.idFrom(args));
   const state = session.load();
   const name = state?.task;
@@ -380,14 +414,18 @@ async function runFinish(argv: string[], io: IO | undefined): Promise<number> {
   const hooks: Hooks = name
     ? {
         hideVerified: Boolean(process.env.WIZ_BROWSER_TASK),
-        verify: async (browser) => (await loadTask(name)).verify(browser),
+        verify: async (browser) => (await (await loadTasks()).loadTask(name)).verify(browser),
       }
     : {};
   try {
+    const { runCommand } = await import("./cli/run.ts");
     return await runCommand(["session", "close", ...args], io, hooks);
   } finally {
     // Invalid close arguments leave the session active; only release after close actually ended it.
-    if (researchWeb && !session.load()) await releaseResearchWeb(process.cwd(), researchWeb.pid);
+    if (researchWeb && !session.load()) {
+      const { releaseResearchWeb } = await loadWeb();
+      await releaseResearchWeb(process.cwd(), researchWeb.pid);
+    }
   }
 }
 
@@ -399,10 +437,10 @@ export async function run(argv: string[], io?: IO): Promise<number> {
   if (command === "tasks") return runTasks(args, io);
   if (command === "do" || command === "start") return runStart(argv, io);
   if (command === "finish" || (command === "session" && args[0] === "close")) return runFinish(argv, io);
+  await ensureResearchBrowsers();
+  const { startWatched } = await loadReaper();
   return startWatched(argv, io);
 }
-
-registerResearchBrowsers();
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   let code: number;
