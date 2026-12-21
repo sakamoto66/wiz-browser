@@ -51,7 +51,7 @@ describe("the dashboard", () => {
   it("shows English dashboard labels when there is no record yet, and writes none", () => {
     const registry = join(tmpPath(), "none.db");
     expect(screenOf(registry)).toBe(
-      "Running 0/3　waiting 0\nNo batches running\nRuns outside batches\n  None\nScheduled batches\n  None\nEnded batches (latest)\n  None\n",
+      "Running 0/3　waiting 0\n\nNo batches running\n\nRuns outside batches\n  None\n\nScheduled batches\n  None\n\nEnded batches (latest)\n  None\n",
     );
     expect(batchReport([], registry)).toEqual([`No batch is recorded in ${registry}`]);
   });
@@ -77,7 +77,7 @@ describe("the dashboard", () => {
     expect(shown).toMatch(
       /batch #2 hab-B {2}claude\/haiku {2}started \d\d:\d\d {2}done 2\/3 {2}OK 1 {2}NG 1 {2}pending 1\n {2}▶ plan_lowest +step 6 /,
     );
-    expect(shown).toContain("Scheduled batches\n  ◷ #3 ng10  0/2  OK 0  NG 0  pending 2\nEnded batches (latest)");
+    expect(shown).toContain("Scheduled batches\n  ◷ #3 ng10  0/2  OK 0  NG 0  pending 2\n\nEnded batches (latest)");
     expect(shown).toContain("  ■ #1 hab-A  2/2  OK 1  NG 1\n");
     expect(shown).not.toContain("SECRET");
     hab.batch.end("stopped");
@@ -94,7 +94,7 @@ describe("the dashboard", () => {
     const shown = screenOf(registry);
     expect(shown).toContain("batch #1 first");
     expect(shown).toContain(
-      "Scheduled batches\n  ◷ #2 next  0/2  OK 0  NG 0  pending 2\n  ◷ #3 later  0/1  OK 0  NG 0  pending 1\nEnded batches (latest)",
+      "Scheduled batches\n  ◷ #2 next  0/2  OK 0  NG 0  pending 2\n  ◷ #3 later  0/1  OK 0  NG 0  pending 1\n\nEnded batches (latest)",
     );
     expect(shown).not.toContain("batch #2 next");
     expect(shown).not.toContain("batch #3 later");
@@ -109,7 +109,7 @@ describe("the dashboard", () => {
     expect(readBatches(registry)[0].phase).toBe("starting");
     const starting = screenOf(registry);
     expect(starting).toContain("▷ batch #1 first");
-    expect(starting).toContain("(beforeAll)");
+    expect(starting).not.toContain("(beforeAll)");
 
     first.batch.running();
     expect(readBatches(registry)[0].phase).toBe("running");
@@ -183,7 +183,7 @@ describe("the dashboard", () => {
     write(join(hab.homes[0], "runs", "now", "hotel_filter.jsonl"), START("hotel_filter"));
     write(join(root, "runs", "now", "qty_stepper.jsonl"), START("qty_stepper"), { type: "run_end", verified: true });
     const shown = screenOf(registry, [root, hab.out]);
-    expect(shown).toContain("Runs outside batches\n  - qty_stepper              done ✓\nScheduled batches");
+    expect(shown).toContain("Runs outside batches\n  - qty_stepper              done ✓\n\nScheduled batches");
     hab.batch.end("finished");
   });
 

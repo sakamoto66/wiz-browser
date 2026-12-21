@@ -96,7 +96,7 @@ function openLines(batch: BatchRecord, kept: Kept, now: number): string[] {
   // ▷ while beforeAll runs (sites starting, bookmarks resetting), ▶ once the runs themselves are under way.
   const starting = batch.phase === "starting";
   return [
-    `${starting ? "▷" : "▶"} batch ${batchName(batch)}  ${hostOf(batch)}  started ${time(batch.startedAt, now)}  done ${summary.done}/${summary.total}  OK ${summary.ok}  NG ${summary.ng}${pending(summary)}${starting ? "  (beforeAll)" : ""}`,
+    `${starting ? "▷" : "▶"} batch ${batchName(batch)}  ${hostOf(batch)}  started ${time(batch.startedAt, now)}  done ${summary.done}/${summary.total}  OK ${summary.ok}  NG ${summary.ng}${pending(summary)}`,
     ...batch.runs.filter((run) => run.state === "running").map((run) => runningLine(batch, run, kept, now)),
     ...(waiting > 0 ? [`  … waiting ${waiting}`] : []),
   ];
@@ -158,13 +158,18 @@ export function screen(kept: Kept, now: number): string {
     open.reduce((sum, batch) => sum + batch.runs.filter((run) => run.state === state).length, 0);
   const manual = manualRuns(batches, kept, now);
   const ended = batches.filter((batch) => batch.endReason !== null).slice(0, ENDED_SHOWN);
+  // One blank line between the screen's major sections.
   const lines = [
     `Running ${count("running")}/${MAX_RUNNING}　waiting ${count("waiting")}`,
+    "",
     ...(current ? openLines(current, kept, now) : ["No batches running"]),
+    "",
     "Runs outside batches",
     ...(manual.length > 0 ? manual.map((run) => manualLine(run, now)) : ["  None"]),
+    "",
     "Scheduled batches",
     ...(scheduled.length > 0 ? scheduled.map(scheduledLine) : ["  None"]),
+    "",
     "Ended batches (latest)",
     ...(ended.length > 0 ? ended.map(endedLine) : ["  None"]),
   ];
