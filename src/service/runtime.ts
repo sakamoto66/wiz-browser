@@ -8,6 +8,7 @@ import { basename, dirname, join, relative, resolve } from "node:path";
 import type { Driver } from "../browser/driver.ts";
 import { Browser, type PageClosedInfo, type ViewChoice } from "../browser/index.ts";
 import { CliExit, deps, getContext, type Hooks } from "../commands/context.ts";
+import { SessionError } from "../core/errors.ts";
 import { sleep, stamp } from "../core/format.ts";
 import { isDir } from "../core/fs.ts";
 import { logOnce, Recorder, safeUrl } from "../core/metrics.ts";
@@ -358,6 +359,14 @@ export function resolveEngine(
   return chooseEngine(raw, { headed: Boolean(options.headed), profile: options.profile ?? null });
 }
 
+/** A session whose browser is gone (closed, or left by an older version) says what to do instead of a raw socket error. */
+function refusedBrowser(error: unknown, id: string): unknown {
+  if (!(error instanceof Error) || !error.message.includes("ECONNREFUSED")) return error;
+  return new SessionError(
+    `The browser of session "${id}" is not running (it was closed, or the session is left from an older version). Close it with browser_session(action: "close", session: "${id}", status: "abandoned") and start a new session.`,
+  );
+}
+
 export async function attachDriver(
   state: session.State,
   url: string | null = null,
@@ -382,16 +391,20 @@ export async function attachDriver(
       }
     }
   };
-  const driver = await engineFor(state.engine, state.browser ?? null).attach(
-    state,
-    url,
-    view,
-    (count) => {
-      logOnce(state.log, "stuck_tabs_closed", { count });
-    },
-    onPageClosed,
-    id,
-  );
+  const driver = await engineFor(state.engine, state.browser ?? null)
+    .attach(
+      state,
+      url,
+      view,
+      (count) => {
+        logOnce(state.log, "stuck_tabs_closed", { count });
+      },
+      onPageClosed,
+      id,
+    )
+    .catch((error: unknown) => {
+      throw refusedBrowser(error, id);
+    });
   if (persistentMode) {
     liveDrivers.set(id, driver);
     return { driver, release: async () => {} };

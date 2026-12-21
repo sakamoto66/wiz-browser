@@ -85,6 +85,12 @@ export async function dispatchMcpTool(
   const fn = MCP_DISPATCH[name];
   if (!fn) throw new Error(`Unknown wiz-browser MCP tool: ${name}`);
   if (name === "browser_do") {
+    const renamed = ["items", "item_edits"].filter((key) => key in args);
+    if (renamed.length) {
+      throw new CliExit(
+        `\`${renamed.join("` and `")}\` ${renamed.length > 1 ? "were" : "was"} renamed in 2.0: use \`checklist\` and \`checklist_edits\`.`,
+      );
+    }
     if (args.har !== undefined && typeof args.har !== "boolean") {
       throw new CliExit("`har` must be a boolean (HAR is saved beside the run log).");
     }

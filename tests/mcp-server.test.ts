@@ -159,6 +159,16 @@ test("MCP server exposes exactly 7 compact browser_* tools and concise instructi
     });
     expect(badShots.isError).toBe(true);
     expect((badShots.content as { text: string }[])[0].text).toContain("`screenshots` must be a boolean");
+
+    // 1.0 names say what they became instead of being ignored
+    const oldNames = await client.callTool({
+      name: "browser_do",
+      arguments: { goal: "x", url: "https://example.test", items: [], item_edits: {} },
+    });
+    expect(oldNames.isError).toBe(true);
+    expect((oldNames.content as { text: string }[])[0].text).toContain(
+      "`items` and `item_edits` were renamed in 2.0: use `checklist` and `checklist_edits`.",
+    );
   } finally {
     await client.close();
     await server.close();

@@ -6,11 +6,11 @@ English | [日本語](migration-v2.ja.md)
 
 ## In short
 
-1. Close open sessions before you update. Sessions saved by 1.0 with ordered steps are not converted.
+1. Close open sessions before you update. Sessions saved by 1.0 with ordered steps are not converted. If you forget one, using it tells you to close it.
 2. If you used a browser other than Chrome, define it in [`browsers.json`](../reference/browsers.md).
 3. If scripts call `wiz-browser do`, `read` and so on, have your coding agent use the MCP tools instead.
 4. Rename old environment variables and folders as below.
-5. Run `wiz-browser doctor`.
+5. Run `wiz-browser doctor`. Old environment variables or folders that are left show up in a `legacy` `[WARN]` line.
 
 Playbooks, site profiles, saved Chrome profiles, saved logins and site memory under `~/.wiz-browser/` stay as they are.
 
@@ -26,7 +26,7 @@ Playbooks, site profiles, saved Chrome profiles, saved logins and site memory un
 
 | 1.0 | 2.0 |
 | --- | --- |
-| `items`, `item_edits` | `checklist`, `checklist_edits` |
+| `items`, `item_edits` | `checklist`, `checklist_edits` (the old names fail with the new names) |
 | `mode: "explore"`, `browser_inspect(what: "findings")` | Gone. `allow_domains`, `console` and `network` remain |
 | `browser_playbook(action: "migrate")` | Gone. 0.x `services/` folders are no longer detected; migrate them with a 1.0 version first |
 | Browser by `WIZ_BROWSER_ENGINE` only | Also `browser_do(browser: NAME)` |

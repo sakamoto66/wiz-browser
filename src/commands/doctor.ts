@@ -3,10 +3,13 @@
  * Checks Node, Chrome, TYPESAFE_API_KEY, playbooks, and site memory without calling paid APIs unless `--vision` is passed.
  */
 
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { deflateSync } from "node:zlib";
 import type { Args } from "../args.ts";
-import { packageVersion } from "../core/fs.ts";
+import { isDir, packageVersion } from "../core/fs.ts";
 import { PolicyError } from "../core/types.ts";
+import * as workspace from "../core/workspace.ts";
 import { checkWindowsChrome, probes as chromeProbes, listProfiles } from "../engines/chrome.ts";
 import { shellProbe } from "../engines/headless-shell.ts";
 import { defaultChromeEngine } from "../engines/index.ts";
@@ -83,6 +86,9 @@ export const doctorProbes = {
   },
   linuxChrome(): string | null {
     return which("google-chrome");
+  },
+  userHome(): string {
+    return homedir();
   },
 };
 
@@ -190,6 +196,34 @@ function checkWorkspace(resolvedChrome: string | null): DoctorCheck {
   return { name: "workspace", status: "OK", detail };
 }
 
+const RENAMED_VARS: Record<string, string> = {
+  WIZ_BROWSER_KNOWLEDGE: "WIZ_BROWSER_MEMORY",
+  WIZ_BROWSER_KNOWLEDGE_USE: "WIZ_BROWSER_MEMORY_USE",
+};
+
+/** 1.0 names that 2.0 ignores without a word: environment variables and folders. Null when none is left. */
+function checkLegacy(): DoctorCheck | null {
+  const found: string[] = [];
+  for (const key of Object.keys(process.env).sort()) {
+    if (key.startsWith("WEBHAND_")) found.push(`${key} (use WIZ_BROWSER_${key.slice("WEBHAND_".length)})`);
+    const renamed = RENAMED_VARS[key];
+    if (renamed) found.push(`${key} (use ${renamed})`);
+  }
+  const folders: [string, string][] = [
+    [join(doctorProbes.userHome(), ".webhand"), "~/.wiz-browser/"],
+    [join(process.cwd(), ".webhand"), ".wiz-browser/"],
+    [join(workspace.home(), "knowledge"), "memory/"],
+  ];
+  for (const [dir, to] of folders) if (isDir(dir)) found.push(`${dir} (move to ${to})`);
+  if (!found.length) return null;
+  return {
+    name: "legacy",
+    status: "WARN",
+    detail: `ignored since 2.0: ${found.join("; ")}`,
+    fix: "Rename or move them as in docs/guide/migration-v2.md.",
+  };
+}
+
 async function checkVision(): Promise<DoctorCheck> {
   const policy = deps.policy();
   try {
@@ -225,6 +259,8 @@ async function runDoctor(vision = false): Promise<DoctorReport> {
     checkApiKey(),
     checkWorkspace(chrome.resolved),
   ];
+  const legacy = checkLegacy();
+  if (legacy) checks.push(legacy);
   const broken = brokenPlaybooks();
   if (broken.length) {
     checks.push({
