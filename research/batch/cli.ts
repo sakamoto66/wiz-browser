@@ -544,7 +544,10 @@ async function runTurn(
       if (batch.autoParallel && queued.length > 0) {
         const snapshot = snapshotFn();
         const decision = controller.decide(inFlight.size, queued.length, deps.now(), snapshot);
-        if (decision) deps.out(formatScaleEvent(decision, inFlight.size, snapshot));
+        if (decision) {
+          registration.setParallel(decision.to);
+          deps.out(formatScaleEvent(decision, inFlight.size, snapshot));
+        }
       }
       while (!failure && !batch.stop && queued.length > 0 && inFlight.size < controller.target) {
         launch();

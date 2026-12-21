@@ -34,7 +34,7 @@ import { CODEX_ADAPTER, CODEX_MCP_ENV_VARS } from "../research/batch/agents/code
 import { piDefaultModel } from "../research/batch/agents/pi/index.ts";
 import { AutoParallelController, parseMemAvailable, parsePsiSomeAvg10 } from "../research/batch/auto-parallel.ts";
 import { defaults } from "../research/batch/deps.ts";
-import { MAX_RUNNING, register } from "../research/batch/registry.ts";
+import { MAX_RUNNING, readBatches, register } from "../research/batch/registry.ts";
 import { waitForOpenMcpShutdown } from "../research/batch/runner.ts";
 import { runCleanOf, taskVerifiedOf } from "../research/batch/sessions.ts";
 import { SHARED_BROWSER_NAME, sharedBrowserConfig } from "../research/batch/shared-browser.ts";
@@ -2522,6 +2522,7 @@ describe("research/batch/acpx-run.ts", () => {
     if (MAX_RUNNING < 4) {
       expect(base.output.some((line) => line.startsWith(`AUTO_PARALLEL start=${MAX_RUNNING} max=4`))).toBe(true);
       expect(base.output.some((line) => line.startsWith("SCALE out "))).toBe(true);
+      expect(readBatches(base.deps.registry())[0]?.parallel).toBe(4);
     }
 
     // Explicit --parallel rejects --max-parallel and never probes OS memory.
