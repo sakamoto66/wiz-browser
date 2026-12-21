@@ -36,21 +36,46 @@ function runFiles(_dir: string, guard: TaskGuard | null, mcp: McpServerSpec | nu
   return [{ path: "opencode.json", text: JSON.stringify(config) }];
 }
 
-/** The caller's selected OpenCode model in `provider/model#variant` form, for the child sessions. */
+/** One model object (`{id, providerID, variant?}`) as the session API carries it, in `provider/model#variant` form. */
+function modelName(model: unknown): string | null {
+  if (typeof model !== "object" || model === null) return null;
+  const { id, providerID, variant } = model as { id?: unknown; providerID?: unknown; variant?: unknown };
+  if (typeof id !== "string" || typeof providerID !== "string") return null;
+  const suffix = typeof variant === "string" && variant !== "default" ? `#${variant}` : "";
+  return `${providerID}/${id}${suffix}`;
+}
+
+/**
+ * The caller's selected OpenCode model in `provider/model#variant` form, for the child sessions. Newer OpenCode
+ * sessions carry no model, so the model of the session's latest assistant message stands in for the selection.
+ */
 export function opencodeParentModel(env: Record<string, string | undefined> = process.env): string | null {
   const session = env.OPENCODE_SESSION_ID;
   if (!session) return null;
-  try {
-    const reply = JSON.parse(
-      execFileSync("opencode", ["api", "get", `/api/session/${encodeURIComponent(session)}`], {
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "ignore"],
-      }),
+  const get = (path: string): unknown =>
+    JSON.parse(
+      execFileSync("opencode", ["api", "get", path], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }),
     );
-    const model = reply.data?.model;
-    if (typeof model?.id !== "string" || typeof model.providerID !== "string") return null;
-    const variant = typeof model.variant === "string" && model.variant !== "default" ? `#${model.variant}` : "";
-    return `${model.providerID}/${model.id}${variant}`;
+  try {
+    const fromSession = modelName(
+      (get(`/api/session/${encodeURIComponent(session)}`) as { data?: { model?: unknown } }).data?.model,
+    );
+    if (fromSession) return fromSession;
+  } catch {
+    // Fall through to the session's messages.
+  }
+  try {
+    const reply = get(`/api/session/${encodeURIComponent(session)}/message?limit=5`) as {
+      data?: Array<{ type?: unknown; model?: unknown; time?: { created?: unknown } }>;
+    };
+    let best: { at: number; name: string } | null = null;
+    for (const message of reply.data ?? []) {
+      if (message.type !== "assistant") continue;
+      const name = modelName(message.model);
+      const at = typeof message.time?.created === "number" ? message.time.created : 0;
+      if (name && (!best || at >= best.at)) best = { at, name };
+    }
+    return best?.name ?? null;
   } catch {
     return null;
   }
