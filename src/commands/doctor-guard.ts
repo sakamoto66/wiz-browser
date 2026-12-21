@@ -29,7 +29,7 @@ export async function checkDomainGuard(driver: Driver): Promise<GuardResult> {
     if (path === "redirect") return void response.writeHead(302, { location: outside("redirected") }).end();
     response.writeHead(200, { "content-type": "text/html" }).end("<p>wiz-browser</p>");
   });
-  await new Promise<void>((resolve) => server.listen(0, resolve));
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   port = (server.address() as AddressInfo).port;
   // A refused navigation throws: what counts is whether the server received the request.
   const visit = async (url: string) => {

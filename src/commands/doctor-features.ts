@@ -75,7 +75,7 @@ export async function checkHar(driver: Driver, dir: string): Promise<string | nu
     received = true;
     response.writeHead(200, { "content-type": "text/html" }).end("<p>wiz-browser</p>");
   });
-  await new Promise<void>((resolve) => server.listen(0, resolve));
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/har`;
   try {
     await driver.goto(url).catch(() => {});
