@@ -36,6 +36,7 @@ import { defaults } from "../research/batch/deps.ts";
 import { MAX_RUNNING, register } from "../research/batch/registry.ts";
 import { waitForOpenMcpShutdown } from "../research/batch/runner.ts";
 import { runCleanOf, taskVerifiedOf } from "../research/batch/sessions.ts";
+import { SHARED_BROWSER_NAME, sharedBrowserConfig } from "../research/batch/shared-browser.ts";
 import type { Json, RunFile } from "../research/batch/types.ts";
 import { batch, type Deps, detectCallerAgent } from "../research/batch.ts";
 import { batchSessions } from "../research/batch-sessions.ts";
@@ -2338,5 +2339,101 @@ describe("research/batch/acpx-run.ts", () => {
       if (processAlive(fakeMcp)) process.kill(fakeMcp, "SIGKILL");
       await processGone(fakeMcp);
     }
+  });
+
+  it("sharedBrowserConfig defines a local shared CDP entry with allowed_domains enabled", () => {
+    expect(sharedBrowserConfig("http://127.0.0.1:43210")).toEqual({
+      default: SHARED_BROWSER_NAME,
+      browsers: {
+        [SHARED_BROWSER_NAME]: {
+          type: "local",
+          command: "google-chrome",
+          url: "http://127.0.0.1:43210",
+          allowed_domains: true,
+        },
+      },
+    });
+  });
+
+  it("--shared-browser starts one shared browser, writes home/browsers.json per run, records shared_browser, and stops it on exit", async () => {
+    vi.stubEnv("WIZ_BROWSER_ENGINE", "");
+    const out = tmpPath();
+    const events: string[] = [];
+    const seenConfigs: Json[] = [];
+    const base = fake({ hotel_filter: true, cookie_wall: true }, (call) => {
+      events.push(`run:${call.env.WIZ_BROWSER_TASK}`);
+      seenConfigs.push(JSON.parse(readFileSync(join(call.home, "browsers.json"), "utf8")));
+      return {};
+    });
+    const depsWithShared: Deps = {
+      ...base.deps,
+      startSharedBrowser: async () => {
+        events.push("shared:start");
+        return {
+          url: "http://127.0.0.1:45555",
+          pid: 99999,
+          stop: async () => {
+            events.push("shared:stop");
+          },
+        };
+      },
+    };
+    await batch(
+      ["--tasks", "hotel_filter,cookie_wall", "--model", "m", "--out", out, "--parallel", "2", "--shared-browser"],
+      depsWithShared,
+    );
+    expect(events[0]).toBe("shared:start");
+    expect(events.at(-1)).toBe("shared:stop");
+    expect(events.filter((e) => e === "shared:start")).toHaveLength(1);
+    expect(seenConfigs).toHaveLength(2);
+    for (const cfg of seenConfigs) {
+      expect(cfg).toEqual(sharedBrowserConfig("http://127.0.0.1:45555"));
+    }
+    const rows = readEvents(join(out, "results.jsonl"));
+    expect(rows).toHaveLength(2);
+    expect(rows.every((r) => r.shared_browser === true)).toBe(true);
+    expect(
+      base.output.some((line) => line.includes(`SHARED_BROWSER ${SHARED_BROWSER_NAME} http://127.0.0.1:45555`)),
+    ).toBe(true);
+  });
+
+  it("--shared-browser stops the shared browser when a run throws and rejects arm mixing or WIZ_BROWSER_ENGINE", async () => {
+    vi.stubEnv("WIZ_BROWSER_ENGINE", "");
+    const outFail = tmpPath();
+    let stopped = 0;
+    const baseFail = fake({ hotel_filter: true });
+    const failingDeps: Deps = {
+      ...baseFail.deps,
+      startSharedBrowser: async () => ({
+        url: "http://127.0.0.1:45556",
+        stop: async () => {
+          stopped++;
+        },
+      }),
+      acpx: async () => {
+        throw new Error("boom");
+      },
+    };
+    // runner catches acpx errors and records launch_failed; make runQueued fail via cleanCommit moving after start.
+    let gitCalls = 0;
+    const movingDeps: Deps = {
+      ...failingDeps,
+      git: (...gitArgs) => {
+        if (gitArgs[0] === "rev-parse" && ++gitCalls >= 2) return "b".repeat(40);
+        return baseFail.deps.git(...gitArgs);
+      },
+    };
+    await expect(batch([...args(outFail), "--shared-browser"], movingDeps)).rejects.toThrow("HEAD moved");
+    expect(stopped).toBe(1);
+
+    const outMix = tmpPath();
+    const baseMix = fake({ hotel_filter: true });
+    await batch(args(outMix), baseMix.deps);
+    await expect(batch([...args(outMix), "--shared-browser"], baseMix.deps)).rejects.toThrow("shared_browser=false");
+
+    vi.stubEnv("WIZ_BROWSER_ENGINE", "headless-shell");
+    await expect(batch([...args(tmpPath()), "--shared-browser"], baseMix.deps)).rejects.toThrow(
+      "WIZ_BROWSER_ENGINE=headless-shell",
+    );
   });
 });
