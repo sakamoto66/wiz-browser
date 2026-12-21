@@ -9,8 +9,9 @@
  *     taken by the earliest counted run of that task (any task for a count), finished or not, failed or not. Later runs
  *     of the same task are re-runs: they are counted in the results but take no slot, so done never exceeds the plan.
  *     Runs of tasks not in a list are counted in the results and shown as not in the plan.
- *   - Result: research tasks by run_end's verified only (status=done is not success). WebArena runs by the score in
- *     eval_result.json (score and status only; the rest holds expected answers and is not read), else unscored.
+ *   - Result: one verdict for every run's verify() — ok, ng or pending (not judged yet). Research tasks judge
+ *     run_end's verified only (status=done is not success); WebArena runs judge the score in eval_result.json
+ *     (score and status only; the rest holds expected answers and is not read), pending until it is scored.
  *   - A run with no run_end, no open session, and no write for a while is interrupted. It counts as done, not OK.
  *   - An open run is stalled when its log has not changed for --stall minutes (default 5), or its browser is gone.
  *     A run whose wiz-browser command still runs is shown as stalled too, but as a command that runs without events.
@@ -68,8 +69,8 @@ export interface Run {
   started: number;
   state: "running" | "done" | "interrupted";
   ended: number | null;
-  /** ok and ng for research tasks; score_ok, score_ng, unscored for WebArena; no_verify for a run without verify(). */
-  result: "ok" | "ng" | "score_ok" | "score_ng" | "unscored" | "no_verify" | null;
+  /** The run's verify() verdict: ok, ng, or pending when it has not been judged yet; null while running. */
+  result: "ok" | "ng" | "pending" | null;
   kind: string | null;
   attempts: number | null;
   status: string | null;
@@ -117,7 +118,7 @@ export function parseTaskList(text: string): string[] {
 }
 
 /** Only the top-level score and status. The file also holds the expected answers; nothing else is kept or shown. */
-function scoreOf(taskDir: string): { score: number | null; status: string | null } | null {
+export function scoreOf(taskDir: string): { score: number | null; status: string | null } | null {
   try {
     const parsed = JSON.parse(readFileSync(join(taskDir, "eval_result.json"), "utf8")) as Record<string, unknown>;
     return {
@@ -129,7 +130,7 @@ function scoreOf(taskDir: string): { score: number | null; status: string | null
   }
 }
 
-/** Whether a WebArena run's score is NG: true NG, false OK, null when it is not scored yet. */
+/** Whether a WebArena run's verify() fails: true NG, false OK, null when it is not scored yet. */
 export function scoreFailed(taskDir: string): boolean | null {
   const score = scoreOf(taskDir);
   if (!score || (score.score === null && score.status === null)) return null;
@@ -142,20 +143,18 @@ function lastOutcome(end: Event): string | null {
   return last && typeof last.outcome === "string" ? last.outcome : null;
 }
 
-/** The result of a finished run, and its kind when it is not OK. */
+/** The verify() verdict of a finished run, and its kind when it is not OK. */
 function judge(run: Run, end: Event | null): Pick<Run, "result" | "kind"> {
   if (run.state === "interrupted")
-    return { result: run.skill === "webarena" ? "unscored" : "ng", kind: "interrupted (no run_end)" };
+    return { result: run.skill === "webarena" ? "pending" : "ng", kind: "interrupted (no run_end)" };
   if (!end) return { result: null, kind: null };
-  if (end.type === "start_failed")
-    return { result: run.skill === "webarena" ? "unscored" : "ng", kind: "start_failed" };
+  if (end.type === "start_failed") return { result: run.skill === "webarena" ? "pending" : "ng", kind: "start_failed" };
   const why = `${clip(end.status ?? "?", 16)}/${clip(lastOutcome(end) ?? "?", 20)}`;
   if (run.skill === "webarena") {
     const score = scoreOf(dirname(run.log));
-    if (!score || (score.score === null && score.status === null))
-      return { result: "unscored", kind: `${why} unscored` };
+    if (!score || (score.score === null && score.status === null)) return { result: "pending", kind: why };
     const ok = score.status === "success" || (score.status === null && score.score === 1);
-    return ok ? { result: "score_ok", kind: null } : { result: "score_ng", kind: `${why} score ${score.score ?? "?"}` };
+    return ok ? { result: "ok", kind: null } : { result: "ng", kind: `${why} score ${score.score ?? "?"}` };
   }
   if (end.verified === true) return { result: "ok", kind: null };
   if (end.verified === false) return { result: "ng", kind: end.status === "done" ? `${why} (verify NG)` : why };
@@ -165,7 +164,7 @@ function judge(run: Run, end: Event | null): Pick<Run, "result" | "kind"> {
       end.evidence !== null &&
       (end.evidence as { page_closed?: unknown }).page_closed === true);
   if (pageClosed) return { result: "ng", kind: end.status === "closed_by_page" ? why : `${why} (page_closed)` };
-  return { result: "no_verify", kind: `${why} no verify()` };
+  return { result: "ng", kind: `${why} no verify()` };
 }
 
 export interface Board {

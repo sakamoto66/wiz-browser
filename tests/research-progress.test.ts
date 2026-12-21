@@ -349,10 +349,10 @@ describe("progress board", () => {
 
   it("counts each skill against the plan, with results, kinds, ETA, and open runs", async () => {
     const out = await board(mixed(), "--research", "5", "--webarena", "5");
-    expect(out).toContain("[10 tasks] exec: done 3, running 2, interrupted 0, blocked 1 | eval:");
+    expect(out).toContain("[10 tasks] exec: done 3, running 2, interrupted 0, blocked 1 | verify:");
     // 4 done in the 50 minutes since the first counted run: 6 left at 12m30s each.
     expect(out).toContain("(+1h15m; avg 12m30s/run)");
-    expect(out).toContain("eval: OK 2, NG 2, unscored 0 (eval later)");
+    expect(out).toContain("verify: OK 2, NG 2, pending 0");
     expect(out).toMatch(/cookie_wall --id a .* moving: a wiz-browser command runs/);
     expect(out).toMatch(/webarena_118 --id b .* STALLED\? no event for 9m00s and no wiz-browser command running/);
     expect(out).toContain('last: step 1 (attempt 1): CLICK "Search" [jev]');
@@ -376,9 +376,9 @@ describe("progress board", () => {
     const out = await board(root, "--tasks", "qty_stepper,qty_stepper,hotel_filter,webarena/94");
     expect(out).toContain("[4 tasks] exec: done 1, running 0, interrupted 1, blocked 1");
     expect(out).toContain("Pending: hotel_filter");
-    expect(out).toMatch(/terms_scroll +NG done\/GOAL_REPORTED \(verify NG\).*\(not in plan\)/);
+    expect(out).toMatch(/terms_scroll +✕ done\/GOAL_REPORTED \(verify NG\).*\(not in plan\)/);
     // No run_end, no session, quiet: interrupted, and counted as done.
-    expect(out).toMatch(/webarena_94 +INTERRUPTED unscored interrupted \(no run_end\)/);
+    expect(out).toMatch(/webarena_94 +INTERRUPTED … interrupted \(no run_end\)/);
   });
 
   it("counts closed_by_page with verified=null as ng without truncating its status", async () => {
@@ -386,11 +386,11 @@ describe("progress board", () => {
       { task: "hotel_filter", started: ago(15), end: end("closed_by_page", "STALE", null, 1), quiet: 12 },
     ]);
     const out = await board(root, "--tasks", "hotel_filter");
-    expect(out).toMatch(/hotel_filter +NG closed_by_page\/STALE/);
+    expect(out).toMatch(/hotel_filter +✕ closed_by_page\/STALE/);
     expect(out).not.toContain("no verify()");
   });
 
-  it("counts status=done with verified=null and evidence.page_closed=true as ng, not no_verify", async () => {
+  it("counts status=done with verified=null and evidence.page_closed=true as ng", async () => {
     const root = runs([
       {
         task: "hotel_filter",
@@ -407,7 +407,7 @@ describe("progress board", () => {
       },
     ]);
     const out = await board(root, "--tasks", "hotel_filter");
-    expect(out).toMatch(/hotel_filter +NG done\/\? \(page_closed\)/);
+    expect(out).toMatch(/hotel_filter +✕ done\/\? \(page_closed\)/);
     expect(out).not.toContain("no verify()");
   });
 
@@ -603,7 +603,7 @@ describe("progress board", () => {
     expect(mixedOut).toMatch(/search_exact .* \[chrome\]$/m);
   });
 
-  it("handles status=shutdown on progress board (verified=true -> OK, verified=null -> no_verify)", async () => {
+  it("handles status=shutdown on progress board (verified=true -> OK, verified=null -> NG, no verify())", async () => {
     const root = tmpPath();
     const makeRun = (task: string, verified: boolean | null) => {
       const log = join(root, "runs", task, `${task}.jsonl`);

@@ -179,7 +179,7 @@ function summarizeEvalResult(evalResultPath: string): string | null {
       status?: string;
       task_id?: number;
     };
-    return `WEBARENA_VERIFIED_SCORE: task_id=${data.task_id ?? "?"} status=${data.status ?? "?"} score=${data.score ?? "?"} (separate from tasks/ verify())`;
+    return `VERIFY: task_id=${data.task_id ?? "?"} status=${data.status ?? "?"} score=${data.score ?? "?"} (WebArena eval)`;
   } catch {
     return null;
   }
@@ -683,6 +683,49 @@ function portFromConfig(config: WebArenaConfig | undefined, site: string): numbe
   }
 }
 
+/** The host ports a site's container already binds, falling back to the configured URL port when there is no container. */
+function sitePorts(
+  site: string,
+  container: string,
+  exec: ExecDocker,
+  config?: WebArenaConfig,
+): { port?: number; envCtrlPort?: number } {
+  let ports: { port?: number; envCtrlPort?: number } = {};
+  try {
+    const inspectOut = exec("docker", ["inspect", "--format", "{{json .HostConfig.PortBindings}}", container]);
+    ports = parseContainerPorts(inspectOut);
+  } catch {
+    // Container may not exist yet; fall back to configured URL port if available.
+  }
+  if (ports.port === undefined) {
+    const fallbackPort = portFromConfig(config, site);
+    if (fallbackPort !== undefined) ports = { ...ports, port: fallbackPort };
+  }
+  return ports;
+}
+
+/** Runs `env start` for one site, keeping the ports its container already binds when there is one. */
+function startSiteExec(site: string, exec: ExecDocker, ports: { port?: number; envCtrlPort?: number }): void {
+  const startArgs = ["webarena-verified", "env", "start", "--site", site];
+  if (ports.port !== undefined) startArgs.push("--port", String(ports.port));
+  if (ports.envCtrlPort !== undefined) startArgs.push("--env-ctrl-port", String(ports.envCtrlPort));
+  try {
+    exec("uvx", startArgs);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new WebArenaError(`Failed to start WebArena site "${site}": ${message}`);
+  }
+}
+
+function siteResult(site: string, container: string, ports: { port?: number; envCtrlPort?: number }) {
+  return {
+    site,
+    container,
+    ...(ports.port !== undefined ? { port: ports.port } : {}),
+    ...(ports.envCtrlPort !== undefined ? { envCtrlPort: ports.envCtrlPort } : {}),
+  };
+}
+
 /**
  * Recreates the Docker container for a WebArena site via `uvx webarena-verified env stop` + `env start`,
  * preserving existing host port bindings when the container currently exists.
@@ -697,19 +740,7 @@ export function resetSiteContainer(
   }
   const container = `webarena_verified_${normalizedSite}`;
   const exec = options?.exec ?? defaultExecDocker;
-
-  let ports: { port?: number; envCtrlPort?: number } = {};
-  try {
-    const inspectOut = exec("docker", ["inspect", "--format", "{{json .HostConfig.PortBindings}}", container]);
-    ports = parseContainerPorts(inspectOut);
-  } catch {
-    // Container may not exist yet; fall back to configured URL port if available.
-  }
-
-  if (ports.port === undefined) {
-    const fallbackPort = portFromConfig(options?.config, normalizedSite);
-    if (fallbackPort !== undefined) ports = { ...ports, port: fallbackPort };
-  }
+  const ports = sitePorts(normalizedSite, container, exec, options?.config);
 
   try {
     exec("uvx", ["webarena-verified", "env", "stop", "--site", normalizedSite]);
@@ -717,24 +748,24 @@ export function resetSiteContainer(
     const message = error instanceof Error ? error.message : String(error);
     throw new WebArenaError(`Failed to stop WebArena site "${normalizedSite}": ${message}`);
   }
+  startSiteExec(normalizedSite, exec, ports);
+  return siteResult(normalizedSite, container, ports);
+}
 
-  const startArgs = ["webarena-verified", "env", "start", "--site", normalizedSite];
-  if (ports.port !== undefined) startArgs.push("--port", String(ports.port));
-  if (ports.envCtrlPort !== undefined) startArgs.push("--env-ctrl-port", String(ports.envCtrlPort));
-
-  try {
-    exec("uvx", startArgs);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    throw new WebArenaError(`Failed to start WebArena site "${normalizedSite}": ${message}`);
+/** Starts a WebArena site's container via `env start` (no stop): the start half of a reset, for a site that is down. */
+export function startSiteContainer(
+  site: string,
+  options?: { exec?: ExecDocker; config?: WebArenaConfig },
+): { site: string; container: string; port?: number; envCtrlPort?: number } {
+  const normalizedSite = normalizeSiteKey(site);
+  if (!SITES_BY_ID.has(normalizedSite)) {
+    throw new WebArenaError(`Unknown WebArena site "${site}"`);
   }
-
-  return {
-    site: normalizedSite,
-    container,
-    ...(ports.port !== undefined ? { port: ports.port } : {}),
-    ...(ports.envCtrlPort !== undefined ? { envCtrlPort: ports.envCtrlPort } : {}),
-  };
+  const container = `webarena_verified_${normalizedSite}`;
+  const exec = options?.exec ?? defaultExecDocker;
+  const ports = sitePorts(normalizedSite, container, exec, options?.config);
+  startSiteExec(normalizedSite, exec, ports);
+  return siteResult(normalizedSite, container, ports);
 }
 
 async function commandResetBookmarks(args: string[], io: IO): Promise<number> {
@@ -758,6 +789,29 @@ async function commandResetSite(args: string[], io: IO): Promise<number> {
   return OK;
 }
 
+/** Starts a site's container when it is not reachable yet; a reachable site is left as it is. */
+async function commandStartSite(args: string[], io: IO): Promise<number> {
+  const { values, rest } = takeOptions(args, ["site", "config", "timeout-ms"]);
+  if (rest.length) throw new UsageError(`unrecognized arguments: ${rest.join(" ")}`);
+  const site = values.site?.trim();
+  if (!site) throw new UsageError("--site is required");
+  const timeoutMs = values["timeout-ms"] !== null ? parsePositiveInt(values["timeout-ms"], "--timeout-ms") : 2500;
+  const { config } = loadConfig(values.config);
+  const [summary] = inspectSiteConfigs(config, [site]);
+  if (summary) {
+    const probe = await probeUrl(summary.url, timeoutMs);
+    if (probe.reachable) {
+      io.out(`SITE_RUNNING site=${summary.site} url=${summary.url}\n`);
+      return OK;
+    }
+  }
+  const res = startSiteContainer(site, { config });
+  const portPart = res.port !== undefined ? ` port=${res.port}` : "";
+  const ctrlPart = res.envCtrlPort !== undefined ? ` env_ctrl_port=${res.envCtrlPort}` : "";
+  io.out(`START_SITE site=${res.site} container=${res.container}${portPart}${ctrlPart}\n`);
+  return OK;
+}
+
 export const COMMANDS: Record<string, (args: string[], io: IO) => Promise<number>> = {
   info: commandInfo,
   list: commandList,
@@ -772,4 +826,5 @@ export const COMMANDS: Record<string, (args: string[], io: IO) => Promise<number
   eval: commandEval,
   "reset-bookmarks": commandResetBookmarks,
   "reset-site": commandResetSite,
+  "start-site": commandStartSite,
 };

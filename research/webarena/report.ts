@@ -176,7 +176,7 @@ export function formatReportMarkdown(report: RunDirReport): string {
   lines.push(`## WebArena-Verified Report (\`${report.output_dir}\`)`);
   lines.push("");
   lines.push(
-    `- **webarena_verified_score (separate from \`tasks/\` \`verify()\`)**: **${report.success} / ${report.evaluated}** (${formatPct(report.success, report.evaluated)}) — total=${report.total}, success=${report.success}, failure=${report.failure}, error=${report.error}, unevaluated=${report.unevaluated}`,
+    `- **verify() (WebArena eval)**: **${report.success} / ${report.evaluated}** (${formatPct(report.success, report.evaluated)}) — total=${report.total}, success=${report.success}, failure=${report.failure}, error=${report.error}, unevaluated=${report.unevaluated}`,
   );
   if (report.eval_results_path) {
     lines.push(`- **eval_results.json**: \`${report.eval_results_path}\``);
@@ -191,9 +191,7 @@ export function formatReportMarkdown(report: RunDirReport): string {
     );
   }
   lines.push("");
-  lines.push(
-    "| task_id | status | task_type | wa_status | attempts | webarena_verified_score | log | har | agent_response |",
-  );
+  lines.push("| task_id | status | task_type | wa_status | attempts | verify() | log | har | agent_response |");
   lines.push("|---:|---|---|---|---:|---|---|---|---|");
   for (const row of report.tasks) {
     const scoreCell =

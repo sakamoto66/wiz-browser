@@ -1,8 +1,8 @@
 /**
  * Task verification and session health of the latest batches, from the batch registry and results.jsonl. Reads only.
  * `node research/batches.ts [--last N]` lists one line per batch; `node research/batches.ts ID` one line per run.
- * OK counts tasks/ runs with at least one successful verify(); RUN_CLEAN requires every recorded session to finish
- * done and verified. WebArena eval scores have their own column.
+ * OK, NG and pending are the one verify() verdict over every run; RUN_CLEAN requires every recorded session to
+ * finish done and verified.
  */
 
 import { pathToFileURL } from "node:url";
@@ -36,11 +36,7 @@ function folders(batches: BatchRecord[]): Folder[] {
 /** One line for a folder: the ID, host and state of its latest start, the time of its first, and all its runs. */
 function folderLine(starts: Folder): string {
   const [latest] = starts;
-  const { outcomes, total, done, ok, ng, clean, cleanChecked, cleanUnchecked, webarena, missing } = summarize(
-    ...starts,
-  );
-  const scored = webarena.ok + webarena.ng;
-  const score = scored + webarena.unscored === 0 ? "-" : `${webarena.ok}/${scored} 未採点${webarena.unscored}`;
+  const { outcomes, total, ok, ng, pending, clean, cleanChecked, cleanUnchecked, missing } = summarize(...starts);
   const hosts = [...new Set(outcomes.map((one) => one.host))];
   return [
     batchName(latest),
@@ -51,8 +47,7 @@ function folderLine(starts: Folder): string {
     `NG ${ng}`,
     `RUN_CLEAN ${clean}/${cleanChecked}`,
     `CLEAN_UNCHECKED ${cleanUnchecked}`,
-    `未完了 ${total - done}`,
-    `WebArena得点 ${score}`,
+    `未判定 ${pending}`,
     stateOf(latest) + (missing ? "（結果ファイルなし）" : ""),
     clip(latest.out, 1000),
   ].join("  ");
@@ -61,10 +56,7 @@ function folderLine(starts: Folder): string {
 const RESULTS: Record<Outcome["result"], string> = {
   ok: "OK",
   ng: "NG",
-  scored_ok: "得点OK",
-  scored_ng: "得点NG",
-  unscored: "未採点",
-  none: "未完了",
+  pending: "未判定",
 };
 
 const RUN_STATES: Record<string, string> = {

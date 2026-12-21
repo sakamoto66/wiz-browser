@@ -35,8 +35,8 @@ const USAGE = `usage: node research/progress.ts [--once] [--stall MIN]      the 
 
 Shows the progress of /wiz-browser-research and /wiz-browser-webarena-research runs, from another terminal.
 
-The dashboard (no option but --once and --stall) shows every batch of this machine that runs or waits, the runs made
-without a batch in the last hour, and the latest batches that ended.
+The dashboard (no option but --once and --stall) shows the batch whose turn it is, the runs made without a batch in
+the last hour, the batches waiting for their turn, and the latest batches that ended.
 
 The board (with --tasks, a count, --since or --dir) counts runs per skill against the plan, lists the open runs and whether they move, and redraws every second.
 

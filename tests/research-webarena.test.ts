@@ -18,6 +18,7 @@ import {
   prepareWebArenaSession,
   resetShoppingAdminBookmarks,
   resetSiteContainer,
+  startSiteContainer,
   stripTaskSuppliedStartOptions,
 } from "../research/webarena/commands.ts";
 import { loadConfig } from "../research/webarena/config.ts";
@@ -385,6 +386,82 @@ describe("resetSiteContainer", () => {
         },
       }),
     ).toThrow(WebArenaError);
+  });
+});
+
+describe("startSiteContainer", () => {
+  test("runs env start only, preserving ports the container already binds", () => {
+    const calls: Array<{ file: string; args: string[] }> = [];
+    const result = startSiteContainer("shopping_admin", {
+      exec: (file, args) => {
+        calls.push({ file, args });
+        if (file === "docker" && args[0] === "inspect") {
+          return JSON.stringify({
+            "80/tcp": [{ HostIp: "0.0.0.0", HostPort: "7780" }],
+            "8877/tcp": [{ HostIp: "0.0.0.0", HostPort: "7781" }],
+          });
+        }
+        return "";
+      },
+    });
+    expect(result).toEqual({
+      site: "shopping_admin",
+      container: "webarena_verified_shopping_admin",
+      port: 7780,
+      envCtrlPort: 7781,
+    });
+    expect(calls).toEqual([
+      {
+        file: "docker",
+        args: ["inspect", "--format", "{{json .HostConfig.PortBindings}}", "webarena_verified_shopping_admin"],
+      },
+      {
+        file: "uvx",
+        args: [
+          "webarena-verified",
+          "env",
+          "start",
+          "--site",
+          "shopping_admin",
+          "--port",
+          "7780",
+          "--env-ctrl-port",
+          "7781",
+        ],
+      },
+    ]);
+  });
+
+  test("throws WebArenaError on unknown site without invoking exec", () => {
+    let called = false;
+    expect(() =>
+      startSiteContainer("unknown_site", {
+        exec: () => {
+          called = true;
+          return "";
+        },
+      }),
+    ).toThrow(WebArenaError);
+    expect(called).toBe(false);
+  });
+
+  test("throws WebArenaError when uvx env start fails", () => {
+    expect(() =>
+      startSiteContainer("shopping", {
+        exec: (file, args) => {
+          if (file === "uvx" && args[2] === "start") throw new Error("start failed");
+          return "{}";
+        },
+      }),
+    ).toThrow(WebArenaError);
+  });
+});
+
+describe("start-site command validation", () => {
+  test("throws UsageError when --site is missing or extra positional args are given", async () => {
+    const { io } = captureIO();
+    await expect(COMMANDS["start-site"]([], io)).rejects.toThrow(UsageError);
+    await expect(COMMANDS["start-site"](["--site", "shopping", "extra"], io)).rejects.toThrow(UsageError);
   });
 });
 

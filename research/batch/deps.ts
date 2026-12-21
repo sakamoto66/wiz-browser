@@ -27,6 +27,22 @@ function loadWebArenaTaskSites(id: number): string[] {
   return webarenaSitesCache.get(id) ?? [];
 }
 
+/** Runs a webarena.ts site command (`reset-site`, `start-site`), naming the Deps method in any failure. */
+function webarenaSiteCommand(what: string, command: string, site: string): void {
+  try {
+    execFileSync("node", ["research/webarena.ts", command, "--site", site], { encoding: "utf8", stdio: "pipe" });
+  } catch (error) {
+    const stderr = (error as { stderr?: string | Buffer }).stderr;
+    const stderrText = typeof stderr === "string" ? stderr : Buffer.isBuffer(stderr) ? stderr.toString("utf8") : "";
+    const firstLine = stderrText
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find(Boolean);
+    const detail = firstLine || (error instanceof Error ? error.message : String(error));
+    throw new Error(`${what}(${site}) failed: ${detail}`);
+  }
+}
+
 const trimmed = (command: string, args: string[]) => {
   try {
     return execFileSync(command, args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
@@ -87,24 +103,10 @@ export const defaults: Deps = {
   webarenaTaskSites: (id) => loadWebArenaTaskSites(id),
   webarena: (args) => execFileSync("node", ["research/webarena.ts", ...args], { encoding: "utf8" }),
   resetWebArenaBookmarks: () => resetShoppingAdminBookmarks({ allowMissing: true }),
-  resetWebArenaSite: (site) => {
-    try {
-      execFileSync("node", ["research/webarena.ts", "reset-site", "--site", site], {
-        encoding: "utf8",
-        stdio: "pipe",
-      });
-    } catch (error) {
-      const stderr = (error as { stderr?: string | Buffer }).stderr;
-      const stderrText = typeof stderr === "string" ? stderr : Buffer.isBuffer(stderr) ? stderr.toString("utf8") : "";
-      const firstLine = stderrText
-        .split(/\r?\n/)
-        .map((line) => line.trim())
-        .find(Boolean);
-      const detail = firstLine || (error instanceof Error ? error.message : String(error));
-      throw new Error(`resetWebArenaSite(${site}) failed: ${detail}`);
-    }
-  },
+  resetWebArenaSite: (site) => webarenaSiteCommand("resetWebArenaSite", "reset-site", site),
+  startWebArenaSite: (site) => webarenaSiteCommand("startWebArenaSite", "start-site", site),
   startCloakBrowser: (options) => startCloakBrowserContainer(options),
-  git: (...args) => execFileSync("git", args, { encoding: "utf8", stdio: "pipe" }).trim(),
+  // trimEnd only: a status line's leading space is porcelain's first status column, and cleanCommit parses it.
+  git: (...args) => execFileSync("git", args, { encoding: "utf8", stdio: "pipe" }).trimEnd(),
   out: (text) => process.stdout.write(`${text}\n`),
 };

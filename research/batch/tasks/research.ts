@@ -58,11 +58,9 @@ export const researchSource: TaskSource = {
 
   afterAll(jobs, rows) {
     const runs = runsOf(jobs, rows);
-    const passed = runs.filter((row) => taskVerifiedOf(row) === true).length;
-    const share = Math.round((100 * passed) / runs.length);
-    return [`VERIFIED ${passed}/${runs.length} (${share}%)`, ...runCleanLines(runs), ...multiSessionLines(runs)];
+    return [...runCleanLines(runs), ...multiSessionLines(runs)];
   },
-  failed: (row) => taskVerifiedOf(row) !== true,
+  verify: (row) => ({ verdict: taskVerifiedOf(row) === true ? "ok" : "ng" }),
   resultLine: (row) =>
     `verified=${row.verified} task_verified=${taskVerifiedOf(row)} run_clean=${runCleanOf(row)} status=${row.status}`,
 };

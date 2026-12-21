@@ -22,7 +22,7 @@ const SCHEMA = `
 CREATE TABLE IF NOT EXISTS batches (
   id INTEGER PRIMARY KEY AUTOINCREMENT, pid INTEGER NOT NULL, pid_start TEXT, started_at TEXT NOT NULL, ended_at TEXT,
   end_reason TEXT, out TEXT NOT NULL, cwd TEXT NOT NULL, agent TEXT NOT NULL, model TEXT, commit_hash TEXT NOT NULL,
-  parallel INTEGER NOT NULL);
+  parallel INTEGER NOT NULL, phase TEXT NOT NULL DEFAULT 'waiting');
 CREATE TABLE IF NOT EXISTS runs (
   batch INTEGER NOT NULL, seq INTEGER NOT NULL, task TEXT NOT NULL, n INTEGER NOT NULL, kind TEXT NOT NULL,
   serial INTEGER NOT NULL, state TEXT NOT NULL, home TEXT, started_at TEXT, ended_at TEXT, PRIMARY KEY (batch, seq));
@@ -50,6 +50,10 @@ export interface PlannedRun {
 export interface Registration {
   /** Whether it is this batch's turn: every batch that started before it has ended. Once true, it stays true. */
   myTurn(): boolean;
+  /** The turn has come and beforeAll runs now (starting sites, resetting bookmarks): the batch is starting. */
+  starting(): void;
+  /** beforeAll is done and the runs are starting: the batch is running. */
+  running(): void;
   /** Run `seq` is under way, in this home. */
   start(seq: number, home: string): void;
   finish(seq: number): void;
@@ -122,6 +126,12 @@ function open(file: string): DatabaseSync {
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(file);
   db.exec(`PRAGMA busy_timeout = ${BUSY_MS}`);
+  db.exec(SCHEMA);
+  // Databases from before the phase column: add it in place, every open row reading as still waiting its turn.
+  const columns = db.prepare("PRAGMA table_info(batches)").all() as Array<{ name: string }>;
+  if (!columns.some((column) => column.name === "phase")) {
+    db.exec("ALTER TABLE batches ADD COLUMN phase TEXT NOT NULL DEFAULT 'waiting'");
+  }
   return db;
 }
 
@@ -187,6 +197,8 @@ export function register(file: string, info: BatchInfo, runs: PlannedRun[]): Reg
         reap(db);
         return !db.prepare("SELECT 1 FROM batches WHERE ended_at IS NULL AND id < ?").get(id);
       }),
+    starting: () => void run("UPDATE batches SET phase = 'starting' WHERE id = ? AND ended_at IS NULL", id),
+    running: () => void run("UPDATE batches SET phase = 'running' WHERE id = ? AND ended_at IS NULL", id),
     start: (seq, home) =>
       void run(
         "UPDATE runs SET state = 'running', home = ?, started_at = ? WHERE batch = ? AND seq = ?",
@@ -219,18 +231,28 @@ export interface RunRecord {
   startedAt: string | null;
 }
 
+type BatchPhase = "waiting" | "starting" | "running" | "ended";
+
 export interface BatchRecord extends BatchInfo {
   id: number;
   startedAt: string;
   endedAt: string | null;
   /** finished, stopped (on an error or --max-ng), dead (its process went away), or null while it has not ended. */
   endReason: string | null;
+  /** waiting for its turn, starting (beforeAll runs), running its runs, or ended. */
+  phase: BatchPhase;
   runs: RunRecord[];
 }
+
+const PHASES: readonly BatchPhase[] = ["waiting", "starting", "running", "ended"];
 
 /** A batch whose process is gone but which no batch has closed yet reads as dead, without writing anything. */
 function batchRecord(row: Record<string, unknown>, runs: Record<string, unknown>[]): BatchRecord {
   const dead = row.ended_at === null && !alive(row.pid as number, row.pid_start as string | null);
+  const endReason = dead ? "dead" : ((row.end_reason as string | null) ?? null);
+  const stored = row.phase as string | undefined;
+  const phase: BatchPhase =
+    endReason !== null ? "ended" : stored && PHASES.includes(stored as BatchPhase) ? (stored as BatchPhase) : "waiting";
   const left: Partial<Record<RunState, RunState>> = dead ? { running: "interrupted", waiting: "dropped" } : {};
   return {
     id: row.id as number,
@@ -242,7 +264,8 @@ function batchRecord(row: Record<string, unknown>, runs: Record<string, unknown>
     parallel: row.parallel as number,
     startedAt: row.started_at as string,
     endedAt: row.ended_at as string | null,
-    endReason: dead ? "dead" : (row.end_reason as string | null),
+    endReason,
+    phase,
     runs: runs.map((run) => ({
       seq: run.seq as number,
       task: run.task as string,

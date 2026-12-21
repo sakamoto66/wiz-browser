@@ -3,11 +3,11 @@
 [ServiceNow/webarena-verified](https://github.com/ServiceNow/webarena-verified) を使って `wiz-browser` の決定論的・オフライン評価を行う手順です。研究用リポジトリ限定（`research/` と研究用スキル）で、npm 配布物には含まれません。
 
 > [!IMPORTANT]
-> `AGENTS.md` の規則に従い、WebArena-Verified の採点結果は `webarena_verified_score` として扱い、`tasks/` の独立検証 `verify()` による成功とは区別して記録します。失敗実行もログ・出力から除外しません。
+> `AGENTS.md` の規則に従い、WebArena-Verified の採点結果も検証 `verify()` として扱います（`tasks/` と同じ ok / ng / pending に統一。実装は WebArena の評価器で、得点は検証の詳細として残します）。失敗実行もログ・出力から除外しません。
 
 ## 1. 環境の起動（Docker）
 
-評価対象のサイトを `uvx webarena-verified env start` で起動します。
+評価対象のサイトを `uvx webarena-verified env start` で起動します。`research/batch.ts` 経由の実行では、順番待ちを終えて実行の順番が来た時点で、そのbatchが必要とするサイトが到達できなければ自動で起動します（手動の `env start` は単体実行用です）。
 
 ```bash
 uvx webarena-verified env start --site shopping_admin

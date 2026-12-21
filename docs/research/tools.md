@@ -151,7 +151,7 @@ npm run batch -- [--tasks A,B,webarena/0] [--webarena 0,11] [--model MODEL] --ou
 
 ### 結果（`results.jsonl`）
 
-結果は `DIR/results.jsonl` に 1 実行 1 行です（`tasks/` の成功は `verified` のみ。WebArena の行の `verified` は null で、得点は別の指標です）。再実行すると行のある実行は飛ばします。
+結果は `DIR/results.jsonl` に 1 実行 1 行です（検証は出典によらず同じ `verify()` として数えます。`tasks/` は `verified`、WebArena は評価器の得点で `verified` は null。結果は `ok` / `ng` / `pending`（未判定）に統一します）。再実行すると行のある実行は飛ばします。
 
 行のフィールド:
 
@@ -226,14 +226,15 @@ guard の実装:
 表示するもの:
 
 - 実行中と順番待ちの件数
-- 終わっていない各 batch（順番待ちの順。ホストとモデル、開始時刻、予定に対する完了数、OK と NG、実行中の実行の最後の step・経過時間・ログが止まっている時間（`--stall MIN`、既定 5）、待ちの件数）
+- 実行中の batch（順番が来ているもの。ホストとモデル、開始時刻、予定に対する完了数、OK と NG、実行中の実行の最後の step・経過時間・ログが止まっている時間（`--stall MIN`、既定 5）、待ちの件数）
 - 直近1時間の batch を使わない実行（`$WIZ_BROWSER_HOME`、`~/.wiz-browser`、リポジトリの全 worktree を探します。順番待ちには数えません）
+- 実行予定の batch（順番待ちの列の順に、終了した batch と同じ1行で。次のものから順に全部）
 - 直近に終了した batch 5件
+- 状態は1文字のアイコンでも表します（batch: `▷` 順番が来てbeforeAllの実行中（サイトの起動など）、`▶` 実行中、`◷` 実行予定、`■` 終了。実行結果: `✓` OK、`✕` NG、`…` 未判定）。件数の集計（OK/NGの数）はそのまま数えます
 
 読むのは batch のデータベース、各 batch の `results.jsonl`、実行ログの step 番号と更新時刻、WebArena の `eval_result.json` の得点だけです。
 
-- OK は `verify()` が true の `tasks/` の実行、NG は行のあるそれ以外の `tasks/` の実行です。
-- WebArena の得点は別に数え、batch の `eval` の後に出ます。
+- OK / NG / 未判定は出典によらない `verify()` の結果です（`tasks/` は `verified`、WebArena は評価器の得点。WebArena の未判定は batch の `eval` の後に解けます）。
 - batch は自分の端末に表として出し、手で開いたものも数えます。
 - 画面は、開いた checkout のコードで動きます。
 
@@ -241,7 +242,7 @@ guard の実装:
 
 ### 直近の batch の OK/NG
 
-`npm run batches -- [--last N]`（既定 10）は `--out` のフォルダごとに1行を新しい順に表示します（ID、名前、開始日時、ホストとモデル、件数、OK、NG、未完了、WebArena の得点、最新の起動の終わり方、フォルダ）。`npm run batches -- ID` は実行ごとの結果、`end_reason`、`status` を表示します。読むだけです。
+`npm run batches -- [--last N]`（既定 10）は `--out` のフォルダごとに1行を新しい順に表示します（ID、名前、開始日時、ホストとモデル、件数、OK、NG、未判定、最新の起動の終わり方、フォルダ）。`npm run batches -- ID` は実行ごとの結果、`end_reason`、`status` を表示します。読むだけです。
 
 - 同じ `--out` で `research/batch.ts` を起動し直すと行のない実行だけが走りますが、このスクリプトはそれらの起動を最新の ID の1件にまとめます。ダッシュボードは起動ごとに別の batch として表示します。
 - 行はすべて数え（同じタスクと回の行が2つあるのは別のモデルか構成で実行したもので、実行ごとの行にそれを表示します）、行のない実行は1回だけ数えます。
@@ -253,7 +254,7 @@ guard の実装:
 表示するもの:
 
 - スキルごとの予定・完了・実行中・未開始
-- `verify()` の結果（`verified` が true のときだけ OK）と WebArena の得点（`eval_result.json` の score だけ）を別に数えたもの
+- `verify()` の結果（`tasks/` は `verified` が true のときだけ OK、WebArena は `eval_result.json` の score）を出典によらず統一して数えたもの（OK / NG / 未判定）
 - OK でなかったランの種別
 - 実行中のランごとに動いているか止まっていそうか
 - 予定を渡したときは完了予定時刻

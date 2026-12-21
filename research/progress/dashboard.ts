@@ -1,16 +1,18 @@
 /**
- * The machine's dashboard: every batch that runs or waits, from the batch registry and the run logs of its runs, then
- * the runs made without a batch, and the latest batches that ended. One screen for all checkouts.
+ * The machine's dashboard: the batch whose turn it is, then the runs made without a batch, the batches waiting for
+ * their turn (in queue order, one line each like the ended ones), and the latest batches that ended. One screen for
+ * all checkouts.
  *
  * As the board, it shows no page text, values, verify()'s evidence, or expected answers: of a log only the number of
- * the last step and when it was written, of an eval only the score.
+ * the last step and when it was written, of a verdict only ok, ng or pending.
  */
 
 import { execFileSync } from "node:child_process";
 import { basename, join, sep } from "node:path";
 import { type BatchRecord, MAX_RUNNING, type RunRecord, readBatches } from "../batch/registry.ts";
 import { list } from "../batch/shared.ts";
-import { type Summary, summarize, webarenaDir } from "../batch/summary.ts";
+import { type Summary, summarize } from "../batch/summary.ts";
+import { webarenaDir } from "../batch/tasks/webarena.ts";
 import { collect, type Run } from "./board.ts";
 import { clip, defaultRoots, duration, findSessions, modified, readNew } from "./records.ts";
 
@@ -86,21 +88,23 @@ function runningLine(batch: BatchRecord, run: RunRecord, kept: Kept, now: number
   return `  ▶ ${clip(run.task, 30).padEnd(24)} step ${step.padEnd(4)} ${duration(now - started)}${alone}${still}`;
 }
 
-const scores = ({ webarena }: Summary) => {
-  const scored = webarena.ok + webarena.ng;
-  if (scored + webarena.unscored === 0) return "";
-  const unscored = webarena.unscored > 0 ? ` (unscored ${webarena.unscored})` : "";
-  return `  WebArena score ${webarena.ok}/${scored}${unscored}`;
-};
+const pending = ({ pending }: Summary) => (pending > 0 ? `  pending ${pending}` : "");
 
 function openLines(batch: BatchRecord, kept: Kept, now: number): string[] {
   const summary = summarize(batch);
   const waiting = batch.runs.filter((run) => run.state === "waiting").length;
+  // ▷ while beforeAll runs (sites starting, bookmarks resetting), ▶ once the runs themselves are under way.
+  const starting = batch.phase === "starting";
   return [
-    `batch ${batchName(batch)}  ${hostOf(batch)}  started ${time(batch.startedAt, now)}  done ${summary.done}/${summary.total}  OK ${summary.ok}  NG ${summary.ng}${scores(summary)}`,
+    `${starting ? "▷" : "▶"} batch ${batchName(batch)}  ${hostOf(batch)}  started ${time(batch.startedAt, now)}  done ${summary.done}/${summary.total}  OK ${summary.ok}  NG ${summary.ng}${pending(summary)}`,
     ...batch.runs.filter((run) => run.state === "running").map((run) => runningLine(batch, run, kept, now)),
     ...(waiting > 0 ? [`  … waiting ${waiting}`] : []),
   ];
+}
+
+/** One batch on one line, headed by its state icon: its name and how its verify()s stand. */
+function batchLine(batch: BatchRecord, summary: Summary, icon: string): string {
+  return `  ${icon} ${batchName(batch)}  ${summary.done}/${summary.total}  OK ${summary.ok}  NG ${summary.ng}${pending(summary)}`;
 }
 
 const ENDS: Record<string, string> = { stopped: "  stopped with error", dead: "  process disappeared" };
@@ -109,16 +113,16 @@ function endedLine(batch: BatchRecord): string {
   const summary = summarize(batch);
   const gone = summary.missing ? "  results file missing" : "";
   const how = ENDS[batch.endReason ?? ""] ?? "";
-  return `  ${batchName(batch)}  ${summary.done}/${summary.total}  OK ${summary.ok}  NG ${summary.ng}${scores(summary)}${how}${gone}`;
+  return `${batchLine(batch, summary, "■")}${how}${gone}`;
 }
 
+/** A batch waiting for its turn: the same one line as an ended batch, without how it ended. */
+const scheduledLine = (batch: BatchRecord): string => batchLine(batch, summarize(batch), "◷");
+
 const MANUAL_RESULT: Record<string, string> = {
-  ok: "OK",
-  ng: "NG",
-  score_ok: "Score OK",
-  score_ng: "Score NG",
-  unscored: "unscored",
-  no_verify: "no verify()",
+  ok: "✓",
+  ng: "✕",
+  pending: "…",
 };
 
 function manualLine(run: Run, now: number): string {
@@ -147,16 +151,25 @@ function manualRuns(batches: BatchRecord[], kept: Kept, now: number): Run[] {
 /** One screen. */
 export function screen(kept: Kept, now: number): string {
   const batches = readBatches(kept.registry);
+  // In queue order (oldest first): only the earliest open batch has the turn; the rest wait for theirs.
   const open = batches.filter((batch) => batch.endReason === null).reverse();
+  const [current, ...scheduled] = open;
   const count = (state: RunRecord["state"]) =>
     open.reduce((sum, batch) => sum + batch.runs.filter((run) => run.state === state).length, 0);
   const manual = manualRuns(batches, kept, now);
   const ended = batches.filter((batch) => batch.endReason !== null).slice(0, ENDED_SHOWN);
+  // One blank line between the screen's major sections.
   const lines = [
     `Running ${count("running")}/${MAX_RUNNING}　waiting ${count("waiting")}`,
-    ...(open.length > 0 ? open.flatMap((batch) => openLines(batch, kept, now)) : ["No batches running"]),
+    "",
+    ...(current ? openLines(current, kept, now) : ["No batches running"]),
+    "",
     "Runs outside batches",
     ...(manual.length > 0 ? manual.map((run) => manualLine(run, now)) : ["  None"]),
+    "",
+    "Scheduled batches",
+    ...(scheduled.length > 0 ? scheduled.map(scheduledLine) : ["  None"]),
+    "",
     "Ended batches (latest)",
     ...(ended.length > 0 ? ended.map(endedLine) : ["  None"]),
   ];

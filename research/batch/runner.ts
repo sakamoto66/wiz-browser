@@ -261,9 +261,13 @@ export async function runTask(
   };
 }
 
-/** True when a `git status --porcelain` line names a file a run's working directory carries (see NOT_COPIED). */
+/**
+ * True when a `git status --porcelain` line names a file a run's working directory carries (see NOT_COPIED).
+ * The two status columns and their space are stripped by pattern, not position: a trimmed first line
+ * (`M docs/x` for ` M docs/x`) keeps its path intact either way.
+ */
 function reachesRun(line: string): boolean {
-  const paths = line.slice(3).split(" -> ");
+  const paths = line.replace(/^.{1,2}\s+/, "").split(" -> ");
   return paths.some((path) => !NOT_COPIED.has(path.replace(/^"/, "").split("/")[0] ?? ""));
 }
 
