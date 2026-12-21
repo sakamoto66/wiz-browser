@@ -94,4 +94,5 @@ See [Sessions and sign-in](../reference/configuration.md#sessions-and-sign-in).
 | A playbook is not applied | Look at `broken_files` in the reply, or run `wiz-browser doctor` |
 | Navigation is refused | Add the host, and the hosts of the sign-in, to `allowed_domains` or `allow_domains` |
 | Windows Chrome does not start from WSL | Turn on [mirrored networking](../reference/browsers.md#using-windows-chrome-from-wsl) |
+| Google sign-in or another service refuses the automated browser | [Remove the mark from the browser](site-testing.md#remove-the-mark-from-the-browser) |
 | A browser from `browsers.json` does not work | `wiz-browser doctor --browser NAME` |
