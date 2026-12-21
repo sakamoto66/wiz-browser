@@ -15,11 +15,10 @@ import {
   ListPromptsRequestSchema,
   ListToolsRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
-import { enablePersistentMode } from "../service/index.ts";
 import { compactJson } from "./format.ts";
 import { getMcpPrompt, MCP_PROMPTS } from "./prompts.ts";
-import { shutdownSessions } from "./shutdown.ts";
-import { dispatchMcpTool, isCloseToolCall, MCP_TOOLS, type McpToolHooks, SERVER_INSTRUCTIONS } from "./tools.ts";
+import { isCloseToolCall, MCP_TOOLS, SERVER_INSTRUCTIONS } from "./schemas.ts";
+import type { McpToolHooks } from "./tools.ts";
 import { sessionWorker, type WorkerSpec } from "./worker-client.ts";
 
 function packageVersion(): string {
@@ -169,7 +168,7 @@ export function createMcpServer(options?: {
         const worker = options?.worker;
         const result = worker
           ? await worker.call(name, args)
-          : await dispatchMcpTool(name, args, options?.toolHooks, {
+          : await (await import("./tools.ts")).dispatchMcpTool(name, args, options?.toolHooks, {
               isAbortingShutdown: options?.isAbortingShutdown,
               onPrepared: (preparedArgs) => {
                 isClose = isCloseToolCall(name, preparedArgs);
@@ -212,7 +211,10 @@ export async function runMcpStdioServer(options?: {
   /** Run the sessions in a child process (what the shipped server does). Absent: in this process (tests). */
   worker?: WorkerSpec;
 }): Promise<void> {
-  enablePersistentMode(true);
+  if (!options?.worker) {
+    const { enablePersistentMode } = await import("../service/index.ts");
+    enablePersistentMode(true);
+  }
   const stdin = options?.stdin ?? process.stdin;
   const stdout = options?.stdout ?? process.stdout;
   const inFlight = new Set<Promise<unknown>>();
@@ -270,6 +272,7 @@ export async function runMcpStdioServer(options?: {
             abort();
             await worker.close().catch(() => {});
           } else {
+            const { shutdownSessions } = await import("./shutdown.ts");
             await shutdownSessions({ inFlight, inFlightCloses, abort, toolHooks: options?.toolHooks });
           }
           await server.close().catch(() => {});

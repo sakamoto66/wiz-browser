@@ -7,7 +7,7 @@ import { chmodSync, existsSync, realpathSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import type { Driver } from "../browser/driver.ts";
 import { Browser, type PageClosedInfo, type ViewChoice } from "../browser/index.ts";
-import { CliExit, deps, getContext, type Hooks } from "../commands/context.ts";
+import { CliExit, deps, getContext, type Hooks, initDefaultPolicy } from "../commands/context.ts";
 import { SessionError } from "../core/errors.ts";
 import { sleep, stamp } from "../core/format.ts";
 import { isDir } from "../core/fs.ts";
@@ -17,8 +17,11 @@ import * as workspace from "../core/workspace.ts";
 import { loadBrowsers } from "../engines/config.ts";
 import { chooseEngine, engineFor } from "../engines/index.ts";
 import { actionSpace } from "../policies/base.ts";
+import { JevPolicy } from "../policies/jev.ts";
 import { loadPlaybook, notFoundMessage, type Playbook } from "../storage/playbook.ts";
 import * as session from "../storage/session.ts";
+
+initDefaultPolicy((options) => new JevPolicy(options));
 
 /** Live in-process drivers kept open across calls when running inside `wiz-browser mcp`. */
 const liveDrivers = new Map<string, Driver>();

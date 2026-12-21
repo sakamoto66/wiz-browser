@@ -2,8 +2,7 @@
 
 import type { Browser } from "../browser/index.ts";
 import type { Policy, Verdict } from "../core/types.ts";
-import { JevPolicy } from "../policies/jev.ts";
-import * as session from "../storage/session.ts";
+import type * as session from "../storage/session.ts";
 
 export const OK = 0;
 
@@ -29,11 +28,23 @@ export class CliExit extends Error {
   override name = "CliExit";
 }
 
+type PolicyFactory = (options?: { signal?: AbortSignal }) => Policy & { close?(): Promise<void> };
+
+const unsetPolicy: PolicyFactory = () => {
+  throw new Error("JevPolicy is not loaded");
+};
+
 /** What tests replace: Jev, and how Chrome starts. */
 export const deps = {
-  policy: (options?: { signal?: AbortSignal }): Policy & { close?(): Promise<void> } => new JevPolicy(options),
-  startChrome: session.startChrome,
+  policy: unsetPolicy,
+  startChrome: async (...args: Parameters<typeof session.startChrome>) =>
+    (await import("../storage/session.ts")).startChrome(...args),
 };
+
+/** Registers the real JevPolicy factory once a module that needs Jev is loaded (keeps `wiz-browser mcp` lean). */
+export function initDefaultPolicy(factory: PolicyFactory): void {
+  if (deps.policy === unsetPolicy) deps.policy = factory;
+}
 
 /**
  * What a caller outside the CLI may add. The research wrapper (research/wiz-browser.ts) labels a run with its
