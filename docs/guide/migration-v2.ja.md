@@ -6,11 +6,11 @@
 
 ## 要点
 
-1. 更新の前に、開いているセッションを閉じます。1.0 が順序つきの手順で保存したセッションは変換しません。
+1. 更新の前に、開いているセッションを閉じます。1.0 が順序つきの手順で保存したセッションは変換しません。閉じ忘れたセッションは、使おうとすると閉じるよう案内されます。
 2. Chrome 以外のブラウザを使っていたら、[`browsers.json`](../reference/browsers.ja.md) に定義します。
 3. `wiz-browser do` や `read` などを呼ぶスクリプトがあれば、コーディングエージェントから MCP ツールを使う形に変えます。
 4. 古い環境変数とフォルダの名前を、下の表のとおりに変えます。
-5. `wiz-browser doctor` を実行します。
+5. `wiz-browser doctor` を実行します。古い環境変数やフォルダが残っていれば、`legacy` の `[WARN]` 行に出ます。
 
 `~/.wiz-browser/` の Playbook、サイトプロファイル、Chrome の保存プロファイル、保存ログイン、サイト記憶は、そのまま使えます。
 
@@ -26,7 +26,7 @@
 
 | 1.0 | 2.0 |
 | --- | --- |
-| `items`・`item_edits` | `checklist`・`checklist_edits` |
+| `items`・`item_edits` | `checklist`・`checklist_edits`（旧名はエラーで新しい名前を案内する） |
 | `mode: "explore"`・`browser_inspect(what: "findings")` | 廃止。`allow_domains`・`console`・`network` は残る |
 | `browser_playbook(action: "migrate")` | 廃止。0.x の `services/` フォルダは検出しない。先に 1.0 の版で移行する |
 | ブラウザの指定は `WIZ_BROWSER_ENGINE` だけ | `browser_do(browser: NAME)` でも指定できる |

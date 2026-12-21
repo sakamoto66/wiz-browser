@@ -1919,3 +1919,25 @@ test("over MCP an approved playbook's steps are a draft for the host, and a stop
   });
   expect(early.plan_request?.suggested_items?.map((item) => item.what)).toEqual(["Open the terms", "Sign the terms"]);
 });
+
+test("a session whose browser refuses the connection says to close it and start a new one", async () => {
+  const state = seedFakeSession("left-by-1-0");
+  const realChrome = engines.engineFor("chrome");
+  vi.spyOn(engines, "engineFor").mockReturnValue({
+    ...realChrome,
+    attach: async () => {
+      throw new Error("browserType.connectOverCDP: connect ECONNREFUSED 127.0.0.1:57006");
+    },
+  });
+  const refused = attachDriver(state, null, state.view, "left-by-1-0");
+  await expect(refused).rejects.toThrow('The browser of session "left-by-1-0" is not running');
+  await expect(refused).rejects.not.toThrow("ECONNREFUSED");
+
+  vi.spyOn(engines, "engineFor").mockReturnValue({
+    ...realChrome,
+    attach: async () => {
+      throw new Error("attach boom");
+    },
+  });
+  await expect(attachDriver(state, null, state.view, "left-by-1-0")).rejects.toThrow("attach boom");
+});

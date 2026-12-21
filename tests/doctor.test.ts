@@ -17,6 +17,7 @@ beforeEach(() => {
   vi.spyOn(process, "cwd").mockReturnValue(emptyCwd);
   vi.spyOn(doctorProbes, "nodeVersion").mockReturnValue("24.1.0");
   vi.spyOn(doctorProbes, "linuxChrome").mockReturnValue("/usr/bin/google-chrome");
+  vi.spyOn(doctorProbes, "userHome").mockReturnValue(emptyCwd);
   vi.spyOn(chromeProbes, "onWsl").mockReturnValue(false);
   vi.spyOn(chromeProbes, "windowsChrome").mockReturnValue(null);
   vi.spyOn(chromeProbes, "networkingMode").mockReturnValue(null);
@@ -160,4 +161,23 @@ test("doctor --browser chrome:windows says why the Windows side cannot be reache
     status: "FAIL",
     detail: expect.stringContaining("not mirrored"),
   });
+});
+
+test("doctor warns about 1.0 names that 2.0 ignores, and stays READY", async () => {
+  const quiet = await cli("doctor", "--json");
+  expect((JSON.parse(quiet.out) as DoctorReport).checks.map((c) => c.name)).not.toContain("legacy");
+
+  vi.stubEnv("WEBHAND_HOME", "/somewhere");
+  vi.stubEnv("WIZ_BROWSER_KNOWLEDGE", "0");
+  mkdirSync(join(process.cwd(), ".webhand"), { recursive: true });
+  mkdirSync(join(process.env.WIZ_BROWSER_HOME as string, "knowledge"), { recursive: true });
+  const { code, out } = await cli("doctor");
+  expect(code).toBe(OK);
+  expect(out).toContain("[WARN] legacy: ignored since 2.0:");
+  expect(out).toContain("WEBHAND_HOME (use WIZ_BROWSER_HOME)");
+  expect(out).toContain("WIZ_BROWSER_KNOWLEDGE (use WIZ_BROWSER_MEMORY)");
+  expect(out).toContain(".webhand (move to ~/.wiz-browser/)"); // the user home is stubbed to the same folder as cwd
+  expect(out).toContain("knowledge (move to memory/)");
+  expect(out).not.toContain("/somewhere");
+  expect(out).toContain("READY (1 warning)");
 });
