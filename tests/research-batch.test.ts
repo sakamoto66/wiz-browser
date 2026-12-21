@@ -1275,6 +1275,9 @@ describe("research/batch.ts", () => {
     ['?? "docs/\\345\\255\\246.md"'],
     [" M AGENTS.md\n?? tests/new.test.ts"],
     ["R  docs/old.md -> docs/new.md"],
+    // As the real git and its trimmed output deliver it: the first line lost its leading status space.
+    ["M docs/notes.md"],
+    ["M AGENTS.md"],
   ])("does not stop for changes a run's directory does not carry: %s", async (status) => {
     const host = fake({ hotel_filter: true });
     const deps = withGit(host.deps, "status", () => status);

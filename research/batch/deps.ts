@@ -106,6 +106,7 @@ export const defaults: Deps = {
   resetWebArenaSite: (site) => webarenaSiteCommand("resetWebArenaSite", "reset-site", site),
   startWebArenaSite: (site) => webarenaSiteCommand("startWebArenaSite", "start-site", site),
   startCloakBrowser: (options) => startCloakBrowserContainer(options),
-  git: (...args) => execFileSync("git", args, { encoding: "utf8", stdio: "pipe" }).trim(),
+  // trimEnd only: a status line's leading space is porcelain's first status column, and cleanCommit parses it.
+  git: (...args) => execFileSync("git", args, { encoding: "utf8", stdio: "pipe" }).trimEnd(),
   out: (text) => process.stdout.write(`${text}\n`),
 };
