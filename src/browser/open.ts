@@ -9,7 +9,7 @@ import {
 } from "playwright-core";
 import { connectCdp } from "./connect.ts";
 import { startHar } from "./har.ts";
-import { guardDocuments } from "./request-guard.ts";
+import { type ContextGuard, guardContextDocuments, guardDocuments } from "./request-guard.ts";
 import type { TabManager } from "./tabs.ts";
 import type { OpenOptions } from "./types.ts";
 import { resolveViewport } from "./viewport.ts";
@@ -21,6 +21,8 @@ export interface OpenedBrowser {
   cdp: CDPSession;
   /** True when this session created the context for itself: closing it must not close a shared default one. */
   ownContext: boolean;
+  /** Context-scoped allowed_domains guard on a shared CDP endpoint, when active. */
+  contextGuard: ContextGuard | null;
 }
 
 async function selectRunTab(context: BrowserContext, tabs: TabManager, fresh: boolean): Promise<PlaywrightPage> {
@@ -43,41 +45,41 @@ export async function openAttachedBrowser(
   keepsTab: boolean,
 ): Promise<OpenedBrowser> {
   const endpoint = options.endpoint ?? null;
-  const browser = await connectCdp(
-    endpoint ?? { url: `http://127.0.0.1:${options.port}`, headers: {} },
-    options.onStuckTabsClosed,
-    options.sameHost,
-  );
+  const resolvedEndpoint = endpoint ?? { url: `http://127.0.0.1:${options.port}`, headers: {} };
+  const browser = await connectCdp(resolvedEndpoint, options.onStuckTabsClosed, options.sameHost);
   let cdp: CDPSession | undefined;
+  let context: BrowserContext | undefined;
+  let ownContext = false;
+  let contextGuard: ContextGuard | null = null;
   try {
-    let context: BrowserContext;
-    let ownContext = false;
     if (options.freshContext) {
-      try {
-        context = await browser.newContext(options.viewport ? { viewport: { ...options.viewport } } : undefined);
-        ownContext = true;
-      } catch {
-        context = browser.contexts()[0] ?? (await browser.newContext());
-      }
+      context = await browser.newContext(options.viewport ? { viewport: { ...options.viewport } } : undefined);
+      ownContext = true;
     } else {
       context = browser.contexts()[0] ?? (await browser.newContext());
     }
     await tabs.findPlaceholder(context);
     if (options.har) await startHar(context, options.har); // Before anything is asked for.
-    if (options.allowedDomains?.length) {
-      const allow = options.allowedDomains;
-      await guardDocuments(await browser.newBrowserCDPSession(), () => allow); // Before any page opens.
-    }
     const none = options.newTabIfNone && tabs.openTabs(context).length === 0;
     const page = none ? await context.newPage() : await selectRunTab(context, tabs, Boolean(url));
     cdp = await context.newCDPSession(page);
+    if (options.allowedDomains?.length) {
+      const allow = options.allowedDomains;
+      if (ownContext) {
+        contextGuard = await guardContextDocuments(resolvedEndpoint, cdp, () => allow);
+      } else {
+        await guardDocuments(await browser.newBrowserCDPSession(), () => allow); // Before any page opens.
+      }
+    }
     if (options.viewport) await setViewport(cdp, options.viewport.width, options.viewport.height);
     watchContext(context);
     if (url) await page.goto(url, { waitUntil: "load" });
     await tabs.rememberTab(context, page, attached, keepsTab);
-    return { browser, context, page, cdp, ownContext };
+    return { browser, context, page, cdp, ownContext, contextGuard };
   } catch (error) {
-    if (attached) await cdp?.detach().catch(() => {});
+    contextGuard?.close();
+    if (ownContext) await context?.close().catch(() => {});
+    else if (attached) await cdp?.detach().catch(() => {});
     await browser.close().catch(() => {});
     throw error;
   }
@@ -97,7 +99,7 @@ export async function openThrowawayBrowser(
     const cdp = await context.newCDPSession(page);
     watchContext(context);
     if (url) await page.goto(url, { waitUntil: "load" });
-    return { browser, context, page, cdp, ownContext: false };
+    return { browser, context, page, cdp, ownContext: false, contextGuard: null };
   } catch (error) {
     await browser.close().catch(() => {});
     throw error;

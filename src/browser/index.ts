@@ -18,7 +18,7 @@ import { type HarResult, stopHar } from "./har.ts";
 import { openAttachedBrowser, openThrowawayBrowser } from "./open.ts";
 import { PendingTracker } from "./pending.ts";
 import { inspectPoint, type PointInfo } from "./point.ts";
-import { guardDocuments } from "./request-guard.ts";
+import { type ContextGuard, guardContextDocuments, guardDocuments } from "./request-guard.ts";
 import {
   COMPAT,
   CONTEXTS,
@@ -61,6 +61,8 @@ export class Browser {
   private tracksWindows = false;
   private compat = false;
   private ownContext = false;
+  private endpoint: NonNullable<OpenOptions["endpoint"]> | null = null;
+  private contextGuard: ContextGuard | null = null;
   private onPageClosed: ((info: PageClosedInfo) => void) | null = null;
   private closing = false;
   private browserDisconnected = false;
@@ -124,6 +126,9 @@ export class Browser {
       instance.page = opened.page;
       instance.cdp = opened.cdp;
       instance.ownContext = opened.ownContext;
+      instance.contextGuard = opened.contextGuard;
+      instance.endpoint =
+        options.endpoint ?? (options.port != null ? { url: `http://127.0.0.1:${options.port}`, headers: {} } : null);
       opened.browser.on("disconnected", () => {
         if (!instance.closing) instance.browserDisconnected = true;
         instance.cancelPendingPageCloses();
@@ -288,9 +293,21 @@ export class Browser {
    * block nothing with it (Obscura 0.2.8).
    */
   async guardDocuments(allow: string[]): Promise<void> {
-    const guarding = this.guarded !== null;
+    if (this.guarded !== null) {
+      this.guarded = allow;
+      return;
+    }
+    if (this.ownContext && this.endpoint) {
+      this.guarded = allow;
+      try {
+        this.contextGuard ??= await guardContextDocuments(this.endpoint, this.cdp, () => this.guarded ?? []);
+      } catch (error) {
+        this.guarded = null;
+        throw error;
+      }
+      return;
+    }
     this.guarded = allow;
-    if (guarding) return;
     await guardDocuments(this.cdp, () => this.guarded ?? []);
     try {
       await guardDocuments(await this.browser.newBrowserCDPSession(), () => this.guarded ?? []);
@@ -301,7 +318,7 @@ export class Browser {
 
   /** Gives a tab's session what setViewport and guardDocuments put on the first one. */
   private async prepareTab(cdp: CDPSession): Promise<void> {
-    if (this.guarded) await guardDocuments(cdp, () => this.guarded ?? []);
+    if (this.guarded && !this.contextGuard) await guardDocuments(cdp, () => this.guarded ?? []);
     if (this.viewport) await this.emulate(cdp, this.viewport);
   }
 
@@ -525,6 +542,8 @@ export class Browser {
     // closed as a context: the endpoint and the sessions sharing it are not this session's to end.
     if (this.ownContext) await this.context?.close().catch(() => {});
     else if (this.attached && !this.guarded) await this.cdp?.detach().catch(() => {});
+    this.contextGuard?.close();
+    this.contextGuard = null;
     await this.browser.close().catch(() => {});
   }
 }
