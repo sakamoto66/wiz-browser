@@ -20,6 +20,7 @@ import * as session from "../storage/session.ts";
 import { reviewRun } from "./review.ts";
 import {
   abortSessionForShutdown,
+  acquirePersistentLock,
   allPagesClosedFor,
   attachDriver,
   detachPersistentDriver,
@@ -32,6 +33,7 @@ import {
   markCloseQueued,
   markSessionClosing,
   registerInteractiveAbort,
+  releasePersistentLockIfUnused,
   requireActiveSession,
   resolveEngine,
   sessionArtifacts,
@@ -220,6 +222,7 @@ async function performClose(
     };
   } finally {
     markSessionClosing(sid, false);
+    releasePersistentLockIfUnused(sid);
   }
 }
 
@@ -235,35 +238,40 @@ async function closeSessionInternal(
   hooks: Hooks,
   internal?: { shutdownFallback?: boolean },
 ): Promise<{ result: SessionResult; waitedForInProgress: boolean }> {
-  let waitedForInProgress = false;
-  while (true) {
-    const inProgress = closingSessions.get(sid);
-    if (!inProgress) break;
-    waitedForInProgress = true;
-    await inProgress.catch(() => {});
-    if (!internal?.shutdownFallback || !session.load(sid)) {
-      return {
-        result: { action: "close", session: sid, status: "already_closed", note: `No active session "${sid}".` },
-        waitedForInProgress,
-      };
-    }
-  }
-  const run = (async () => {
-    if (!internal?.shutdownFallback) {
-      markCloseQueued(sid, true);
-      try {
-        await waitForNonClosingSessionOps(sid);
-      } finally {
-        markCloseQueued(sid, false);
+  const releaseLock = internal?.shutdownFallback ? () => {} : acquirePersistentLock(sid);
+  try {
+    let waitedForInProgress = false;
+    while (true) {
+      const inProgress = closingSessions.get(sid);
+      if (!inProgress) break;
+      waitedForInProgress = true;
+      await inProgress.catch(() => {});
+      if (!internal?.shutdownFallback || !session.load(sid)) {
+        return {
+          result: { action: "close", session: sid, status: "already_closed", note: `No active session "${sid}".` },
+          waitedForInProgress,
+        };
       }
     }
-    return await performClose(sid, input, hooks, internal);
-  })();
-  closingSessions.set(sid, run);
-  try {
-    return { result: await run, waitedForInProgress };
+    const run = (async () => {
+      if (!internal?.shutdownFallback) {
+        markCloseQueued(sid, true);
+        try {
+          await waitForNonClosingSessionOps(sid);
+        } finally {
+          markCloseQueued(sid, false);
+        }
+      }
+      return await performClose(sid, input, hooks, internal);
+    })();
+    closingSessions.set(sid, run);
+    try {
+      return { result: await run, waitedForInProgress };
+    } finally {
+      closingSessions.delete(sid);
+    }
   } finally {
-    closingSessions.delete(sid);
+    releaseLock();
   }
 }
 
@@ -357,6 +365,7 @@ export async function closeOpenSessionsForShutdown(
         if (closedByFallback) {
           await Promise.resolve(resolved?.after?.()).catch(() => {});
         }
+        releasePersistentLockIfUnused(sid);
       }
     }),
   );
@@ -425,16 +434,21 @@ async function handleAuthSave(input: SessionInput): Promise<SessionResult> {
   if (!input.name) throw new CliExit('`name` is required for action="auth_save".');
   const state = requireActiveSession(input.session);
   const sid = session.id();
-  const { driver, release } = await attachDriver(state, null, state.view, sid);
+  const releaseLock = acquirePersistentLock(sid);
   try {
-    authStore.save(input.name, await driver.storageState());
-    const saved = authStore.load(input.name);
-    return {
-      action: "auth_save",
-      note: `Saved login "${input.name}" (${authStore.summary(saved)}). Never print or commit ~/.wiz-browser/state/auth files.`,
-    };
+    const { driver, release } = await attachDriver(state, null, state.view, sid);
+    try {
+      authStore.save(input.name, await driver.storageState());
+      const saved = authStore.load(input.name);
+      return {
+        action: "auth_save",
+        note: `Saved login "${input.name}" (${authStore.summary(saved)}). Never print or commit ~/.wiz-browser/state/auth files.`,
+      };
+    } finally {
+      await release();
+    }
   } finally {
-    await release();
+    releaseLock();
   }
 }
 

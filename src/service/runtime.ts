@@ -24,6 +24,58 @@ import * as session from "../storage/session.ts";
 const liveDrivers = new Map<string, Driver>();
 let persistentMode = false;
 
+/** Session file locks held by this process in persistent (MCP) mode, with re-entrant call refcounts. */
+const heldSessionLocks = new Map<string, { release: () => void; refs: number }>();
+
+function shouldKeepPersistentLock(sid: string): boolean {
+  return (
+    liveDrivers.has(sid) ||
+    closingSessionIds.has(sid) ||
+    pendingOpenings.has(sid) ||
+    activeSessionOps.has(sid) ||
+    session.load(sid) !== null
+  );
+}
+
+/**
+ * Ensures this process holds the file lock for `sid` in persistent (MCP) mode so another
+ * MCP process or CLI command cannot reuse, mutate, or close the same session.
+ * Re-entrant within the same process; kept while this process still owns an open session.
+ */
+export function acquirePersistentLock(sid: string): () => void {
+  if (!persistentMode) return () => {};
+  let entry = heldSessionLocks.get(sid);
+  if (!entry) {
+    const release = session.lock(sid);
+    entry = { release, refs: 0 };
+    heldSessionLocks.set(sid, entry);
+  }
+  entry.refs++;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    releasePersistentLockRef(sid);
+  };
+}
+
+function releasePersistentLockRef(sid: string): void {
+  const current = heldSessionLocks.get(sid);
+  if (!current) return;
+  current.refs = Math.max(0, current.refs - 1);
+  if (current.refs === 0 && !shouldKeepPersistentLock(sid)) {
+    heldSessionLocks.delete(sid);
+    current.release();
+  }
+}
+
+export function releasePersistentLockIfUnused(sid: string): void {
+  const entry = heldSessionLocks.get(sid);
+  if (!entry || entry.refs > 0 || shouldKeepPersistentLock(sid)) return;
+  heldSessionLocks.delete(sid);
+  entry.release();
+}
+
 /** Latest page whose self-close left zero open tabs in the session, for `run_end` evidence. */
 const allPagesClosedInfo = new Map<string, { url: string }>();
 
@@ -155,6 +207,7 @@ export async function runSessionOp<T>(
   if (!parentSignal && (closingSessionIds.has(sid) || closingQueuedIds.has(sid))) {
     throw new CliExit(`Session "${sid}" is closing.`);
   }
+  const releaseLock = acquirePersistentLock(sid);
   const controller = new AbortController();
   const onParentAbort = () => controller.abort(parentSignal?.reason);
   if (parentSignal) {
@@ -190,6 +243,7 @@ export async function runSessionOp<T>(
     if (set.size === 0) activeSessionOps.delete(sid);
     op.releaseForClose();
     resolveDone();
+    releaseLock();
   }
 }
 
@@ -437,10 +491,14 @@ export async function closeAllPersistentSessions(): Promise<void> {
       await session.stopChrome(state).catch(() => {});
       session.clear(id);
     }
+    releasePersistentLockIfUnused(id);
   }
   allPagesClosedInfo.clear();
   closingSessionIds.clear();
   closingQueuedIds.clear();
+  for (const id of [...heldSessionLocks.keys()]) {
+    releasePersistentLockIfUnused(id);
+  }
 }
 
 /** Compact visible elements formatter for host LLM (omits offscreen unless requested, supports query filter). */

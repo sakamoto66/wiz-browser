@@ -41,7 +41,7 @@ browser_do(auth: "work", goal: "...", url: "https://example.com/")
 
 ### Several sessions
 
-Give each its own `session` name (1–40 letters, digits, `_` or `-`). Each has its own browser, state and tab. Calls on the same session run one at a time. Sessions end with the MCP server.
+Calling `browser_do` with `url` or `playbook` and without `session` opens a new session with its own unique id and returns it in `session`. Pass that id on every follow-up call (including navigating in the same session, reading, acting, verifying, inspecting, and closing); omitting `session` without starting a new session returns an error. You can also give an explicit `session` name (1–40 letters, digits, `_` or `-`). Each has its own browser, state and tab. Calls on the same session run one at a time, and a session locked by another process fails with a busy error. Sessions end with the MCP server.
 
 ## Environment variables
 

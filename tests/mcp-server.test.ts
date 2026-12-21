@@ -1,5 +1,8 @@
 /** Unit tests for the wiz-browser MCP server (7 tools, schemas, compact formatting, JSON-RPC round-trip). */
 
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -10,10 +13,19 @@ import { sleep } from "../src/core/format.ts";
 import { Decision } from "../src/core/types.ts";
 import * as engines from "../src/engines/index.ts";
 import { compactJson } from "../src/mcp/format.ts";
-import { createMcpServer, runMcpStdioServer } from "../src/mcp/server.ts";
+import { createMcpServer, newMcpSessionId, runMcpStdioServer } from "../src/mcp/server.ts";
 import { MCP_TOOLS, type McpToolHooks, SERVER_INSTRUCTIONS } from "../src/mcp/tools.ts";
-import { closeAllPersistentSessions, enablePersistentMode, stopAllActiveRecordings } from "../src/service/index.ts";
+import {
+  closeAllPersistentSessions,
+  enablePersistentMode,
+  executeDo,
+  executeRead,
+  executeSession,
+  stopAllActiveRecordings,
+} from "../src/service/index.ts";
+import { acquirePersistentLock } from "../src/service/runtime.ts";
 import * as session from "../src/storage/session.ts";
+import { fileFor } from "../src/storage/session-paths.ts";
 import { readEvents, tmpPath } from "./helpers.ts";
 
 afterEach(async () => {
@@ -131,15 +143,23 @@ test("MCP server exposes exactly 7 compact browser_* tools and concise instructi
     }
 
     // Exercise session profile_list / auth_list / close already_closed, and reject internal close statuses
-    for (const action of ["profile_list", "auth_list", "close"] as const) {
+    for (const action of ["profile_list", "auth_list"] as const) {
       const res = await client.callTool({ name: "browser_session", arguments: { action } });
       expect(res.isError, action).not.toBe(true);
     }
+    const missingClose = await client.callTool({ name: "browser_session", arguments: { action: "close" } });
+    expect(missingClose.isError).toBe(true);
+    expect((missingClose.content as { text: string }[])[0].text).toContain("`session` is required");
+    const alreadyClosed = await client.callTool({
+      name: "browser_session",
+      arguments: { action: "close", session: "missing-session" },
+    });
+    expect(alreadyClosed.isError).not.toBe(true);
 
     for (const internalStatus of ["shutdown", "closed_by_page"]) {
       const rejected = await client.callTool({
         name: "browser_session",
-        arguments: { action: "close", status: internalStatus },
+        arguments: { action: "close", session: "missing-session", status: internalStatus },
       });
       expect(rejected.isError, internalStatus).toBe(true);
       expect((rejected.content as { text: string }[])[0].text).toContain("Invalid close status");
@@ -965,3 +985,188 @@ test("Round 3: executeAct(resume: true) does not spawn executeDo concurrently wi
 function joinTmp(name: string): string {
   return `${tmpPath()}/${name}`;
 }
+
+test("MCP allocates a fresh session per browser_do(url/playbook) without session and rejects omitted session otherwise", async () => {
+  const idA = newMcpSessionId();
+  const idB = newMcpSessionId();
+  expect(idA).not.toBe(session.DEFAULT_ID);
+  expect(idB).not.toBe(session.DEFAULT_ID);
+  expect(idA).not.toBe(idB);
+  expect(idA).toMatch(/^[A-Za-z0-9_-]{1,40}$/);
+  expect(idB).toMatch(/^[A-Za-z0-9_-]{1,40}$/);
+
+  const seen: Array<{ name: string; session: unknown }> = [];
+  const startOne = async () => {
+    const { PassThrough } = await import("node:stream");
+    const fakeIn = new PassThrough();
+    const fakeOut = new PassThrough();
+    const responses: Array<{ id?: number; result?: { isError?: boolean; content?: Array<{ text: string }> } }> = [];
+    let buf = "";
+    fakeOut.on("data", (chunk: Buffer) => {
+      buf += chunk.toString("utf8");
+      for (;;) {
+        const nl = buf.indexOf("\n");
+        if (nl < 0) break;
+        const line = buf.slice(0, nl).trim();
+        buf = buf.slice(nl + 1);
+        if (line) responses.push(JSON.parse(line));
+      }
+    });
+    const running = runMcpStdioServer({
+      stdin: fakeIn,
+      stdout: fakeOut,
+      toolHooks: {
+        beforeTool(name, args) {
+          seen.push({ name, session: args.session });
+          if (name === "browser_do") throw new Error("stop before launch");
+          return { args };
+        },
+      },
+    });
+    fakeIn.write(
+      `${JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "t", version: "1.0.0" } },
+      })}\n`,
+    );
+    await vi.waitFor(() => expect(responses.some((r) => r.id === 1)).toBe(true));
+    fakeIn.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`);
+    return {
+      async call(id: number, name: string, args: Record<string, unknown>) {
+        fakeIn.write(
+          `${JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } })}\n`,
+        );
+        await vi.waitFor(() => expect(responses.some((r) => r.id === id)).toBe(true));
+        return responses.find((r) => r.id === id)?.result;
+      },
+      async stop() {
+        fakeIn.end();
+        await running;
+      },
+    };
+  };
+
+  const server1 = await startOne();
+  const server2 = await startOne();
+  try {
+    // Omitted session with url or playbook allocates a fresh id on each call (even within one server).
+    await server1.call(2, "browser_do", { goal: "g1", url: "https://example.test" });
+    await server1.call(3, "browser_do", { goal: "g2", url: "https://example.test" });
+    await server1.call(4, "browser_do", { playbook: "demo/flow" });
+    await server2.call(2, "browser_do", { goal: "g3", url: "https://example.test" });
+    await server1.call(5, "browser_session", { action: "close", session: "  explicit-id  " });
+
+    expect(seen).toHaveLength(5);
+    const [s1, s2, s3, s4, s5] = seen.map((entry) => entry.session);
+    expect(new Set([s1, s2, s3, s4]).size).toBe(4);
+    for (const sid of [s1, s2, s3, s4]) expect(sid).not.toBe(session.DEFAULT_ID);
+    expect(s5).toBe("explicit-id");
+
+    // Calls without session that do not start a new session fail with a clear error.
+    let nextId = 10;
+    for (const [name, args] of [
+      ["browser_do", { goal: "continue without session" }],
+      ["browser_do", { goal: "whitespace url", url: "   ", session: "   " }],
+      ["browser_read", { mode: "summary" }],
+      ["browser_act", { action: "wait" }],
+      ["browser_verify", { checks: ["text:OK"] }],
+      ["browser_inspect", { what: "tabs" }],
+      ["browser_session", { action: "close" }],
+      ["browser_session", { action: "auth_save", name: "acct" }],
+      ["browser_playbook", { action: "save", id: "demo/x", from_session: true }],
+    ] as const) {
+      const res = await server1.call(nextId++, name, args);
+      expect(res?.isError, `${name} ${JSON.stringify(args)}`).toBe(true);
+      const text = res?.content?.[0]?.text ?? "";
+      expect(text, name).toContain("`session` is required");
+      if (name === "browser_do") expect(text).toContain("url");
+    }
+
+    // Non-session-scoped calls work without session.
+    for (const [name, args] of [
+      ["browser_session", { action: "list" }],
+      ["browser_session", { action: "profile_list" }],
+      ["browser_session", { action: "auth_list" }],
+      ["browser_playbook", { action: "list" }],
+    ] as const) {
+      const res = await server1.call(nextId++, name, args);
+      expect(res?.isError, `${name} ${JSON.stringify(args)}`).not.toBe(true);
+    }
+  } finally {
+    await server1.stop();
+    await server2.stop();
+  }
+});
+
+test("session.lock(sid) isolates per session, rejects live holders, and preserves locks replaced by another pid", () => {
+  mkdirSync(session.home(), { recursive: true });
+  const releaseA = session.lock("lock-a");
+  const releaseB = session.lock("lock-b");
+  const lockPathA = fileFor("lock-a", "session", ".lock");
+  const lockPathB = fileFor("lock-b", "session", ".lock");
+  expect(existsSync(lockPathA)).toBe(true);
+  expect(existsSync(lockPathB)).toBe(true);
+
+  // If another pid replaces lock-a, releasing our handle must not delete it.
+  writeFileSync(lockPathA, "999999");
+  releaseA();
+  expect(readFileSync(lockPathA, "utf8")).toBe("999999");
+
+  // Dead pid lock is taken over cleanly.
+  const releaseA2 = session.lock("lock-a");
+  expect(readFileSync(lockPathA, "utf8")).toBe(String(process.pid));
+  releaseA2();
+  releaseB();
+  expect(existsSync(lockPathA)).toBe(false);
+  expect(existsSync(lockPathB)).toBe(false);
+});
+
+test("persistent mode holds session lock across calls and rejects operations on a session locked by another live process", async () => {
+  enablePersistentMode(true);
+  const sid = "busy-cross-proc";
+  const other = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { stdio: "ignore" });
+  const lockPath = fileFor(sid, "session", ".lock");
+  mkdirSync(session.home(), { recursive: true });
+  writeFileSync(lockPath, String(other.pid));
+  session.save(
+    {
+      id: sid,
+      engine: "chrome",
+      start_url: "https://demo.test/",
+      page: { url: "https://demo.test/", title: "Demo", text: "ok", w: 1280, h: 720, actions: [] },
+      plan: { goal: "Demo", values: [], notes: [], attempt: 1 },
+      history: [],
+      decisions: 0,
+      max_attempts: 2,
+      max_actions: 30,
+      max_decisions: 60,
+      log: join(tmpPath(), "busy.jsonl"),
+    },
+    sid,
+  );
+  try {
+    await expect(executeDo({ session: sid, goal: "hijack" })).rejects.toThrow(/is busy:/);
+    await expect(executeRead({ session: sid, mode: "summary" })).rejects.toThrow(/is busy:/);
+    await expect(executeSession({ action: "close", session: sid, status: "abandoned" })).rejects.toThrow(/is busy:/);
+    expect(session.load(sid)).not.toBeNull();
+  } finally {
+    other.kill("SIGKILL");
+    await new Promise<void>((resolve) => other.once("exit", () => resolve()));
+  }
+
+  // Once the other process exits, this process can take over and close cleanly, releasing the lock.
+  const closed = await executeSession({ action: "close", session: sid, status: "abandoned" });
+  expect(closed.status).toBe("abandoned");
+  expect(existsSync(lockPath)).toBe(false);
+
+  // Re-entrant lock in the same process succeeds and releases when the session is unused.
+  const r1 = acquirePersistentLock("reentrant-s");
+  const r2 = acquirePersistentLock("reentrant-s");
+  expect(existsSync(fileFor("reentrant-s", "session", ".lock"))).toBe(true);
+  r1();
+  expect(existsSync(fileFor("reentrant-s", "session", ".lock"))).toBe(true);
+  r2();
+  expect(existsSync(fileFor("reentrant-s", "session", ".lock"))).toBe(false);
+});

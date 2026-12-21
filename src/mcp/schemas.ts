@@ -104,7 +104,10 @@ export const MCP_TOOLS: Tool[] = [
         lesson: { type: "string", description: "Non-PII fact, used once approved." },
         restart: { type: "boolean", description: "Start a fresh attempt from `start_url`." },
         human_done: { type: "boolean", description: "Resume after the user finished a `needs_human` step." },
-        session: { type: "string", description: 'Session id (default: "default").' },
+        session: {
+          type: "string",
+          description: "Session id. Omit with url/playbook to open a new session; required to continue.",
+        },
         profile: { type: "string", description: "Saved Chrome profile name (confirm with user first)." },
         auth: { type: "string", description: "Saved login name for new session (confirm with user first)." },
         headed: { type: "boolean", description: "Show the Chrome window (required for human login/CAPTCHA)." },
