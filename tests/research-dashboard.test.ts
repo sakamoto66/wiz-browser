@@ -7,7 +7,6 @@ import { describe, expect, it, vi } from "vitest";
 import {
   claimDashboard,
   dashboardRuns,
-  MAX_RUNNING,
   type PlannedRun,
   readBatches,
   register,
@@ -52,7 +51,7 @@ describe("the dashboard", () => {
   it("shows English dashboard labels when there is no record yet, and writes none", () => {
     const registry = join(tmpPath(), "none.db");
     expect(screenOf(registry)).toBe(
-      `Running tasks 0/${MAX_RUNNING}　waiting 0\n\nRunning batches\n  None\n\nRuns outside batches\n  None\n\nScheduled batches\n  None\n\nEnded batches (latest)\n  None\n`,
+      "Running tasks 0　waiting 0\n\nRunning batches\n  None\n\nRuns outside batches\n  None\n\nScheduled batches\n  None\n\nEnded batches (latest)\n  None\n",
     );
     expect(batchReport([], registry)).toEqual([`No batch is recorded in ${registry}`]);
   });
@@ -74,9 +73,9 @@ describe("the dashboard", () => {
     const ten = made(registry, "ng10", [plan("terms_scroll", 1), plan("terms_scroll", 2)], 0);
 
     const shown = screenOf(registry);
-    expect(shown).toContain("Running tasks 1/7　waiting 2");
+    expect(shown).toContain("Running tasks 1　waiting 2");
     expect(shown).toMatch(
-      /▶ #2 {2} 2\/ 3 {2}OK {2}1 {2}NG {2}1 {2}pending {2}1 {2}hab-B\n {2}started \d\d:\d\d {2}tool claude {2}model haiku {2}browser obscura\n {2}▶ plan_lowest +step 6 /,
+      /▶ #2 {2} 2\/ 3 {2}OK {2}1 {2}NG {2}1 {2}pending {2}1 {2}hab-B\n {2}started \d\d:\d\d {2}tool claude {2}model haiku {2}browser obscura\n {2}tasks 1\/7 running\n {2}▶ plan_lowest +step 6 /,
     );
     expect(shown).toContain("Scheduled batches\n  #3   0/ 2  OK  0  NG  0  pending  2  ng10\n\nEnded batches (latest)");
     expect(shown).toContain("  #1   2/ 2  OK  1  NG  1  hab-A\n");
@@ -191,7 +190,7 @@ describe("the dashboard", () => {
     let out = "";
     const code = await progress(["--once"], { out: (text) => (out += text) }, { now: Date.now, sleep: async () => {} });
     expect(code).toBe(0);
-    expect(out).toContain(`Running tasks 0/${MAX_RUNNING}　waiting 0`);
+    expect(out).toContain("Running tasks 0　waiting 0");
   });
 
   it("keeps the last screen and one line of the error while the record cannot be read", async () => {
