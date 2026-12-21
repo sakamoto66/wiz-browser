@@ -20,7 +20,7 @@ const sessionLogs = (home: string, task: string): string[] =>
 export function readSessions(home: string, task: string): Session[] {
   return sessionLogs(home, task).map((log) => {
     const lines = jsonLines(log);
-    const end = lines.find((line) => line.type === "run_end");
+    const end = lines.findLast((line) => line.type === "run_end");
     return {
       log,
       status: end?.status ?? null,

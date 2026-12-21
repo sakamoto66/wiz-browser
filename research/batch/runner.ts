@@ -224,7 +224,9 @@ export async function runTask(
     if (managedBrowser) await managedBrowser.stop();
     await web?.release();
   }
-  const end = runEnds(job, task, home, options.out)[before] ?? null;
+  const ends = runEnds(job, task, home, options.out);
+  const firstNew = ends[before] ?? null;
+  const end = firstNew ? (ends.filter((one) => one.log === firstNew.log).at(-1) ?? firstNew) : null;
   const untracked = end ? [] : untrackedLogs(job, task, home, options.out);
   const said = readAcpxLog(acpxLog);
   const asked = said.stopReason === "end_turn" && endsWithQuestion(said.lastText) && end?.verified !== true;
