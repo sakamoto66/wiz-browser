@@ -167,7 +167,7 @@ export function screen(kept: Kept, now: number): string {
   const ended = batches.filter((batch) => batch.endReason !== null).slice(0, ENDED_SHOWN);
   // One blank line between the screen's major sections.
   const lines = [
-    `Running tasks ${count("running")}/${MAX_RUNNING}　waiting ${count("waiting")}`,
+    `Running tasks ${count("running")}/${current?.parallel ?? MAX_RUNNING}　waiting ${count("waiting")}`,
     "",
     "Running batches",
     ...(current ? openLines(current, kept, now) : ["  None"]),
