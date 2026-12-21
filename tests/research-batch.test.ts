@@ -32,8 +32,9 @@ import { redactedWriter, runAcpx, stopGroup } from "../research/batch/acpx-run.t
 import { CLAUDE_ADAPTER, claudeSettings } from "../research/batch/agents/claude/index.ts";
 import { CODEX_ADAPTER, CODEX_MCP_ENV_VARS } from "../research/batch/agents/codex/index.ts";
 import { piDefaultModel } from "../research/batch/agents/pi/index.ts";
+import { AutoParallelController, parseMemAvailable, parsePsiSomeAvg10 } from "../research/batch/auto-parallel.ts";
 import { defaults } from "../research/batch/deps.ts";
-import { MAX_RUNNING, register } from "../research/batch/registry.ts";
+import { MAX_RUNNING, readBatches, register } from "../research/batch/registry.ts";
 import { waitForOpenMcpShutdown } from "../research/batch/runner.ts";
 import { runCleanOf, taskVerifiedOf } from "../research/batch/sessions.ts";
 import { SHARED_BROWSER_NAME, sharedBrowserConfig } from "../research/batch/shared-browser.ts";
@@ -2435,5 +2436,109 @@ describe("research/batch/acpx-run.ts", () => {
     await expect(batch([...args(tmpPath()), "--shared-browser"], baseMix.deps)).rejects.toThrow(
       "WIZ_BROWSER_ENGINE=headless-shell",
     );
+  });
+
+  it("parses Linux MemAvailable and memory PSI some avg10 cleanly", () => {
+    expect(parseMemAvailable("MemTotal:        7837100 kB\nMemAvailable:    5103664 kB\n")).toBe(5103664 * 1024);
+    expect(parseMemAvailable("MemTotal: 1000 kB\n")).toBeNull();
+    expect(parsePsiSomeAvg10("some avg10=1.25 avg60=0.50 avg300=0.01 total=100\n")).toBe(1.25);
+    expect(parsePsiSomeAvg10("full avg10=0.00\n")).toBeNull();
+  });
+
+  it("AutoParallelController holds during warmup, scales out slowly on headroom, and scales in softly on pressure", () => {
+    const GiB = 1024 ** 3;
+    const ctrl = new AutoParallelController({
+      initial: 2,
+      max: 4,
+      startedAt: 0,
+      reserveBytes: 1.5 * GiB,
+      taskBytes: 1.2 * GiB,
+      scaleOutCooldownMs: 30_000,
+      scaleInCooldownMs: 5_000,
+    });
+    const roomy = { availableBytes: 4 * GiB, psiSomeAvg10: 0.2 };
+    // Holds during initial warmup cooldown.
+    expect(ctrl.decide(2, 5, 10_000, roomy)).toBeNull();
+    expect(ctrl.target).toBe(2);
+    // Scales out +1 once cooldown elapsed and headroom > reserve + taskBytes.
+    expect(ctrl.decide(2, 5, 30_000, roomy)?.action).toBe("out");
+    expect(ctrl.target).toBe(3);
+    // Does not scale out again before next cooldown or while active < target.
+    expect(ctrl.decide(3, 5, 40_000, roomy)).toBeNull();
+    expect(ctrl.decide(2, 5, 70_000, roomy)).toBeNull();
+    // Refuses scale-out with null MemAvailable or elevated PSI.
+    expect(ctrl.decide(3, 5, 70_000, { availableBytes: null, psiSomeAvg10: 0 })).toBeNull();
+    expect(ctrl.decide(3, 5, 70_000, { availableBytes: 4 * GiB, psiSomeAvg10: 5 })).toBeNull();
+    // Scales out to max (4), then caps at max.
+    expect(ctrl.decide(3, 5, 70_000, roomy)?.to).toBe(4);
+    expect(ctrl.decide(4, 5, 120_000, roomy)).toBeNull();
+    // Scales in on low MemAvailable, respects scaleInCooldownMs, then scales in on high PSI.
+    expect(ctrl.decide(4, 5, 121_000, { availableBytes: 1.0 * GiB, psiSomeAvg10: 0 })?.action).toBe("in");
+    expect(ctrl.target).toBe(3);
+    expect(ctrl.decide(3, 5, 123_000, { availableBytes: 1.0 * GiB, psiSomeAvg10: 0 })).toBeNull();
+    expect(ctrl.decide(3, 5, 126_000, { availableBytes: 4 * GiB, psiSomeAvg10: 12 })?.to).toBe(2);
+    // Holds after scale-in until scaleOutCooldownMs passes.
+    expect(ctrl.decide(2, 5, 140_000, roomy)).toBeNull();
+    expect(ctrl.decide(2, 5, 156_000, roomy)?.to).toBe(3);
+  });
+
+  it("batch defaults to auto-parallel, scales out when headroom allows, and keeps explicit --parallel fixed", async () => {
+    const GiB = 1024 ** 3;
+    const tasks = ["hotel_filter", "cookie_wall", "date_format", "qty_stepper", "carousel_next"];
+    const verified = Object.fromEntries(tasks.map((t) => [t, true]));
+    const releases: (() => void)[] = [];
+    let gateOpen = false;
+    let running = 0;
+    let peakRunning = 0;
+    let clock = 0;
+    const openGate = () => {
+      gateOpen = true;
+      while (releases.length) releases.shift()?.();
+    };
+    const base = fake(verified);
+    const outAuto = tmpPath();
+    const depsAuto: Deps = {
+      ...base.deps,
+      now: () => clock,
+      sleep: async (ms) => {
+        // Yield briefly so launched runs finish setup and enter acpx before virtual clock advances.
+        await new Promise((r) => setTimeout(r, 10));
+        clock += ms;
+        if (peakRunning >= 4 || clock >= 120_000) openGate();
+      },
+      memorySnapshot: () => ({ availableBytes: 5 * GiB, psiSomeAvg10: 0 }),
+      acpx: async (acpxArgv, run) => {
+        running++;
+        peakRunning = Math.max(peakRunning, running);
+        if (peakRunning >= 4) openGate();
+        if (!gateOpen) await new Promise<void>((resolve) => releases.push(resolve));
+        running--;
+        return base.deps.acpx(acpxArgv, run);
+      },
+    };
+    await batch(["--tasks", tasks.join(","), "--model", "m", "--out", outAuto, "--max-parallel", "4"], depsAuto);
+    expect(peakRunning).toBeGreaterThanOrEqual(Math.min(4, tasks.length));
+    expect(readEvents(join(outAuto, "results.jsonl"))).toHaveLength(tasks.length);
+    if (MAX_RUNNING < 4) {
+      expect(base.output.some((line) => line.startsWith(`AUTO_PARALLEL start=${MAX_RUNNING} max=4`))).toBe(true);
+      expect(base.output.some((line) => line.startsWith("SCALE out "))).toBe(true);
+      expect(readBatches(base.deps.registry())[0]?.parallel).toBe(4);
+    }
+
+    // Explicit --parallel rejects --max-parallel and never probes OS memory.
+    let probed = 0;
+    const baseFixed = fake({ hotel_filter: true });
+    const depsFixed: Deps = {
+      ...baseFixed.deps,
+      memorySnapshot: () => {
+        probed++;
+        return { availableBytes: 5 * GiB, psiSomeAvg10: 0 };
+      },
+    };
+    await expect(batch([...args(tmpPath()), "--parallel", "2", "--max-parallel", "4"], depsFixed)).rejects.toThrow(
+      "--max-parallel cannot be combined with --parallel",
+    );
+    await batch([...args(tmpPath()), "--parallel", "1"], depsFixed);
+    expect(probed).toBe(0);
   });
 });

@@ -15,7 +15,7 @@ import { DatabaseSync } from "node:sqlite";
  * Physical cores, not SMT threads (runs are processes; their browsers have threads of their own): unique
  * (socket, core) pairs on Linux, sysctl on macOS, the logical count elsewhere.
  */
-function physicalCores(): number {
+export function physicalCores(): number {
   const logical = Math.max(1, cpus().length);
   try {
     if (process.platform === "linux") {
@@ -90,6 +90,8 @@ export interface Registration {
   starting(): void;
   /** beforeAll is done and the runs are starting: the batch is running. */
   running(): void;
+  /** Updates the batch's active parallel target (used by auto-parallel scaling for `npm run progress`). */
+  setParallel(parallel: number): void;
   /** Run `seq` is under way, in this home. */
   start(seq: number, home: string): void;
   finish(seq: number): void;
@@ -240,6 +242,8 @@ export function register(file: string, info: BatchInfo, runs: PlannedRun[]): Reg
       }),
     starting: () => void run("UPDATE batches SET phase = 'starting' WHERE id = ? AND ended_at IS NULL", id),
     running: () => void run("UPDATE batches SET phase = 'running' WHERE id = ? AND ended_at IS NULL", id),
+    setParallel: (parallel) =>
+      void run("UPDATE batches SET parallel = ? WHERE id = ? AND ended_at IS NULL", parallel, id),
     start: (seq, home) =>
       void run(
         "UPDATE runs SET state = 'running', home = ?, started_at = ? WHERE batch = ? AND seq = ?",

@@ -10,8 +10,14 @@ import { reapSession } from "../session-reaper.ts";
 import { releaseResearchWeb } from "../web.ts";
 import { ACPX_VERSION, totalUsage } from "./acpx.ts";
 import { AGENT_CHOICES, agentFor, DEFAULT_AGENT } from "./agents/index.ts";
+import {
+  AUTO_PARALLEL_POLL_MS,
+  AutoParallelController,
+  formatScaleEvent,
+  readMemorySnapshot,
+} from "./auto-parallel.ts";
 import { defaults } from "./deps.ts";
-import { checkOut, MAX_RUNNING, type Registration, register } from "./registry.ts";
+import { checkOut, MAX_RUNNING, physicalCores, type Registration, register } from "./registry.ts";
 import { cleanCommit, leaseWeb, runTask } from "./runner.ts";
 import { refreshSessions, saveKey, trySessions } from "./sessions.ts";
 import { jsonLines, list } from "./shared.ts";
@@ -21,7 +27,7 @@ import type { AgentAdapter, Deps, Job, Json, MemoryArm } from "./types.ts";
 
 const USAGE =
   `usage: node research/batch.ts [--tasks A,B,webarena/0] [--webarena 0,11] (give one or both) [--model MODEL] --out DIR ` +
-  `[--agent ${AGENT_CHOICES.join("|")}] [--repeat N] [--parallel N] [--serial A,B,webarena/0] [--reset-serial] [--full] ` +
+  `[--agent ${AGENT_CHOICES.join("|")}] [--repeat N] [--parallel N | --max-parallel N] [--serial A,B,webarena/0] [--reset-serial] [--full] ` +
   "[--eval-every N] [--max-ng N] [--memory cold|warmup | --memory-from DIR] [--playbooks on|off] [--shared-browser]";
 
 const split = (text: string | undefined) => (text ?? "").split(",").filter(Boolean);
@@ -35,7 +41,8 @@ function readOptions(argv: string[], deps: Deps) {
       webarena: { type: "string" },
       agent: { type: "string" },
       repeat: { type: "string", default: "1" },
-      parallel: { type: "string", default: String(MAX_RUNNING) },
+      parallel: { type: "string" },
+      "max-parallel": { type: "string" },
       serial: { type: "string" },
       "reset-serial": { type: "boolean", default: false },
       model: { type: "string" },
@@ -56,14 +63,20 @@ function readOptions(argv: string[], deps: Deps) {
   // Snapshot when verification starts, so the children use the model the parent has selected right now.
   const model = values.model ?? (adapter.callerModel ? adapter.callerModel(deps) : adapter.defaultModel);
   const repeat = Number(values.repeat);
-  const asked = Number(values.parallel);
+  const explicitParallel = values.parallel !== undefined;
+  if (explicitParallel && values["max-parallel"] !== undefined) {
+    throw new Error("--max-parallel cannot be combined with --parallel");
+  }
+  const asked = explicitParallel ? Number(values.parallel) : MAX_RUNNING;
+  const askedMax =
+    values["max-parallel"] === undefined ? Math.max(MAX_RUNNING, physicalCores()) : Number(values["max-parallel"]);
   const positive = (n: number) => Number.isInteger(n) && n >= 1;
   const evalEvery = Number(values["eval-every"]);
   const maxNg = values["max-ng"] === undefined ? null : Number(values["max-ng"]);
   const given = [values.tasks, values.webarena].filter(Boolean).length;
   // An agent with a default model needs one; one with none (a caller's own, or no --model at all) omits it.
   const needsModel = adapter.defaultModel !== null;
-  const counts = positive(repeat) && positive(asked) && (evalEvery === 0 || positive(evalEvery));
+  const counts = positive(repeat) && positive(asked) && positive(askedMax) && (evalEvery === 0 || positive(evalEvery));
   if (given === 0 || !values.out || !counts || (maxNg !== null && !positive(maxNg)) || (needsModel && !model))
     throw new Error(USAGE);
   const specs = [...split(values.tasks), ...split(values.webarena).map((id) => `webarena/${id}`)];
@@ -77,7 +90,9 @@ function readOptions(argv: string[], deps: Deps) {
     throw new Error(`--shared-browser cannot be combined with WIZ_BROWSER_ENGINE=${process.env.WIZ_BROWSER_ENGINE}`);
   }
   // Runs that share one memory folder take turns, so that no run's record is lost to another's.
-  const parallel = memory?.arm === "warmup" ? 1 : asked;
+  const autoParallel = !explicitParallel && memory?.arm !== "warmup";
+  const parallel = memory?.arm === "warmup" ? 1 : autoParallel ? Math.min(asked, askedMax) : asked;
+  const maxParallel = autoParallel ? Math.max(parallel, askedMax) : parallel;
   if (memory?.arm === "warmup" && asked > 1) deps.out("NOTE: --memory warmup runs one at a time");
   return {
     adapter,
@@ -86,6 +101,8 @@ function readOptions(argv: string[], deps: Deps) {
     full,
     repeat,
     parallel,
+    maxParallel,
+    autoParallel,
     specs,
     serial: values.serial,
     resetSerial: values["reset-serial"],
@@ -213,6 +230,8 @@ interface Batch {
   model: string | null;
   full: boolean;
   parallel: number;
+  maxParallel: number;
+  autoParallel: boolean;
   resetSerial: boolean;
   out: string;
   results: string;
@@ -486,27 +505,68 @@ async function runTurn(
     );
   }
   const firstOfKind = new Set<string>();
-  const slots = Math.max(1, Math.min(parallel, queued.length));
   let failure: unknown = null;
+  const runOne = async (next: Queued, serial: boolean, exclusive: boolean) => {
+    const seq = pending.indexOf(next);
+    try {
+      const started = (home: string) => registration.start(seq, home);
+      const home = await runQueued(batch, next, serial, exclusive, firstOfKind, started);
+      await cleanLeftSessions(home, deps);
+      // After the run's browsers are gone.
+      registration.finish(seq);
+      deps.out(deps.progress());
+    } catch (caught) {
+      failure = caught;
+    }
+  };
   /** Takes the next run until the queue is empty, or until any slot has stopped the batch. */
   const work = async (queue: Queued[], exclusive: boolean) => {
     while (!failure && !batch.stop && queue.length > 0) {
-      const next = queue.shift() as Queued;
-      const seq = pending.indexOf(next);
-      try {
-        const started = (home: string) => registration.start(seq, home);
-        const home = await runQueued(batch, next, queue === later, exclusive, firstOfKind, started);
-        await cleanLeftSessions(home, deps);
-        // After the run's browsers are gone.
-        registration.finish(seq);
-        deps.out(deps.progress());
-      } catch (caught) {
-        failure = caught;
-      }
+      await runOne(queue.shift() as Queued, queue === later, exclusive);
     }
   };
+  const workQueued = async () => {
+    if (queued.length === 0) return;
+    const initial = Math.max(1, Math.min(parallel, queued.length));
+    const max = batch.autoParallel ? Math.max(initial, Math.min(batch.maxParallel, queued.length)) : initial;
+    const controller = new AutoParallelController({ initial, max, startedAt: deps.now() });
+    const snapshotFn = deps.memorySnapshot ?? readMemorySnapshot;
+    if (batch.autoParallel && max > initial) {
+      deps.out(`AUTO_PARALLEL start=${initial} max=${max}`);
+    }
+    const inFlight = new Set<Promise<void>>();
+    const launch = () => {
+      const p = runOne(queued.shift() as Queued, false, false);
+      inFlight.add(p);
+      void p.finally(() => inFlight.delete(p));
+    };
+    while (!failure && !batch.stop && (queued.length > 0 || inFlight.size > 0)) {
+      if (batch.autoParallel && queued.length > 0) {
+        const snapshot = snapshotFn();
+        const decision = controller.decide(inFlight.size, queued.length, deps.now(), snapshot);
+        if (decision) {
+          registration.setParallel(decision.to);
+          deps.out(formatScaleEvent(decision, inFlight.size, snapshot));
+        }
+      }
+      while (!failure && !batch.stop && queued.length > 0 && inFlight.size < controller.target) {
+        launch();
+      }
+      if (inFlight.size === 0) break;
+      if (queued.length === 0) {
+        await Promise.all(inFlight);
+        break;
+      }
+      if (batch.autoParallel) {
+        await Promise.race([...inFlight, deps.sleep(AUTO_PARALLEL_POLL_MS)]);
+      } else {
+        await Promise.race(inFlight);
+      }
+    }
+    await Promise.all(inFlight);
+  };
   try {
-    await Promise.all(Array.from({ length: slots }, () => work(queued, false)));
+    await workQueued();
     await work(exclusiveQueued, true);
     await work(later, true);
   } finally {
@@ -563,6 +623,8 @@ export async function batch(argv: string[], deps: Deps = defaults): Promise<void
     full,
     repeat,
     parallel,
+    maxParallel,
+    autoParallel,
     resetSerial,
     evalEvery,
     maxNg,
@@ -606,6 +668,8 @@ export async function batch(argv: string[], deps: Deps = defaults): Promise<void
     model,
     full,
     parallel,
+    maxParallel,
+    autoParallel,
     resetSerial,
     out,
     results,

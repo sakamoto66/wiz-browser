@@ -203,6 +203,8 @@ export interface Deps {
   }) => Promise<{ url: string; fixtureBaseUrl?: string; stop(): Promise<void> }>;
   /** Starts one shared headless browser for the whole batch (`--shared-browser`). */
   startSharedBrowser?: () => Promise<{ url: string; pid?: number; engine?: string; stop(): Promise<void> }>;
+  /** Reads current OS memory headroom for auto-parallel scaling. */
+  memorySnapshot?: () => { availableBytes: number | null; psiSomeAvg10: number | null };
   /** Checks whether a detached MCP server process referencing `runDir` is still alive during run teardown. */
   hasLiveMcpForRunDir?: (runDir: string) => boolean;
   git(...args: string[]): string;

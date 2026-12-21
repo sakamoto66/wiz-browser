@@ -12,6 +12,7 @@ import { runAcpx } from "./acpx-run.ts";
 import { codexHookHash } from "./agents/codex/index.ts";
 import { opencodeParentModel } from "./agents/opencode/index.ts";
 import { piDefaultModel } from "./agents/pi/index.ts";
+import { readMemorySnapshot } from "./auto-parallel.ts";
 import { detectCallerAgent } from "./detect.ts";
 import { registryFile } from "./registry.ts";
 import { startSharedChrome } from "./shared-browser.ts";
@@ -108,6 +109,7 @@ export const defaults: Deps = {
   startWebArenaSite: (site) => webarenaSiteCommand("startWebArenaSite", "start-site", site),
   startCloakBrowser: (options) => startCloakBrowserContainer(options),
   startSharedBrowser: () => startSharedChrome(),
+  memorySnapshot: () => readMemorySnapshot(),
   // trimEnd only: a status line's leading space is porcelain's first status column, and cleanCommit parses it.
   git: (...args) => execFileSync("git", args, { encoding: "utf8", stdio: "pipe" }).trimEnd(),
   out: (text) => process.stdout.write(`${text}\n`),
