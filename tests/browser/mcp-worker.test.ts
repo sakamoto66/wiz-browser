@@ -43,7 +43,8 @@ test("a session is held by a child of the server, which survives that child bein
     const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
     const opened = await call("browser_do", { goal: "g", url });
     expect(opened.text).toContain("needs_plan");
-    expect((await call("browser_read", { mode: "elements" })).text).toContain("Go");
+    const sid = JSON.parse(opened.text).session as string;
+    expect((await call("browser_read", { session: sid, mode: "elements" })).text).toContain("Go");
 
     const [worker] = childrenOf(transport.pid as number);
     const browsers = childrenOf(worker);
@@ -51,7 +52,7 @@ test("a session is held by a child of the server, which survives that child bein
     process.kill(worker, "SIGKILL");
     await processGone(browsers[0]); // The server stops what the dead process could not.
 
-    const after = await call("browser_read", { mode: "elements" });
+    const after = await call("browser_read", { session: sid, mode: "elements" });
     expect(after).toMatchObject({ error: true });
     expect(after.text).toContain("No active session");
     expect((await client.listTools()).tools.length).toBeGreaterThan(0);
@@ -61,9 +62,9 @@ test("a session is held by a child of the server, which survives that child bein
   }
 }, 90_000);
 
-test("two MCP server processes get isolated default sessions and block cross-process access to locked sessions", async () => {
+test("two MCP server processes allocate isolated sessions per url call and block cross-process access to locked sessions", async () => {
   const server = createServer((req, response) => {
-    const label = req.url === "/two" ? "PageTwo" : "PageOne";
+    const label = req.url === "/two" ? "PageTwo" : req.url === "/three" ? "PageThree" : "PageOne";
     response.writeHead(200, { "content-type": "text/html" }).end(`<title>${label}</title><button>${label}</button>`);
   });
   await new Promise<void>((resolve) => server.listen(0, resolve));
@@ -91,19 +92,29 @@ test("two MCP server processes get isolated default sessions and block cross-pro
   const c2 = await startClient("mcp-iso-2");
   try {
     const open1 = await c1.call("browser_do", { goal: "open one", url: `${baseUrl}/one` });
+    const open1b = await c1.call("browser_do", { goal: "open three", url: `${baseUrl}/three` });
     const open2 = await c2.call("browser_do", { goal: "open two", url: `${baseUrl}/two` });
     expect(open1.error).toBe(false);
+    expect(open1b.error).toBe(false);
     expect(open2.error).toBe(false);
 
     const s1 = JSON.parse(open1.text).session as string;
+    const s1b = JSON.parse(open1b.text).session as string;
     const s2 = JSON.parse(open2.text).session as string;
-    expect(s1).not.toBe("default");
-    expect(s2).not.toBe("default");
-    expect(s1).not.toBe(s2);
+    expect(new Set([s1, s1b, s2, "default"]).size).toBe(4);
 
-    // Each client reads only its own default session.
-    expect((await c1.call("browser_read", { mode: "elements" })).text).toContain("PageOne");
-    expect((await c2.call("browser_read", { mode: "elements" })).text).toContain("PageTwo");
+    // Omitting session on read returns an error listing only this server's active sessions.
+    const omittedRead = await c1.call("browser_read", { mode: "elements" });
+    expect(omittedRead.error).toBe(true);
+    expect(omittedRead.text).toContain("`session` is required");
+    expect(omittedRead.text).toContain(s1);
+    expect(omittedRead.text).toContain(s1b);
+    expect(omittedRead.text).not.toContain(s2);
+
+    // Each client reads only its own session handle.
+    expect((await c1.call("browser_read", { session: s1, mode: "elements" })).text).toContain("PageOne");
+    expect((await c1.call("browser_read", { session: s1b, mode: "elements" })).text).toContain("PageThree");
+    expect((await c2.call("browser_read", { session: s2, mode: "elements" })).text).toContain("PageTwo");
 
     // Client 2 cannot hijack, read, or close Client 1's locked session by explicit name.
     const hijackDo = await c2.call("browser_do", { session: s1, goal: "hijack", url: `${baseUrl}/two` });
@@ -116,15 +127,17 @@ test("two MCP server processes get isolated default sessions and block cross-pro
     expect(hijackClose.error).toBe(true);
     expect(hijackClose.text).toContain("is busy");
 
-    // Killing Client 2's worker must not tear down Client 1's session.
+    // Killing Client 2's worker must not tear down Client 1's sessions.
     const [worker2] = childrenOf(c2.transport.pid as number);
     process.kill(worker2, "SIGKILL");
     await processGone(worker2);
-    expect((await c1.call("browser_read", { mode: "elements" })).text).toContain("PageOne");
+    expect((await c1.call("browser_read", { session: s1, mode: "elements" })).text).toContain("PageOne");
 
-    // Closing Client 1's session succeeds and releases the lock.
-    const close1 = await c1.call("browser_session", { action: "close", status: "abandoned" });
+    // Closing Client 1's sessions succeeds and releases the locks.
+    const close1 = await c1.call("browser_session", { action: "close", session: s1, status: "abandoned" });
+    const close1b = await c1.call("browser_session", { action: "close", session: s1b, status: "abandoned" });
     expect(close1.error).toBe(false);
+    expect(close1b.error).toBe(false);
     expect(JSON.parse(close1.text).session).toBe(s1);
   } finally {
     await c2.client.close();

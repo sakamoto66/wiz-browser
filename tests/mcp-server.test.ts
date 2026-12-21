@@ -143,15 +143,23 @@ test("MCP server exposes exactly 7 compact browser_* tools and concise instructi
     }
 
     // Exercise session profile_list / auth_list / close already_closed, and reject internal close statuses
-    for (const action of ["profile_list", "auth_list", "close"] as const) {
+    for (const action of ["profile_list", "auth_list"] as const) {
       const res = await client.callTool({ name: "browser_session", arguments: { action } });
       expect(res.isError, action).not.toBe(true);
     }
+    const missingClose = await client.callTool({ name: "browser_session", arguments: { action: "close" } });
+    expect(missingClose.isError).toBe(true);
+    expect((missingClose.content as { text: string }[])[0].text).toContain("`session` is required");
+    const alreadyClosed = await client.callTool({
+      name: "browser_session",
+      arguments: { action: "close", session: "missing-session" },
+    });
+    expect(alreadyClosed.isError).not.toBe(true);
 
     for (const internalStatus of ["shutdown", "closed_by_page"]) {
       const rejected = await client.callTool({
         name: "browser_session",
-        arguments: { action: "close", status: internalStatus },
+        arguments: { action: "close", session: "missing-session", status: internalStatus },
       });
       expect(rejected.isError, internalStatus).toBe(true);
       expect((rejected.content as { text: string }[])[0].text).toContain("Invalid close status");
@@ -978,7 +986,7 @@ function joinTmp(name: string): string {
   return `${tmpPath()}/${name}`;
 }
 
-test("newMcpSessionId and runMcpStdioServer assign distinct non-default session ids per server", async () => {
+test("MCP allocates a fresh session per browser_do(url/playbook) without session and rejects omitted session otherwise", async () => {
   const idA = newMcpSessionId();
   const idB = newMcpSessionId();
   expect(idA).not.toBe(session.DEFAULT_ID);
@@ -1010,6 +1018,7 @@ test("newMcpSessionId and runMcpStdioServer assign distinct non-default session 
       toolHooks: {
         beforeTool(name, args) {
           seen.push({ name, session: args.session });
+          if (name === "browser_do") throw new Error("stop before launch");
           return { args };
         },
       },
@@ -1042,17 +1051,49 @@ test("newMcpSessionId and runMcpStdioServer assign distinct non-default session 
   const server1 = await startOne();
   const server2 = await startOne();
   try {
-    await server1.call(2, "browser_session", { action: "close" });
-    await server2.call(2, "browser_session", { action: "close" });
-    await server1.call(3, "browser_session", { action: "close", session: "   " });
-    await server1.call(4, "browser_session", { action: "close", session: "explicit-id" });
+    // Omitted session with url or playbook allocates a fresh id on each call (even within one server).
+    await server1.call(2, "browser_do", { goal: "g1", url: "https://example.test" });
+    await server1.call(3, "browser_do", { goal: "g2", url: "https://example.test" });
+    await server1.call(4, "browser_do", { playbook: "demo/flow" });
+    await server2.call(2, "browser_do", { goal: "g3", url: "https://example.test" });
+    await server1.call(5, "browser_session", { action: "close", session: "  explicit-id  " });
 
-    expect(seen).toHaveLength(4);
-    expect(seen[0].session).not.toBe(session.DEFAULT_ID);
-    expect(seen[1].session).not.toBe(session.DEFAULT_ID);
-    expect(seen[0].session).not.toBe(seen[1].session);
-    expect(seen[2].session).toBe(seen[0].session);
-    expect(seen[3].session).toBe("explicit-id");
+    expect(seen).toHaveLength(5);
+    const [s1, s2, s3, s4, s5] = seen.map((entry) => entry.session);
+    expect(new Set([s1, s2, s3, s4]).size).toBe(4);
+    for (const sid of [s1, s2, s3, s4]) expect(sid).not.toBe(session.DEFAULT_ID);
+    expect(s5).toBe("explicit-id");
+
+    // Calls without session that do not start a new session fail with a clear error.
+    let nextId = 10;
+    for (const [name, args] of [
+      ["browser_do", { goal: "continue without session" }],
+      ["browser_do", { goal: "whitespace url", url: "   ", session: "   " }],
+      ["browser_read", { mode: "summary" }],
+      ["browser_act", { action: "wait" }],
+      ["browser_verify", { checks: ["text:OK"] }],
+      ["browser_inspect", { what: "tabs" }],
+      ["browser_session", { action: "close" }],
+      ["browser_session", { action: "auth_save", name: "acct" }],
+      ["browser_playbook", { action: "save", id: "demo/x", from_session: true }],
+    ] as const) {
+      const res = await server1.call(nextId++, name, args);
+      expect(res?.isError, `${name} ${JSON.stringify(args)}`).toBe(true);
+      const text = res?.content?.[0]?.text ?? "";
+      expect(text, name).toContain("`session` is required");
+      if (name === "browser_do") expect(text).toContain("url");
+    }
+
+    // Non-session-scoped calls work without session.
+    for (const [name, args] of [
+      ["browser_session", { action: "list" }],
+      ["browser_session", { action: "profile_list" }],
+      ["browser_session", { action: "auth_list" }],
+      ["browser_playbook", { action: "list" }],
+    ] as const) {
+      const res = await server1.call(nextId++, name, args);
+      expect(res?.isError, `${name} ${JSON.stringify(args)}`).not.toBe(true);
+    }
   } finally {
     await server1.stop();
     await server2.stop();

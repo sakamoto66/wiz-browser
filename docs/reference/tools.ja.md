@@ -16,7 +16,7 @@
 | [`browser_playbook`](#browser_playbook) | サイトプロファイル、Playbook、録画、サイト記憶 |
 | [`browser_session`](#browser_session) | セッションの終了と一覧、保存プロファイル、保存ログイン |
 
-どのツールも `session`（既定は MCP サーバーのプロセスごとに固有の ID。別プロセスがロック中の名前を明示すると busy エラー）を受け取ります。[セッションとログイン](configuration.ja.md#セッションとログイン)を参照してください。
+`browser_do` で `session` を省略して `url` または `playbook` を渡すと新しいセッションを開き、返答の `session` で ID を返します。継続・遷移・`read`/`act`/`verify`/`inspect`/`close`/`auth_save`/`save(from_session)` ではその `session` ID が必須で、省略するとエラーになります。別プロセスがロック中の名前を明示すると busy エラーです。[セッションとログイン](configuration.ja.md#セッションとログイン)を参照してください。
 
 ### 役割分担
 

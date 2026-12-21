@@ -368,10 +368,15 @@ test("MCP browser_do captures screenshots and HAR beside log when screenshots/ha
       name: "browser_do",
       arguments: { url: baseUrl, goal: "Search Sapporo with artifacts", screenshots: true, har: true },
     });
-    expect(JSON.parse((prime.content as { text: string }[])[0].text).status).toBe("needs_plan");
+    const primePayload = JSON.parse((prime.content as { text: string }[])[0].text) as {
+      status: string;
+      session: string;
+    };
+    expect(primePayload.status).toBe("needs_plan");
     const res = await client.callTool({
       name: "browser_do",
       arguments: {
+        session: primePayload.session,
         checklist: GOAL_ITEMS,
         url: baseUrl,
         goal: "Search Sapporo with artifacts",

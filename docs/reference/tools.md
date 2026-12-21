@@ -16,7 +16,7 @@ What the seven MCP tools take, do and return. The exact input schema of each too
 | [`browser_playbook`](#browser_playbook) | Site profiles, playbooks, recordings, site memory |
 | [`browser_session`](#browser_session) | Close and list sessions, saved profiles, saved logins |
 
-Every tool takes `session` (default: a unique ID per MCP server process; an explicit name locked by another process returns a busy error); see [Sessions and sign-in](configuration.md#sessions-and-sign-in).
+Omitting `session` on `browser_do` with `url` or `playbook` opens a new session and returns its `session` id. Pass that `session` id to continue, navigate, read, act, verify, inspect, close, save auth, or distill from a session; omitting it otherwise returns an error. An explicit name locked by another process returns a busy error. See [Sessions and sign-in](configuration.md#sessions-and-sign-in).
 
 ### Who does what
 

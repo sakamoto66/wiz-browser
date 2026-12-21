@@ -35,15 +35,73 @@ function packageVersion(): string {
 
 const inFlightClosesFor = new WeakMap<Set<Promise<unknown>>, Set<Promise<unknown>>>();
 
-/** Generates a session id unique to one MCP server process (matches session-paths ID_PATTERN). */
+/** Generates a fresh session id for a new MCP session (matches session-paths ID_PATTERN). */
 export function newMcpSessionId(): string {
   return `mcp-${process.pid}-${randomBytes(4).toString("hex")}`;
 }
 
-function withDefaultSession(args: Record<string, unknown>, defaultSessionId?: string): Record<string, unknown> {
-  if (!defaultSessionId) return args;
-  if (typeof args.session === "string" && args.session.trim()) return args;
-  return { ...args, session: defaultSessionId };
+const SESSION_REQUIRED_TOOLS = new Set(["browser_read", "browser_act", "browser_verify", "browser_inspect"]);
+
+function hasText(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+function requiresSession(name: string, args: Record<string, unknown>): boolean {
+  if (SESSION_REQUIRED_TOOLS.has(name)) return true;
+  if (name === "browser_session") return args.action === "close" || args.action === "auth_save";
+  if (name === "browser_playbook") return args.action === "save" && Boolean(args.from_session);
+  return false;
+}
+
+function missingSessionError(name: string, ownedSessions: ReadonlySet<string>): string {
+  const startHint =
+    name === "browser_do" ? " To start a new session, pass `url` or `playbook` (a new `session` id is returned)." : "";
+  const activeHint =
+    ownedSessions.size > 0 ? ` Active sessions in this MCP server: ${[...ownedSessions].join(", ")}.` : "";
+  return `\`session\` is required for ${name}. Pass the \`session\` id returned by \`browser_do\`.${startHint}${activeHint}`;
+}
+
+/**
+ * Resolves `args.session` for an MCP tool call:
+ * - Explicit `session` is kept (trimmed).
+ * - Omitted `session` on `browser_do` with `url` or `playbook` starts a new session with a fresh id.
+ * - Omitted `session` on any other session-scoped call is rejected with an actionable error.
+ */
+function resolveCallSession(
+  name: string,
+  rawArgs: Record<string, unknown>,
+  ownedSessions: ReadonlySet<string>,
+): { args: Record<string, unknown> } | { error: string } {
+  if (hasText(rawArgs.session)) {
+    const trimmed = rawArgs.session.trim();
+    return { args: trimmed === rawArgs.session ? rawArgs : { ...rawArgs, session: trimmed } };
+  }
+  if (name === "browser_do") {
+    if (hasText(rawArgs.url) || hasText(rawArgs.playbook)) {
+      return { args: { ...rawArgs, session: newMcpSessionId() } };
+    }
+    return { error: missingSessionError(name, ownedSessions) };
+  }
+  if (requiresSession(name, rawArgs)) {
+    return { error: missingSessionError(name, ownedSessions) };
+  }
+  return { args: rawArgs };
+}
+
+function updateOwnedSessions(
+  name: string,
+  args: Record<string, unknown>,
+  result: unknown,
+  ownedSessions: Set<string>,
+): void {
+  const payload = result && typeof result === "object" ? (result as Record<string, unknown>) : null;
+  if (name === "browser_do" && payload && typeof payload.session === "string") {
+    if (payload.closed === true) ownedSessions.delete(payload.session);
+    else ownedSessions.add(payload.session);
+  } else if (name === "browser_session" && args.action === "close") {
+    const sid = typeof payload?.session === "string" ? payload.session : hasText(args.session) ? args.session : null;
+    if (sid) ownedSessions.delete(sid);
+  }
 }
 
 export function createMcpServer(options?: {
@@ -54,11 +112,10 @@ export function createMcpServer(options?: {
   /** Tools removed from the advertised list and rejected when called (research runs only). */
   disabledTools?: ReadonlySet<string>;
   instructions?: string;
-  /** Session id used when a tool call omits `session`. */
-  defaultSessionId?: string;
   /** Runs the tool calls in a process of their own; toolHooks are then that process's. */
   worker?: ReturnType<typeof sessionWorker>;
 }): Server {
+  const ownedSessions = new Set<string>();
   const server = new Server(
     { name: "wiz-browser", version: packageVersion() },
     {
@@ -96,7 +153,14 @@ export function createMcpServer(options?: {
         content: [{ type: "text", text: JSON.stringify({ error: `Tool ${name} is not available in this run` }) }],
       };
     }
-    const args = withDefaultSession((rawArgs ?? {}) as Record<string, unknown>, options?.defaultSessionId);
+    const resolved = resolveCallSession(name, (rawArgs ?? {}) as Record<string, unknown>, ownedSessions);
+    if ("error" in resolved) {
+      return {
+        isError: true,
+        content: [{ type: "text", text: JSON.stringify({ error: resolved.error }) }],
+      };
+    }
+    const args = resolved.args;
     const closeSet = options?.inFlight ? inFlightClosesFor.get(options.inFlight) : undefined;
     let isClose = isCloseToolCall(name, args);
     let run!: Promise<{ isError?: boolean; content: Array<{ type: string; text: string }> }>;
@@ -113,11 +177,13 @@ export function createMcpServer(options?: {
                 else closeSet?.delete(run);
               },
             });
+        updateOwnedSessions(name, args, result, ownedSessions);
         return {
           content: [{ type: "text", text: compactJson(result) }],
         };
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
+        if (message.includes("browser process died")) ownedSessions.clear();
         return {
           isError: true,
           content: [{ type: "text", text: JSON.stringify({ error: message }) }],
@@ -143,13 +209,10 @@ export async function runMcpStdioServer(options?: {
   stdout?: Writable;
   disabledTools?: ReadonlySet<string>;
   instructions?: string;
-  /** Session id used when a tool call omits `session`. Defaults to a unique ID per MCP server process. */
-  defaultSessionId?: string;
   /** Run the sessions in a child process (what the shipped server does). Absent: in this process (tests). */
   worker?: WorkerSpec;
 }): Promise<void> {
   enablePersistentMode(true);
-  const defaultSessionId = options?.defaultSessionId ?? newMcpSessionId();
   const stdin = options?.stdin ?? process.stdin;
   const stdout = options?.stdout ?? process.stdout;
   const inFlight = new Set<Promise<unknown>>();
@@ -166,7 +229,6 @@ export async function runMcpStdioServer(options?: {
     isAbortingShutdown: () => abortingShutdown,
     disabledTools: options?.disabledTools,
     instructions: options?.instructions,
-    defaultSessionId,
   });
   const transport = new StdioServerTransport(stdin, stdout);
 
