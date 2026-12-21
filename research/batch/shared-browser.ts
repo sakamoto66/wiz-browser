@@ -9,9 +9,11 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { sleep } from "../../src/core/format.ts";
+import { shellProbe } from "../../src/engines/headless-shell.ts";
 import { alive, exited, terminateProcessGroup } from "../../src/engines/process.ts";
+import { resolveEngine } from "../../src/service/runtime.ts";
 
-export const SHARED_BROWSER_NAME = "shared-chrome";
+export const SHARED_BROWSER_NAME = "shared-browser";
 const DEFAULT_STARTUP_MS = 15_000;
 const DIR_PREFIX = "wiz-browser-shared-";
 const PORT_FILE = "DevToolsActivePort";
@@ -19,6 +21,7 @@ const PORT_FILE = "DevToolsActivePort";
 export interface SharedBrowser {
   url: string;
   pid: number;
+  engine: "chrome" | "headless-shell";
   stop(): Promise<void>;
 }
 
@@ -53,7 +56,7 @@ async function waitForPort(child: ChildProcess, dir: string, startupMs: number):
   const deadline = Date.now() + startupMs;
   while (Date.now() < deadline) {
     if (child.exitCode !== null || child.signalCode !== null || (child.pid && !alive(child.pid))) {
-      throw new Error("Shared Chrome exited before opening a debugging port");
+      throw new Error("Shared browser exited before opening a debugging port");
     }
     if (existsSync(file)) {
       const firstLine = readFileSync(file, "utf8").split(/\r?\n/)[0]?.trim() ?? "";
@@ -62,7 +65,7 @@ async function waitForPort(child: ChildProcess, dir: string, startupMs: number):
     }
     await sleep(50);
   }
-  throw new Error(`Shared Chrome did not open a debugging port within ${startupMs}ms`);
+  throw new Error(`Shared browser did not open a debugging port within ${startupMs}ms`);
 }
 
 async function waitForCdp(url: string, startupMs: number): Promise<void> {
@@ -77,29 +80,42 @@ async function waitForCdp(url: string, startupMs: number): Promise<void> {
     }
     await sleep(50);
   }
-  throw new Error(`Shared Chrome CDP endpoint did not respond within ${startupMs}ms`);
+  throw new Error(`Shared browser CDP endpoint did not respond within ${startupMs}ms`);
+}
+
+/** Resolves which built-in browser binary matches the batch's normal default, so sharing is a single-variable change. */
+function defaultSharedEngine(): "chrome" | "headless-shell" {
+  const resolved = resolveEngine({});
+  if (resolved === "headless-shell") return "headless-shell";
+  if (resolved === "chrome") return "chrome";
+  throw new Error(`--shared-browser only supports chrome or headless-shell (resolved default: ${resolved})`);
 }
 
 /**
- * Starts one headless Chrome with a disposable user-data-dir on a free loopback debugging port.
- * The returned `stop()` is idempotent and tears down the entire process group plus its temp folder.
+ * Starts one headless browser (`headless-shell` or `chrome`, matching the batch's default engine) with a disposable
+ * user-data-dir on a free loopback debugging port. The returned `stop()` is idempotent and tears down the entire
+ * process group plus its temp folder.
  */
 export async function startSharedChrome(options?: {
+  engine?: "chrome" | "headless-shell";
   command?: string;
   startupMs?: number;
   extraArgs?: string[];
 }): Promise<SharedBrowser> {
-  const command = options?.command ?? "google-chrome";
+  const engine = options?.engine ?? defaultSharedEngine();
+  const isShell = engine === "headless-shell";
+  const command = options?.command ?? (isShell ? shellProbe.binary() : "google-chrome");
+  if (!command) throw new Error("chrome-headless-shell was not found (set WIZ_BROWSER_HEADLESS_SHELL)");
   const startupMs = options?.startupMs ?? DEFAULT_STARTUP_MS;
   const dir = mkdtempSync(join(tmpdir(), DIR_PREFIX));
   const args = [
-    "--headless=new",
+    ...(isShell ? [] : ["--headless=new"]),
     "--remote-debugging-port=0",
     `--user-data-dir=${dir}`,
     "--no-first-run",
     "--no-default-browser-check",
     "--hide-crash-restore-bubble",
-    "--window-size=1120,867",
+    isShell ? "--window-size=1120,780" : "--window-size=1120,867",
     ...(options?.extraArgs ?? []),
     "about:blank",
   ];
@@ -126,7 +142,7 @@ export async function startSharedChrome(options?: {
     const port = await waitForPort(child, dir, startupMs);
     const url = `http://127.0.0.1:${port}`;
     await waitForCdp(url, Math.max(1000, startupMs - (Date.now() - start)));
-    return { url, pid, stop };
+    return { url, pid, engine, stop };
   } catch (error) {
     await stop();
     throw error;
@@ -134,7 +150,7 @@ export async function startSharedChrome(options?: {
 }
 
 /**
- * `browsers.json` pointing sessions to the batch's shared Chrome over plain `type: "local"` + `url`,
+ * `browsers.json` pointing sessions to the batch's shared browser over plain `type: "local"` + `url`,
  * which preserves `files`, `downloads`, `allowed_domains`, and `sameHost` while using `browser.newContext()` per session.
  */
 export function sharedBrowserConfig(url: string) {

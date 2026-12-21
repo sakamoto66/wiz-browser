@@ -476,12 +476,14 @@ async function runTurn(
     deps.out("NOTE: running shopping_admin tasks sequentially to prevent Magento ui_bookmark cross-contamination");
   }
   registration.running();
-  let shared: { url: string; pid?: number; stop(): Promise<void> } | null = null;
+  let shared: { url: string; pid?: number; engine?: string; stop(): Promise<void> } | null = null;
   if (batch.sharedBrowser) {
     if (!deps.startSharedBrowser) throw new Error("--shared-browser is not supported in this environment");
     shared = await deps.startSharedBrowser();
     batch.sharedBrowserUrl = shared.url;
-    deps.out(`SHARED_BROWSER ${SHARED_BROWSER_NAME} ${shared.url}${shared.pid ? ` pid=${shared.pid}` : ""}`);
+    deps.out(
+      `SHARED_BROWSER ${SHARED_BROWSER_NAME} ${shared.url}${shared.engine ? ` engine=${shared.engine}` : ""}${shared.pid ? ` pid=${shared.pid}` : ""}`,
+    );
   }
   const firstOfKind = new Set<string>();
   const slots = Math.max(1, Math.min(parallel, queued.length));
