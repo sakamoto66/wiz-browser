@@ -195,6 +195,8 @@ export interface Deps {
   resetWebArenaBookmarks?: () => { container: string; deleted: number } | null;
   /** Recreates a WebArena site container before a --serial task when --reset-serial is set. */
   resetWebArenaSite?: (site: string) => void;
+  /** Starts a WebArena site's container when it is not reachable yet (called when the batch's turn comes). */
+  startWebArenaSite?: (site: string) => void;
   /** Starts a parent-managed disposable CloakBrowser container so license secrets stay out of child runs. */
   startCloakBrowser?: (options?: {
     fixtureDirs?: { hostPath: string; mountPath: string }[];

@@ -7,7 +7,7 @@
 
 ## 1. 環境の起動（Docker）
 
-評価対象のサイトを `uvx webarena-verified env start` で起動します。
+評価対象のサイトを `uvx webarena-verified env start` で起動します。`research/batch.ts` 経由の実行では、順番待ちを終えて実行の順番が来た時点で、そのbatchが必要とするサイトが到達できなければ自動で起動します（手動の `env start` は単体実行用です）。
 
 ```bash
 uvx webarena-verified env start --site shopping_admin

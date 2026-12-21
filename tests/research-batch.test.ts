@@ -1522,6 +1522,31 @@ describe("research/batch.ts", () => {
     expect(host.output.some((line) => line.startsWith("WARNING: could not reset Magento ui_bookmark"))).toBe(true);
   });
 
+  it("starts each WebArena site once when the batch's turn comes, warning and continuing when one cannot start", async () => {
+    const out = tmpPath();
+    const host = fake({});
+    const sitesByTask: Record<number, string[]> = {
+      0: ["reddit"],
+      11: ["shopping_admin"],
+      423: ["shopping_admin", "gitlab"],
+    };
+    const startCalls: string[] = [];
+    const deps: Deps = {
+      ...host.deps,
+      webarenaTaskSites: (id) => sitesByTask[id] ?? [],
+      startWebArenaSite: (site) => {
+        startCalls.push(site);
+        if (site === "gitlab") throw new Error("docker start failed");
+      },
+    };
+    await batch(["--webarena", "0,11,423", "--model", "m", "--out", out], deps);
+    expect(startCalls).toEqual(["reddit", "shopping_admin", "gitlab"]);
+    expect(host.output).toContain("START_SITE site=reddit");
+    expect(host.output).toContain("START_SITE site=shopping_admin");
+    expect(host.output.some((line) => line.startsWith("WARNING: could not start gitlab before the runs"))).toBe(true);
+    expect(readEvents(join(out, "results.jsonl")).map((row) => row.status)).toEqual(["done", "done", "done"]);
+  });
+
   it("resets site containers before --serial runs only when --reset-serial is specified", async () => {
     const sitesByTask: Record<number, string[]> = {
       0: ["reddit"],

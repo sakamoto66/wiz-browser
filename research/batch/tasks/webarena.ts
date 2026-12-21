@@ -138,6 +138,19 @@ export const webarenaSource: TaskSource = {
 
   mustRunExclusively: (job, deps) => Boolean(deps.webarenaTaskSites?.(idOf(job)).includes("shopping_admin")),
   beforeAll(jobs, deps) {
+    // The batch has its turn now: start each site it needs that is not reachable yet, before any run aims at it.
+    const sites = [...new Set(jobs.flatMap((job) => deps.webarenaTaskSites?.(idOf(job)) ?? []))];
+    for (const site of sites) {
+      if (!deps.startWebArenaSite) continue;
+      try {
+        deps.startWebArenaSite(site);
+        deps.out(`START_SITE site=${site}`);
+      } catch (error) {
+        deps.out(
+          `WARNING: could not start ${site} before the runs: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
     const hasShoppingAdmin = deps.webarenaTaskSites
       ? jobs.some((job) => deps.webarenaTaskSites?.(idOf(job)).includes("shopping_admin"))
       : true;
