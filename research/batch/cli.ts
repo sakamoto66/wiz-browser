@@ -415,6 +415,7 @@ async function runPending(
   let reason: "finished" | "stopped" = "stopped";
   try {
     await waitTurn(registration, deps);
+    registration.starting();
     await runTurn(batch, all, queued, exclusiveQueued, later, registration);
     if (!batch.stop) reason = "finished";
   } finally {
@@ -445,6 +446,7 @@ async function runTurn(
   if (parallel > 1 && exclusiveQueued.length > 0) {
     deps.out("NOTE: running shopping_admin tasks sequentially to prevent Magento ui_bookmark cross-contamination");
   }
+  registration.running();
   const firstOfKind = new Set<string>();
   const slots = Math.max(1, Math.min(parallel, queued.length));
   let failure: unknown = null;

@@ -42,14 +42,15 @@ function liveness(run: Run, stallMs: number): string {
 
 const clock = (ms: number) => new Date(ms).toTimeString().slice(0, 8);
 
+/** The run's verdict as one icon, with its kind kept after it: ✓ passed, ✕ failed, … not judged yet. */
 function resultText(run: Run): string {
   switch (run.result) {
     case "ok":
-      return "OK";
+      return "✓";
     case "ng":
-      return `NG ${run.kind ?? ""}`.trim();
+      return `✕ ${run.kind ?? ""}`.trim();
     case "pending":
-      return `pending ${run.kind ?? ""}`.trim();
+      return `… ${run.kind ?? ""}`.trim();
     default:
       return "";
   }

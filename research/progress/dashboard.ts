@@ -93,16 +93,18 @@ const pending = ({ pending }: Summary) => (pending > 0 ? `  pending ${pending}` 
 function openLines(batch: BatchRecord, kept: Kept, now: number): string[] {
   const summary = summarize(batch);
   const waiting = batch.runs.filter((run) => run.state === "waiting").length;
+  // ▷ while beforeAll runs (sites starting, bookmarks resetting), ▶ once the runs themselves are under way.
+  const starting = batch.phase === "starting";
   return [
-    `batch ${batchName(batch)}  ${hostOf(batch)}  started ${time(batch.startedAt, now)}  done ${summary.done}/${summary.total}  OK ${summary.ok}  NG ${summary.ng}${pending(summary)}`,
+    `${starting ? "▷" : "▶"} batch ${batchName(batch)}  ${hostOf(batch)}  started ${time(batch.startedAt, now)}  done ${summary.done}/${summary.total}  OK ${summary.ok}  NG ${summary.ng}${pending(summary)}${starting ? "  (beforeAll)" : ""}`,
     ...batch.runs.filter((run) => run.state === "running").map((run) => runningLine(batch, run, kept, now)),
     ...(waiting > 0 ? [`  … waiting ${waiting}`] : []),
   ];
 }
 
-/** One batch on one line: its name and how its verify()s stand. The ended and scheduled sections share this shape. */
-function batchLine(batch: BatchRecord, summary: Summary): string {
-  return `  ${batchName(batch)}  ${summary.done}/${summary.total}  OK ${summary.ok}  NG ${summary.ng}${pending(summary)}`;
+/** One batch on one line, headed by its state icon: its name and how its verify()s stand. */
+function batchLine(batch: BatchRecord, summary: Summary, icon: string): string {
+  return `  ${icon} ${batchName(batch)}  ${summary.done}/${summary.total}  OK ${summary.ok}  NG ${summary.ng}${pending(summary)}`;
 }
 
 const ENDS: Record<string, string> = { stopped: "  stopped with error", dead: "  process disappeared" };
@@ -111,16 +113,16 @@ function endedLine(batch: BatchRecord): string {
   const summary = summarize(batch);
   const gone = summary.missing ? "  results file missing" : "";
   const how = ENDS[batch.endReason ?? ""] ?? "";
-  return `${batchLine(batch, summary)}${how}${gone}`;
+  return `${batchLine(batch, summary, "■")}${how}${gone}`;
 }
 
 /** A batch waiting for its turn: the same one line as an ended batch, without how it ended. */
-const scheduledLine = (batch: BatchRecord): string => batchLine(batch, summarize(batch));
+const scheduledLine = (batch: BatchRecord): string => batchLine(batch, summarize(batch), "◷");
 
 const MANUAL_RESULT: Record<string, string> = {
-  ok: "OK",
-  ng: "NG",
-  pending: "pending",
+  ok: "✓",
+  ng: "✕",
+  pending: "…",
 };
 
 function manualLine(run: Run, now: number): string {

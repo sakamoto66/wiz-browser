@@ -8,6 +8,7 @@ import {
   claimDashboard,
   dashboardRuns,
   type PlannedRun,
+  readBatches,
   register,
   releaseDashboard,
 } from "../research/batch/registry.ts";
@@ -76,12 +77,12 @@ describe("the dashboard", () => {
     expect(shown).toMatch(
       /batch #2 hab-B {2}claude\/haiku {2}started \d\d:\d\d {2}done 2\/3 {2}OK 1 {2}NG 1 {2}pending 1\n {2}▶ plan_lowest +step 6 /,
     );
-    expect(shown).toContain("Scheduled batches\n  #3 ng10  0/2  OK 0  NG 0  pending 2\nEnded batches (latest)");
-    expect(shown).toContain("  #1 hab-A  2/2  OK 1  NG 1\n");
+    expect(shown).toContain("Scheduled batches\n  ◷ #3 ng10  0/2  OK 0  NG 0  pending 2\nEnded batches (latest)");
+    expect(shown).toContain("  ■ #1 hab-A  2/2  OK 1  NG 1\n");
     expect(shown).not.toContain("SECRET");
     hab.batch.end("stopped");
     ten.batch.end("stopped");
-    expect(screenOf(registry)).toContain("  #2 hab-B  2/3  OK 1  NG 1  pending 1  stopped with error\n");
+    expect(screenOf(registry)).toContain("  ■ #2 hab-B  2/3  OK 1  NG 1  pending 1  stopped with error\n");
   });
 
   it("lists the batches waiting for their turn, one line each in queue order", () => {
@@ -93,10 +94,28 @@ describe("the dashboard", () => {
     const shown = screenOf(registry);
     expect(shown).toContain("batch #1 first");
     expect(shown).toContain(
-      "Scheduled batches\n  #2 next  0/2  OK 0  NG 0  pending 2\n  #3 later  0/1  OK 0  NG 0  pending 1\nEnded batches (latest)",
+      "Scheduled batches\n  ◷ #2 next  0/2  OK 0  NG 0  pending 2\n  ◷ #3 later  0/1  OK 0  NG 0  pending 1\nEnded batches (latest)",
     );
     expect(shown).not.toContain("batch #2 next");
     expect(shown).not.toContain("batch #3 later");
+  });
+
+  it("marks the current batch as starting while beforeAll runs", () => {
+    const registry = join(tmpPath(), "b.db");
+    const first = made(registry, "first", [plan("hotel_filter", 1)], 0);
+    expect(readBatches(registry)[0].phase).toBe("waiting");
+
+    first.batch.starting();
+    expect(readBatches(registry)[0].phase).toBe("starting");
+    const starting = screenOf(registry);
+    expect(starting).toContain("▷ batch #1 first");
+    expect(starting).toContain("(beforeAll)");
+
+    first.batch.running();
+    expect(readBatches(registry)[0].phase).toBe("running");
+    const running = screenOf(registry);
+    expect(running).toContain("▶ batch #1 first");
+    expect(running).not.toContain("(beforeAll)");
   });
 
   it("marks a stale running step with the English no-update label", () => {
@@ -125,7 +144,7 @@ describe("the dashboard", () => {
     db.prepare("UPDATE batches SET pid = 2147483647, pid_start = NULL").run();
     db.close();
 
-    expect(screenOf(registry)).toContain("  #1 dead  0/1  OK 0  NG 0  pending 1  process disappeared\n");
+    expect(screenOf(registry)).toContain("  ■ #1 dead  0/1  OK 0  NG 0  pending 1  process disappeared\n");
   });
 
   it("shows the English results-file-missing label", () => {
@@ -135,7 +154,7 @@ describe("the dashboard", () => {
     batch.batch.end("finished");
     rmSync(batch.out, { recursive: true });
 
-    expect(screenOf(registry)).toContain("  #1 missing  0/1  OK 0  NG 0  pending 1  results file missing\n");
+    expect(screenOf(registry)).toContain("  ■ #1 missing  0/1  OK 0  NG 0  pending 1  results file missing\n");
   });
 
   it("renders manual-run result labels in English without changing task names", () => {
@@ -151,10 +170,10 @@ describe("the dashboard", () => {
     manual("webarena_96");
 
     const shown = screenOf(join(tmpPath(), "none.db"), [root]);
-    expect(shown).toMatch(/hotel_filter\s+done NG/);
-    expect(shown).toMatch(/webarena_94\s+done OK/);
-    expect(shown).toMatch(/webarena_95\s+done NG/);
-    expect(shown).toMatch(/webarena_96\s+done pending/);
+    expect(shown).toMatch(/hotel_filter\s+done ✕/);
+    expect(shown).toMatch(/webarena_94\s+done ✓/);
+    expect(shown).toMatch(/webarena_95\s+done ✕/);
+    expect(shown).toMatch(/webarena_96\s+done …/);
   });
 
   it("lists runs made without a batch, and none of a batch's runs among them", () => {
@@ -164,7 +183,7 @@ describe("the dashboard", () => {
     write(join(hab.homes[0], "runs", "now", "hotel_filter.jsonl"), START("hotel_filter"));
     write(join(root, "runs", "now", "qty_stepper.jsonl"), START("qty_stepper"), { type: "run_end", verified: true });
     const shown = screenOf(registry, [root, hab.out]);
-    expect(shown).toContain("Runs outside batches\n  - qty_stepper              done OK\nScheduled batches");
+    expect(shown).toContain("Runs outside batches\n  - qty_stepper              done ✓\nScheduled batches");
     hab.batch.end("finished");
   });
 

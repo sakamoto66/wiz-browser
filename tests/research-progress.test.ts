@@ -376,9 +376,9 @@ describe("progress board", () => {
     const out = await board(root, "--tasks", "qty_stepper,qty_stepper,hotel_filter,webarena/94");
     expect(out).toContain("[4 tasks] exec: done 1, running 0, interrupted 1, blocked 1");
     expect(out).toContain("Pending: hotel_filter");
-    expect(out).toMatch(/terms_scroll +NG done\/GOAL_REPORTED \(verify NG\).*\(not in plan\)/);
+    expect(out).toMatch(/terms_scroll +✕ done\/GOAL_REPORTED \(verify NG\).*\(not in plan\)/);
     // No run_end, no session, quiet: interrupted, and counted as done.
-    expect(out).toMatch(/webarena_94 +INTERRUPTED pending interrupted \(no run_end\)/);
+    expect(out).toMatch(/webarena_94 +INTERRUPTED … interrupted \(no run_end\)/);
   });
 
   it("counts closed_by_page with verified=null as ng without truncating its status", async () => {
@@ -386,7 +386,7 @@ describe("progress board", () => {
       { task: "hotel_filter", started: ago(15), end: end("closed_by_page", "STALE", null, 1), quiet: 12 },
     ]);
     const out = await board(root, "--tasks", "hotel_filter");
-    expect(out).toMatch(/hotel_filter +NG closed_by_page\/STALE/);
+    expect(out).toMatch(/hotel_filter +✕ closed_by_page\/STALE/);
     expect(out).not.toContain("no verify()");
   });
 
@@ -407,7 +407,7 @@ describe("progress board", () => {
       },
     ]);
     const out = await board(root, "--tasks", "hotel_filter");
-    expect(out).toMatch(/hotel_filter +NG done\/\? \(page_closed\)/);
+    expect(out).toMatch(/hotel_filter +✕ done\/\? \(page_closed\)/);
     expect(out).not.toContain("no verify()");
   });
 

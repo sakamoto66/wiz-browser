@@ -230,6 +230,7 @@ guard の実装:
 - 直近1時間の batch を使わない実行（`$WIZ_BROWSER_HOME`、`~/.wiz-browser`、リポジトリの全 worktree を探します。順番待ちには数えません）
 - 実行予定の batch（順番待ちの列の順に、終了した batch と同じ1行で。次のものから順に全部）
 - 直近に終了した batch 5件
+- 状態は1文字のアイコンでも表します（batch: `▷` 順番が来てbeforeAllの実行中（サイトの起動など）、`▶` 実行中、`◷` 実行予定、`■` 終了。実行結果: `✓` OK、`✕` NG、`…` 未判定）。件数の集計（OK/NGの数）はそのまま数えます
 
 読むのは batch のデータベース、各 batch の `results.jsonl`、実行ログの step 番号と更新時刻、WebArena の `eval_result.json` の得点だけです。
 
