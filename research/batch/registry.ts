@@ -40,8 +40,9 @@ function physicalCores(): number {
 const RUN_BYTES = 2 * 1024 ** 3;
 
 /**
- * The runs a batch may have under way at once: bounded by physical cores and by memory, so a bigger machine runs
- * more in parallel and a small one does not swap itself to death.
+ * The default parallelism when --parallel is omitted: bounded by physical cores and memory, so a bigger machine
+ * runs more in parallel by default and a small one does not swap itself to death. An explicit --parallel is not
+ * capped by it.
  */
 export const MAX_RUNNING = Math.max(1, Math.min(physicalCores(), Math.floor(totalmem() / RUN_BYTES)));
 const BUSY_MS = 60_000;

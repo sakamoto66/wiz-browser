@@ -715,7 +715,7 @@ describe("research/batch.ts", () => {
     other.end("finished");
   });
 
-  it("caps --parallel at MAX_RUNNING and says so, and has no more than that many acpx under way", async () => {
+  it("runs --parallel at the asked number, even above MAX_RUNNING", async () => {
     const host = fake({ hotel_filter: true });
     let under = 0;
     let most = 0;
@@ -730,12 +730,9 @@ describe("research/batch.ts", () => {
       },
     };
     const asked = MAX_RUNNING + 2;
-    await batch(args(tmpPath(), "--repeat", "5", "--parallel", String(asked)), deps);
-    expect(host.output[0]).toBe(
-      `NOTE: --parallel ${asked} is ${MAX_RUNNING}: a batch has no more than ${MAX_RUNNING} runs under way`,
-    );
-    expect(host.calls).toHaveLength(5);
-    expect(most).toBeLessThanOrEqual(MAX_RUNNING);
+    await batch(args(tmpPath(), "--repeat", String(asked), "--parallel", String(asked)), deps);
+    expect(host.calls).toHaveLength(asked);
+    expect(most).toBe(asked);
   });
 
   it("runs --parallel at a time, then the --serial ones one by one", async () => {
