@@ -10,7 +10,7 @@ const ENDPOINT_MS = 5000;
 type Endpoint = NonNullable<OpenOptions["endpoint"]>;
 
 /** The browser's own WebSocket: the address itself, or what its /json/version names. */
-async function socketUrl(endpoint: Endpoint): Promise<string> {
+export async function socketUrl(endpoint: Endpoint): Promise<string> {
   if (/^wss?:/.test(endpoint.url)) return endpoint.url;
   const version = new URL(endpoint.url);
   version.pathname = `${version.pathname.replace(/\/$/, "")}/json/version`;
