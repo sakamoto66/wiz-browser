@@ -103,6 +103,8 @@ export interface Options {
   full: boolean;
   out: string;
   memory?: MemoryArm;
+  /** Whether the checkout's approved playbooks reach the run; absent or "off": they do not. */
+  playbooks?: "on" | "off";
 }
 
 export interface ProcessInfo {
@@ -141,6 +143,7 @@ export interface Deps {
     settings: Record<string, unknown> | null,
     files?: RunFile[] | ((dir: string) => RunFile[]),
     workspace?: Workspace,
+    playbooks?: boolean,
   ): { dir: string; remove(): void };
   /** The web server the research pages are read from, when the batch names a run's start URL before it starts. */
   researchWeb(): Promise<{ base: string; release(): Promise<unknown> }>;

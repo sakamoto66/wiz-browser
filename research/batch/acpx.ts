@@ -194,12 +194,13 @@ export function makeRunDir(
   settings: Record<string, unknown> | null,
   files: RunFile[] | ((dir: string) => RunFile[]) = [],
   workspace?: Workspace,
+  playbooks = false,
 ): RunDir {
   const dir = mkdtempSync(join(tmpdir(), "wiz-browser-run-"));
   liveDirs.add(dir);
   try {
     const resolvedFiles = typeof files === "function" ? files(dir) : files;
-    fill(repo, dir, workspace ? withDeny(settings, workspace.deny) : settings, resolvedFiles);
+    fill(repo, dir, workspace ? withDeny(settings, workspace.deny) : settings, resolvedFiles, playbooks);
     if (workspace) offer(repo, dir, workspace);
   } catch (error) {
     removeRunDir(dir);
@@ -208,7 +209,13 @@ export function makeRunDir(
   return { dir, remove: () => removeRunDir(dir) };
 }
 
-function fill(repo: string, dir: string, settings: Record<string, unknown> | null, files: RunFile[]): void {
+function fill(
+  repo: string,
+  dir: string,
+  settings: Record<string, unknown> | null,
+  files: RunFile[],
+  playbooks = false,
+): void {
   for (const name of readdirSync(repo)) {
     if (NOT_COPIED.has(name) || isEnvFile(name)) continue;
     cpSync(join(repo, name), join(dir, name), {
@@ -219,7 +226,9 @@ function fill(repo: string, dir: string, settings: Record<string, unknown> | nul
         !source.includes(`${sep}.claude${sep}worktrees`) &&
         // Site memory recorded in the checkout must not reach a run: each run starts from its arm's memory.
         !source.endsWith(`${sep}.wiz-browser${sep}memory`) &&
-        !source.endsWith(`${sep}.wiz-browser${sep}playbooks-state`),
+        !source.endsWith(`${sep}.wiz-browser${sep}playbooks-state`) &&
+        // Approved playbooks reach a run only when the batch asks for them; off is the default.
+        (playbooks || !source.endsWith(`${sep}.wiz-browser${sep}playbooks`)),
     });
   }
   if (existsSync(join(repo, "node_modules"))) symlinkSync(join(repo, "node_modules"), join(dir, "node_modules"));

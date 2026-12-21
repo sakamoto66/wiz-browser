@@ -38,7 +38,7 @@ const trimmed = (command: string, args: string[]) => {
 export const defaults: Deps = {
   registry: registryFile,
   acpx: runAcpx,
-  runDir: (settings, files, workspace) => makeRunDir(process.cwd(), settings, files, workspace),
+  runDir: (settings, files, workspace, playbooks) => makeRunDir(process.cwd(), settings, files, workspace, playbooks),
   researchWeb: () => acquireResearchWeb(),
   acpxVersion: () => {
     const found = execFileSync("npx", ["-y", `acpx@${ACPX_VERSION}`, "--version"], {
