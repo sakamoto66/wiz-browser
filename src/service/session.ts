@@ -319,6 +319,11 @@ export async function closeOpenSessionsForShutdown(
       } catch {
         resolved = undefined;
       }
+      if (state.task && resolved === undefined) {
+        // A process with no close-fallback hooks of its own must not close a task session on shutdown:
+        // it would record verified=null and clear the session before the process that can verify it gets to.
+        return;
+      }
       let closedByFallback = true;
       try {
         const { result, waitedForInProgress } = await closeSessionInternal(
