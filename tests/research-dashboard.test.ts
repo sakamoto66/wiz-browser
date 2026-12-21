@@ -50,7 +50,7 @@ describe("the dashboard", () => {
   it("shows English dashboard labels when there is no record yet, and writes none", () => {
     const registry = join(tmpPath(), "none.db");
     expect(screenOf(registry)).toBe(
-      "Running 0/3　waiting 0\nNo batches running\nRuns outside batches\n  None\nEnded batches (latest)\n  None\n",
+      "Running 0/3　waiting 0\nNo batches running\nRuns outside batches\n  None\nScheduled batches\n  None\nEnded batches (latest)\n  None\n",
     );
     expect(batchReport([], registry)).toEqual([`No batch is recorded in ${registry}`]);
   });
@@ -76,12 +76,27 @@ describe("the dashboard", () => {
     expect(shown).toMatch(
       /batch #2 hab-B {2}claude\/haiku {2}started \d\d:\d\d {2}done 2\/3 {2}OK 1 {2}NG 1 {2}pending 1\n {2}▶ plan_lowest +step 6 /,
     );
-    expect(shown).toMatch(/batch #3 ng10 .*done 0\/2 {2}OK 0 {2}NG 0 {2}pending 2\n {2}… waiting 2\n/);
+    expect(shown).toContain("Scheduled batches\n  #3 ng10  0/2  OK 0  NG 0  pending 2\nEnded batches (latest)");
     expect(shown).toContain("  #1 hab-A  2/2  OK 1  NG 1\n");
     expect(shown).not.toContain("SECRET");
     hab.batch.end("stopped");
     ten.batch.end("stopped");
     expect(screenOf(registry)).toContain("  #2 hab-B  2/3  OK 1  NG 1  pending 1  stopped with error\n");
+  });
+
+  it("lists the batches waiting for their turn, one line each in queue order", () => {
+    const registry = join(tmpPath(), "b.db");
+    made(registry, "first", [plan("hotel_filter", 1)], 1);
+    made(registry, "next", [plan("qty_stepper", 1), plan("cookie_wall", 1)], 0);
+    made(registry, "later", [plan("webarena_94", 1, "webarena")], 0);
+
+    const shown = screenOf(registry);
+    expect(shown).toContain("batch #1 first");
+    expect(shown).toContain(
+      "Scheduled batches\n  #2 next  0/2  OK 0  NG 0  pending 2\n  #3 later  0/1  OK 0  NG 0  pending 1\nEnded batches (latest)",
+    );
+    expect(shown).not.toContain("batch #2 next");
+    expect(shown).not.toContain("batch #3 later");
   });
 
   it("marks a stale running step with the English no-update label", () => {
@@ -149,7 +164,7 @@ describe("the dashboard", () => {
     write(join(hab.homes[0], "runs", "now", "hotel_filter.jsonl"), START("hotel_filter"));
     write(join(root, "runs", "now", "qty_stepper.jsonl"), START("qty_stepper"), { type: "run_end", verified: true });
     const shown = screenOf(registry, [root, hab.out]);
-    expect(shown).toContain("Runs outside batches\n  - qty_stepper              done OK\nEnded batches");
+    expect(shown).toContain("Runs outside batches\n  - qty_stepper              done OK\nScheduled batches");
     hab.batch.end("finished");
   });
 

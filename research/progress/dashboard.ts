@@ -1,6 +1,7 @@
 /**
- * The machine's dashboard: every batch that runs or waits, from the batch registry and the run logs of its runs, then
- * the runs made without a batch, and the latest batches that ended. One screen for all checkouts.
+ * The machine's dashboard: the batch whose turn it is, then the runs made without a batch, the batches waiting for
+ * their turn (in queue order, one line each like the ended ones), and the latest batches that ended. One screen for
+ * all checkouts.
  *
  * As the board, it shows no page text, values, verify()'s evidence, or expected answers: of a log only the number of
  * the last step and when it was written, of a verdict only ok, ng or pending.
@@ -99,14 +100,22 @@ function openLines(batch: BatchRecord, kept: Kept, now: number): string[] {
   ];
 }
 
+/** One batch on one line: its name and how its verify()s stand. The ended and scheduled sections share this shape. */
+function batchLine(batch: BatchRecord, summary: Summary): string {
+  return `  ${batchName(batch)}  ${summary.done}/${summary.total}  OK ${summary.ok}  NG ${summary.ng}${pending(summary)}`;
+}
+
 const ENDS: Record<string, string> = { stopped: "  stopped with error", dead: "  process disappeared" };
 
 function endedLine(batch: BatchRecord): string {
   const summary = summarize(batch);
   const gone = summary.missing ? "  results file missing" : "";
   const how = ENDS[batch.endReason ?? ""] ?? "";
-  return `  ${batchName(batch)}  ${summary.done}/${summary.total}  OK ${summary.ok}  NG ${summary.ng}${pending(summary)}${how}${gone}`;
+  return `${batchLine(batch, summary)}${how}${gone}`;
 }
+
+/** A batch waiting for its turn: the same one line as an ended batch, without how it ended. */
+const scheduledLine = (batch: BatchRecord): string => batchLine(batch, summarize(batch));
 
 const MANUAL_RESULT: Record<string, string> = {
   ok: "OK",
@@ -140,16 +149,20 @@ function manualRuns(batches: BatchRecord[], kept: Kept, now: number): Run[] {
 /** One screen. */
 export function screen(kept: Kept, now: number): string {
   const batches = readBatches(kept.registry);
+  // In queue order (oldest first): only the earliest open batch has the turn; the rest wait for theirs.
   const open = batches.filter((batch) => batch.endReason === null).reverse();
+  const [current, ...scheduled] = open;
   const count = (state: RunRecord["state"]) =>
     open.reduce((sum, batch) => sum + batch.runs.filter((run) => run.state === state).length, 0);
   const manual = manualRuns(batches, kept, now);
   const ended = batches.filter((batch) => batch.endReason !== null).slice(0, ENDED_SHOWN);
   const lines = [
     `Running ${count("running")}/${MAX_RUNNING}　waiting ${count("waiting")}`,
-    ...(open.length > 0 ? open.flatMap((batch) => openLines(batch, kept, now)) : ["No batches running"]),
+    ...(current ? openLines(current, kept, now) : ["No batches running"]),
     "Runs outside batches",
     ...(manual.length > 0 ? manual.map((run) => manualLine(run, now)) : ["  None"]),
+    "Scheduled batches",
+    ...(scheduled.length > 0 ? scheduled.map(scheduledLine) : ["  None"]),
     "Ended batches (latest)",
     ...(ended.length > 0 ? ended.map(endedLine) : ["  None"]),
   ];
