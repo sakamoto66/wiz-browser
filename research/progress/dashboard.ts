@@ -109,9 +109,9 @@ function openLines(batch: BatchRecord, kept: Kept, now: number): string[] {
   ];
 }
 
-/** One batch on one line, headed by its state icon: its id, how its verify()s stand, then its name. */
-function batchLine(batch: BatchRecord, summary: Summary, icon: string): string {
-  return `  ${icon} #${batch.id}  ${num(summary.done)}/${num(summary.total)}  OK ${num(summary.ok)}  NG ${num(summary.ng)}${pending(summary)}  ${batchLabel(batch)}`;
+/** One batch on one line: its id, how its verify()s stand, then its name. */
+function batchLine(batch: BatchRecord, summary: Summary): string {
+  return `  #${batch.id}  ${num(summary.done)}/${num(summary.total)}  OK ${num(summary.ok)}  NG ${num(summary.ng)}${pending(summary)}  ${batchLabel(batch)}`;
 }
 
 const ENDS: Record<string, string> = { stopped: "  stopped with error", dead: "  process disappeared" };
@@ -120,11 +120,11 @@ function endedLine(batch: BatchRecord): string {
   const summary = summarize(batch);
   const gone = summary.missing ? "  results file missing" : "";
   const how = ENDS[batch.endReason ?? ""] ?? "";
-  return `${batchLine(batch, summary, "■")}${how}${gone}`;
+  return `${batchLine(batch, summary)}${how}${gone}`;
 }
 
 /** A batch waiting for its turn: the same one line as an ended batch, without how it ended. */
-const scheduledLine = (batch: BatchRecord): string => batchLine(batch, summarize(batch), "◷");
+const scheduledLine = (batch: BatchRecord): string => batchLine(batch, summarize(batch));
 
 const MANUAL_RESULT: Record<string, string> = {
   ok: "✓",
