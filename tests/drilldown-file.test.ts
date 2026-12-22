@@ -1,7 +1,7 @@
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, utimesSync } from "node:fs";
 import { expect, test } from "vitest";
 import { preview, tableFile } from "../src/scans/drilldown/table-file.ts";
-import { removeResultDir, resultDir } from "../src/storage/result-files.ts";
+import { removeResultDir, resultDir, sweepResultDirs } from "../src/storage/result-files.ts";
 import { tmpPath } from "./helpers.ts";
 
 const item = { row: "r", url: "u", title: "t", fields: {} };
@@ -39,4 +39,21 @@ test("only a result folder made for a session is removed", () => {
   mkdirSync(other, { recursive: true });
   removeResultDir({ result_dir: other });
   expect(existsSync(other)).toBe(true);
+});
+
+test("old result folders that no open session names are swept", () => {
+  const make = () => {
+    const state: Record<string, unknown> = {};
+    return [state, resultDir(state)] as const;
+  };
+  const [, left] = make();
+  const [held, open] = make();
+  const [, fresh] = make();
+  const old = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+  utimesSync(left, old, old);
+  utimesSync(open, old, old);
+
+  sweepResultDirs([held]);
+  expect([left, open, fresh].map((dir) => existsSync(dir))).toEqual([false, true, true]);
+  for (const dir of [open, fresh]) removeResultDir({ result_dir: dir });
 });

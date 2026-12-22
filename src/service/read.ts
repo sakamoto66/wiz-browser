@@ -20,7 +20,7 @@ import {
   type LinkChooser,
 } from "../scans/drilldown.ts";
 import { loadMore } from "../scans/more.ts";
-import { resultDir } from "../storage/result-files.ts";
+import { resultDir, sweepResultDirs } from "../storage/result-files.ts";
 import * as session from "../storage/session.ts";
 import {
   attachDriver,
@@ -160,6 +160,7 @@ function savedDrilldown(path: string, res: DrilldownResult, withFields: boolean)
 }
 
 async function readDrilldown({ state, sid, driver, input, signal, base }: ReadContext): Promise<ReadResult> {
+  if (!state.result_dir) sweepResultDirs(session.active().map(([, open]) => open));
   const dir = resultDir(state);
   saveActiveSession(sid, state);
   const path = join(dir, resultName(dir, input.out));
