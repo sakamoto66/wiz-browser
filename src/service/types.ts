@@ -209,8 +209,13 @@ export interface ReadResult {
   drilldown?: {
     matched: number;
     visited: number;
-    items: unknown[];
     notes: string[];
+    /** The rows, tab-separated with a header line. Removed when the session is closed. */
+    file: string;
+    columns: string[];
+    /** Data lines in `file`. */
+    lines: number;
+    preview: string[];
   };
   visual?: {
     answer: boolean | string;

@@ -12,6 +12,7 @@ import { writeFileAtomic } from "../core/fs.ts";
 import { PROFILE_NAME } from "../engines/chrome.ts";
 import { engineFor } from "../engines/index.ts";
 import { alive, childExited, reachable } from "../engines/process.ts";
+import { removeResultDir } from "./result-files.ts";
 import { DEFAULT_ID, file, fileFor, home, id, tabPath, tabPathFor, use } from "./session-paths.ts";
 import type { State } from "./state.ts";
 
@@ -98,6 +99,12 @@ export function save(state: State, sid?: string): void {
 }
 
 export function clear(sid?: string): void {
+  try {
+    const state = load(sid);
+    if (state) removeResultDir(state);
+  } catch {
+    // An unreadable state names no folder; the session is cleared all the same.
+  }
   rmSync(path(sid), { force: true });
   rmSync(sid !== undefined ? tabPathFor(sid) : tabPath(), { force: true });
 }

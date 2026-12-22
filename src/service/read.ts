@@ -3,13 +3,14 @@
  * list-to-detail drilldown, and Jev Vision Q&A (zero image tokens to host LLM).
  */
 
-import { mkdirSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { mkdirSync, readdirSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import type { Driver } from "../browser/driver.ts";
 import { CliExit, EXTRACT_PARTIAL, OK } from "../commands/context.ts";
 import { writeFileAtomic } from "../core/fs.ts";
 import * as extract from "../extract/index.ts";
 import type { Collector } from "../scans/collect.ts";
+import { preview, tableFile } from "../scans/drilldown/table-file.ts";
 import {
   DEFAULT_MAX_ITEMS,
   type DrilldownResult,
@@ -19,6 +20,7 @@ import {
   type LinkChooser,
 } from "../scans/drilldown.ts";
 import { loadMore } from "../scans/more.ts";
+import { resultDir } from "../storage/result-files.ts";
 import * as session from "../storage/session.ts";
 import {
   attachDriver,
@@ -114,8 +116,47 @@ function drilldownNotes(res: DrilldownResult): string[] {
   ];
 }
 
+/** The file name the host gave, or the next free default one. */
+function resultName(dir: string, out: string | undefined): string {
+  if (out === undefined) return `drilldown-${readdirSync(dir).length + 1}.tsv`;
+  const name = basename(out);
+  if (!name || name === "." || name === "..")
+    throw new CliExit('`out` for mode="drilldown" is a file name, such as `rows.tsv`.');
+  return name;
+}
+
+/**
+ * The rows as a file, and only its shape and first lines in the reply, so a long result does not fill the host's
+ * context.
+ */
+function savedDrilldown(path: string, res: DrilldownResult, withFields: boolean) {
+  const file = tableFile(res.items, withFields);
+  writeFileAtomic(path, `${file.lines.join("\n")}\n`, { mode: 0o600 });
+  const { shown, whole } = preview(file.lines);
+  const count = file.lines.length - 1;
+  return {
+    matched: res.matched,
+    visited: res.visited,
+    notes: [
+      ...drilldownNotes(res),
+      whole
+        ? `all ${count} row(s) are in preview`
+        : `preview holds ${shown.length} of ${count} rows: search the file for the rest instead of reading all of it`,
+      ...(file.withoutRows ? [`${file.withoutRows} page(s) had no table rows`] : []),
+      ...(file.partial ? [`${file.partial} page(s) were not read whole`] : []),
+    ],
+    file: path,
+    columns: file.columns,
+    lines: count,
+    preview: shown,
+  };
+}
+
 async function readDrilldown({ state, sid, driver, input, signal, base }: ReadContext): Promise<ReadResult> {
   if (input.kind && input.kind !== "table") throw new CliExit('mode="drilldown" takes only `kind: "table"`.');
+  const dir = resultDir(state);
+  saveActiveSession(sid, state);
+  const path = join(dir, resultName(dir, input.out));
   return await withPolicyRecorder(
     state.log,
     async (policy, recorder) => {
@@ -159,13 +200,7 @@ async function readDrilldown({ state, sid, driver, input, signal, base }: ReadCo
       throwIfOpAborted(signal);
       return {
         ...base,
-        drilldown: {
-          matched: res.matched,
-          visited: res.visited,
-          // Before the items: a long reply is cut, and the host has to know what was left out.
-          notes: drilldownNotes(res),
-          items: res.items,
-        },
+        drilldown: savedDrilldown(path, res, Boolean(input.fields?.length)),
         exit_code: OK,
       };
     },

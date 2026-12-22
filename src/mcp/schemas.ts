@@ -128,7 +128,7 @@ export const MCP_TOOLS: Tool[] = [
   {
     name: "browser_read",
     description:
-      "Read current page cleanly: `summary`, filtered `elements`, DOM `extract` (table/list/link/fields/text), `drilldown` (each list row's detail page; `kind=table` adds its tables), or Jev `visual` Q&A.",
+      "Read current page cleanly: `summary`, filtered `elements`, DOM `extract` (table/list/link/fields/text), `drilldown` (list rows' detail pages into a file; `kind=table` adds tables), or Jev `visual` Q&A.",
     inputSchema: {
       type: "object",
       properties: {
@@ -152,7 +152,7 @@ export const MCP_TOOLS: Tool[] = [
         rows: { type: "string", enum: ["raw", "data"] },
         expect_count: { type: "integer" },
         format: { type: "string", enum: ["json", "table", "csv", "markdown"] },
-        out: { type: "string", description: "Output file, only if the user asked." },
+        out: { type: "string", description: "Extract: only if asked. Drilldown: file name." },
         match: { type: "string", description: 'Row match criterion for mode="drilldown".' },
         link_text: { type: "string" },
         fields: { type: "array", items: { type: "string" } },

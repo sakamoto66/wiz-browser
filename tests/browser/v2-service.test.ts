@@ -3,7 +3,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
@@ -313,19 +313,30 @@ test("read drilldown, act (navigate/select/scroll/press/resume), and verify (REC
   expect(dd.code).toBe(OK);
   const ddJson = JSON.parse(dd.out);
   expect(ddJson.drilldown.visited).toBe(2);
-  expect(JSON.stringify(ddJson.drilldown.items)).toContain("SKU-1");
-  expect(JSON.stringify(ddJson.drilldown.items)).toContain("4.9");
-  expect(ddJson.drilldown.items[0].tables).toBeUndefined();
+  // the rows are in a file, not in the reply
+  expect(ddJson.drilldown.items).toBeUndefined();
+  const rows = readFileSync(ddJson.drilldown.file, "utf8");
+  expect(rows).toContain("SKU-1");
+  expect(rows).toContain("4.9");
 
-  // kind: "table" adds each detail page's tables, with the column filter of extract
+  // kind: "table" adds each detail page's tables, one line per table row, with the column filter of extract
   const withTables = JSON.parse(
-    (await call(executeRead, { mode: "drilldown", link_text: "Details", kind: "table", columns: ["Item", "Price"] }))
-      .out,
-  );
-  expect(withTables.drilldown.items.map((item: { tables: { records: unknown[] } }) => item.tables.records)).toEqual([
-    [{ Item: "Seat 1", Price: "$10" }],
-    [{ Item: "Seat 2", Price: "$20" }],
-  ]);
+    (
+      await call(executeRead, {
+        mode: "drilldown",
+        link_text: "Details",
+        kind: "table",
+        columns: ["Item", "Price"],
+        out: "../../rows.tsv",
+      })
+    ).out,
+  ).drilldown;
+  expect(withTables.file).toBe(join(dirname(ddJson.drilldown.file), "rows.tsv"));
+  const lines = readFileSync(withTables.file, "utf8").trim().split("\n");
+  expect(lines[0]).toBe("url\trow\ttitle\tItem\tPrice");
+  expect(lines.filter((line) => line.includes("Seat 2"))).toEqual([expect.stringContaining("Deluxe $200 Details")]);
+  expect(withTables.preview).toEqual(lines.slice(1));
+  expect(withTables.notes).toContain("all 2 row(s) are in preview");
   await expect(call(executeRead, { mode: "drilldown", kind: "text" })).rejects.toThrow("only `kind");
 
   // act select, scroll, press, navigate, and --resume
