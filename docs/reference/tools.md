@@ -161,7 +161,7 @@ Reads without changing the page.
 | `drilldown` | Fields from the detail page of each matching list row | `match`, `link_text`, `fields`, `max_items` (default 20, at most 100), `more` |
 | `visual` | Jev Vision's answer about what the viewport shows | `question`, `choices` |
 
-`drilldown` opens detail pages by `GET`, on the same origin (or the session's allowed domains) only, and returns to the list. `read_kinds` adds a whole-page layer; see [What is observed](#what-is-observed).
+`drilldown` opens detail pages by `GET`, on the same origin (or the session's allowed domains) only, and returns to the list. It reads one page of the list: without `more`, when the page has a next-page or load-more control, `notes` says so. Without `link_text`, rows in side columns (menus, related lists) are left out. `read_kinds` adds a whole-page layer; see [What is observed](#what-is-observed).
 
 When `summary` leaves out part of the page, it says so in `hint`: `extract` reads the whole page without scrolling.
 

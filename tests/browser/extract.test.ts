@@ -9,6 +9,7 @@ import { Browser } from "../../src/browser/index.ts";
 import type { Page } from "../../src/core/types.ts";
 import { build, expression, format, type Kind, type Raw } from "../../src/extract/index.ts";
 import { listLinksExpression } from "../../src/scans/drilldown/list-links.ts";
+import { nextControlExpression } from "../../src/scans/drilldown/next-control.ts";
 import { tmpPath } from "../helpers.ts";
 
 let browser: Browser | null = null;
@@ -240,4 +241,25 @@ test("drilldown list rows and link names ignore inline style and script text", a
 
   const byJsWord = (await page.evaluate(listLinksExpression("prodImageContainers"))) as unknown[];
   expect(byJsWord).toHaveLength(0);
+});
+
+test("drilldown marks side-column rows and finds the control for the next page", async () => {
+  const page = await open(
+    `<main>
+      <table><tbody><tr><td>Order 1</td><td><a href="https://shop.example/o/1">View</a></td></tr></tbody></table>
+      <div class="pager"><a class="next" href="https://shop.example/list?p=2"><span>Page</span> <span>Next</span></a></div>
+      <div class="sidebar"><ul><li><a href="https://shop.example/account">My Account</a></li></ul></div>
+    </main>`,
+  );
+  const rows = (await page.evaluate(listLinksExpression(null))) as { row: string; side?: boolean }[];
+  expect(rows.map((row) => [row.row, Boolean(row.side)])).toEqual([
+    ["Order 1 View", false],
+    ["My Account", true],
+  ]);
+  expect(await page.evaluate(nextControlExpression())).toBe("Page Next");
+});
+
+test("a bare Next outside a pager, as a carousel has, is not a next page", async () => {
+  const page = await open(`<main><button>Next</button></main>`);
+  expect(await page.evaluate(nextControlExpression())).toBeNull();
 });

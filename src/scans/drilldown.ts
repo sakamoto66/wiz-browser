@@ -14,6 +14,7 @@ import { detailExtractExpression } from "./drilldown/detail-extract.ts";
 import { fieldPicker } from "./drilldown/field-picker.ts";
 import { linkPicker } from "./drilldown/link-picker.ts";
 import { listLinksExpression } from "./drilldown/list-links.ts";
+import { nextControlExpression } from "./drilldown/next-control.ts";
 import type { Detail, DrilldownItem, DrilldownResult, FieldJudge, LinkChooser, ListRow } from "./drilldown/types.ts";
 import { type LoadMore, MAX_PAGES } from "./list-scanner.ts";
 
@@ -73,6 +74,12 @@ function freshRows(raw: unknown, seen: Set<string>, listUrl: string, options: Dr
     fresh.push({ ...found, links });
   }
   return fresh;
+}
+
+/** Without --link-text, rows in side columns are left out, unless the page has no other rows. */
+function mainRows(rows: ListRow[], linkText: string | null): ListRow[] {
+  const main = linkText ? rows : rows.filter((row) => !row.side);
+  return main.length ? main : rows;
 }
 
 /** The rows Jev says meet the condition. */
@@ -159,10 +166,13 @@ export async function drilldownScan(
   let matched = 0;
   let skipped = 0;
   let pages = 0;
+  let skippedSide = 0;
 
   while (true) {
     const raw = await browser.evaluate(listLinksExpression(linkText));
-    const fresh = freshRows(raw, seenRows, listUrl, options);
+    const found = freshRows(raw, seenRows, listUrl, options);
+    const fresh = mainRows(found, linkText);
+    skippedSide += found.length - fresh.length;
     totalSeen += fresh.length;
     for (const row of fresh) links.see(row);
 
@@ -191,6 +201,8 @@ export async function drilldownScan(
     page = loaded;
   }
 
+  const next = options.loadMore ? null : await browser.evaluate(nextControlExpression());
+
   const items = await visitDetails(browser, toVisit, listUrl, page, pickFields);
 
   const result: DrilldownResult = {
@@ -201,6 +213,8 @@ export async function drilldownScan(
     visited: items.length,
     truncated: pending.length > 0,
     ...(skipped ? { skipped_no_link: skipped } : {}),
+    ...(skippedSide ? { skipped_side: skippedSide } : {}),
+    ...(typeof next === "string" ? { next_control: next } : {}),
     ...(options.loadMore ? { pages } : {}),
     items,
   };
@@ -211,6 +225,8 @@ export async function drilldownScan(
     visited: result.visited,
     truncated: result.truncated,
     ...(skipped ? { skipped_no_link: skipped } : {}),
+    ...(skippedSide ? { skipped_side: skippedSide } : {}),
+    ...(result.next_control !== undefined ? { next_control: result.next_control } : {}),
     ...(links.overLimit() ? { link_limit_rows: links.overLimit() } : {}),
     ...(result.pages !== undefined ? { pages: result.pages } : {}),
   });
