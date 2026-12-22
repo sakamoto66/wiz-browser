@@ -23,8 +23,11 @@ import {
   COMPAT,
   CONTEXTS,
   LIST_END,
+  MAIN_LIST_SIGS,
   PAGE_CHECK,
+  PAGE_CONTENT,
   ROWS,
+  rowsScript,
   STATUS,
   TAKE_WINDOWS,
   TRACK_WINDOWS,
@@ -461,8 +464,16 @@ export class Browser {
     return (await this.evaluate(readState({ ...this.view, lines: true })))?.lines ?? null;
   }
 
-  async rows(): Promise<string[]> {
-    return (await this.evaluate(ROWS)) ?? [];
+  async rows(knownSigs: string[] = []): Promise<string[]> {
+    return (await this.evaluate(knownSigs.length ? rowsScript(knownSigs) : ROWS)) ?? [];
+  }
+
+  async mainListSigs(): Promise<string[]> {
+    return (await this.evaluate(MAIN_LIST_SIGS)) ?? [];
+  }
+
+  async pageContent(): Promise<string | null> {
+    return (await this.evaluate(PAGE_CONTENT)) ?? null;
   }
 
   async listEnd(): Promise<number | null> {

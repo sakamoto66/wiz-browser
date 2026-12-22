@@ -180,3 +180,83 @@ test("read-only: the --more control is pressed only when the refusal lets it, an
   expect((allowed as Page).text).not.toBe(page.text); // it was pressed and the page showed more
   recorder.close();
 });
+
+test("AJAX pagination collects a 2-item final page and stops when loadMore loops back to page 1", async () => {
+  const html = `<!doctype html><body>
+    <h1>Product</h1>
+    <div id="reviews"></div>
+    <script>
+      const pages = {
+        1: Array.from({ length: 10 }, (_, i) => '<li class="item review-item">Review ' + (i + 1) + '</li>').join(''),
+        2: '<li class="item review-item">Review 11</li><li class="item review-item">Review 12</li>',
+      };
+      const pager = {
+        1: '<ul class="items pages-items"><li><button onclick="render(1)">Page 1</button></li><li><button onclick="render(2)">Page 2</button></li><li><button onclick="render(2)">Page Next</button></li></ul>',
+        2: '<ul class="items pages-items"><li><button onclick="render(1)">Page Previous</button></li><li><button onclick="render(1)">Page 1</button></li></ul>',
+      };
+      function render(p) {
+        document.getElementById('reviews').innerHTML =
+          '<ol class="items review-items">' + pages[p] + '</ol><div class="pages">' + pager[p] + '</div>';
+      }
+      render(1);
+    </script>
+  </body>`;
+  browser = await Browser.open(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+  const b = browser as Browser;
+  expect(await b.mainListSigs()).toEqual(["LI|item review-item|<OL|items review-items|"]);
+  // Simulates Jev picking Page Next on page 1, then mistakenly picking Page 1 on page 2 (issue #398 loop).
+  const choices = ["Page Next", "Page 1", "Page Next", "Page 1"];
+  const chooser: MoreChooser = {
+    calls: [],
+    more: async (_page, _plan, _control, items) => {
+      const label = choices.shift();
+      return (label && items.find((item) => item.action.label === label)?.key) ?? NONE;
+    },
+  };
+  const collector = {
+    calls: [],
+    seen: [] as string[],
+    async collect(_page: Page, _plan: Plan, _criterion: string, rows: { key: string; text: string }[]) {
+      this.seen.push(...rows.map((r) => r.text));
+      return new Set(rows.filter((r) => r.text === "Review 11" || r.text === "Review 12").map((r) => r.key));
+    },
+  };
+  const recorder = new Recorder(join(tmpPath(), "run.jsonl"));
+  const { collected } = await collectScan(b, collector, plan("g"), "final page reviews", recorder, {
+    loadMore: loadMore(b, chooser, plan("g"), "Next", recorder, 1),
+    maxPages: 10,
+  });
+  recorder.close();
+  // Page 1 has 10 reviews + its 3-item pager (existing ITEMS rule); page 2 adds only the 2 reviews, NOT its 2-item pager.
+  expect(collected).toMatchObject({ stopped: "bottom", pages: 1, matched: 2, seen: 15 });
+  expect(collected.items).toEqual(["Review 11", "Review 12"]);
+  expect(collector.seen).toContain("Review 11");
+  expect(collector.seen).toContain("Review 12");
+  expect(collector.seen).not.toContain("Page Previous");
+});
+
+test("AJAX pagination collects a 1-item final page for div-based lists matching the previous page structure", async () => {
+  const html = `<!doctype html><body>
+    <div id="list"></div>
+    <script>
+      const pages = {
+        1: '<div class="card">Card 1</div><div class="card">Card 2</div><div class="card">Card 3</div>',
+        2: '<div class="card">Card 4</div>',
+      };
+      function render(p) {
+        document.getElementById('list').innerHTML =
+          '<div class="grid">' + pages[p] + '</div>' + (p === 1 ? '<button onclick="render(2)">Next</button>' : '');
+      }
+      render(1);
+    </script>
+  </body>`;
+  browser = await Browser.open(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+  const b = browser as Browser;
+  const recorder = new Recorder(join(tmpPath(), "run.jsonl"));
+  const { collected } = await collectScan(b, new ScriptedJev(), plan("g"), "Card 4", recorder, {
+    loadMore: loadMore(b, new Control(), plan("g"), "Next", recorder, 1),
+  });
+  recorder.close();
+  expect(collected).toMatchObject({ stopped: "bottom", pages: 1, seen: 4 });
+  expect(collected.seenRows).toEqual(["Card 1", "Card 2", "Card 3", "Card 4"]);
+});
