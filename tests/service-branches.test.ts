@@ -204,6 +204,76 @@ test("executeAct handles StalePage, MutationUncertain, read-only refusal, and va
   );
 });
 
+test("executeAct navigate records step, step_result, page, redacted URL, screenshot, and history", async () => {
+  const initial = seedFakeSession("act-nav", { screenshots: true });
+  const nextPage: Page = {
+    url: "https://demo.test/next?token=secret",
+    title: "Next",
+    text: "Next page",
+    w: 1280,
+    h: 720,
+    marker: ["next"],
+    regions: [],
+    actions: [],
+  };
+  let at = initial.page;
+  mockAttach({
+    goto: async (url: string) => {
+      at = { ...nextPage, url };
+    },
+    observe: async () => at,
+    screenshot: async () => Buffer.from("png"),
+  });
+
+  const res = await executeAct({
+    session: "act-nav",
+    action: "navigate",
+    url: "https://demo.test/next?token=secret",
+  });
+  expect(res.ok).toBe(true);
+  expect(res.url).toBe("https://demo.test/next?token=secret");
+
+  const saved = session.load("act-nav") as session.State;
+  expect(saved.ran).toBe(true);
+  expect(saved.history).toHaveLength(1);
+  expect(saved.history[0]).toMatchObject({
+    step: 1,
+    attempt: 1,
+    decided_by: "host",
+    operation: "NAVIGATE",
+    kind: "navigate",
+    action: "https://demo.test/next?token=%3Credacted%3E",
+    page_changed: true,
+  });
+
+  const events = readFileSync(initial.log, "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line) as Record<string, unknown>);
+  expect(events.find((e) => e.type === "step")).toMatchObject({
+    step: 1,
+    attempt: 1,
+    decided_by: "host",
+    operation: "NAVIGATE",
+    kind: "navigate",
+    action: "https://demo.test/next?token=%3Credacted%3E",
+    url: "https://demo.test/",
+  });
+  expect(events.find((e) => e.type === "step_result")).toMatchObject({ step: 1, page_changed: true });
+  expect(events.find((e) => e.type === "page")).toMatchObject({
+    attempt: 1,
+    url: "https://demo.test/next?token=%3Credacted%3E",
+  });
+  expect(events.find((e) => e.type === "screenshot")).toMatchObject({
+    step: 1,
+    display_step: 1,
+    attempt: 1,
+    after: "action",
+    url: "https://demo.test/next?token=%3Credacted%3E",
+  });
+  expect(readFileSync(initial.log, "utf8")).not.toContain("secret");
+});
+
 test("executeRead, executeVerify, executeInspect, executePlaybook, and executeSession error/fallback branches", async () => {
   seedFakeSession("misc");
   mockAttach({
