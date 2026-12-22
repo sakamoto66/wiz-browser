@@ -127,7 +127,7 @@ function assertEngineCapabilities(input: DoInput, engine: string, effectiveAllow
     throw new CliExit(NO_FILES);
   }
   if (input.download_dir && !engineDef.capabilities.downloads) {
-    throw new CliExit("`download_dir` needs a browser on this machine, not a remote one");
+    throw new CliExit("`download_dir` needs a browser on this machine, or `remote_tmp_dir` in the remote definition");
   }
   if (effectiveAllowed.length > 0 && !engineDef.capabilities.allowedDomains) {
     throw new CliExit(`Browser ${engineDef.label} does not support allowed_domains enforcement.`);

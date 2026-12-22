@@ -1,6 +1,7 @@
 /** Typed contracts for verify, inspect, playbook, and session service operations. */
 
 import type { ConsoleEntry, NetworkEntry } from "../browser/index.ts";
+import type { Downloaded } from "../core/types.ts";
 import type {
   DistillSummary,
   Playbook,
@@ -55,7 +56,7 @@ export interface InspectResult {
   tabs?: { index: number; active: boolean; url: string; title: string }[];
   console?: ConsoleEntry[];
   network?: NetworkEntry[];
-  downloads?: { name: string; bytes: number }[];
+  downloads?: Downloaded[];
   note?: string;
   exit_code?: number;
 }

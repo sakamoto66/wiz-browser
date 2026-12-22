@@ -89,6 +89,11 @@ function declared(def: BrowserDef | null | undefined): LocalDef | null {
   return def?.type === "local" && !def.ref ? def : null;
 }
 
+/** A remote definition that names a download folder has its downloads tried. */
+function savesDownloads(def: BrowserDef | null | undefined): boolean {
+  return def?.type === "remote" && Boolean(def.remote_tmp_dir);
+}
+
 const BUTTON = "wiz-browser check";
 const CLICKED = "wiz-browser clicked";
 /** A page made in about:blank, so no server is needed and nothing is fetched. */
@@ -164,7 +169,8 @@ export async function checkLiveBrowser(asked: string): Promise<DoctorCheck[]> {
     // A start on the Windows side would only say that the browser did not start.
     const unreachable = engineFor(engine).windows ? checkWindowsSide() : null;
     if (unreachable) throw new Error(unreachable);
-    if (declared(loadBrowsers().entries.get(engine)?.def)) {
+    const entry = loadBrowsers().entries.get(engine)?.def;
+    if (declared(entry) || savesDownloads(entry)) {
       dir = mkdtempSync(join(process.cwd(), ".wiz-browser-doctor-"));
     }
     const started = await deps.startChrome({ engine });
@@ -178,11 +184,14 @@ export async function checkLiveBrowser(asked: string): Promise<DoctorCheck[]> {
 
   let driver: Driver | null = null;
   /** Uploads, downloads and HAR: a browser that cannot do one still does everything else, so these only warn. */
+  async function checkDownloads(used: Driver, folder: string): Promise<void> {
+    const download = async () => [await within(TAB_MS * 2, checkDownload(used, folder)), true] as [string, boolean];
+    await step("download files", download, "WARN");
+  }
   async function checkAbilities(used: Driver, folder: string): Promise<void> {
     const upload = async () => [await within(TAB_MS * 2, checkUpload(used, folder)), true] as [string, boolean];
     await step("upload files", upload, "WARN");
-    const download = async () => [await within(TAB_MS * 2, checkDownload(used, folder)), true] as [string, boolean];
-    await step("download files", download, "WARN");
+    await checkDownloads(used, folder);
     const har = async () => {
       const found = await within(TAB_MS * 2, checkHar(used, folder));
       if (!found) throw new Error("not verified: the browser cannot reach a test server on this machine");
@@ -195,7 +204,8 @@ export async function checkLiveBrowser(asked: string): Promise<DoctorCheck[]> {
     driver = await step("connect", async () => {
       const folder = dir as string | null;
       // Uploads, downloads and HAR are tried in that folder.
-      const extra = folder ? { download_dir: folder, har: { path: join(folder, "check.har") } } : {};
+      const recorded = folder && declared(state.browser) ? { har: { path: join(folder, "check.har") } } : {};
+      const extra = folder ? { download_dir: folder, ...recorded } : {};
       const connected = await engineFor(state.engine, state.browser ?? null).attach(
         { ...state, ...extra },
         "about:blank",
@@ -225,6 +235,7 @@ export async function checkLiveBrowser(asked: string): Promise<DoctorCheck[]> {
     await step("window.open", popup, "WARN");
     const def = declared(state.browser);
     if (def && dir) await checkAbilities(used, dir);
+    else if (dir) await checkDownloads(used, dir);
     if (def?.allowed_domains) {
       try {
         checks.push({ name: "allowed_domains", ...(await within(TAB_MS * 2, checkDomainGuard(used))) });

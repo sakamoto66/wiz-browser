@@ -4,21 +4,29 @@ import { copyFileSync, existsSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { Browser, BrowserContext, Page as PlaywrightPage } from "playwright-core";
 import { sleep } from "../core/format.ts";
+import type { Downloaded } from "../core/types.ts";
+import { readBrowserFile } from "./read-file.ts";
 
 const DOWNLOAD_START_MS = 1500;
 const DOWNLOAD_DONE_MS = 60_000;
 
-/** One folder under both of its names, for a browser whose paths differ from ours (Windows Chrome from WSL). */
+/** A folder on the browser's side, for a browser that cannot write into the download directory. */
 export interface DownloadStaging {
-  /** As this side reads it. */
-  here: string;
   /** As the browser writes it. */
   there: string;
+  /** As this side reads it (Windows Chrome from WSL). Without it, files are read back over CDP (a remote browser). */
+  here?: string;
+}
+
+/** A file in a folder of the browser's machine, which need not use this side's separator. */
+function browserPath(folder: string, name: string): string {
+  const separator = folder.includes("\\") ? "\\" : "/";
+  return `${folder.replace(/[\\/]+$/, "")}${separator}${name}`;
 }
 
 export class DownloadTracker {
   private readonly dir: string | null;
-  private downloaded: { name: string; bytes: number }[] = [];
+  private downloaded: Downloaded[] = [];
   private readonly saving: Promise<unknown>[] = [];
 
   private readonly staging: DownloadStaging | null;
@@ -44,31 +52,55 @@ export class DownloadTracker {
   }
 
   /**
-   * Has the browser save into the staging folder, and moves each finished file from there into the download directory.
-   * It replaces the folder Playwright gave the browser on connecting, so it comes after that.
+   * Has the browser save into the staging folder, and brings each finished file from there into the download directory.
+   * It replaces the folder Playwright gave the browser on connecting, so it comes after that. `page` is the page to read
+   * a remote file through; `browserContextId` is needed for a context other than the default one.
    */
-  async stage(browser: Browser): Promise<void> {
+  async stage(browser: Browser, page: () => PlaywrightPage, browserContextId?: string): Promise<void> {
     const { dir, staging } = this;
     if (!dir || !staging) return;
-    mkdirSync(staging.here, { recursive: true });
+    if (staging.here) mkdirSync(staging.here, { recursive: true });
     const session = await browser.newBrowserCDPSession();
-    const running = new Map<string, (completed: boolean) => void>();
+    const running = new Map<string, (end: { state: string; receivedBytes: number }) => void>();
+    let queue: Promise<unknown> = Promise.resolve(); // One at a time: two files of one name must not take one place.
     session.on("Browser.downloadWillBegin", ({ guid, suggestedFilename }) => {
-      const source = join(staging.here, guid);
-      const save = new Promise<boolean>((done) => running.set(guid, done)).then(async (completed) => {
-        if (completed) await this.save(suggestedFilename, (target) => copyFileSync(source, target));
-        rmSync(source, { force: true }); // A saved profile outlives the session.
-      });
-      this.saving.push(save.catch(() => null));
+      const ended = new Promise<{ state: string; receivedBytes: number }>((done) => running.set(guid, done));
+      const save = Promise.all([ended, queue]).then(([end]) => this.fetch(staging, guid, suggestedFilename, end, page));
+      queue = save.catch(() => null);
+      this.saving.push(queue);
     });
-    session.on("Browser.downloadProgress", ({ guid, state }) => {
-      if (state !== "inProgress") running.get(guid)?.(state === "completed");
+    session.on("Browser.downloadProgress", ({ guid, state, receivedBytes }) => {
+      if (state !== "inProgress") running.get(guid)?.({ state, receivedBytes });
     });
     await session.send("Browser.setDownloadBehavior", {
       behavior: "allowAndName",
       downloadPath: staging.there,
       eventsEnabled: true,
+      ...(browserContextId ? { browserContextId } : {}),
     });
+  }
+
+  private async fetch(
+    staging: DownloadStaging,
+    guid: string,
+    suggested: string,
+    end: { state: string; receivedBytes: number },
+    page: () => PlaywrightPage,
+  ): Promise<void> {
+    const source = staging.here ? join(staging.here, guid) : null;
+    try {
+      if (end.state !== "completed") throw new Error("the browser canceled it");
+      await this.save(suggested, (target) =>
+        source
+          ? copyFileSync(source, target)
+          : readBrowserFile(page, browserPath(staging.there, guid), target, end.receivedBytes),
+      );
+    } catch (error) {
+      const reason = error instanceof Error ? (error.message.split("\n")[0] as string) : String(error);
+      this.downloaded.push({ name: basename(suggested) || "download", bytes: 0, error: reason });
+    } finally {
+      if (source) rmSync(source, { force: true }); // A saved profile outlives the session.
+    }
   }
 
   private async save(suggested: string, write: (target: string) => void | Promise<void>): Promise<void> {
@@ -84,7 +116,7 @@ export class DownloadTracker {
   }
 
   /** The files the last act downloaded, once. */
-  take(): { name: string; bytes: number }[] {
+  take(): Downloaded[] {
     const found = this.downloaded;
     this.downloaded = [];
     return found;

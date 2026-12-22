@@ -27,7 +27,10 @@ afterEach(async () => {
 const runDo = (...argv: string[]) => commandExit("do", "--goal", "g", "--url", "https://example.test/", ...argv);
 
 test.each([
-  [["--engine", "far", "--download-dir", "."], "`download_dir` needs a browser on this machine, not a remote one"],
+  [
+    ["--engine", "far", "--download-dir", "."],
+    "`download_dir` needs a browser on this machine, or `remote_tmp_dir` in the remote definition",
+  ],
 ])("do %j says which engines to use", async (argv, message) => {
   expect(await runDo(...argv)).toBe(message);
 });

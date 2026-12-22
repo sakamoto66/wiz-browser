@@ -57,4 +57,6 @@ Either `url` (with optional `headers`), for a CDP address that already exists, i
 
 Or `session`, for an API that makes a browser per session: `create` (`url`, `method` default `POST`, `headers`, `body`), `url_from` (reply field with the CDP URL), `id_from` (reply field with the session id), `delete` (`url` with `{session_id}`, `method` default `DELETE`, `headers`). `create` and `delete` send the entry's `headers` unless they set their own. See `cloudflare.md`.
 
+`remote_tmp_dir`: a folder on the browser's machine that it can write and read. With it, `download_dir` works: finished files are read back over CDP (100 MiB at most; the remote copy is not deleted).
+
 `compat` and `dedupe_targets` (not with `headers`) need `url`. `startup_ms` works with `url` and `session`.

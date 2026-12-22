@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { ViewChoice } from "./browser/index.ts";
 import { quote, show } from "./core/format.ts";
-import type { HistoryEntry, Page, Plan } from "./core/types.ts";
+import type { Downloaded, HistoryEntry, Page, Plan } from "./core/types.ts";
 import { actionSpace, checklistText, offscreen } from "./policies/base.ts";
 import { type Collected, MAX_COLLECTED } from "./scans/collect.ts";
 import { type Compared, MAX_PAGES, MAX_SCROLLS } from "./scans/compare.ts";
@@ -268,8 +268,8 @@ export function describePlan(plan: Plan, view: ViewChoice | null = null): string
 // biome-ignore lint/suspicious/noExplicitAny: the session state.
 export function recentActions(state: Record<string, any>): string {
   const rows = (state.history as HistoryEntry[]).filter((h) => h.attempt === state.plan.attempt).slice(-RECENT);
-  const downloaded = (files: { name: string; bytes: number }[]): string =>
-    files.map((f) => `${f.name} (${f.bytes} bytes)`).join(", ");
+  const downloaded = (files: Downloaded[]): string =>
+    files.map((f) => `${f.name} (${f.error ? `failed: ${f.error}` : `${f.bytes} bytes`})`).join(", ");
   const lines = rows.map(
     (h) =>
       `  ${h.step}. ${h.kind !== "human" ? h.operation : "HUMAN"} ${quote(h.action)}` +

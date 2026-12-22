@@ -1,7 +1,7 @@
 /** Agent loop outcomes, budget, actor interface, and result types. */
 
 import type { PageCheck, PointInfo } from "../browser/index.ts";
-import type { ChecklistReport, Page } from "../core/types.ts";
+import type { ChecklistReport, Downloaded, Page } from "../core/types.ts";
 
 // Why the loop handed control back to Claude.
 export const GOAL_REPORTED = "GOAL_REPORTED"; // Jev chose DONE. Claude checks the page; finish verifies.
@@ -58,7 +58,7 @@ export interface Actor {
   /** Whether the last act sent a request that is not a read, as a form or a save does. */
   sentRequest?(): Promise<boolean>;
   /** Files the last act downloaded, once. Needs a download directory. */
-  takeDownloads?(): { name: string; bytes: number }[] | Promise<{ name: string; bytes: number }[]>;
+  takeDownloads?(): Downloaded[] | Promise<Downloaded[]>;
 }
 
 export interface AgentResult {

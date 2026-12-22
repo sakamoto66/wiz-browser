@@ -161,5 +161,7 @@ test("a local browser is allowed uploads, downloads and HAR, a remote one is not
   write(home(), { browsers: { mine: def, far: { type: "remote", url: "ws://127.0.0.1:1" } } });
   expect(engineFor("mine").capabilities).toMatchObject({ files: true, downloads: true });
   expect(engineFor("far").capabilities).toMatchObject({ files: false, downloads: false });
+  write(home(), { browsers: { far: { type: "remote", url: "ws://127.0.0.1:1", remote_tmp_dir: "/tmp/in" } } });
+  expect(engineFor("far").capabilities).toMatchObject({ files: false, downloads: true });
   expect(localCommand(def, { port: 1, id: "a" }).args).toEqual(["-v", `${process.cwd()}:${process.cwd()}:ro`]);
 });

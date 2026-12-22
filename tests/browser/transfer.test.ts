@@ -1,11 +1,12 @@
 /** Uploads and downloads in real headless Chrome on a local server. No model calls. */
 
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { Browser } from "../../src/browser/index.ts";
+import * as files from "../../src/browser/read-file.ts";
 import { CliExit } from "../../src/commands/context.ts";
 import { toJson } from "../../src/core/format.ts";
 import { type Action, type Page, PolicyError, StalePage } from "../../src/core/types.ts";
@@ -131,6 +132,81 @@ test("a staged download is moved into the download directory and leaves nothing 
   } finally {
     await session.stopChrome(chrome);
   }
+});
+
+/** A Chrome attached to as a remote one is: downloads are read back over CDP from `there`. */
+async function remoteChrome(run: (port: number, dir: string, there: string) => Promise<void>): Promise<void> {
+  const chrome = await session.startChrome();
+  try {
+    await run(chrome.port, join(tmpPath(), "read-back"), join(tmpPath(), "remote-side"));
+  } finally {
+    await browser?.close();
+    browser = null;
+    await session.stopChrome(chrome);
+  }
+}
+
+async function download(target: Browser): Promise<void> {
+  const page = await target.observe();
+  await target.act(
+    find(page, (a) => a.label === "Download report"),
+    page,
+  );
+}
+
+test("a download is read back over CDP from a browser whose folder is not ours", async () => {
+  await remoteChrome(async (port, dir, there) => {
+    browser = await Browser.open(url, { port, downloadDir: dir, downloadStaging: { there } });
+    await download(browser);
+    expect(browser.takeDownloads()).toEqual([{ name: "report.csv", bytes: 8 }]);
+    expect(readFileSync(join(dir, "report.csv"), "utf8")).toBe("a,b\n1,2\n");
+    expect(await browser.evaluate("document.querySelectorAll('input[type=file]').length")).toBe(1); // The page's own.
+  });
+});
+
+test("sessions with contexts of their own on one browser each get their own download", async () => {
+  await remoteChrome(async (port, dir, there) => {
+    const open = (name: string) =>
+      Browser.open(url, {
+        endpoint: { url: `http://127.0.0.1:${port}`, headers: {} },
+        freshContext: true,
+        downloadDir: join(dir, name),
+        downloadStaging: { there },
+      });
+    const first = await open("first");
+    const second = await open("second");
+    try {
+      await download(first);
+      await download(second);
+      expect(first.takeDownloads()).toEqual([{ name: "report.csv", bytes: 8 }]);
+      expect(second.takeDownloads()).toEqual([{ name: "report.csv", bytes: 8 }]);
+    } finally {
+      await first.close();
+      await second.close();
+    }
+  });
+});
+
+test("a file that cannot be read back is reported as failed and leaves no partial file", async () => {
+  await remoteChrome(async (port, dir, there) => {
+    browser = await Browser.open(url, { port, downloadDir: dir, downloadStaging: { there } });
+    // Gone before it is read: the browser answers for a missing file as for an empty one.
+    const read = vi.spyOn(files, "readBrowserFile").mockImplementationOnce(async (page, path, target, bytes) => {
+      rmSync(path);
+      read.mockRestore();
+      await files.readBrowserFile(page, path, target, bytes);
+    });
+    await download(browser);
+    expect(browser.takeDownloads()).toEqual([{ name: "report.csv", bytes: 0, error: "read 0 of 8 bytes" }]);
+    expect(existsSync(join(dir, "report.csv"))).toBe(false);
+  });
+});
+
+test("a failed download is named in the action list", () => {
+  const history = [{ attempt: 1, step: 1, kind: "action", operation: "CLICK", action: "Get", page_changed: true }];
+  const downloads = [{ name: "a.bin", bytes: 0, error: "larger than 100 MiB" }];
+  const state = { plan: { attempt: 1 }, history: [{ ...history[0], downloads }] };
+  expect(recentActions(state)).toContain("DOWNLOADED: a.bin (failed: larger than 100 MiB)");
 });
 
 test("without a download directory nothing is reported", async () => {
