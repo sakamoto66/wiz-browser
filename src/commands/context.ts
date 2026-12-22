@@ -2,6 +2,7 @@
 
 import type { Browser } from "../browser/index.ts";
 import type { Policy, Verdict } from "../core/types.ts";
+import type { StorageState } from "../storage/auth.ts";
 import type * as session from "../storage/session.ts";
 
 export const OK = 0;
@@ -55,8 +56,8 @@ export interface Hooks {
   task?: string;
   /** Custom run log path supplied by a research wrapper (overrides defaultLog without mutating env). */
   log?: string;
-  /** Runs after Chrome starts and before HAR recording and start URL navigation (research only). */
-  beforeStart?: (chromeState: session.State, sessionId?: string) => Promise<void>;
+  /** Runs after Chrome starts and before HAR recording and start URL navigation (research only). Returning a StorageState restores it into the session context before opening the start URL. */
+  beforeStart?: (chromeState: session.State, sessionId?: string) => Promise<StorageState | undefined>;
   /** Extra metadata persisted in session state by a research wrapper. */
   meta?: Record<string, unknown>;
   /** Checks the final page before Chrome closes. */

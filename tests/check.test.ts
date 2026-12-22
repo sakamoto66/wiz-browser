@@ -49,9 +49,11 @@ describe("evaluate", () => {
     expect(check("text:エラー", long)).toMatchObject({ verdict: "INCONCLUSIVE", reason: "not_visible" });
     expect(check("text:エラー", { ...long, read: { text: "end" } }).verdict).toBe("FAIL");
   });
-  it("text: whitespace is normalized, nothing looser", () => {
+  it("text: whitespace and curly quotes are normalized, nothing looser", () => {
     expect(check("text:合計  12,000").verdict).toBe("PASS");
     expect(check("text:合計 12000").verdict).toBe("FAIL");
+    const curly = page({ text: "What’s on your “mind”?" });
+    expect(check('text:What\'s on your "mind"?', curly).verdict).toBe("PASS");
   });
   it("no-text: found is FAIL; absent is PASS only when the whole page was seen", () => {
     expect(check("no-text:合計").verdict).toBe("FAIL");
@@ -63,6 +65,13 @@ describe("evaluate", () => {
     expect(check("field:クーポン = SAVE10").verdict).toBe("PASS");
     expect(check("field:クーポン = SAVE20").verdict).toBe("FAIL");
     expect(check("field:クーポン=").evidence).toBe('expected "" observed "SAVE10" (textbox [1])');
+  });
+  it("field: label normalizes curly quotes while expected value stays exact", () => {
+    const curly = page({
+      actions: [field(1, "textbox", "What’s on your mind?", { value: "I’m here" })],
+    });
+    expect(check("field:What's on your mind?=I’m here", curly).verdict).toBe("PASS");
+    expect(check("field:What's on your mind?=I'm here", curly).verdict).toBe("FAIL");
   });
   it("field: unobserved or repeated labels are INCONCLUSIVE, not FAIL", () => {
     expect(check("field:パスワード=x")).toMatchObject({ verdict: "INCONCLUSIVE", reason: "not_found" });

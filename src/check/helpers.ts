@@ -6,7 +6,12 @@ import type { Page } from "../core/types.ts";
 import { offscreen } from "../policies/base.ts";
 import type { Kind, Outcome } from "./types.ts";
 
-export const normalize = (text: string) => text.replace(/\s+/g, " ").trim();
+export const normalize = (text: string) =>
+  text
+    .replace(/[\u2018\u2019\u02BC]/g, "'")
+    .replace(/[\u201C\u201D]/g, '"')
+    .replace(/\s+/g, " ")
+    .trim();
 export const clip = (text: string, size = 80) => (text.length > size ? `${text.slice(0, size)}…` : text);
 
 /** Parses NAME=VALUE for expectations that compare a named subject against an expected value. */

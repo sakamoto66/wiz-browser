@@ -10,6 +10,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { readSessions } from "../../research/batch/sessions.ts";
+import { startSharedChrome, writeSharedBrowserConfig } from "../../research/batch/shared-browser.ts";
 import { loadTask } from "../../research/tasks.ts";
 import { acquireResearchWeb, downResearchWeb } from "../../research/web.ts";
 import { createWebArenaMcpHooks } from "../../research/webarena-wiz-browser.ts";
@@ -918,4 +919,99 @@ test("WebArena two-turn MCP close, continuing do(close: true), and startup-failu
     await server.close();
   }
   expect(readFileSync(canonicalHar, "utf8")).toBe("preserve-me");
+});
+
+test("createWebArenaMcpHooks restores preAuthenticate storageState on shared-browser without leaking header to HAR", async () => {
+  const seenHeaders: Array<{ url: string; authHeader?: string; cookie?: string }> = [];
+  activeServer = createServer((req, res) => {
+    const url = req.url ?? "/";
+    seenHeaders.push({
+      url,
+      authHeader: typeof req.headers["x-test-auto-login"] === "string" ? req.headers["x-test-auto-login"] : undefined,
+      cookie: typeof req.headers.cookie === "string" ? req.headers.cookie : undefined,
+    });
+    if (url === "/") {
+      res.writeHead(200, {
+        "content-type": "text/html; charset=utf-8",
+        "set-cookie": "wa_shared=ok; Path=/",
+      });
+      res.end("<h1>Pre-auth</h1>");
+      return;
+    }
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    res.end(
+      "<!doctype html><html><head><title>WA Shared</title></head><body><p id=\"s\">Ready</p><button onclick=\"document.getElementById('s').textContent='Done'\">Finish</button></body></html>",
+    );
+  });
+  await new Promise<void>((resolve) => activeServer?.listen(0, "127.0.0.1", resolve));
+  const { port } = activeServer.address() as AddressInfo;
+  const baseUrl = `http://127.0.0.1:${port}/`;
+
+  const waRoot = tmpPath();
+  const outDir = join(waRoot, "out");
+  mkdirSync(waRoot, { recursive: true });
+  const datasetPath = join(waRoot, "dataset.json");
+  const configPath = join(waRoot, "config.json");
+  writeFileSync(
+    datasetPath,
+    JSON.stringify([
+      {
+        task_id: 111,
+        sites: ["reddit"],
+        start_urls: ["__REDDIT__/task"],
+        intent: "Shared browser pre-auth",
+        intent_template_id: 1,
+        eval: [],
+      },
+    ]),
+  );
+  writeFileSync(
+    configPath,
+    JSON.stringify({
+      environments: {
+        reddit: {
+          urls: [baseUrl],
+          use_header_login: false,
+          extra: { auto_login_header: { name: "x-test-auto-login", value: "secret-shared" } },
+        },
+      },
+    }),
+  );
+  vi.stubEnv("WEBARENA_DATASET", datasetPath);
+  vi.stubEnv("WEBARENA_CONFIG", configPath);
+
+  const shared = await startSharedChrome();
+  try {
+    writeSharedBrowserConfig(process.env.WIZ_BROWSER_HOME ?? "", shared.url);
+    ScriptedJev.moves = [
+      ["CLICK", "Finish", null],
+      ["DONE", null, null],
+    ];
+    await withMcpClient(createWebArenaMcpHooks("111", outDir), async (call) => {
+      const result = await call("browser_do", {
+        session: "wa-shared-1",
+        browser: "shared-browser",
+        checklist: GOAL_ITEMS,
+        url: `${baseUrl}task`,
+        goal: "Shared WA goal",
+        close: true,
+      });
+      expect(result.status).toBe("done");
+      expect(result.closed).toBe(true);
+    });
+  } finally {
+    await shared.stop();
+  }
+
+  const taskDir = join(outDir, "111");
+  const canonicalHarPath = join(taskDir, "network.har");
+  expect(existsSync(canonicalHarPath)).toBe(true);
+  const har = JSON.parse(readFileSync(canonicalHarPath, "utf8")) as HarDocument;
+  expect(har.log.entries.some((entry) => entry.request.url.includes("/task"))).toBe(true);
+  expect(JSON.stringify(har)).not.toContain("secret-shared");
+
+  const authHit = seenHeaders.find((h) => h.url === "/");
+  const taskHit = seenHeaders.find((h) => h.url === "/task");
+  expect(authHit?.authHeader).toBe("secret-shared");
+  expect(taskHit?.cookie).toContain("wa_shared=ok");
 });

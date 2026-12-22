@@ -375,6 +375,20 @@ export class Checklist {
     this.exemptionSuggestions = suggestions;
   }
 
+  /** Counts of checklist items currently done (met) and open without a definite failure (unknown). */
+  verifyCounts(): { met: number; unknown: number } {
+    let met = 0;
+    let unknown = 0;
+    for (const item of this.items) {
+      if (this.isDone(item.id)) {
+        met += 1;
+      } else if (!this.failed.has(item.id) && this.verdicts.get(item.id) !== "NOT_MET") {
+        unknown += 1;
+      }
+    }
+    return { met, unknown };
+  }
+
   /** Why DONE is premature: every open item still needs evidence before the checklist can finish. */
   unmetForDone(): string[] {
     const unmet: string[] = [];

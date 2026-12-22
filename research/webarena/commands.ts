@@ -11,6 +11,7 @@ import { stamp } from "../../src/core/format.ts";
 import { writeFileAtomic } from "../../src/core/fs.ts";
 import { logOnce } from "../../src/core/metrics.ts";
 import * as workspace from "../../src/core/workspace.ts";
+import type { StorageState } from "../../src/storage/auth.ts";
 import * as session from "../../src/storage/session.ts";
 import { runCommand } from "../cli/run.ts";
 import { spawnWatcher, startWatched } from "../session-reaper.ts";
@@ -370,16 +371,17 @@ export function prepareWebArenaSession(
     har_file_name: basename(harPath),
   };
 
-  const beforeStartHooks: Array<(chromeState: session.State, attachedSid?: string) => Promise<void>> = [];
+  const beforeStartHooks: Array<
+    (chromeState: session.State, attachedSid?: string) => Promise<StorageState | undefined>
+  > = [];
   if (options?.watch) {
     beforeStartHooks.push(async (chromeState, attachedSid) => {
       spawnWatcher(chromeState, attachedSid ?? options.sessionId);
+      return undefined;
     });
   }
   if (autoLoginTargets.length) {
-    beforeStartHooks.push(async (chromeState) => {
-      await preAuthenticate(chromeState, autoLoginTargets);
-    });
+    beforeStartHooks.push(async (chromeState) => await preAuthenticate(chromeState, autoLoginTargets));
   }
 
   const hooks: Hooks = {
@@ -389,7 +391,12 @@ export function prepareWebArenaSession(
     ...(beforeStartHooks.length
       ? {
           beforeStart: async (chromeState, attachedSid) => {
-            for (const fn of beforeStartHooks) await fn(chromeState, attachedSid);
+            let authState: StorageState | undefined;
+            for (const fn of beforeStartHooks) {
+              const result = await fn(chromeState, attachedSid);
+              if (result) authState = result;
+            }
+            return authState;
           },
         }
       : {}),
