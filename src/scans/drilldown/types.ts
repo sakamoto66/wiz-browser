@@ -77,7 +77,16 @@ export interface FieldResult {
   snippet?: string;
 }
 
+/** A detail page's tables, as `extract` reads them. */
+export interface DetailTables {
+  result: string;
+  records: Record<string, string>[];
+  missing_columns?: string[];
+  notes?: string[];
+}
+
 export interface DrilldownItem extends FieldResult {
+  tables?: DetailTables;
   row: string;
   url: string;
   title: string;

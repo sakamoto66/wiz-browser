@@ -75,6 +75,10 @@ const DETAIL_HTML = (id: string) => `<!doctype html>
       <dt>SKU</dt><dd>SKU-${id}</dd>
       <dt>Rating</dt><dd>${id === "1" ? "4.5" : "4.9"}</dd>
     </dl>
+    <table>
+      <thead><tr><th>Item</th><th>Qty</th><th>Price</th></tr></thead>
+      <tbody><tr><td>Seat ${id}</td><td>${id}</td><td>$${id}0</td></tr></tbody>
+    </table>
   </main>
 </body>
 </html>`;
@@ -311,6 +315,18 @@ test("read drilldown, act (navigate/select/scroll/press/resume), and verify (REC
   expect(ddJson.drilldown.visited).toBe(2);
   expect(JSON.stringify(ddJson.drilldown.items)).toContain("SKU-1");
   expect(JSON.stringify(ddJson.drilldown.items)).toContain("4.9");
+  expect(ddJson.drilldown.items[0].tables).toBeUndefined();
+
+  // kind: "table" adds each detail page's tables, with the column filter of extract
+  const withTables = JSON.parse(
+    (await call(executeRead, { mode: "drilldown", link_text: "Details", kind: "table", columns: ["Item", "Price"] }))
+      .out,
+  );
+  expect(withTables.drilldown.items.map((item: { tables: { records: unknown[] } }) => item.tables.records)).toEqual([
+    [{ Item: "Seat 1", Price: "$10" }],
+    [{ Item: "Seat 2", Price: "$20" }],
+  ]);
+  await expect(call(executeRead, { mode: "drilldown", kind: "text" })).rejects.toThrow("only `kind");
 
   // act select, scroll, press, navigate, and --resume
   const tierEls = JSON.parse((await call(executeRead, { mode: "elements", query: "Tier" })).out);

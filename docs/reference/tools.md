@@ -158,10 +158,10 @@ Reads without changing the page.
 | `summary` (default) | Page text (up to 4,000 characters) and regions | `read_kinds` |
 | `elements` | Elements in view, with the indices `browser_act` takes | `query`, `all` (also off-screen) |
 | `extract` | Data copied from the page by code: `COMPLETE` or `PARTIAL`, with sources | `kind` (`table`, `list`, `link`, `fields`, `text`), `within`, `columns`, `table`, `rows` (`raw`, `data`), `expect_count`, `format` (`json`, `table`, `csv`, `markdown`), `out` |
-| `drilldown` | Fields from the detail page of each matching list row | `match`, `link_text`, `fields`, `max_items` (default 20, at most 100), `more` |
+| `drilldown` | Fields from the detail page of each matching list row | `match`, `link_text`, `fields`, `max_items` (default 20, at most 100), `more`, `kind: "table"` (with `within`, `columns`, `table`, `rows`) |
 | `visual` | Jev Vision's answer about what the viewport shows | `question`, `choices` |
 
-`drilldown` opens detail pages by `GET`, on the same origin (or the session's allowed domains) only, and returns to the list. It reads one page of the list: without `more`, when the page has a next-page or load-more control, `notes` says so. Without `link_text`, rows in side columns (menus, related lists) are left out. `read_kinds` adds a whole-page layer; see [What is observed](#what-is-observed).
+`drilldown` opens detail pages by `GET`, on the same origin (or the session's allowed domains) only, and returns to the list. It reads one page of the list: without `more`, when the page has a next-page or load-more control, `notes` says so. Without `link_text`, rows in side columns (menus, related lists) are left out. `fields` takes name and value pairs; with `kind: "table"` each item also carries the detail page's `tables`, for values that sit in a table of several columns (order lines, for one). `read_kinds` adds a whole-page layer; see [What is observed](#what-is-observed).
 
 When `summary` leaves out part of the page, it says so in `hint`: `extract` reads the whole page without scrolling.
 

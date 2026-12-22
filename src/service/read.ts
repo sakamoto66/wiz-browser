@@ -115,6 +115,7 @@ function drilldownNotes(res: DrilldownResult): string[] {
 }
 
 async function readDrilldown({ state, sid, driver, input, signal, base }: ReadContext): Promise<ReadResult> {
+  if (input.kind && input.kind !== "table") throw new CliExit('mode="drilldown" takes only `kind: "table"`.');
   return await withPolicyRecorder(
     state.log,
     async (policy, recorder) => {
@@ -139,6 +140,15 @@ async function readDrilldown({ state, sid, driver, input, signal, base }: ReadCo
           linkChooser: policy as unknown as LinkChooser,
           fields: input.fields ?? null,
           fieldJudge: policy as unknown as FieldJudge,
+          tables:
+            input.kind === "table"
+              ? {
+                  within: input.within ?? null,
+                  columns: input.columns?.length ? input.columns : null,
+                  index: input.table ?? null,
+                  rows: input.rows ?? "raw",
+                }
+              : null,
           maxItems,
           allowedDomains: state.allowed_domains ?? null,
           loadMore: more,

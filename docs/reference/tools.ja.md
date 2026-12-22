@@ -158,7 +158,7 @@ browser_do(
 | `summary`（既定） | 本文（4,000文字まで）と領域 | `read_kinds` |
 | `elements` | 画面内の要素。`browser_act` で使う番号付き | `query`、`all`（画面外も含める） |
 | `extract` | コードがページから写したデータ。`COMPLETE` か `PARTIAL` と取得元 | `kind`（`table`・`list`・`link`・`fields`・`text`）、`within`、`columns`、`table`、`rows`（`raw`・`data`）、`expect_count`、`format`（`json`・`table`・`csv`・`markdown`）、`out` |
-| `drilldown` | 一致した一覧の行ごとに、詳細ページの項目 | `match`、`link_text`、`fields`、`max_items`（既定20、最大100）、`more` |
+| `drilldown` | 一致した一覧の行ごとに、詳細ページの項目 | `match`、`link_text`、`fields`、`max_items`（既定20、最大100）、`more`、`kind: "table"`（`within`・`columns`・`table`・`rows` も使える） |
 | `visual` | 画面に見えるものについての Jev Vision の答え | `question`、`choices` |
 
 `drilldown` は同じオリジン（またはセッションの許可ドメイン）の詳細ページだけを `GET` で開き、最後に一覧へ戻ります。読むのは一覧の1ページ分です。`more` がなく、ページに次ページや追加読み込みの操作があるときは、`notes` で知らせます。`link_text` がないときは、サイドの列（メニューや関連一覧）の行を除きます。`read_kinds` はページ全体の読み取りを足します。[観測の範囲](#観測の範囲)を参照してください。

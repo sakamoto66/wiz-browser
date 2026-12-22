@@ -128,7 +128,7 @@ export const MCP_TOOLS: Tool[] = [
   {
     name: "browser_read",
     description:
-      "Read current page cleanly: `summary`, filtered `elements`, DOM `extract` (table/list/link/fields/text), `drilldown` (reads each list row's detail page in one call), or Jev `visual` Q&A.",
+      "Read current page cleanly: `summary`, filtered `elements`, DOM `extract` (table/list/link/fields/text), `drilldown` (each list row's detail page; `kind=table` adds its tables), or Jev `visual` Q&A.",
     inputSchema: {
       type: "object",
       properties: {
@@ -144,7 +144,7 @@ export const MCP_TOOLS: Tool[] = [
         kind: {
           type: "string",
           enum: ["table", "list", "link", "fields", "text"],
-          description: 'Target kind for mode="extract".',
+          description: "For extract; drilldown takes `table`.",
         },
         within: { type: "string", description: "Region filter for extract." },
         columns: { type: "array", items: { type: "string" }, description: "Column filter for table extract." },
