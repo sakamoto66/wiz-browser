@@ -711,3 +711,193 @@ test("without items the plan and the loop are unchanged", async () => {
   expect(plans.every((entry) => entry.marks === undefined && entry.focus === undefined)).toBe(true);
   expect(readFileSync(rec.path, "utf8")).not.toContain("checklist");
 });
+
+test("releaseLastFocus undoes only the latest focus count and stays safe at zero", () => {
+  const list = new Checklist(plan({ items: [item({ id: "core", done_when: "8コア is selected." })] }));
+  list.releaseLastFocus();
+  list.noteFocus("core");
+  list.releaseLastFocus();
+  list.releaseLastFocus();
+  for (let i = 0; i < 2; i++) list.noteFocus("core");
+  expect(list.stop()).toBeNull();
+  list.noteFocus("core");
+  expect(list.stop()).toContain('item "core" was chosen 3 times without becoming done');
+});
+
+test("scrolls that load new elements or text do not trip the 3-choice focus stop", async () => {
+  const SCROLL = { id: "scroll_down", kind: "scroll", label: "Scroll down", delta: 600 };
+  const CORE = { id: "e_core", kind: "click", label: "8コア", node: 10 };
+  let scrolls = 0;
+  let selected = false;
+  const browser: Actor = {
+    observe: async () =>
+      ({
+        url: "u",
+        title: "t",
+        text: selected
+          ? "8コア selected"
+          : ["Filters", ...Array.from({ length: scrolls }, (_, i) => `Section ${i + 1}`)].join("\n"),
+        w: 1280,
+        h: 720,
+        actions: scrolls >= 4 ? [CORE, SCROLL] : [SCROLL],
+        marker: [scrolls, selected],
+      }) as Page,
+    fresh: async () => true,
+    act: async (action: Page) => {
+      if (action.kind === "scroll") scrolls += 1;
+      else if (action.label === "8コア") selected = true;
+    },
+  };
+  const policy = {
+    name: "jev",
+    calls: [],
+    config: () => ({}),
+    choose: async (page: Page) => {
+      const target = (page.actions ?? []).find((a: { label: string }) => a.label === "8コア");
+      if (target) return new Decision("CLICK", target);
+      return new Decision("SCROLL_DOWN", SCROLL);
+    },
+  };
+  const rec = recorder();
+  const result = await runAgent(
+    browser,
+    policy,
+    plan({ items: [item({ id: "core", what: "Select 8コア", done_when: "text:8コア selected" })] }),
+    rec,
+  );
+  rec.close();
+  expect(result.outcome).toBe("GOAL_REPORTED");
+  expect(scrolls).toBe(4);
+  expect(selected).toBe(true);
+});
+
+test("scrolls that load duplicate-labeled elements still do not trip the 3-choice focus stop", async () => {
+  const SCROLL = { id: "scroll_down", kind: "scroll", label: "Scroll down", delta: 600 };
+  let scrolls = 0;
+  let selected = false;
+  const browser: Actor = {
+    observe: async () => {
+      const extras = Array.from({ length: scrolls }, (_, i) => ({
+        id: `dup_${i}`,
+        kind: "fill",
+        label: "価格設定",
+        role: "textbox",
+        node: 20 + i,
+      }));
+      return {
+        url: "u",
+        title: "t",
+        text: selected ? "8コア selected" : "Filters",
+        w: 1280,
+        h: 720,
+        actions: [
+          ...extras,
+          ...(scrolls >= 4 ? [{ id: "e_core", kind: "click", label: "8コア", node: 99 }] : []),
+          SCROLL,
+        ],
+        marker: [scrolls, selected],
+      } as Page;
+    },
+    fresh: async () => true,
+    act: async (action: Page) => {
+      if (action.kind === "scroll") scrolls += 1;
+      else if (action.label === "8コア") selected = true;
+    },
+  };
+  const policy = {
+    name: "jev",
+    calls: [],
+    config: () => ({}),
+    choose: async (page: Page) => {
+      const target = (page.actions ?? []).find((a: { label: string }) => a.label === "8コア");
+      if (target) return new Decision("CLICK", target);
+      return new Decision("SCROLL_DOWN", SCROLL);
+    },
+  };
+  const rec = recorder();
+  const result = await runAgent(
+    browser,
+    policy,
+    plan({ items: [item({ id: "core", what: "Select 8コア", done_when: "text:8コア selected" })] }),
+    rec,
+  );
+  rec.close();
+  expect(result.outcome).toBe("GOAL_REPORTED");
+  expect(scrolls).toBe(4);
+});
+
+test("endless lazy-loading scrolls still stop at STEPS_WITHOUT_PROGRESS", async () => {
+  const SCROLL = { id: "scroll_down", kind: "scroll", label: "Scroll down", delta: 600 };
+  let scrolls = 0;
+  const browser: Actor = {
+    observe: async () =>
+      ({
+        url: "u",
+        title: "t",
+        text: `Loaded chunk ${scrolls}`,
+        w: 1280,
+        h: 720,
+        actions: [SCROLL],
+        marker: scrolls,
+      }) as Page,
+    fresh: async () => true,
+    act: async () => {
+      scrolls += 1;
+    },
+  };
+  const policy = {
+    name: "jev",
+    calls: [],
+    config: () => ({}),
+    choose: async () => new Decision("SCROLL_DOWN", SCROLL),
+  };
+  const rec = recorder();
+  const result = await runAgent(
+    browser,
+    policy,
+    plan({ items: [item({ id: "core", what: "Select 8コア", done_when: "text:8コア selected" })] }),
+    rec,
+  );
+  rec.close();
+  expect(result.outcome).toBe("STUCK");
+  expect(result.detail).toContain("8 steps without a checklist item becoming done");
+  expect(scrolls).toBe(8);
+});
+
+test("scrolls that change only the marker without new elements or text still stop after 3 choices", async () => {
+  const SCROLL = { id: "scroll_down", kind: "scroll", label: "Scroll down", delta: 600 };
+  let scrolls = 0;
+  const browser: Actor = {
+    observe: async () =>
+      ({
+        url: "u",
+        title: "t",
+        text: "Same filters",
+        w: 1280,
+        h: 720,
+        actions: [SCROLL],
+        marker: scrolls,
+      }) as Page,
+    fresh: async () => true,
+    act: async () => {
+      scrolls += 1;
+    },
+  };
+  const policy = {
+    name: "jev",
+    calls: [],
+    config: () => ({}),
+    choose: async () => new Decision("SCROLL_DOWN", SCROLL),
+  };
+  const rec = recorder();
+  const result = await runAgent(
+    browser,
+    policy,
+    plan({ items: [item({ id: "core", what: "Select 8コア", done_when: "text:8コア selected" })] }),
+    rec,
+  );
+  rec.close();
+  expect(result.outcome).toBe("STUCK");
+  expect(result.detail).toContain('item "core" was chosen 3 times without becoming done');
+  expect(scrolls).toBe(3);
+});
