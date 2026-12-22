@@ -126,11 +126,6 @@ function assertEngineCapabilities(input: DoInput, engine: string, effectiveAllow
   if (input.files && Object.keys(input.files).length > 0 && !engineDef.capabilities.files) {
     throw new CliExit(NO_FILES);
   }
-  if (input.download_dir && engineDef.windows) {
-    throw new CliExit(
-      "`download_dir` needs Linux Chrome (browser chrome or headless-shell): the Windows Chrome cannot save to its paths",
-    );
-  }
   if (input.download_dir && !engineDef.capabilities.downloads) {
     throw new CliExit("`download_dir` needs a browser on this machine, not a remote one");
   }

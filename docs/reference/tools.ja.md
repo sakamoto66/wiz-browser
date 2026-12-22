@@ -265,5 +265,5 @@ browser_do(
 ## ファイル
 
 - **アップロード**: `browser_do(files)` または `browser_act(action: "upload")`。作業ディレクトリの中のファイルだけが使え、秘密らしい名前（`.env*`、`id_rsa`、`*.pem`、`*.key`、`credentials*`、`secrets.json`）は拒否します。Jev に見えるのはラベルだけで、パスは見えません。
-- **ダウンロード**: `browser_do(download_dir)`。同じ名前があれば ` (1)` を付けます。`remote` のブラウザと `chrome:windows` では使えません。
+- **ダウンロード**: `browser_do(download_dir)`。同じ名前があれば ` (1)` を付けます。`remote` のブラウザでは使えません。
 - `browsers.json` のブラウザでできるかどうかは、ブラウザによります。`wiz-browser doctor --browser NAME` で試せます。

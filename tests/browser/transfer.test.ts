@@ -1,6 +1,6 @@
 /** Uploads and downloads in real headless Chrome on a local server. No model calls. */
 
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -14,6 +14,7 @@ import { actionSpace, fileChoices, modelState } from "../../src/policies/base.ts
 import { JevPolicy } from "../../src/policies/jev.ts";
 import { buildQuestions } from "../../src/policies/jev-questions.ts";
 import { validateUploadPath } from "../../src/service/runtime.ts";
+import * as session from "../../src/storage/session.ts";
 import { tmpPath } from "../helpers.ts";
 
 const PAGE = `<!doctype html><title>t</title>
@@ -106,6 +107,30 @@ test("a download lands in the download directory and is reported once", async ()
   expect(files).toEqual([{ name: "report.csv", bytes: 8 }]);
   expect(readFileSync(join(dir, "report.csv"), "utf8")).toBe("a,b\n1,2\n");
   expect(browser.takeDownloads()).toEqual([]);
+});
+
+test("a staged download is moved into the download directory and leaves nothing behind", async () => {
+  const dir = join(tmpPath(), "staged-downloads");
+  const staged = join(tmpPath(), "staging");
+  // Staging is for a browser started elsewhere and attached to, on its default context.
+  const chrome = await session.startChrome();
+  try {
+    browser = await Browser.open(url, {
+      port: chrome.port,
+      downloadDir: dir,
+      downloadStaging: { here: staged, there: staged },
+    });
+    const page = await browser.observe();
+    await browser.act(
+      find(page, (a) => a.label === "Download report"),
+      page,
+    );
+    expect(browser.takeDownloads()).toEqual([{ name: "report.csv", bytes: 8 }]);
+    expect(readFileSync(join(dir, "report.csv"), "utf8")).toBe("a,b\n1,2\n");
+    expect(readdirSync(staged)).toEqual([]);
+  } finally {
+    await session.stopChrome(chrome);
+  }
 });
 
 test("without a download directory nothing is reported", async () => {

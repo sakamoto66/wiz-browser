@@ -1,6 +1,7 @@
 /** Connecting to a browser that serves CDP: a `local` command, or a `remote` entry's address. */
 
 import { connectCdp } from "../browser/connect.ts";
+import type { DownloadStaging } from "../browser/downloads.ts";
 import { Browser, type PageClosedInfo, type ViewChoice } from "../browser/index.ts";
 import { SessionError } from "../core/errors.ts";
 import { sleep } from "../core/format.ts";
@@ -21,6 +22,8 @@ export interface Served {
   dedupe: boolean;
   /** The browser reads this machine's files. */
   sameHost: boolean;
+  /** For a browser that cannot write into the download directory: where it saves first. */
+  downloadStaging?: DownloadStaging | null;
 }
 
 /**
@@ -83,6 +86,7 @@ export async function attachServed(served: Served, options: AttachOptions): Prom
       sameHost: served.sameHost,
       newTabIfNone: true,
       downloadDir: state.download_dir ?? null,
+      downloadStaging: served.downloadStaging,
       har: state.har?.path ?? null,
       viewport: state.headed ? null : (state.viewport ?? null), // A window keeps its own size.
     });

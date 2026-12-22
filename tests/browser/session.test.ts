@@ -44,7 +44,7 @@ test("the Windows Chrome is a definition that is given a Windows path", () => {
   expect(args).toContain("--user-data-dir=C:\\p");
   expect(args).toContain("--remote-debugging-port=9");
   expect(args).toContain("--headless=new");
-  expect(engineFor("chrome:windows")).toMatchObject({ windows: true, capabilities: { downloads: false } });
+  expect(engineFor("chrome:windows")).toMatchObject({ windows: true, capabilities: { downloads: true } });
   expect(engineFor("chrome").windows).toBeUndefined();
 });
 
