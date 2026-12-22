@@ -40,11 +40,24 @@ interface ReadContext {
   base: Pick<ReadResult, "session" | "url" | "title" | "mode">;
 }
 
+/** Without this, a host takes the summary for the whole page and scrolls to reach the rest. */
+const PARTIAL_TEXT =
+  '`text` leaves out parts of this page. `mode="extract"` (kind table, text, fields, list or link) reads the whole page without scrolling.';
+
 function readSummary({ state, base }: ReadContext): ReadResult {
+  const partial = (state.page?.regions ?? []).some(
+    (r: { shown_chars?: number; text_chars?: number }) => Number(r.shown_chars) < Number(r.text_chars),
+  );
   const regions = Array.isArray(state.page?.regions)
     ? state.page.regions.map((r: { key?: string; actions?: number }) => `${r.key ?? "?"}(${r.actions ?? 0})`)
     : undefined;
-  return { ...base, text: compactPageText(state.page), ...(regions?.length ? { regions } : {}), exit_code: OK };
+  return {
+    ...base,
+    text: compactPageText(state.page),
+    ...(regions?.length ? { regions } : {}),
+    ...(partial ? { hint: PARTIAL_TEXT } : {}),
+    exit_code: OK,
+  };
 }
 
 function readElements({ state, input, base }: ReadContext): ReadResult {

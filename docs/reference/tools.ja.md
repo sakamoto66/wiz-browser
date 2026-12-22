@@ -163,6 +163,8 @@ browser_do(
 
 `drilldown` は同じオリジン（またはセッションの許可ドメイン）の詳細ページだけを `GET` で開き、最後に一覧へ戻ります。`read_kinds` はページ全体の読み取りを足します。[観測の範囲](#観測の範囲)を参照してください。
 
+`summary` がページの一部を省いたときは `hint` で知らせます。`extract` はスクロールせずにページ全体を読みます。
+
 ## `browser_act`
 
 操作を1つ行います。`target` は `browser_read(mode: "elements")` の番号です。`visual_target` は部品を言葉で指定し、Jev Vision が位置を探します（`click` と `fill` だけ）。

@@ -163,6 +163,8 @@ Reads without changing the page.
 
 `drilldown` opens detail pages by `GET`, on the same origin (or the session's allowed domains) only, and returns to the list. `read_kinds` adds a whole-page layer; see [What is observed](#what-is-observed).
 
+When `summary` leaves out part of the page, it says so in `hint`: `extract` reads the whole page without scrolling.
+
 ## `browser_act`
 
 Makes one operation. `target` is an index from `browser_read(mode: "elements")`; `visual_target` describes the control in words and is located by Jev Vision (`click` and `fill` only).
