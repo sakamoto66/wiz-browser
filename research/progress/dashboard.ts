@@ -96,6 +96,13 @@ const pending = ({ pending }: Summary) => (pending > 0 ? `  pending ${num(pendin
 /** A batch's folder name, clipped for one line. */
 const batchLabel = (batch: BatchRecord): string => clip(basename(batch.out), 30);
 
+/** When and with what a batch started, as a sentence; a model or browser that is not known is left out. */
+function startedLine(batch: BatchRecord, now: number): string {
+  const model = batch.model ? ` (${batch.model})` : "";
+  const browser = batch.browser ? ` on ${clip(batch.browser, 40)}` : "";
+  return `  Started at ${time(batch.startedAt, now)} with ${batch.agent}${model}${browser}.`;
+}
+
 function openLines(batch: BatchRecord, kept: Kept, now: number): string[] {
   const summary = summarize(batch);
   const running = batch.runs.filter((run) => run.state === "running");
@@ -104,7 +111,7 @@ function openLines(batch: BatchRecord, kept: Kept, now: number): string[] {
   const starting = batch.phase === "starting";
   return [
     `${starting ? "▷" : "▶"} #${batch.id}  ${num(summary.done)}/${num(summary.total)}  OK ${num(summary.ok)}  NG ${num(summary.ng)}${pending(summary)}  ${batchLabel(batch)}`,
-    `  started ${time(batch.startedAt, now)}  tool ${batch.agent}  model ${batch.model ?? "-"}  browser ${clip(batch.browser ?? "-", 40)}`,
+    startedLine(batch, now),
     `  tasks ${running.length}/${batch.parallel} running${waiting > 0 ? `, ${waiting} waiting` : ""}`,
     ...running.map((run) => runningLine(batch, run, kept, now)),
   ];

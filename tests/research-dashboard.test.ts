@@ -75,7 +75,7 @@ describe("the dashboard", () => {
     const shown = screenOf(registry);
     expect(shown).toContain("Running tasks 1　waiting 2");
     expect(shown).toMatch(
-      /▶ #2 {2} 2\/ 3 {2}OK {2}1 {2}NG {2}1 {2}pending {2}1 {2}hab-B\n {2}started \d\d:\d\d {2}tool claude {2}model haiku {2}browser obscura\n {2}tasks 1\/7 running\n {2}▶ plan_lowest +step 6 /,
+      /▶ #2 {2} 2\/ 3 {2}OK {2}1 {2}NG {2}1 {2}pending {2}1 {2}hab-B\n {2}Started at \d\d:\d\d with claude \(haiku\) on obscura\.\n {2}tasks 1\/7 running\n {2}▶ plan_lowest +step 6 /,
     );
     expect(shown).toContain("Scheduled batches\n  #3   0/ 2  OK  0  NG  0  pending  2  ng10\n\nEnded batches (latest)");
     expect(shown).toContain("  #1   2/ 2  OK  1  NG  1  hab-A\n");
