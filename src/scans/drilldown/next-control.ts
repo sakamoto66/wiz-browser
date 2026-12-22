@@ -1,5 +1,11 @@
 /** The page script that finds the control for the next part of a list: a next-page link or a load-more button. */
 
+export interface NextControl {
+  name: string;
+  /** The page the control links to, or null for one that only a press would work. */
+  href: string | null;
+}
+
 export function nextControlExpression(): string {
   const fn = () => {
     const norm = (s: string) => s.replace(/\s+/g, " ").trim();
@@ -18,7 +24,8 @@ export function nextControlExpression(): string {
       const name = norm(shown || el.getAttribute("aria-label") || el.getAttribute("title") || "");
       const pager = el.closest('.pager,.pagination,[class*="pagination"],[aria-label*="pagination" i]');
       if (el.getAttribute("rel") === "next" || named.test(name) || (pager && inPager.test(name))) {
-        return name || "next";
+        const link = el instanceof HTMLAnchorElement && !/^(#|javascript:)/i.test(el.getAttribute("href") ?? "#");
+        return { name: name || "next", href: link ? el.href : null };
       }
     }
     return null;

@@ -6,10 +6,12 @@ import { pathToFileURL } from "node:url";
 import { afterEach, expect, test } from "vitest";
 import { type ReadOnly, refusal } from "../../src/agent/readonly.ts";
 import { Browser } from "../../src/browser/index.ts";
-import type { Page } from "../../src/core/types.ts";
+import { Recorder } from "../../src/core/metrics.ts";
+import type { Page, Plan } from "../../src/core/types.ts";
 import { build, expression, format, type Kind, type Raw } from "../../src/extract/index.ts";
 import { listLinksExpression } from "../../src/scans/drilldown/list-links.ts";
 import { nextControlExpression } from "../../src/scans/drilldown/next-control.ts";
+import { drilldownScan } from "../../src/scans/drilldown.ts";
 import { tmpPath } from "../helpers.ts";
 
 let browser: Browser | null = null;
@@ -256,10 +258,36 @@ test("drilldown marks side-column rows and finds the control for the next page",
     ["Order 1 View", false],
     ["My Account", true],
   ]);
-  expect(await page.evaluate(nextControlExpression())).toBe("Page Next");
+  expect(await page.evaluate(nextControlExpression())).toEqual({
+    name: "Page Next",
+    href: "https://shop.example/list?p=2",
+  });
 });
 
 test("a bare Next outside a pager, as a carousel has, is not a next page", async () => {
   const page = await open(`<main><button>Next</button></main>`);
   expect(await page.evaluate(nextControlExpression())).toBeNull();
+});
+
+test("drilldown follows next-page links by GET up to max_items and returns to the list", async () => {
+  const dir = tmpPath();
+  const row = (i: number) => `<tr><td>Order ${i}</td><td><a href="o${i}.html">View</a></td></tr>`;
+  const list = (rows: number[], next: string) =>
+    `<main><table><tbody>${rows.map(row).join("")}</tbody></table>${next ? `<div class="pager"><a href="${next}">Next</a></div>` : ""}</main>`;
+  writeFileSync(join(dir, "p2.html"), list([3, 4], ""));
+  for (const i of [1, 2, 3, 4]) writeFileSync(join(dir, `o${i}.html`), `<main><h1>Order ${i}</h1></main>`);
+  writeFileSync(join(dir, "list.html"), list([1, 2], "p2.html"));
+  const listUrl = pathToFileURL(join(dir, "list.html")).href;
+  browser = await Browser.open(listUrl);
+  const recorder = new Recorder(join(dir, "log.jsonl"));
+  const read = (maxItems: number) =>
+    drilldownScan(browser as Browser, null, {} as Plan, { linkText: "View", maxItems }, recorder);
+
+  const all = await read(10);
+  expect([all.visited, all.pages, all.next_control]).toEqual([4, 1, undefined]);
+  expect((await browser.observe()).url).toBe(listUrl);
+
+  const some = await read(2);
+  expect([some.visited, some.next_control, some.next_is_link]).toEqual([2, "Next", true]);
+  recorder.close();
 });

@@ -77,7 +77,16 @@ export interface FieldResult {
   snippet?: string;
 }
 
+/** A detail page's tables, as `extract` reads them. */
+export interface DetailTables {
+  result: string;
+  records: Record<string, string>[];
+  missing_columns?: string[];
+  notes?: string[];
+}
+
 export interface DrilldownItem extends FieldResult {
+  tables?: DetailTables;
   row: string;
   url: string;
   title: string;
@@ -96,8 +105,9 @@ export interface DrilldownResult {
   skipped_no_link?: number;
   /** Rows of side columns left out. */
   skipped_side?: number;
-  /** A control for more of the list that was not followed, as the page names it. */
+  /** A control for more of the list that remains, as the page names it, and whether it is a link. */
   next_control?: string;
+  next_is_link?: true;
   pages?: number;
   items: DrilldownItem[];
 }

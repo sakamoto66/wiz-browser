@@ -3,7 +3,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
@@ -75,6 +75,10 @@ const DETAIL_HTML = (id: string) => `<!doctype html>
       <dt>SKU</dt><dd>SKU-${id}</dd>
       <dt>Rating</dt><dd>${id === "1" ? "4.5" : "4.9"}</dd>
     </dl>
+    <table>
+      <thead><tr><th>Item</th><th>Qty</th><th>Price</th></tr></thead>
+      <tbody><tr><td>Seat ${id}</td><td>${id}</td><td>$${id}0</td></tr></tbody>
+    </table>
   </main>
 </body>
 </html>`;
@@ -309,8 +313,29 @@ test("read drilldown, act (navigate/select/scroll/press/resume), and verify (REC
   expect(dd.code).toBe(OK);
   const ddJson = JSON.parse(dd.out);
   expect(ddJson.drilldown.visited).toBe(2);
-  expect(JSON.stringify(ddJson.drilldown.items)).toContain("SKU-1");
-  expect(JSON.stringify(ddJson.drilldown.items)).toContain("4.9");
+  // the rows are in a file, not in the reply
+  expect(ddJson.drilldown.items).toBeUndefined();
+  const rows = readFileSync(ddJson.drilldown.file, "utf8");
+  expect(rows).toContain("SKU-1");
+  expect(rows).toContain("4.9");
+
+  // each detail page's tables are read, one line per table row, with the column filter of extract
+  const withTables = JSON.parse(
+    (
+      await call(executeRead, {
+        mode: "drilldown",
+        link_text: "Details",
+        columns: ["Item", "Price"],
+        out: "../../rows.tsv",
+      })
+    ).out,
+  ).drilldown;
+  expect(withTables.file).toBe(join(dirname(ddJson.drilldown.file), "rows.tsv"));
+  const lines = readFileSync(withTables.file, "utf8").trim().split("\n");
+  expect(lines[0]).toBe("url\trow\ttitle\tItem\tPrice");
+  expect(lines.filter((line) => line.includes("Seat 2"))).toEqual([expect.stringContaining("Deluxe $200 Details")]);
+  expect(withTables.preview).toEqual(lines.slice(1));
+  expect(withTables.notes).toContain("all 2 row(s) are in preview");
 
   // act select, scroll, press, navigate, and --resume
   const tierEls = JSON.parse((await call(executeRead, { mode: "elements", query: "Tier" })).out);
