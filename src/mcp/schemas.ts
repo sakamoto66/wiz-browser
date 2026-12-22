@@ -128,7 +128,7 @@ export const MCP_TOOLS: Tool[] = [
   {
     name: "browser_read",
     description:
-      "Read current page cleanly: `summary`, filtered `elements`, DOM `extract` (table/list/link/fields/text), `drilldown`, or Jev `visual` Q&A.",
+      "Read current page cleanly: `summary`, filtered `elements`, DOM `extract` (table/list/link/fields/text), `drilldown` (reads each list row's detail page in one call), or Jev `visual` Q&A.",
     inputSchema: {
       type: "object",
       properties: {
@@ -152,7 +152,7 @@ export const MCP_TOOLS: Tool[] = [
         rows: { type: "string", enum: ["raw", "data"] },
         expect_count: { type: "integer" },
         format: { type: "string", enum: ["json", "table", "csv", "markdown"] },
-        out: { type: "string", description: "Optional output file path (only when user asked)." },
+        out: { type: "string", description: "Output file, only if the user asked." },
         match: { type: "string", description: 'Row match criterion for mode="drilldown".' },
         link_text: { type: "string" },
         fields: { type: "array", items: { type: "string" } },
@@ -162,7 +162,7 @@ export const MCP_TOOLS: Tool[] = [
         choices: {
           type: "array",
           items: { type: "string" },
-          description: 'Optional discrete choices for mode="visual".',
+          description: 'Choices for mode="visual".',
         },
       },
     },
@@ -330,7 +330,7 @@ export const MCP_TOOLS: Tool[] = [
 
 export const SERVER_INSTRUCTIONS = [
   "wiz-browser delegates browser actions to Jev (DOM + Vision fallback); you plan and verify, saving tokens.",
-  "Workflow: browser_do(url/playbook) opens a session and returns `session` (pass it to continue/read/act/verify/inspect/close; `values` for text; `close: true` for one-shot); browser_read (extract/elements/visual); browser_act (DOM/`visual_target`); browser_verify (DOM/`visual:`); browser_inspect (tabs/console/network); browser_playbook; browser_session.",
+  "Workflow: browser_do(url/playbook) opens a session and returns `session` (pass it to continue/read/act/verify/inspect/close; `values` for text; `close: true` for one-shot); browser_read (extract/drilldown/elements/visual); browser_act (DOM/`visual_target`); browser_verify (DOM/`visual:`); browser_inspect (tabs/console/network); browser_playbook; browser_session.",
   "Checklist: first call returns `needs_plan`; then add `checklist`; replan via `checklist_edits`; human/host done via `completed_items`.",
   'Recovery & close: when `browser_do` stops (stuck, needs_human, blocked, budget), replan via `checklist_edits`/`values` and call it again. Without `close: true`, always close with `browser_session(action: "close", status: "done"|"blocked"|"abandoned")`; finish independent parts before closing `blocked`.',
   "Safety:",
