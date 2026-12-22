@@ -59,14 +59,23 @@ export function listLinksExpression(linkText: string | null): string {
       [row.parentElement?.parentElement, row.parentElement, row]
         .map((e, i) => (e ? `${e.tagName}.${i < 2 ? (e.getAttribute("class") ?? "") : ""}` : ""))
         .join(">");
-    const results: { row: string; list: string; bare: boolean; links: { href: string; name: string; at: string }[] }[] =
-      [];
+    const results: {
+      row: string;
+      list: string;
+      bare: boolean;
+      side?: true;
+      links: { href: string; name: string; at: string }[];
+    }[] = [];
+    // A side column holds menus and "you may also like" lists: links, but not the items of the page's list.
+    const inSideColumn = (el: Element) => Boolean(el.closest("aside,[role='complementary'],.sidebar"));
     for (const root of containers) {
       const links = usableLinks(root)
         .filter((a) => a.href)
         .map((a) => ({ href: a.href, name: nameOf(a), at: position(a, root) }));
       const row = textOf(root).slice(0, 320);
-      if (row && links.length) results.push({ row, list: listOf(root), bare: false, links });
+      if (!row || !links.length) continue;
+      const side = inSideColumn(root) ? { side: true as const } : {};
+      results.push({ row, list: listOf(root), bare: false, ...side, links });
     }
     if (!results.length) {
       for (const a of usableLinks(document.documentElement)) {

@@ -19,6 +19,8 @@ export interface ListRow {
   list: string;
   /** A link taken as a row of its own because the page has no rows: there is nothing to choose. */
   bare: boolean;
+  /** The row sits in a side column of the page. */
+  side?: true;
   links: RowLink[];
 }
 
@@ -92,6 +94,10 @@ export interface DrilldownResult {
   truncated: boolean;
   /** Matched rows left out because none of their links opens the item. */
   skipped_no_link?: number;
+  /** Rows of side columns left out. */
+  skipped_side?: number;
+  /** A control for more of the list that was not followed, as the page names it. */
+  next_control?: string;
   pages?: number;
   items: DrilldownItem[];
 }

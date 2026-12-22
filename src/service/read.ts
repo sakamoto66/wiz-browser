@@ -12,6 +12,7 @@ import * as extract from "../extract/index.ts";
 import type { Collector } from "../scans/collect.ts";
 import {
   DEFAULT_MAX_ITEMS,
+  type DrilldownResult,
   drilldownScan,
   type FieldJudge,
   HARD_MAX_ITEMS,
@@ -100,6 +101,19 @@ async function readExtract({ driver, input, base }: ReadContext): Promise<ReadRe
   };
 }
 
+/** What this reply does not cover. */
+function drilldownNotes(res: DrilldownResult): string[] {
+  return [
+    ...(res.next_control
+      ? [
+          `only this page of the list was read: it has a "${res.next_control}" control. For the other pages, call again with more: "${res.next_control}"`,
+        ]
+      : []),
+    ...(res.truncated ? ["truncated at max_items"] : []),
+    ...(res.skipped_side ? [`${res.skipped_side} row(s) in side columns were left out`] : []),
+  ];
+}
+
 async function readDrilldown({ state, sid, driver, input, signal, base }: ReadContext): Promise<ReadResult> {
   return await withPolicyRecorder(
     state.log,
@@ -138,8 +152,9 @@ async function readDrilldown({ state, sid, driver, input, signal, base }: ReadCo
         drilldown: {
           matched: res.matched,
           visited: res.visited,
+          // Before the items: a long reply is cut, and the host has to know what was left out.
+          notes: drilldownNotes(res),
           items: res.items,
-          notes: res.truncated ? ["truncated at max_items"] : [],
         },
         exit_code: OK,
       };
