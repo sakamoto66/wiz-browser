@@ -3,6 +3,7 @@
  * Preserves freshness checking, read-only refusal, MutationUncertain safety, and optional `resume` back to Jev.
  */
 
+import { actionsIn, samePage } from "../agent/guards.ts";
 import * as agent from "../agent/index.ts";
 import * as readonly from "../agent/readonly.ts";
 import {
@@ -16,8 +17,16 @@ import type { Driver } from "../browser/driver.ts";
 import { Browser } from "../browser/index.ts";
 import { CliExit, OK, STALE, UNCERTAIN } from "../commands/context.ts";
 import { quote } from "../core/format.ts";
-import { Recorder } from "../core/metrics.ts";
-import { type Action, Decision, MutationUncertain, type Page, type Policy, StalePage } from "../core/types.ts";
+import { pageEvent, Recorder, safeUrl } from "../core/metrics.ts";
+import {
+  type Action,
+  Decision,
+  type HistoryEntry,
+  MutationUncertain,
+  type Page,
+  type Policy,
+  StalePage,
+} from "../core/types.ts";
 import { actionSpace, modelState, resolve as resolveDomAction } from "../policies/base.ts";
 import { finalizesQuestion } from "../policies/prompts.ts";
 import { memoryEnabled, memoryUseEnabled, SiteMemory } from "../storage/memory.ts";
@@ -302,11 +311,57 @@ export async function executeAct(input: ActInput): Promise<ActResult> {
       if (input.action === "navigate") {
         if (!input.url?.trim()) throw new CliExit('`url` is required for action="navigate".');
         if (!driver.goto) throw new CliExit("Current driver does not support navigation.");
-        await driver.goto(input.url.trim());
+        const target = input.url.trim();
+        const prevPage = state.page;
+        const attempt = state.plan.attempt ?? 1;
+        await driver.goto(target);
         throwIfOpAborted(signal);
+        const safeTarget = safeUrl(target);
+        const prevUrl = prevPage?.url ?? target;
+        const step: HistoryEntry = {
+          step: state.history.length + 1,
+          attempt,
+          decided_by: "host",
+          confidence: null,
+          operation: "NAVIGATE",
+          kind: "navigate",
+          action: safeTarget ?? target,
+          text: null,
+          url: prevUrl,
+          page_changed: null,
+        };
+        state.history.push(step);
+        recorder.event("step", {
+          step: step.step,
+          attempt,
+          decided_by: "host",
+          confidence: null,
+          operation: "NAVIGATE",
+          kind: "navigate",
+          action: safeTarget,
+          url: safeUrl(prevUrl),
+          region: null,
+          value: null,
+          page_changed: null,
+        });
         state.page = await driver.observe();
         throwIfOpAborted(signal);
-        summary = `NAVIGATE ${input.url.trim()}`;
+        step.page_changed = prevPage ? !samePage(state.page, prevPage) : true;
+        recorder.event("step_result", { step: step.step, page_changed: step.page_changed });
+        if (step.page_changed) recorder.event("page", pageEvent(state.page, attempt));
+        await agent.captureScreenshot(
+          driver,
+          recorder,
+          step.step,
+          attempt,
+          "action",
+          state.page.url,
+          actionsIn(state.history, attempt).length,
+          typeof state.screenshots === "boolean" ? state.screenshots : process.env.WIZ_BROWSER_SCREENSHOTS === "1",
+        );
+        throwIfOpAborted(signal);
+        state.ran = true;
+        summary = `NAVIGATE ${target}`;
       } else {
         if (!state.page) {
           state.page = await driver.observe();

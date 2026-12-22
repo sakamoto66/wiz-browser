@@ -5,6 +5,8 @@ import { ITEMS } from "../../browser/scripts/items.ts";
 export function listLinksExpression(linkText: string | null): string {
   const fn = (wanted: string | null, items: Element[]) => {
     const norm = (s: string) => s.replace(/\s+/g, " ").trim();
+    // biome-ignore lint/performance/useDomNodeTextContent: only rendered text is wanted, skipping inline style and script tags.
+    const textOf = (el: Element) => norm(String((el as HTMLElement).innerText || ""));
     const wantedLow = wanted ? wanted.toLowerCase() : null;
     const isVisible = (el: Element): boolean => {
       const style = getComputedStyle(el);
@@ -24,7 +26,7 @@ export function listLinksExpression(linkText: string | null): string {
         const raw = a.getAttribute("href") ?? "";
         if (!raw || raw.startsWith("#") || raw.toLowerCase().startsWith("javascript:")) return false;
         if (!wantedLow) return true;
-        const txt = norm(a.textContent || a.getAttribute("aria-label") || a.getAttribute("title") || "");
+        const txt = norm(textOf(a) || a.getAttribute("aria-label") || a.getAttribute("title") || "");
         return txt.toLowerCase().includes(wantedLow);
       });
     // Repeated items (as compare and collect read them) come first, so that cards built of divs are rows. The fixed
@@ -38,7 +40,7 @@ export function listLinksExpression(linkText: string | null): string {
     );
     const nameOf = (a: Element) =>
       norm(
-        a.textContent ||
+        textOf(a) ||
           a.getAttribute("aria-label") ||
           a.getAttribute("title") ||
           a.querySelector("img[alt]")?.getAttribute("alt") ||
@@ -63,7 +65,7 @@ export function listLinksExpression(linkText: string | null): string {
       const links = usableLinks(root)
         .filter((a) => a.href)
         .map((a) => ({ href: a.href, name: nameOf(a), at: position(a, root) }));
-      const row = norm(root.textContent || "").slice(0, 320);
+      const row = textOf(root).slice(0, 320);
       if (row && links.length) results.push({ row, list: listOf(root), bare: false, links });
     }
     if (!results.length) {
