@@ -73,7 +73,7 @@ test("a numeric mismatch rejects DONE even when the checklist item is already vi
   expect(result.outcome).toBe("GOAL_REPORTED");
   expect(acts).toEqual(["Increase quantity"]);
   expect(chooses).toBe(2);
-  expect(events()).toEqual([expect.objectContaining({ met: 0, unmet: 1, unknown: 0 })]);
+  expect(events()).toEqual([expect.objectContaining({ met: 1, unmet: 1, unknown: 0, items_unmet: 0 })]);
 });
 
 test("a failing deterministic item predicate rejects DONE until it passes", async () => {
@@ -108,13 +108,14 @@ test("an unknown checklist predicate cannot report completion and stops after th
       return new Decision("DONE");
     },
   };
-  const rec = recorder().rec;
+  const { rec, events } = recorder();
   const result = await runAgent(browser, policy, plan({ items: [item("field:Missing=3")] }), rec);
   rec.close();
   expect(result.outcome).toBe("STUCK");
   expect(result.detail).toContain("not yet verified");
   expect(chooses).toBe(3);
   expect(acts).toEqual([]);
+  expect(events()[0]).toMatchObject({ met: 0, unmet: 1, unknown: 1, items_unmet: 1 });
 });
 
 test("a failed text item predicate rejects DONE until the page shows it", async () => {

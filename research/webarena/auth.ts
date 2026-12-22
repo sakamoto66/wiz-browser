@@ -1,7 +1,9 @@
 /** Pre-authentication strategies (header vs form) run before HAR recording starts. */
 
-import { chromium, type Page } from "playwright-core";
+import { type BrowserContext, chromium, type Page } from "playwright-core";
+import { readStorageState } from "../../src/browser/storage.ts";
 import { CliExit } from "../../src/commands/context.ts";
+import type { StorageState } from "../../src/storage/auth.ts";
 import type * as session from "../../src/storage/session.ts";
 import type { AutoLoginTarget } from "./config.ts";
 
@@ -44,26 +46,54 @@ async function loginByForm(page: Page, target: Extract<AutoLoginTarget, { mode: 
   }
 }
 
+function cdpEndpointOf(chromeState: session.State): { url: string; shared: boolean } | null {
+  if (chromeState.port) return { url: `http://127.0.0.1:${chromeState.port}`, shared: false };
+  const raw = chromeState.browser?.url;
+  if (typeof raw === "string" && raw.trim()) return { url: raw.trim(), shared: true };
+  return null;
+}
+
 /**
  * Authenticates each configured WebArena test-environment site in Chrome BEFORE HAR recording
- * begins, so session cookies are stored in Chrome's cookie jar while credentials never appear
- * in network.har, CLI arguments, host agent, or Jev.
+ * begins, so session cookies are stored while credentials never appear in network.har, CLI
+ * arguments, host agent, or Jev.
+ *
+ * When the browser is a shared endpoint (no per-session port, fresh `newContext()` per session),
+ * authentication runs inside an isolated temporary context and returns its `StorageState` in
+ * memory so the caller restores it into the session's context before opening the start URL.
  */
-export async function preAuthenticate(chromeState: session.State, targets: AutoLoginTarget[]): Promise<void> {
-  if (!targets.length || !chromeState.port) return;
-  const browser = await chromium.connectOverCDP(`http://127.0.0.1:${chromeState.port}`);
+export async function preAuthenticate(
+  chromeState: session.State,
+  targets: AutoLoginTarget[],
+): Promise<StorageState | undefined> {
+  const endpoint = cdpEndpointOf(chromeState);
+  if (!targets.length || !endpoint) return undefined;
+  const browser = await chromium.connectOverCDP(endpoint.url);
+  let tempContext: BrowserContext | null = null;
   try {
-    const context = browser.contexts()[0] ?? (await browser.newContext());
-    for (const target of targets) {
-      const page = await context.newPage();
-      try {
+    let context: BrowserContext;
+    if (endpoint.shared) {
+      tempContext = await browser.newContext();
+      context = tempContext;
+    } else {
+      context = browser.contexts()[0] ?? (await browser.newContext());
+    }
+    const openTabs: Page[] = [];
+    try {
+      for (const target of targets) {
+        const page = await context.newPage();
+        openTabs.push(page);
         if (target.mode === "header") await loginByHeader(page, target);
         else await loginByForm(page, target);
-      } finally {
-        await page.close().catch(() => {});
       }
+      if (!endpoint.shared) return undefined;
+      const state = await readStorageState(context, openTabs);
+      return state.cookies.length > 0 || state.origins.length > 0 ? state : undefined;
+    } finally {
+      for (const page of openTabs) await page.close().catch(() => {});
     }
   } finally {
+    if (tempContext) await tempContext.close().catch(() => {});
     await browser.close().catch(() => {});
   }
 }

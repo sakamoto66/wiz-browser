@@ -35,12 +35,14 @@ export class SelfVerify {
       return true;
     }
 
+    const counts = this.checklist?.verifyCounts() ?? { met: 0, unknown: 0 };
+    const itemsUnmet = this.checklist ? this.checklist.unmetForDone().length : 0;
     run.recorder.event("self_verify", {
       attempt: run.number,
-      met: 0,
+      met: counts.met,
       unmet: unmet.length,
-      unknown: 0,
-      ...(this.checklist ? { items_unmet: this.checklist.unmetForDone().length } : {}),
+      unknown: counts.unknown,
+      ...(this.checklist ? { items_unmet: itemsUnmet } : {}),
     });
     if (!unmet.length) return false;
     this.rejections += 1;

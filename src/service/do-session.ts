@@ -209,7 +209,7 @@ export async function openNewSession(
       signal: pending.signal,
     });
     throwIfAborted();
-    if (hooks.beforeStart) await hooks.beforeStart(chromeState, sid);
+    const preAuthState = hooks.beforeStart ? await hooks.beforeStart(chromeState, sid) : undefined;
     throwIfAborted();
 
     const log = hooks.log ?? defaultLog(hooks.task ?? matchedPb?.id.replace(/\//g, "-") ?? matchedSite?.site ?? "do");
@@ -266,11 +266,12 @@ export async function openNewSession(
       page: null,
     };
 
-    const attached = await attachDriver(state, input.auth ? null : startUrl, state.view, sid);
+    const restoreState = input.auth ? authStore.load(input.auth).state : (preAuthState ?? null);
+    const attached = await attachDriver(state, restoreState ? null : startUrl, state.view, sid);
     release = attached.release;
     throwIfAborted();
-    if (input.auth) {
-      await attached.driver.restore(authStore.load(input.auth).state, startUrl);
+    if (restoreState) {
+      await attached.driver.restore(restoreState, startUrl);
       throwIfAborted();
     }
     state.page = await attached.driver.observe();
