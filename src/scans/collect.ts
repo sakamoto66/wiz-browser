@@ -52,7 +52,9 @@ export interface Collector {
 
 /** What collectScan needs from the browser beyond the Actor: the items in view. */
 export interface RowReader extends Actor {
-  rows(): Promise<string[]>;
+  rows(knownSigs?: string[]): Promise<string[]>;
+  /** Signatures of the main list(s) on the current page, carried onto shorter later pages. */
+  mainListSigs?(): Promise<string[]>;
 }
 
 export async function collectScan(
@@ -73,11 +75,22 @@ export async function collectScan(
   const seen = new Set<string>(options.resume?.seen ?? []);
   const items: string[] = [...(options.resume?.items ?? [])];
   let matched = options.resume?.matched ?? 0;
+  const knownListSigs = new Set<string>();
+  let sigHeight = -1;
   const scan = await scanList(
     browser,
     options.maxScrolls ?? MAX_SCROLLS,
-    async (page, round) => {
-      const texts = await browser.rows();
+    async (page, round, pageNo) => {
+      if (options.loadMore && pageNo === 0 && browser.mainListSigs && page.scroll.height !== sigHeight) {
+        sigHeight = page.scroll.height;
+        const sigs = await browser.mainListSigs();
+        if (sigs.length) {
+          knownListSigs.clear();
+          for (const sig of sigs) knownListSigs.add(sig);
+        }
+      }
+      const useSigs = pageNo > 0 && knownListSigs.size > 0;
+      const texts = await (useSigs ? browser.rows([...knownListSigs]) : browser.rows());
       const fresh = texts.filter((text) => !seen.has(text) && seen.add(text));
       let found = 0;
       for (let start = 0; start < fresh.length; start += BATCH) {

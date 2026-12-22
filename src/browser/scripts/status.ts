@@ -54,3 +54,6 @@ export const UNSEEN = `(() => {
   const framed = [...document.querySelectorAll('iframe,frame')].filter(e => { const r=e.getBoundingClientRect(); return r.width>=${MIN_FRAME_SIDE} && r.height>=${MIN_FRAME_SIDE}; }).length;
   return {frames: framed, canvases: count('canvas'), objects: count('object,embed')};
 })()`;
+
+/** Full rendered body text, used to detect revisited pages during paginated scans regardless of scroll offset. */
+export const PAGE_CONTENT = `document.body ? document.body.innerText : null`;

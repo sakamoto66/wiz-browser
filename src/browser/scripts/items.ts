@@ -13,21 +13,32 @@ export const CONTEXTS = `(nodes => {
   return out;
 })`;
 
+// Shared signature for matching a repeated list container across pages (e.g. a shorter final page).
+const GROUP_SIG = `const groupSig=e=>e.tagName+'|'+(e.getAttribute('class') ?? '')+'|'+(e.getAttribute('role') ?? '');`;
+
 // The items of lists and tables, header rows left out, in document order. drilldown finds its rows with it too.
-export const ITEMS = `(() => {
+// When knownSigs is provided, containers whose signature matched a main list on a previous page keep 1-2 items.
+function itemsScript(knownSigs: string[] = []): string {
+  const known = JSON.stringify(knownSigs);
+  return `(() => {
   const ROW='tr,[role="row"]', BLOCK=new Set(['DIV','LI','ARTICLE','SECTION','A','DD']);
   const SKIP='nav,header,footer,aside,[role="navigation"],[role="banner"],[role="contentinfo"],[role="dialog"]';
+  ${GROUP_SIG}
+  const knownList=${known};
+  const knownSet=new Set(knownList);
+  const knownParents=new Set(knownList.map(s=>s.slice(s.indexOf('<')+1)));
   const items=new Set(document.querySelectorAll(ROW));
   for (const parent of document.querySelectorAll('body *')) {
-    if (parent.childElementCount<3) continue;
+    const pSig=knownSet.size ? groupSig(parent) : '';
+    if (parent.childElementCount<3 && !(knownSet.size && knownParents.has(pSig))) continue;
     const groups=new Map();
     for (const child of parent.children) {
       if (!BLOCK.has(child.tagName) && !child.matches('[role="listitem"],[role="article"]')) continue;
-      const key=child.tagName+'|'+child.getAttribute('class')+'|'+child.getAttribute('role');
+      const key=groupSig(child);
       groups.set(key, [...(groups.get(key) || []), child]);
     }
-    for (const group of groups.values()) {
-      if (group.length<3) continue;
+    for (const [key, group] of groups.entries()) {
+      if (group.length<3 && !(knownSet.size && knownSet.has(key+'<'+pSig))) continue;
       for (const e of group) if ((e.textContent || '').trim()) items.add(e);
     }
   }
@@ -52,16 +63,40 @@ export const ITEMS = `(() => {
   return [...items].filter(e=>!header(e) && kept(e))
     .sort((a,b)=>a.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING?-1:1);
 })`;
+}
 
-export const ROWS = `(() => {
+export const ITEMS = itemsScript();
+
+export function rowsScript(knownSigs: string[] = []): string {
+  return `(() => {
   const out=[];
-  for (const e of ${ITEMS}()) {
+  for (const e of ${itemsScript(knownSigs)}()) {
     const r=e.getBoundingClientRect();
     if (r.height<=0 || r.width<=0 || r.bottom<=0 || r.top>=innerHeight) continue;
     const text=String(e.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 300);
     if (text) out.push(text);
   }
   return out;
+})()`;
+}
+
+export const ROWS = rowsScript();
+
+// Signatures of the longest rendered list(s) with at least 3 items, for carrying onto shorter later pages.
+export const MAIN_LIST_SIGS = `(() => {
+  ${GROUP_SIG}
+  const lists=new Map();
+  for (const e of ${ITEMS}()) {
+    const r=e.getBoundingClientRect();
+    if (r.height<=0 || r.width<=0) continue;
+    if (!String(e.innerText || '').trim()) continue;
+    const key=groupSig(e)+'<'+(e.parentElement ? groupSig(e.parentElement) : '');
+    lists.set(key, (lists.get(key) || 0) + 1);
+  }
+  let max=0;
+  for (const count of lists.values()) if (count>max) max=count;
+  if (max<3) return [];
+  return [...lists.entries()].filter(([, count]) => count===max).map(([key]) => key);
 })()`;
 
 // Where the main list ends: the bottom, in the viewport, of the last item of the longest list.

@@ -1,5 +1,6 @@
 /** Shared scrolling list scanner used by both compareScan and collectScan. */
 
+import { createHash } from "node:crypto";
 import type { Actor } from "../agent/outcomes.ts";
 import { sleep } from "../core/format.ts";
 import type { Action, Page } from "../core/types.ts";
@@ -42,15 +43,28 @@ async function grown(browser: Actor, page: Page): Promise<Page | null> {
   return null;
 }
 
+/** Content fingerprint used to stop pagination when loadMore returns to an already-scanned page. */
+async function pageSignature(browser: { pageContent?(): Promise<string | null> }, page: Page): Promise<string> {
+  const base = page.url.split("#")[0].split("?")[0];
+  let content: string | null = null;
+  try {
+    content = (await browser.pageContent?.()) ?? null;
+  } catch {
+    content = null;
+  }
+  const key = `${base}\0${page.scroll.height}\0${content ?? page.text}`;
+  return createHash("sha256").update(key).digest("hex");
+}
+
 /**
  * Scrolls through the page from the top one screen at a time, calling onScreen on each, until the scroll
  * limit, or the bottom once waiting there adds nothing more. Only scrolls; nothing is clicked or typed, except
  * by loadMore: it is asked where the main list ends (when the browser can tell) and at the bottom.
  */
 export async function scanList(
-  browser: Actor & { listEnd?(): Promise<number | null> },
+  browser: Actor & { listEnd?(): Promise<number | null>; pageContent?(): Promise<string | null> },
   maxScrolls: number,
-  onScreen: (page: Page, round: number) => Promise<boolean | undefined>,
+  onScreen: (page: Page, round: number, pageNo: number) => Promise<boolean | undefined>,
   loadMore: LoadMore | null = null,
   maxPages: number = MAX_PAGES,
   resume?: ScanResume | null,
@@ -68,6 +82,7 @@ export async function scanList(
   const startY = page.scroll.y;
   const startUrl = page.url;
   let pages = 0;
+  const visited = loadMore ? new Set<string>([await pageSignature(browser, page)]) : null;
   const resumeY = resume && resume.url != null && resume.url === page.url && resume.y > 0 ? Math.round(resume.y) : 0;
   if (page.scroll.y !== resumeY) {
     await browser.act(scroll(resumeY - page.scroll.y), page);
@@ -76,7 +91,7 @@ export async function scanList(
   let rounds = 0;
   let asked = "";
   while (true) {
-    if ((await onScreen(page, rounds)) === false)
+    if ((await onScreen(page, rounds, pages)) === false)
       return { rounds, stopped: "text_limit", page, startY, startUrl, pages, endY: page.scroll.y, endUrl: page.url };
     const end = (stopped: ScanStop) => ({
       rounds,
@@ -105,6 +120,14 @@ export async function scanList(
         asked = `${page.url}|${page.scroll.height}`;
         const loaded = await loadMore(page);
         if (loaded) {
+          if (visited) {
+            const sig = await pageSignature(browser, loaded);
+            if (visited.has(sig)) {
+              page = loaded;
+              return end("bottom");
+            }
+            visited.add(sig);
+          }
           pages += 1;
           rounds += 1;
           page = loaded;
