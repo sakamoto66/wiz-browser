@@ -8,6 +8,7 @@ import { type ReadOnly, refusal } from "../../src/agent/readonly.ts";
 import { Browser } from "../../src/browser/index.ts";
 import type { Page } from "../../src/core/types.ts";
 import { build, expression, format, type Kind, type Raw } from "../../src/extract/index.ts";
+import { listLinksExpression } from "../../src/scans/drilldown/list-links.ts";
 import { tmpPath } from "../helpers.ts";
 
 let browser: Browser | null = null;
@@ -208,4 +209,35 @@ test("a section title that spans the table is not taken for the header", async (
   const result = build("table", raw, { ...options, rows: "data" });
   expect(result.columns).toEqual(["Plan", "Price"]);
   expect(result.records.map((r) => r.values.Plan)).toEqual(["A"]);
+});
+
+test("drilldown list rows and link names ignore inline style and script text", async () => {
+  const css = `.product-image-container-1 { width: 240px; } `.repeat(4);
+  const js = `prodImageContainers = document.querySelectorAll(".product-image-container-1"); `.repeat(5);
+  const card = (i: number, name: string, price: string) =>
+    `<li class="item product product-item">
+      <a class="product photo" href="https://shop.example/p/${i}">
+        <span class="product-image-container"><style>${css}</style><script>${js}</script><img alt="${name}" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" width="10" height="10"></span>
+      </a>
+      <a class="product-item-link" href="https://shop.example/p/${i}">${name}</a>
+      <span class="price">${price}</span>
+    </li>`;
+  const page = await open(
+    `<main><ol class="products">${card(1, "Sony WI-C300 Headphones", "$18.99")}${card(2, "Bread Batard Olive", "$22.24")}${card(3, "Widget C", "$5.00")}</ol></main>`,
+  );
+  const rows = (await page.evaluate(listLinksExpression(null))) as {
+    row: string;
+    links: { href: string; name: string }[];
+  }[];
+  expect(rows).toHaveLength(3);
+  expect(rows[0].row).toContain("Sony WI-C300 Headphones");
+  expect(rows[0].row).toContain("$18.99");
+  expect(rows[0].row).not.toContain("product-image-container");
+  expect(rows[0].row).not.toContain("prodImageContainers");
+  expect(rows[0].links[0].name).toBe("Sony WI-C300 Headphones");
+  expect(rows[1].row).toContain("Bread Batard Olive");
+  expect(rows[1].row).toContain("$22.24");
+
+  const byJsWord = (await page.evaluate(listLinksExpression("prodImageContainers"))) as unknown[];
+  expect(byJsWord).toHaveLength(0);
 });
