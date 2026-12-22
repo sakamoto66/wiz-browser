@@ -128,7 +128,7 @@ export const MCP_TOOLS: Tool[] = [
   {
     name: "browser_read",
     description:
-      "Read current page cleanly: `summary`, filtered `elements`, DOM `extract` (table/list/link/fields/text), `drilldown` (list rows' detail pages into a file), or Jev `visual` Q&A.",
+      "Read current page cleanly: `summary`, filtered `elements`, DOM `extract` (table/list/link/fields/text), `drilldown` (list rows' detail pages and their tables, into a file), or Jev `visual` Q&A.",
     inputSchema: {
       type: "object",
       properties: {
