@@ -117,7 +117,7 @@ browser_do(
 | `blocked` | Nothing on the page leads further | Replan with another `url` or `restart`, or close as `blocked` |
 | `read_only` | `read_only` refused the action | Report it, or ask the user to approve the button for `allow_controls` |
 | `uncertain` | A change may or may not have happened | **Never repeat it.** Look at the page, close as `abandoned`, report |
-| `budget` | 30 actions or 60 decisions in this attempt | `restart: true`, or close as `budget` |
+| `budget` | 30 actions or 60 decisions in this attempt (actions run with `browser_act` are not counted) | `restart: true`, or close as `budget` |
 | `jev_failed` | Jev gave no usable answer; nothing was executed | Call again |
 | `error` | An outcome without a status of its own | Read `needs.why` and close |
 

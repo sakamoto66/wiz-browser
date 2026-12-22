@@ -117,7 +117,7 @@ browser_do(
 | `blocked` | 先に進む操作が画面にない | 別の `url` や `restart` で計画を直す。または `blocked` で閉じる |
 | `read_only` | `read_only` が操作を拒否した | 報告する。またはユーザーの承認を得て `allow_controls` に入れる |
 | `uncertain` | 変更が起きたかどうか分からない | **繰り返さない。** 画面を確かめ、`abandoned` で閉じて報告する |
-| `budget` | この試行で30操作または60回の判断に達した | `restart: true`、または `budget` で閉じる |
+| `budget` | この試行で30操作または60回の判断に達した（`browser_act` の操作は数えない） | `restart: true`、または `budget` で閉じる |
 | `jev_failed` | Jev から使える答えがなかった。何も実行していない | 呼び直す |
 | `error` | 対応するステータスがない結果 | `needs.why` を読んで閉じる |
 
