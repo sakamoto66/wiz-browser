@@ -556,7 +556,7 @@ flowchart TD
 
 - フォーム欄由来の不一致は、DOM の値で決定的に比較する（Vision は呼ばない）。
 - 本文由来の不一致で操作や `DONE` を止める直前だけ、表示範囲の JPEG を Jev Vision（`verifyVisualClaims`）に渡し、`MET` なら誤検出として通す。結果は同じ画面状態の間だけキャッシュし、繰り返し呼ばない。
-- ホストが直接押す `browser_act` でも、不一致で止める直前は Vision が使えれば本文由来の一致確認と「確定操作か／調整操作か」の判定（`askVisual`）を先に行う。単語リストは Vision や JPEG が使えないときの最後のフォールバックとしてだけ残す。
+- ホストが直接押す `browser_act` でも、不一致で止める直前は本文由来または `click_box` のときだけ Vision を使う（本文由来の一致確認に `verifyVisualClaims`、未解消や `click_box` の確定可否判定に `askVisual`）。フォーム欄由来の通常クリックでは JPEG を送らず、テキストのみの `scoreNoul`（`finalizes` 質問）で確定可否を判定する。単語リストは Vision やポリシーが使えないときの最後のフォールバックとしてだけ残す。
 
 ### 集計はホストが行う
 

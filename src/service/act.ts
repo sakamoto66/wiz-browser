@@ -15,9 +15,11 @@ import {
 import type { Driver } from "../browser/driver.ts";
 import { Browser } from "../browser/index.ts";
 import { CliExit, OK, STALE, UNCERTAIN } from "../commands/context.ts";
+import { quote } from "../core/format.ts";
 import { Recorder } from "../core/metrics.ts";
 import { type Action, Decision, MutationUncertain, type Page, type Policy, StalePage } from "../core/types.ts";
-import { actionSpace, resolve as resolveDomAction } from "../policies/base.ts";
+import { actionSpace, modelState, resolve as resolveDomAction } from "../policies/base.ts";
+import { finalizesQuestion } from "../policies/prompts.ts";
 import { memoryEnabled, memoryUseEnabled, SiteMemory } from "../storage/memory.ts";
 import * as session from "../storage/session.ts";
 import { executeDo } from "./do.ts";
@@ -177,7 +179,11 @@ async function resolveHostActGuard(
   const guard = hostActRefusal(state.page, decision, plan);
   if (guard?.kind !== "value") return guard;
   const found = mismatch(state.page, plan.values ?? []);
-  if (!found || !driver.screenshotJpeg) return guard;
+  if (!found) return guard;
+  // Send a viewport JPEG only for page-text mismatches or visual `click_box` presses.
+  // DOM clicks against authoritative `field` mismatches use text-only `scoreNoul`.
+  const useVision = found.source === "text" || decision.action?.kind === "click_box";
+  if (useVision && !driver.screenshotJpeg) return guard;
   const attempt = state.plan?.attempt ?? 1;
   let policy: Policy | null = null;
   try {
@@ -186,15 +192,43 @@ async function resolveHostActGuard(
     throwIfOpAborted(signal);
     return guard;
   }
-  if (!policy.verifyVisualClaims && !policy.askVisual) {
+  const hasNeededMethod = useVision
+    ? Boolean(policy.verifyVisualClaims || policy.askVisual)
+    : Boolean(policy.scoreNoul);
+  if (!hasNeededMethod) {
     await policy.close?.();
     return guard;
   }
+  const label = String(decision.action?.label ?? "");
   try {
-    const jpeg = await driver.screenshotJpeg(70);
+    if (!useVision) {
+      if (!policy.scoreNoul) return guard;
+      const scores = await policy.scoreNoul(
+        modelState(state.page, state.history, plan),
+        [{ key: "finalizes", instructions: finalizesQuestion(quote(label)).instructions }],
+        "finalizes",
+      );
+      throwIfOpAborted(signal);
+      recorder.flushCalls(policy);
+      const score = scores.get("finalizes");
+      if (typeof score === "number" && score < 0.5) {
+        recorder.event("value_guard", {
+          attempt,
+          kind: "value",
+          label: found.label,
+          target: label,
+          score,
+          refused: false,
+          by: "host",
+          vision: false,
+        });
+        return null;
+      }
+      return guard;
+    }
+    const jpeg = await driver.screenshotJpeg?.(70);
     throwIfOpAborted(signal);
     if (!jpeg) return guard;
-    const label = String(decision.action?.label ?? "");
     if (found.source === "text" && policy.verifyVisualClaims) {
       const verdict = await verifyMismatchByVision({
         found,

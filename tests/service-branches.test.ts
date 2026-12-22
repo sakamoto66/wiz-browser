@@ -472,12 +472,15 @@ test("executeAct refuses a finalizing press at the wrong number and a password-f
   expect(acts).toEqual(["Increase quantity", "Sign in and place order"]);
 });
 
-test("executeAct uses Vision to verify text-derived numeric mismatches and non-ADJUSTS controls", async () => {
+test("executeAct uses Vision only for text mismatches and click_box, and text-only scoreNoul for field clicks", async () => {
   const acts: string[] = [];
   let visualVerdict: "MET" | "NOT_MET" = "NOT_MET";
   let askNoul = 0.05;
+  let textFinalizes = 0.05;
   let verifyCalls = 0;
   let askCalls = 0;
+  let scoreCalls = 0;
+  let screenshotCalls = 0;
   const origPolicy = deps.policy;
   deps.policy = () =>
     ({
@@ -485,6 +488,15 @@ test("executeAct uses Vision to verify text-derived numeric mismatches and non-A
       calls: [],
       config: () => ({}),
       choose: async () => new Decision("DONE"),
+      scoreNoul: async () => {
+        scoreCalls += 1;
+        return new Map([["finalizes", textFinalizes]]);
+      },
+      locateBox: async () => ({
+        visible: 0.95,
+        confidence: 0.95,
+        box: { top: 0.1, left: 0.1, bottom: 0.2, right: 0.2 },
+      }),
       verifyVisualClaims: async (_jpeg: string, claims: string[]) => {
         verifyCalls += 1;
         return new Map(
@@ -520,7 +532,10 @@ test("executeAct uses Vision to verify text-derived numeric mismatches and non-A
     mockAttach({
       observe: async () => session.load()?.page,
       fresh: async () => true,
-      screenshotJpeg: async () => "fake-jpeg",
+      screenshotJpeg: async () => {
+        screenshotCalls += 1;
+        return "fake-jpeg";
+      },
       act: async (action: { label?: string }) => {
         acts.push(String(action.label ?? ""));
         return { page_changed: true };
@@ -546,7 +561,7 @@ test("executeAct uses Vision to verify text-derived numeric mismatches and non-A
     expect(allowedSubmit.ok).toBe(true);
     expect(askCalls).toBe(askBefore);
 
-    // 4) Field mismatch skips verifyVisualClaims, but still lets non-English adjust buttons through via askVisual.
+    // 4) Field mismatch + DOM click skips BOTH verifyVisualClaims and screenshotJpeg/askVisual, using text-only scoreNoul.
     const fieldPage = {
       url: "https://demo.test/cart",
       title: "Cart",
@@ -563,12 +578,26 @@ test("executeAct uses Vision to verify text-derived numeric mismatches and non-A
       plan: { ...ratingPlan, values: [{ label: "数量", value: "3" }] },
     });
     const verifyBefore = verifyCalls;
-    askNoul = 0.05;
+    const shotsBefore = screenshotCalls;
+    textFinalizes = 0.05;
     const inc = await executeAct({ session: "act-vision-field", action: "click", target: "2" });
     expect(inc.ok).toBe(true);
     expect(verifyCalls).toBe(verifyBefore);
-    expect(askCalls).toBeGreaterThan(askBefore);
-    expect(acts).toEqual(["Rating 3 stars", "Submit Review", "増やす"]);
+    expect(askCalls).toBe(askBefore);
+    expect(screenshotCalls).toBe(shotsBefore);
+    expect(scoreCalls).toBe(1);
+
+    // 5) Field mismatch + visual click_box skips verifyVisualClaims, but uses askVisual for finality.
+    askNoul = 0.05;
+    const boxInc = await executeAct({
+      session: "act-vision-field",
+      action: "click",
+      visual_target: "increment icon button",
+    });
+    expect(boxInc.ok).toBe(true);
+    expect(verifyCalls).toBe(verifyBefore);
+    expect(askCalls).toBe(askBefore + 1);
+    expect(acts).toEqual(["Rating 3 stars", "Submit Review", "増やす", "increment icon button"]);
   } finally {
     deps.policy = origPolicy;
   }
