@@ -88,17 +88,17 @@ export class Browser {
   page!: PlaywrightPage;
   cdp!: CDPSession;
 
-  private constructor(attached: boolean, view: ViewChoice | null, downloadDir: string | null, sessionId?: string) {
+  private constructor(attached: boolean, options: OpenOptions) {
     this.attached = attached;
-    this.view = view;
-    this.downloads = new DownloadTracker(downloadDir);
-    this.tabs = new TabManager(sessionId);
+    this.view = options.view ?? null;
+    this.downloads = new DownloadTracker(options.downloadDir ?? null, options.downloadStaging);
+    this.tabs = new TabManager(options.sessionId);
   }
 
   /** Launch a throwaway Chrome for url, or attach to the session Chrome on port. */
   static async open(url: string | null = null, options: OpenOptions = {}): Promise<Browser> {
     const attached = (options.port ?? null) !== null || (options.endpoint ?? null) !== null;
-    const instance = new Browser(attached, options.view ?? null, options.downloadDir ?? null, options.sessionId);
+    const instance = new Browser(attached, options);
     instance.onPageClosed = options.onPageClosed ?? null;
     instance.keepsTab = options.rememberTab ?? true;
     instance.tracksWindows = options.trackWindows ?? false;
@@ -137,6 +137,7 @@ export class Browser {
         instance.cancelPendingPageCloses();
       });
       instance.watchPageCloses();
+      await instance.downloads.stage(opened.browser);
       return instance;
     } catch (error) {
       await instance.close();

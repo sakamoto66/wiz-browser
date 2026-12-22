@@ -9,7 +9,7 @@ wiz-browser が使えるブラウザと、ブラウザを追加するファイ�
 | 名前 | 実行するもの | 窓・`[person]`・録画・`profile` | `files`・`download_dir`・`har` | `allowed_domains` |
 | --- | --- | --- | --- | --- |
 | `chrome` | Linux の `google-chrome` | 使える | 使える | 使える |
-| `chrome:windows` | WSL から Windows の `chrome.exe`（[設定](#wsl-から-windows-の-chrome-を使う)） | 使える | `files`・`har` のみ | 使える |
+| `chrome:windows` | WSL から Windows の `chrome.exe`（[設定](#wsl-から-windows-の-chrome-を使う)） | 使える | 使える | 使える |
 | `headless-shell` | `chrome-headless-shell` | 使えない | 使える | 使える |
 
 `auto`（既定）は、窓もプロファイルも不要で `headless-shell` が入っているか定義されていればそれを、そうでなければ `chrome` を選びます。
@@ -106,7 +106,7 @@ wiz-browser はコマンドを起動し、MCP サーバーの子プロセスが�
 - `{windows_data_dir}` は、保存プロファイルまたは一時フォルダを Windows 形式のパスで表したものです。フォルダは `%LOCALAPPDATA%\wiz-browser\` の下に作ります。
 - `{port}` は `0` になります。ブラウザがポートを選び、`{windows_data_dir}` の `DevToolsActivePort` に書く必要があります（Chromium 系の動作）。WSL 側で bind したポートは Windows 側で使えないためです。
 - そのポートに接続するには、WSL のネットワークのミラー化が必要です（[設定](#wsl-から-windows-の-chrome-を使う)）。起動時には確認しないので、していないと起動に失敗し、Windows 側にブラウザが残ることがあります。
-- アップロードはファイルの内容を渡します。`download_dir` は使えません。停止は CDP で行います。
+- アップロードはファイルの内容を渡します。`download_dir` を指定すると、ブラウザは `{windows_data_dir}` の下のフォルダに保存し、wiz-browser がそこからファイルを移します。停止は CDP で行います。
 - 開始 URL の `file:` は `//wsl.localhost/...` に変換します。
 
 #### ファイル、ダウンロード、HAR
@@ -182,7 +182,7 @@ wiz-browser はコマンドを起動し、MCP サーバーの子プロセスが�
 | 保存プロファイル（`profile`） | できる（`headless-shell` を除く） | `profile` を書けばできる | できない |
 | `auth` | できる | できる | できる |
 | `files` | できる | ブラウザによる | できない |
-| `download_dir` | できる（`chrome:windows` を除く） | ブラウザによる | できない |
+| `download_dir` | できる | ブラウザによる | できない |
 | `har` | できる | ブラウザによる | ブラウザによる |
 | `allowed_domains` | できる | `allowed_domains: true` を書けばできる | できない |
 

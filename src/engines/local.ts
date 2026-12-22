@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { closeBrowserViaCdp } from "../browser/connect.ts";
+import type { DownloadStaging } from "../browser/downloads.ts";
 import { DEFAULT_VIEWPORT, type Viewport } from "../browser/index.ts";
 import { SessionError } from "../core/errors.ts";
 import { quote, sleepAbortable } from "../core/format.ts";
@@ -178,6 +179,13 @@ async function closeBrowser(address: Address, pid: number): Promise<void> {
   }
 }
 
+/** A Windows browser cannot write into our download directory: it saves into its own folder, which we can read. */
+function stagingOf(state: State): DownloadStaging | null {
+  if (!state.download_dir || !state.profile) return null;
+  const here = join(state.profile, "wiz-browser-downloads");
+  return { here, there: probes.toWindows(here) };
+}
+
 /** Failing to stop is not an error: the thing may be gone already. */
 async function runStop(def: LocalDef, instance: Instance): Promise<void> {
   if (!def.stop) return;
@@ -222,7 +230,7 @@ export function localEngine(name: string, def: LocalDef, label?: string): Engine
     capabilities: {
       // Whether this browser can really do these is what `doctor --browser` tries.
       files: true,
-      downloads: !windows, // The Windows side cannot save to this side's paths.
+      downloads: true,
       allowedDomains: def.allowed_domains ?? false,
       ...(def.url && !windows && !def.compat ? { sharedContext: true } : {}),
     },
@@ -335,6 +343,7 @@ export function localEngine(name: string, def: LocalDef, label?: string): Engine
           // Uploads go as paths: some browsers cannot be given a file's contents (Obscura 0.2.8). A Windows browser
           // cannot read this side's paths, so it is given the contents.
           sameHost: !windows,
+          ...(windows ? { downloadStaging: stagingOf(state) } : {}),
         },
         {
           state,

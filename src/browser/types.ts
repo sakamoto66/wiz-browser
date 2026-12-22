@@ -1,5 +1,6 @@
 /** Public option and check interfaces for `Browser`. */
 
+import type { DownloadStaging } from "./downloads.ts";
 import type { ViewChoice } from "./snapshot.ts";
 import type { Viewport } from "./viewport.ts";
 
@@ -47,8 +48,10 @@ export interface OpenOptions {
   newTabIfNone?: boolean;
   /** With port or endpoint: record the connection's requests into this HAR file, until close. */
   har?: string | null;
-  /** Where Chrome saves files the page downloads. Absolute; made if missing. Local Chrome only. */
+  /** Where files the page downloads are saved. Absolute; made if missing. A browser on this machine only. */
   downloadDir?: string | null;
+  /** With downloadDir and an endpoint: the browser cannot write there, so it saves here first. */
+  downloadStaging?: DownloadStaging | null;
   /** Service boundary: refuse document navigations, redirects, and new tabs outside these hosts. */
   allowedDomains?: string[] | null;
   /** Fill in what the engine lacks (Obscura: iterable select.selectedOptions) so snapshot reads the page as in Chrome. */

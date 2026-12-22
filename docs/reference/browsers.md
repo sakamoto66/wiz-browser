@@ -9,7 +9,7 @@ Which browsers wiz-browser can run on, and the specification of `browsers.json`,
 | Name | Runs | Window, `[person]`, recording, `profile` | `files`, `download_dir`, `har` | `allowed_domains` |
 | --- | --- | --- | --- | --- |
 | `chrome` | Linux `google-chrome` | yes | yes | yes |
-| `chrome:windows` | Windows `chrome.exe` from WSL ([setup](#using-windows-chrome-from-wsl)) | yes | `files`, `har` only | yes |
+| `chrome:windows` | Windows `chrome.exe` from WSL ([setup](#using-windows-chrome-from-wsl)) | yes | yes | yes |
 | `headless-shell` | `chrome-headless-shell` | no | yes | yes |
 
 `auto` (the default) takes `headless-shell` when the run needs no window or profile and one is installed or defined, else `chrome`.
@@ -106,7 +106,7 @@ A definition with `{windows_data_dir}` in `args` (or `profile.args`) is taken to
 - `{windows_data_dir}` is the saved profile's folder, or a temporary one, as Windows names it. The folders are under `%LOCALAPPDATA%\wiz-browser\`.
 - `{port}` is `0`. The browser picks the port and must write it to `DevToolsActivePort` in `{windows_data_dir}` (as Chromium does), because a port bound on the WSL side cannot be used on the Windows side.
 - Reaching that port needs mirrored WSL networking ([setup](#using-windows-chrome-from-wsl)). It is not checked at start: without it the start fails, and the browser may be left running on Windows.
-- Uploads are given as file contents. There is no `download_dir`. It is stopped over CDP.
+- Uploads are given as file contents. For `download_dir`, the browser saves into a folder under `{windows_data_dir}` and wiz-browser moves each file from there. It is stopped over CDP.
 - A `file:` start URL is turned into `//wsl.localhost/...`.
 
 #### Files, downloads and HAR
@@ -182,7 +182,7 @@ Connections to the browser the API made use the entry's `headers`. `delete` is c
 | Saved profile (`profile`) | yes, except `headless-shell` | with `profile` | no |
 | `auth` | yes | yes | yes |
 | `files` | yes | depends on the browser | no |
-| `download_dir` | yes, except `chrome:windows` | depends on the browser | no |
+| `download_dir` | yes | depends on the browser | no |
 | `har` | yes | depends on the browser | depends on the browser |
 | `allowed_domains` | yes | with `allowed_domains: true` | no |
 
