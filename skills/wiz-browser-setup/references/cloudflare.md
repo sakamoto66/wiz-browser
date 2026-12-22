@@ -18,4 +18,4 @@ Needs `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` ("Browser Rendering - E
 
 `remote_tmp_dir` allows `download_dir`; Browser Run only reads files under that folder.
 
-`keep_alive=1200000` is a 20-minute idle limit. For Cloudflare's Kitesurf, replace the query with `?browser=kitesurf` and remove `remote_tmp_dir` (downloads are untried there); it takes no `keep_alive` and closes after 60 idle seconds. Workers Free starts one session every 20 seconds.
+`keep_alive=1200000` is a 20-minute idle limit. For Cloudflare's Kitesurf, replace the query with `?browser=kitesurf` and remove `remote_tmp_dir` (downloads do not work there); it takes no `keep_alive` and closes after 60 idle seconds. Workers Free starts one session every 20 seconds.
