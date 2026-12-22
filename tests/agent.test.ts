@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { noteNotVisible } from "../src/agent/execute.ts";
+import { stopReason } from "../src/agent/guards.ts";
 import { type Actor, Budget, runAgent } from "../src/agent/index.ts";
 import { REPEATED_CLICK } from "../src/agent/outcomes.ts";
 import { Recorder } from "../src/core/metrics.ts";
@@ -217,6 +218,24 @@ test("the budget stops the attempt", async () => {
   const result = await run(new FakeBrowser(), Array(5).fill(wait), new Budget(2));
   expect(result.outcome).toBe("ATTEMPT_BUDGET");
   expect(result.actions).toBe(2);
+});
+
+test("what the host agent ran itself does not spend the action budget", () => {
+  const history = (decided_by: string) =>
+    [1, 2].map((step) => ({
+      step,
+      attempt: 1,
+      decided_by,
+      operation: "CLICK",
+      kind: "click",
+      action: `Item ${step}`,
+      text: null,
+      url: "https://example.test/",
+      page_changed: true,
+    }));
+  const page = { url: "https://example.test/", actions: [] } as unknown as Page;
+  expect(stopReason(history("host"), page, 1, new Budget(2), 0)).toBeNull();
+  expect(stopReason(history("jev"), page, 1, new Budget(2), 0)?.[0]).toBe("ATTEMPT_BUDGET");
 });
 
 test("three unchanged pages are stuck", async () => {
