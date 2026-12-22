@@ -319,13 +319,12 @@ test("read drilldown, act (navigate/select/scroll/press/resume), and verify (REC
   expect(rows).toContain("SKU-1");
   expect(rows).toContain("4.9");
 
-  // kind: "table" adds each detail page's tables, one line per table row, with the column filter of extract
+  // each detail page's tables are read, one line per table row, with the column filter of extract
   const withTables = JSON.parse(
     (
       await call(executeRead, {
         mode: "drilldown",
         link_text: "Details",
-        kind: "table",
         columns: ["Item", "Price"],
         out: "../../rows.tsv",
       })
@@ -337,7 +336,6 @@ test("read drilldown, act (navigate/select/scroll/press/resume), and verify (REC
   expect(lines.filter((line) => line.includes("Seat 2"))).toEqual([expect.stringContaining("Deluxe $200 Details")]);
   expect(withTables.preview).toEqual(lines.slice(1));
   expect(withTables.notes).toContain("all 2 row(s) are in preview");
-  await expect(call(executeRead, { mode: "drilldown", kind: "text" })).rejects.toThrow("only `kind");
 
   // act select, scroll, press, navigate, and --resume
   const tierEls = JSON.parse((await call(executeRead, { mode: "elements", query: "Tier" })).out);

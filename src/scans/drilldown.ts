@@ -15,7 +15,7 @@ import { detailExtractExpression } from "./drilldown/detail-extract.ts";
 import { fieldPicker } from "./drilldown/field-picker.ts";
 import { linkPicker } from "./drilldown/link-picker.ts";
 import { listLinksExpression } from "./drilldown/list-links.ts";
-import { nextControlExpression } from "./drilldown/next-control.ts";
+import { type NextControl, nextControlExpression } from "./drilldown/next-control.ts";
 import type {
   Detail,
   DetailTables,
@@ -101,6 +101,25 @@ function freshRows(raw: unknown, seen: Set<string>, listUrl: string, options: Dr
   return fresh;
 }
 
+const nextControl = async (browser: Driver): Promise<NextControl | null> => {
+  const found = (await browser.evaluate(nextControlExpression())) as NextControl | null;
+  return typeof found?.name === "string" ? found : null;
+};
+
+/** Opens the page a next-page link leads to, by GET: nothing is pressed. Null when there is no such link to follow. */
+async function followNext(
+  browser: Driver,
+  listUrl: string,
+  opened: Set<string>,
+  allowedDomains?: string[] | null,
+): Promise<Page | null> {
+  const href = typeof browser.goto === "function" ? (await nextControl(browser))?.href : null;
+  if (!href || opened.has(href) || !isAllowedDetailUrl(href, listUrl, allowedDomains)) return null;
+  opened.add(href);
+  await browser.goto?.(href);
+  return await browser.observe();
+}
+
 /** Without --link-text, rows in side columns are left out, unless the page has no other rows. */
 function mainRows(rows: ListRow[], linkText: string | null): ListRow[] {
   const main = linkText ? rows : rows.filter((row) => !row.side);
@@ -153,7 +172,7 @@ async function visitDetails(
         title: detail.title ?? "",
         ...(pickFields
           ? await pickFields(detail, listPage)
-          : { fields: detail.fields, ...(detail.snippet && !read ? { snippet: detail.snippet } : {}) }),
+          : { fields: detail.fields, ...(detail.snippet && !read?.records.length ? { snippet: detail.snippet } : {}) }),
         ...(read ? { tables: read } : {}),
         ...(candidate.uncertain ? { link_uncertain: true as const } : {}),
       });
@@ -195,6 +214,7 @@ export async function drilldownScan(
   let skipped = 0;
   let pages = 0;
   let skippedSide = 0;
+  const opened = new Set([listUrl]);
 
   while (true) {
     const raw = await browser.evaluate(listLinksExpression(linkText));
@@ -222,14 +242,18 @@ export async function drilldownScan(
       }
     }
 
-    if (!options.loadMore || toVisit.length >= maxItems || pages >= MAX_PAGES) break;
-    const loaded = await options.loadMore(page);
+    if (toVisit.length >= maxItems || pages >= MAX_PAGES) break;
+    const loaded = options.loadMore
+      ? await options.loadMore(page)
+      : await followNext(browser, listUrl, opened, options.allowedDomains);
     if (!loaded) break;
     pages += 1;
     page = loaded;
   }
 
-  const next = options.loadMore ? null : await browser.evaluate(nextControlExpression());
+  // Left over when the limit stopped the reading, or when more of the list needs a press.
+  const next = await nextControl(browser);
+  if (!toVisit.length && pages && listUrl) await browser.goto?.(listUrl);
 
   const items = await visitDetails(browser, toVisit, listUrl, page, pickFields, options.tables ?? null);
 
@@ -242,8 +266,8 @@ export async function drilldownScan(
     truncated: pending.length > 0,
     ...(skipped ? { skipped_no_link: skipped } : {}),
     ...(skippedSide ? { skipped_side: skippedSide } : {}),
-    ...(typeof next === "string" ? { next_control: next } : {}),
-    ...(options.loadMore ? { pages } : {}),
+    ...(next ? { next_control: next.name, ...(next.href ? { next_is_link: true as const } : {}) } : {}),
+    ...(options.loadMore || pages ? { pages } : {}),
     items,
   };
   recorder.event("drilldown_end", {

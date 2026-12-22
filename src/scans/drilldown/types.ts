@@ -105,8 +105,9 @@ export interface DrilldownResult {
   skipped_no_link?: number;
   /** Rows of side columns left out. */
   skipped_side?: number;
-  /** A control for more of the list that was not followed, as the page names it. */
+  /** A control for more of the list that remains, as the page names it, and whether it is a link. */
   next_control?: string;
+  next_is_link?: true;
   pages?: number;
   items: DrilldownItem[];
 }

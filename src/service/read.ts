@@ -105,10 +105,17 @@ async function readExtract({ driver, input, base }: ReadContext): Promise<ReadRe
 
 /** What this reply does not cover. */
 function drilldownNotes(res: DrilldownResult): string[] {
+  const control = res.next_control;
   return [
-    ...(res.next_control
+    ...(control
       ? [
-          `only this page of the list was read: it has a "${res.next_control}" control. For the other pages, call again with more: "${res.next_control}"`,
+          `only part of the list was read: it has a "${control}" control. ` +
+            (res.next_is_link ? "Raise max_items (up to 100) to read further" : `Call again with more: "${control}"`),
+        ]
+      : []),
+    ...(res.match && !res.matched
+      ? [
+          `no row matched: match is judged on each list row's own text, not on its detail page. To search the detail pages, leave match out and search the file`,
         ]
       : []),
     ...(res.truncated ? ["truncated at max_items"] : []),
@@ -153,7 +160,6 @@ function savedDrilldown(path: string, res: DrilldownResult, withFields: boolean)
 }
 
 async function readDrilldown({ state, sid, driver, input, signal, base }: ReadContext): Promise<ReadResult> {
-  if (input.kind && input.kind !== "table") throw new CliExit('mode="drilldown" takes only `kind: "table"`.');
   const dir = resultDir(state);
   saveActiveSession(sid, state);
   const path = join(dir, resultName(dir, input.out));
@@ -181,15 +187,13 @@ async function readDrilldown({ state, sid, driver, input, signal, base }: ReadCo
           linkChooser: policy as unknown as LinkChooser,
           fields: input.fields ?? null,
           fieldJudge: policy as unknown as FieldJudge,
-          tables:
-            input.kind === "table"
-              ? {
-                  within: input.within ?? null,
-                  columns: input.columns?.length ? input.columns : null,
-                  index: input.table ?? null,
-                  rows: input.rows ?? "raw",
-                }
-              : null,
+          // Always read: the rows go to a file, so they cost the host nothing unless it looks.
+          tables: {
+            within: input.within ?? null,
+            columns: input.columns?.length ? input.columns : null,
+            index: input.table ?? null,
+            rows: input.rows ?? "raw",
+          },
           maxItems,
           allowedDomains: state.allowed_domains ?? null,
           loadMore: more,
