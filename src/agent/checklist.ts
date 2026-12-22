@@ -154,6 +154,7 @@ export class Checklist {
   /** Code predicates that failed on the current page, with what was observed. */
   private readonly failed = new Map<string, string>();
   private readonly focused = new Map<string, number>();
+  private lastFocus: string | null = null;
   /** Items only a sentence can judge: their done mark is stale as soon as the page changes. */
   private readonly natural = new Set<string>();
   /** Of those, the state items: their verdict is stale with the page too. An event keeps its verdict. */
@@ -360,7 +361,19 @@ export class Checklist {
   }
 
   noteFocus(id: string): void {
+    this.lastFocus = id;
     this.focused.set(id, (this.focused.get(id) ?? 0) + 1);
+  }
+
+  /** Undoes the latest focus count when a scroll loaded new elements or text instead of stalling. */
+  releaseLastFocus(): void {
+    const id = this.lastFocus;
+    this.lastFocus = null;
+    if (!id) return;
+    const count = this.focused.get(id);
+    if (count === undefined) return;
+    if (count <= 1) this.focused.delete(id);
+    else this.focused.set(id, count - 1);
   }
 
   noteNoReadyPick(): void {
