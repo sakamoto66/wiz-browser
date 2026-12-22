@@ -192,6 +192,8 @@ export interface ReadResult {
   mode: ReadMode;
   text?: string;
   regions?: string[];
+  /** `text` is not the whole page. */
+  hint?: string;
   elements?: string[];
   total_elements?: number;
   extraction?: {

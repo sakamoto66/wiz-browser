@@ -2142,3 +2142,21 @@ test("a session whose browser refuses the connection says to close it and start 
   });
   await expect(attachDriver(state, null, state.view, "left-by-1-0")).rejects.toThrow("attach boom");
 });
+
+test("browser_read summary says when it leaves part of the page out", async () => {
+  const page = (shown_chars: number) => ({
+    url: "https://example.test/",
+    title: "Example",
+    text: "Top",
+    actions: [],
+    regions: [{ key: "main", actions: 0, shown_chars, text_chars: 100 }],
+  });
+  seedFakeSession("hint");
+  for (const [shown, hint] of [
+    [20, expect.stringContaining('mode="extract"')],
+    [100, undefined],
+  ] as const) {
+    mockAttach({ observe: async () => page(shown) });
+    expect((await executeRead({ session: "hint" })).hint).toEqual(hint);
+  }
+});
