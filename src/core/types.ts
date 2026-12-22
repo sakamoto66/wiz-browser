@@ -280,3 +280,10 @@ export interface Policy {
 
 /** One line of the page text: its text node's id (0 for a region heading) and what it says. */
 export type TextLine = [number, string];
+
+/** A file a page downloaded into the download directory; with `error`, one that could not be brought there. */
+export interface Downloaded {
+  name: string;
+  bytes: number;
+  error?: string;
+}

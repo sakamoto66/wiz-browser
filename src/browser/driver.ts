@@ -1,3 +1,4 @@
+import type { Downloaded } from "../core/types.ts";
 import type { RowReader } from "../scans/collect.ts";
 import type { Reader } from "../scans/compare.ts";
 import type { StorageState } from "../storage/auth.ts";
@@ -27,7 +28,7 @@ export interface Driver extends Reader, RowReader {
   /** Writes the session's HAR. null: none is recorded. */
   stopHar?(): Promise<{ entries: number; error?: string } | null>;
   /** Files the last act downloaded, once. */
-  takeDownloads?(): { name: string; bytes: number }[] | Promise<{ name: string; bytes: number }[]>;
+  takeDownloads?(): Downloaded[] | Promise<Downloaded[]>;
   /** Refuses document requests outside these hosts, for as long as it is connected. */
   guardDocuments(allow: string[]): Promise<void>;
   close(): Promise<void>;

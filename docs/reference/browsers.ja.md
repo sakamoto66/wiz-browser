@@ -147,6 +147,7 @@ wiz-browser はコマンドを起動し、MCP サーバーの子プロセスが�
 | `startup_ms` | 正の整数 | `15000` | `local` と同じ |
 | `compat` | 真偽値 | `false` | `local` と同じ。`url` のときだけ |
 | `dedupe_targets` | 真偽値 | `false` | `local` と同じ。`url` のときだけで、`headers` とは併用できない |
+| `remote_tmp_dir` | 文字列 | | ブラウザ側のマシンのフォルダ。指定すると `download_dir` が使えます（下を参照） |
 
 `session` の中身:
 
@@ -166,6 +167,14 @@ wiz-browser はコマンドを起動し、MCP サーバーの子プロセスが�
 
 `url` と `url_from` が指す値は、`http`・`https`・`ws`・`wss` のいずれかです。
 
+#### remote のブラウザからのダウンロード
+
+remote のブラウザは `remote_tmp_dir` に保存し、wiz-browser が完了したファイルを CDP で読み戻して `download_dir` に書きます。ブラウザが書き込みと読み出しのできるフォルダを指定してください。Cloudflare Browser Run が読めるのは `/tmp/browser-run-downloads` の下だけです。
+
+- 100 MiB を超えるファイルと読み出せないファイルは、理由を付けて失敗と報告します。
+- `remote_tmp_dir` に保存したコピーは削除しません。ブラウザかそのマシンがなくなるまで残ります。
+- ブラウザ側でファイル名が失われ、`download` になることがあります。
+
 ## `${VAR}` の展開
 
 - `${VAR}` は環境変数の値、`${VAR:-既定値}` は未設定なら既定値になります。空の値は未設定と同じです。
@@ -182,7 +191,7 @@ wiz-browser はコマンドを起動し、MCP サーバーの子プロセスが�
 | 保存プロファイル（`profile`） | できる（`headless-shell` を除く） | `profile` を書けばできる | できない |
 | `auth` | できる | できる | できる |
 | `files` | できる | ブラウザによる | できない |
-| `download_dir` | できる | ブラウザによる | できない |
+| `download_dir` | できる | ブラウザによる | `remote_tmp_dir` があればできる |
 | `har` | できる | ブラウザによる | ブラウザによる |
 | `allowed_domains` | できる | `allowed_domains: true` を書けばできる | できない |
 

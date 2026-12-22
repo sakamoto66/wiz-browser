@@ -3,6 +3,7 @@
  * it. Nothing runs locally, so the state has no pid and no folder.
  */
 
+import type { DownloadStaging } from "../browser/downloads.ts";
 import { Browser, DEFAULT_VIEWPORT } from "../browser/index.ts";
 import { SessionError } from "../core/errors.ts";
 import type { State } from "../storage/state.ts";
@@ -80,13 +81,19 @@ async function deleteSession(def: RemoteDef, sessionId: string): Promise<void> {
   }
 }
 
+/** Where the browser saves before the files are read back, if the session wants downloads. */
+function stagingOf(def: RemoteDef, state: State): DownloadStaging | null {
+  if (!state.download_dir || !def.remote_tmp_dir) return null;
+  return { there: expand(def.remote_tmp_dir, browserEnv(def)) };
+}
+
 export function remoteEngine(name: string, def: RemoteDef): Engine {
   return {
     id: name,
     label: name,
     capabilities: {
       files: false,
-      downloads: false,
+      downloads: Boolean(def.remote_tmp_dir),
       allowedDomains: false,
       sharedContext: !def.session && !def.compat,
     },
@@ -126,6 +133,7 @@ export function remoteEngine(name: string, def: RemoteDef): Engine {
             compat: def.compat ?? false,
             dedupe: def.dedupe_targets ?? false,
             sameHost: false,
+            downloadStaging: stagingOf(def, state),
           },
           { state, url, view, onStuckTabsClosed, onPageClosed, sessionId, sharedContext },
         );
@@ -136,6 +144,8 @@ export function remoteEngine(name: string, def: RemoteDef): Engine {
         view,
         viewport: state.viewport ?? null,
         har: state.har?.path ?? null,
+        downloadDir: state.download_dir ?? null,
+        downloadStaging: stagingOf(def, state),
         sessionId,
         onStuckTabsClosed,
       });

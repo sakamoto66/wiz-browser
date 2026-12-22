@@ -75,6 +75,8 @@ export interface RemoteDef {
   startup_ms?: number;
   compat?: boolean;
   dedupe_targets?: boolean;
+  /** A folder on the browser's machine that it may download into and read from: it allows `download_dir`. */
+  remote_tmp_dir?: string;
 }
 
 export type BrowserDef = LocalDef | RemoteDef;
@@ -172,6 +174,7 @@ const TYPES: Record<BrowserDef["type"], Check> = {
     startup_ms: millis,
     compat: flag,
     dedupe_targets: flag,
+    remote_tmp_dir: text,
   }),
 };
 

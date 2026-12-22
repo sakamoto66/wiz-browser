@@ -31,7 +31,7 @@ The browser is chosen by `browser_do(browser: "NAME")`, then `WIZ_BROWSER_ENGINE
 
 Run `wiz-browser doctor` for the environment, then `wiz-browser doctor --browser NAME` for one browser. Each failing or warning line has the reason, often with a `fix:`. `READY (N warnings)` means it runs but something does not work; say which.
 
-`--browser` starts the browser, clicks on a blank page, tries a second tab and `window.open`, and stops it, with no Jev call. For a `local` entry without `ref` it also tries `upload files`, `download files`, `har` and, when declared, `allowed_domains`: on FAIL remove `allowed_domains`; on WARN tell the user it is not verified. For a remote browser it connects to the service, so say that first.
+`--browser` starts the browser, clicks on a blank page, tries a second tab and `window.open`, and stops it, with no Jev call. For a `local` entry without `ref` it also tries `upload files`, `download files`, `har` and, when declared, `allowed_domains`: on FAIL remove `allowed_domains`; on WARN tell the user it is not verified. For a remote browser it connects to the service, so say that first; with `remote_tmp_dir` it also tries `download files`.
 
 Report each line that is not OK, what stops working, and what you propose. A `broken_playbooks` line is for wiz-browser-site.
 
@@ -45,5 +45,5 @@ Report each line that is not OK, what stops working, and what you propose. A `br
 - A project entry replaces the user's entry of the same name whole; keys are not merged.
 - `doctor` run in a shell does not see environment variables set only in the MCP server's configuration.
 - On a browser that cannot download or record a HAR, a run raises no error: the file is just missing.
-- `local` (without `ref`) and `remote` browsers have no window and no saved profile (a `local` entry has them only with `headed` and `profile`). Recording needs a `local` entry with `headed`. A `remote` browser takes no file upload or download; HAR and `auth` work.
+- `local` (without `ref`) and `remote` browsers have no window and no saved profile (a `local` entry has them only with `headed` and `profile`). Recording needs a `local` entry with `headed`. A `remote` browser takes no file upload, and downloads only with `remote_tmp_dir` (`references/fields.md`); HAR and `auth` work.
 - The Windows Chrome needs mirrored WSL networking. A start does not check it; `doctor --browser chrome:windows` does.

@@ -8,6 +8,7 @@ import type {
   Page as PlaywrightPage,
 } from "playwright-core";
 import { sleep } from "../core/format.ts";
+import type { Downloaded } from "../core/types.ts";
 import { type Action, type Page, StalePage, type TextLine } from "../core/types.ts";
 import type { StorageState } from "../storage/auth.ts";
 import { dispatchAction } from "./actions/index.ts";
@@ -137,7 +138,13 @@ export class Browser {
         instance.cancelPendingPageCloses();
       });
       instance.watchPageCloses();
-      await instance.downloads.stage(opened.browser);
+      if (options.downloadStaging) {
+        // A shared browser's session has a context of its own, which the download folder has to name.
+        const contextId = opened.ownContext
+          ? (await opened.cdp.send("Target.getTargetInfo")).targetInfo.browserContextId
+          : undefined;
+        await instance.downloads.stage(opened.browser, () => instance.page, contextId);
+      }
       return instance;
     } catch (error) {
       await instance.close();
@@ -343,7 +350,7 @@ export class Browser {
     return path && this.context ? await stopHar(this.context, path) : null;
   }
 
-  takeDownloads(): { name: string; bytes: number }[] {
+  takeDownloads(): Downloaded[] {
     return this.downloads.take();
   }
 

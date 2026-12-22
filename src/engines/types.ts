@@ -19,7 +19,7 @@ export interface StartOptions {
 interface EngineCapabilities {
   /** Takes files of this machine for upload. */
   files: boolean;
-  /** Saves downloads to this machine. */
+  /** Saves downloads to this machine (a remote browser needs `remote_tmp_dir`). */
   downloads: boolean;
   /** Can keep a run inside a service's allowed_domains. A run that has them is refused without it. */
   allowedDomains: boolean;

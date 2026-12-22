@@ -265,5 +265,5 @@ With several tabs open, Jev can switch between them, and the session remembers t
 ## Files
 
 - **Upload**: `browser_do(files)` or `browser_act(action: "upload")`. The file must be inside the working directory, and names that look secret (`.env*`, `id_rsa`, `*.pem`, `*.key`, `credentials*`, `secrets.json`) are refused. Jev sees only the label, never the path.
-- **Download**: `browser_do(download_dir)`. An existing name gets ` (1)`. Not on `remote` browsers.
+- **Download**: `browser_do(download_dir)`. An existing name gets ` (1)`. A `remote` browser needs [`remote_tmp_dir`](browsers.md#downloads-from-a-remote-browser).
 - Whether a browser from `browsers.json` can do either depends on the browser; `wiz-browser doctor --browser NAME` tries it.

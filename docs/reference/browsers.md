@@ -147,6 +147,7 @@ Exactly **one** of `url` and `session` is required.
 | `startup_ms` | positive integer | `15000` | As for `local` |
 | `compat` | boolean | `false` | As for `local`. With `url` only |
 | `dedupe_targets` | boolean | `false` | As for `local`. With `url` only, and not with `headers` |
+| `remote_tmp_dir` | string | | A folder on the browser's machine. With it, `download_dir` can be used (see below) |
 
 Inside `session`:
 
@@ -166,10 +167,18 @@ Connections to the browser the API made use the entry's `headers`. `delete` is c
 
 `url`, and the value `url_from` names, must be `http`, `https`, `ws` or `wss`.
 
+#### Downloads from a remote browser
+
+A remote browser saves into `remote_tmp_dir`, and wiz-browser reads each finished file back over CDP into `download_dir`. Name a folder the browser may write and read; Cloudflare Browser Run only reads under `/tmp/browser-run-downloads`.
+
+- A file over 100 MiB, or one that cannot be read, is reported as failed with the reason.
+- The copy in `remote_tmp_dir` is not deleted: it stays until the browser or its machine is removed.
+- A file name may be lost by the browser and arrive as `download`.
+
 ## `${VAR}` expansion
 
 - `${VAR}` is the environment variable; `${VAR:-default}` falls back when it is unset. An empty value counts as unset.
-- Expanded in: `env` values; `command`, `args`, `profile.args`, `headed.args`, `headless.args`, `url` and `stop` of `local`; `url`, `headers` and the `session` `url` and `headers` of `remote`.
+- Expanded in: `env` values; `command`, `args`, `profile.args`, `headed.args`, `headless.args`, `url` and `stop` of `local`; `url`, `headers`, `remote_tmp_dir` and the `session` `url` and `headers` of `remote`.
 - An entry's `env` is also used to expand the entry's other values. `env` values cannot refer to each other.
 - Unset with no default fails, naming the variable (`stop` and `delete` are skipped silently).
 - Expansion happens when a browser is started or reached. Session state keeps the unexpanded definition.
@@ -182,7 +191,7 @@ Connections to the browser the API made use the entry's `headers`. `delete` is c
 | Saved profile (`profile`) | yes, except `headless-shell` | with `profile` | no |
 | `auth` | yes | yes | yes |
 | `files` | yes | depends on the browser | no |
-| `download_dir` | yes | depends on the browser | no |
+| `download_dir` | yes | depends on the browser | with `remote_tmp_dir` |
 | `har` | yes | depends on the browser | depends on the browser |
 | `allowed_domains` | yes | with `allowed_domains: true` | no |
 
