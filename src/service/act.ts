@@ -5,12 +5,18 @@
 
 import * as agent from "../agent/index.ts";
 import * as readonly from "../agent/readonly.ts";
-import { hostActRefusal } from "../agent/value-guard.ts";
+import {
+  finalizesVisualQuestion,
+  type GuardRefusal,
+  hostActRefusal,
+  mismatch,
+  verifyMismatchByVision,
+} from "../agent/value-guard.ts";
 import type { Driver } from "../browser/driver.ts";
 import { Browser } from "../browser/index.ts";
 import { CliExit, OK, STALE, UNCERTAIN } from "../commands/context.ts";
 import { Recorder } from "../core/metrics.ts";
-import { type Action, Decision, MutationUncertain, type Page, StalePage } from "../core/types.ts";
+import { type Action, Decision, MutationUncertain, type Page, type Policy, StalePage } from "../core/types.ts";
 import { actionSpace, resolve as resolveDomAction } from "../policies/base.ts";
 import { memoryEnabled, memoryUseEnabled, SiteMemory } from "../storage/memory.ts";
 import * as session from "../storage/session.ts";
@@ -160,6 +166,94 @@ async function resolveDecision(
   return buildDomDecision(state, input);
 }
 
+async function resolveHostActGuard(
+  state: session.State,
+  driver: Driver,
+  decision: Decision,
+  recorder: Recorder,
+  signal?: AbortSignal,
+): Promise<GuardRefusal | null> {
+  const plan = state.plan ?? { values: [] };
+  const guard = hostActRefusal(state.page, decision, plan);
+  if (guard?.kind !== "value") return guard;
+  const found = mismatch(state.page, plan.values ?? []);
+  if (!found || !driver.screenshotJpeg) return guard;
+  const attempt = state.plan?.attempt ?? 1;
+  let policy: Policy | null = null;
+  try {
+    policy = createPolicy(signal);
+  } catch {
+    throwIfOpAborted(signal);
+    return guard;
+  }
+  if (!policy.verifyVisualClaims && !policy.askVisual) {
+    await policy.close?.();
+    return guard;
+  }
+  try {
+    const jpeg = await driver.screenshotJpeg(70);
+    throwIfOpAborted(signal);
+    if (!jpeg) return guard;
+    const label = String(decision.action?.label ?? "");
+    if (found.source === "text" && policy.verifyVisualClaims) {
+      const verdict = await verifyMismatchByVision({
+        found,
+        jpeg,
+        policy,
+        signal,
+        onCalls: () => recorder.flushCalls(policy as Policy),
+        recorder,
+        attempt,
+        by: "host",
+      });
+      if (verdict === "MET") {
+        recorder.event("value_guard", {
+          attempt,
+          kind: "value",
+          label: found.label,
+          target: label,
+          refused: false,
+          by: "host",
+          vision: "MET",
+        });
+        return null;
+      }
+    }
+    if (policy.askVisual) {
+      const ans = await policy.askVisual(jpeg, finalizesVisualQuestion(label));
+      throwIfOpAborted(signal);
+      recorder.flushCalls(policy);
+      if (typeof ans.noul === "number" && ans.noul < 0.5) {
+        recorder.event("value_guard", {
+          attempt,
+          kind: "value",
+          label: found.label,
+          target: label,
+          score: ans.noul,
+          refused: false,
+          by: "host",
+          vision: "not_finalizes",
+        });
+        return null;
+      }
+    }
+    return guard;
+  } catch (error) {
+    throwIfOpAborted(signal);
+    recorder.event("value_guard_vision", {
+      attempt,
+      label: found.label,
+      wanted: found.wanted,
+      verdict: "unavailable",
+      by: "host",
+      reason: error instanceof Error ? error.message : String(error),
+    });
+    return guard;
+  } finally {
+    await policy?.close?.();
+  }
+}
+
 export async function executeAct(input: ActInput): Promise<ActResult> {
   const state = requireActiveSession(input.session);
   const sid = session.id();
@@ -194,7 +288,7 @@ export async function executeAct(input: ActInput): Promise<ActResult> {
           state.page = moved.page;
           decision = moved.decision;
         }
-        const guard = hostActRefusal(state.page, decision, state.plan ?? { values: [] });
+        const guard = await resolveHostActGuard(state, driver, decision, recorder, signal);
         if (guard) {
           const attempt = state.plan?.attempt ?? 1;
           recorder.event("value_guard", {

@@ -90,11 +90,12 @@ export async function runAgent(
     signal: options.signal,
     checklist,
   });
+  const values = new ValueGuard(run);
   const loop: Loop = {
     run,
     checklist,
-    selfVerify: new SelfVerify(run, checklist),
-    values: new ValueGuard(run),
+    selfVerify: new SelfVerify(run, checklist, values),
+    values,
     decline: new Decline(run),
     deadEnd: new DeadEnd(run),
     noEffect: new NoEffectClicks(),

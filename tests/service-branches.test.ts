@@ -472,6 +472,108 @@ test("executeAct refuses a finalizing press at the wrong number and a password-f
   expect(acts).toEqual(["Increase quantity", "Sign in and place order"]);
 });
 
+test("executeAct uses Vision to verify text-derived numeric mismatches and non-ADJUSTS controls", async () => {
+  const acts: string[] = [];
+  let visualVerdict: "MET" | "NOT_MET" = "NOT_MET";
+  let askNoul = 0.05;
+  let verifyCalls = 0;
+  let askCalls = 0;
+  const origPolicy = deps.policy;
+  deps.policy = () =>
+    ({
+      name: "stub-vision",
+      calls: [],
+      config: () => ({}),
+      choose: async () => new Decision("DONE"),
+      verifyVisualClaims: async (_jpeg: string, claims: string[]) => {
+        verifyCalls += 1;
+        return new Map(
+          claims.map((c) => [c, { verdict: visualVerdict, confidence: visualVerdict === "MET" ? 0.95 : 0.1 }]),
+        );
+      },
+      askVisual: async () => {
+        askCalls += 1;
+        return { noul: askNoul, confidence: 0.95 };
+      },
+    }) as never;
+
+  try {
+    const ratingPage = {
+      url: "https://demo.test/product",
+      title: "Product",
+      text: "Rating\n1 star\nSubmit Review",
+      w: 1280,
+      h: 720,
+      actions: [
+        { id: "r3", kind: "click", node: 1, role: "radio", label: "Rating 3 stars", value: "" },
+        { id: "sub", kind: "click", node: 2, role: "button", label: "Submit Review", value: "" },
+      ],
+    };
+    const ratingPlan = {
+      goal: "Leave a 3 star review",
+      items: [{ id: "rate", what: "Rate 3 stars", done_when: "3 stars selected" }],
+      values: [{ label: "Rating", value: "3" }],
+      notes: [],
+      attempt: 1,
+    };
+    seedFakeSession("act-vision-rating", { page: ratingPage, plan: ratingPlan });
+    mockAttach({
+      observe: async () => session.load()?.page,
+      fresh: async () => true,
+      screenshotJpeg: async () => "fake-jpeg",
+      act: async (action: { label?: string }) => {
+        acts.push(String(action.label ?? ""));
+        return { page_changed: true };
+      },
+    });
+
+    // 1) Text mismatch is real (NOT_MET), but Vision says clicking the star does not finalize -> allowed.
+    const star = await executeAct({ session: "act-vision-rating", action: "click", target: "1" });
+    expect(star.ok).toBe(true);
+    expect(verifyCalls).toBe(1);
+    expect(askCalls).toBe(1);
+
+    // 2) Text mismatch is real (NOT_MET), and Vision says Submit Review finalizes -> refused.
+    askNoul = 0.95;
+    const blockedSubmit = await executeAct({ session: "act-vision-rating", action: "click", target: "2" });
+    expect(blockedSubmit.ok).toBe(false);
+    expect(blockedSubmit.refused).toContain('"Rating"');
+
+    // 3) Once 3 stars are visually selected (MET), Submit Review is allowed without asking askVisual.
+    visualVerdict = "MET";
+    const askBefore = askCalls;
+    const allowedSubmit = await executeAct({ session: "act-vision-rating", action: "click", target: "2" });
+    expect(allowedSubmit.ok).toBe(true);
+    expect(askCalls).toBe(askBefore);
+
+    // 4) Field mismatch skips verifyVisualClaims, but still lets non-English adjust buttons through via askVisual.
+    const fieldPage = {
+      url: "https://demo.test/cart",
+      title: "Cart",
+      text: "数量",
+      w: 1280,
+      h: 720,
+      actions: [
+        { id: "q", kind: "fill", node: 1, role: "spinbutton", label: "数量", value: "1" },
+        { id: "inc", kind: "click", node: 2, role: "button", label: "増やす", value: "" },
+      ],
+    };
+    seedFakeSession("act-vision-field", {
+      page: fieldPage,
+      plan: { ...ratingPlan, values: [{ label: "数量", value: "3" }] },
+    });
+    const verifyBefore = verifyCalls;
+    askNoul = 0.05;
+    const inc = await executeAct({ session: "act-vision-field", action: "click", target: "2" });
+    expect(inc.ok).toBe(true);
+    expect(verifyCalls).toBe(verifyBefore);
+    expect(askCalls).toBeGreaterThan(askBefore);
+    expect(acts).toEqual(["Rating 3 stars", "Submit Review", "増やす"]);
+  } finally {
+    deps.policy = origPolicy;
+  }
+});
+
 test("browser_do asks for a numeric field's value up front, then runs once the host supplies it", async () => {
   seedFakeSession("numeric-missing", {
     page: {

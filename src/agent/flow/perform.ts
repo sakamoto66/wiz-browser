@@ -78,7 +78,7 @@ async function guardAction(loop: Loop, decision: Decision): Promise<AgentResult 
     recorder.event("repeat_refused", { attempt, target: action.label });
     return run.finish(STUCK, REPEATED_CLICK);
   }
-  const guarded = loop.values.check(decision);
+  const guarded = await loop.values.check(decision);
   if (guarded) return guarded;
   const credential = credentialRefusal(action, plan);
   if (credential) {

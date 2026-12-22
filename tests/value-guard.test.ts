@@ -16,14 +16,24 @@ const values = (label: string, value: string) => [{ label, value }];
 
 test("a field of the value's label that shows another number is a mismatch", () => {
   const page: Page = { text: "", actions: [FIELD] };
-  expect(mismatch(page, values("Quantity", "3"))).toEqual({ label: "Quantity", shown: "1", wanted: "3" });
+  expect(mismatch(page, values("Quantity", "3"))).toEqual({
+    label: "Quantity",
+    shown: "1",
+    wanted: "3",
+    source: "field",
+  });
   expect(mismatch(page, values("Quantity", "1"))).toBeNull();
   expect(mismatch(page, [...values("Quantity", "3"), ...values("Quantity", "1")])).toBeNull();
 });
 
 test("a number under its label in the page text is compared by its value", () => {
   const page: Page = { text: "Thermostat\nTarget temperature:\n21.0 °C\nSave", actions: [] };
-  expect(mismatch(page, values("Target temperature", "22 °C"))?.shown).toBe("21.0 °C");
+  expect(mismatch(page, values("Target temperature", "22 °C"))).toEqual({
+    label: "Target temperature",
+    shown: "21.0 °C",
+    wanted: "22 °C",
+    source: "text",
+  });
   expect(mismatch(page, values("Target temperature", "21"))).toBeNull();
   expect(mismatch({ text: "Total: $1,200", actions: [] }, values("Total", "1200"))).toBeNull();
 });
@@ -196,4 +206,100 @@ test("the choose request asks about each click only on a marked page, and reads 
   };
   const page: Page = { actions: [FIELD, ORDER] };
   expect(parseChoice(answers, { page, targets, operations }, new Map(), new Map()).finalizes).toBe(0.9);
+});
+
+test("a text-derived mismatch is overridden once Vision confirms the value visually and cached per page state", async () => {
+  const acts: string[] = [];
+  let visionCalls = 0;
+  let chooses = 0;
+  const page: Page = {
+    url: "u/review",
+    title: "t",
+    text: "Rating\n1 star\nSubmit Review",
+    actions: [{ id: "s", kind: "click", label: "Submit Review", node: 2 }],
+    marker: 0,
+  };
+  const browser: Actor = {
+    observe: async () => page,
+    fresh: async () => true,
+    screenshotJpeg: async () => "fake-jpeg",
+    act: async (action: Page) => {
+      acts.push(action.label);
+    },
+  };
+  const policy = {
+    name: "jev",
+    calls: [] as ModelCall[],
+    config: () => ({}),
+    verifyVisualClaims: async (_jpeg: string, claims: string[]) => {
+      visionCalls += 1;
+      return new Map(claims.map((c) => [c, { verdict: "MET" as const, confidence: 0.95 }]));
+    },
+    choose: async () => {
+      chooses += 1;
+      if (chooses === 1) {
+        const d = new Decision("CLICK", { id: "s", kind: "click", label: "Submit Review", node: 2 });
+        d.finalizes = 1;
+        return d;
+      }
+      return new Decision("DONE");
+    },
+  };
+  const recorder = new Recorder(join(tmpPath(), "run.jsonl"));
+  const result = await runAgent(
+    browser,
+    policy,
+    { goal: "Submit 3-star review", values: values("Rating", "3") },
+    recorder,
+  );
+  recorder.close();
+  expect(result.outcome).toBe("GOAL_REPORTED");
+  expect(acts).toEqual(["Submit Review"]);
+  expect(visionCalls).toBe(1);
+});
+
+test("a text-derived mismatch stays armed when Vision says NOT_MET, and field mismatches skip Vision", async () => {
+  const runCase = async (page: Page, label: string) => {
+    let visionCalls = 0;
+    const acts: string[] = [];
+    const browser: Actor = {
+      observe: async () => page,
+      fresh: async () => true,
+      screenshotJpeg: async () => "fake-jpeg",
+      act: async (action: Page) => {
+        acts.push(action.label);
+      },
+    };
+    const policy = {
+      name: "jev",
+      calls: [] as ModelCall[],
+      config: () => ({}),
+      verifyVisualClaims: async (_jpeg: string, claims: string[]) => {
+        visionCalls += 1;
+        return new Map(claims.map((c) => [c, { verdict: "NOT_MET" as const, confidence: 0.1 }]));
+      },
+      choose: async () => {
+        const d = new Decision("CLICK", ORDER);
+        d.finalizes = 0.9;
+        return d;
+      },
+    };
+    const recorder = new Recorder(join(tmpPath(), "run.jsonl"));
+    const result = await runAgent(browser, policy, { goal: "g", values: values(label, "3") }, recorder);
+    recorder.close();
+    return { result, acts, visionCalls };
+  };
+
+  const textCase = await runCase(
+    { url: "u", title: "t", text: "Rating\n1 star", actions: [ORDER], marker: 0 },
+    "Rating",
+  );
+  expect(textCase.result.outcome).toBe("ESCALATE");
+  expect(textCase.acts).toEqual([]);
+  expect(textCase.visionCalls).toBe(1);
+
+  const fieldCase = await runCase({ url: "u", title: "t", text: "", actions: [FIELD, ORDER], marker: 0 }, "Quantity");
+  expect(fieldCase.result.outcome).toBe("ESCALATE");
+  expect(fieldCase.acts).toEqual([]);
+  expect(fieldCase.visionCalls).toBe(0);
 });

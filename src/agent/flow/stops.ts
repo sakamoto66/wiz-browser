@@ -3,7 +3,6 @@
 import { stopReason } from "../guards.ts";
 import type { Budget } from "../outcomes.ts";
 import { type AgentResult, GOAL_REPORTED, STUCK } from "../outcomes.ts";
-import { mismatch } from "../value-guard.ts";
 import { type Loop, throwIfAborted } from "./context.ts";
 
 /** What the attempt does before a step, as L, CS and S decide it. */
@@ -14,10 +13,10 @@ export type BeforeStep =
   | { next: "step" };
 
 /** E, then L, CS and S: the first that applies ends the decision. Counts the iteration when CS does not stop. */
-export function decideBeforeStep({ run, checklist }: Loop, budget: Budget): BeforeStep {
+export function decideBeforeStep({ run, checklist, values }: Loop, budget: Budget): BeforeStep {
   if (checklist) {
     checklist.evaluate(run.page); // E
-    const numberDiffers = Boolean(mismatch(run.page, run.plan.values ?? []));
+    const numberDiffers = Boolean(values.currentMismatch(run.page));
     if (checklist.allDone() && !numberDiffers) return { next: "done" }; // L
     const reason = checklist.stop(); // CS
     if (reason) return { next: "stop_checklist", reason };
