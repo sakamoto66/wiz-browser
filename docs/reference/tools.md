@@ -147,7 +147,7 @@ Besides the budget, an attempt stops as `stuck` when:
 
 ### Vision fallback
 
-Normal steps use the page's structure and send no image. When the needed control is not among the observed elements, or the run is about to stop as `stuck`, wiz-browser sends one viewport JPEG to Jev Vision to locate it, at most twice per URL. The element at that point is inspected before the click, so `read_only` still holds. No image reaches the host.
+Normal steps use the page's structure and send no image. When the needed control is not among the observed elements, or the run is about to stop as `stuck`, wiz-browser sends one viewport JPEG to Jev Vision to locate it, at most twice per URL. The element at that point is inspected before the click, so `read_only` still holds. Before a numeric guard blocks on a page-text mismatch (or decides whether a host `browser_act` `click_box` / text-mismatch press finalizes), wiz-browser may also send one viewport JPEG to Jev Vision to confirm. No image reaches the host.
 
 ## `browser_read`
 

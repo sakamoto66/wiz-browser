@@ -4,7 +4,7 @@
 
 import type { Attempt } from "./attempt.ts";
 import type { Checklist } from "./checklist.ts";
-import { mismatch } from "./value-guard.ts";
+import { mismatch, type ValueGuard } from "./value-guard.ts";
 
 /** Max self-verification rejections per attempt before letting GOAL_REPORTED reach Claude. */
 const MAX_SELF_VERIFY_REJECTIONS = 2;
@@ -14,10 +14,12 @@ export class SelfVerify {
   private exhausted: string | null = null;
   private readonly run: Attempt;
   private readonly checklist: Checklist | null;
+  private readonly values: ValueGuard | null;
 
-  constructor(run: Attempt, checklist: Checklist | null = null) {
+  constructor(run: Attempt, checklist: Checklist | null = null, values: ValueGuard | null = null) {
     this.run = run;
     this.checklist = checklist;
+    this.values = values;
   }
 
   /** True when expectations are unmet: they are added to the history and the instructions, and the attempt goes on. */
@@ -26,7 +28,14 @@ export class SelfVerify {
     const { plan } = run;
     // The numeric mismatch behind ValueGuard, as a completion predicate: a plan value the page shows
     // differently is unmet even when the only expectation is a bare display claim such as "Order placed".
-    const found = mismatch(run.page, plan.values ?? []);
+    let found = this.values ? this.values.currentMismatch(run.page) : mismatch(run.page, plan.values ?? []);
+    if (
+      found?.source === "text" &&
+      this.values &&
+      (await this.values.confirmVisualMatch(run.page, found, "self_verify"))
+    ) {
+      found = null;
+    }
     const unmet = this.checklist?.unmetForDone() ?? [];
     if (found) unmet.push(`"${found.label}" shows ${found.shown}, but the plan's value is ${found.wanted}`);
     if (!unmet.length) return false;

@@ -472,6 +472,137 @@ test("executeAct refuses a finalizing press at the wrong number and a password-f
   expect(acts).toEqual(["Increase quantity", "Sign in and place order"]);
 });
 
+test("executeAct uses Vision only for text mismatches and click_box, and text-only scoreNoul for field clicks", async () => {
+  const acts: string[] = [];
+  let visualVerdict: "MET" | "NOT_MET" = "NOT_MET";
+  let askNoul = 0.05;
+  let textFinalizes = 0.05;
+  let verifyCalls = 0;
+  let askCalls = 0;
+  let scoreCalls = 0;
+  let screenshotCalls = 0;
+  const origPolicy = deps.policy;
+  deps.policy = () =>
+    ({
+      name: "stub-vision",
+      calls: [],
+      config: () => ({}),
+      choose: async () => new Decision("DONE"),
+      scoreNoul: async () => {
+        scoreCalls += 1;
+        return new Map([["finalizes", textFinalizes]]);
+      },
+      locateBox: async () => ({
+        visible: 0.95,
+        confidence: 0.95,
+        box: { top: 0.1, left: 0.1, bottom: 0.2, right: 0.2 },
+      }),
+      verifyVisualClaims: async (_jpeg: string, claims: string[]) => {
+        verifyCalls += 1;
+        return new Map(
+          claims.map((c) => [c, { verdict: visualVerdict, confidence: visualVerdict === "MET" ? 0.95 : 0.1 }]),
+        );
+      },
+      askVisual: async () => {
+        askCalls += 1;
+        return { noul: askNoul, confidence: 0.95 };
+      },
+    }) as never;
+
+  try {
+    const ratingPage = {
+      url: "https://demo.test/product",
+      title: "Product",
+      text: "Rating\n1 star\nSubmit Review",
+      w: 1280,
+      h: 720,
+      actions: [
+        { id: "r3", kind: "click", node: 1, role: "radio", label: "Rating 3 stars", value: "" },
+        { id: "sub", kind: "click", node: 2, role: "button", label: "Submit Review", value: "" },
+      ],
+    };
+    const ratingPlan = {
+      goal: "Leave a 3 star review",
+      items: [{ id: "rate", what: "Rate 3 stars", done_when: "3 stars selected" }],
+      values: [{ label: "Rating", value: "3" }],
+      notes: [],
+      attempt: 1,
+    };
+    seedFakeSession("act-vision-rating", { page: ratingPage, plan: ratingPlan });
+    mockAttach({
+      observe: async () => session.load()?.page,
+      fresh: async () => true,
+      screenshotJpeg: async () => {
+        screenshotCalls += 1;
+        return "fake-jpeg";
+      },
+      act: async (action: { label?: string }) => {
+        acts.push(String(action.label ?? ""));
+        return { page_changed: true };
+      },
+    });
+
+    // 1) Text mismatch is real (NOT_MET), but Vision says clicking the star does not finalize -> allowed.
+    const star = await executeAct({ session: "act-vision-rating", action: "click", target: "1" });
+    expect(star.ok).toBe(true);
+    expect(verifyCalls).toBe(1);
+    expect(askCalls).toBe(1);
+
+    // 2) Text mismatch is real (NOT_MET), and Vision says Submit Review finalizes -> refused.
+    askNoul = 0.95;
+    const blockedSubmit = await executeAct({ session: "act-vision-rating", action: "click", target: "2" });
+    expect(blockedSubmit.ok).toBe(false);
+    expect(blockedSubmit.refused).toContain('"Rating"');
+
+    // 3) Once 3 stars are visually selected (MET), Submit Review is allowed without asking askVisual.
+    visualVerdict = "MET";
+    const askBefore = askCalls;
+    const allowedSubmit = await executeAct({ session: "act-vision-rating", action: "click", target: "2" });
+    expect(allowedSubmit.ok).toBe(true);
+    expect(askCalls).toBe(askBefore);
+
+    // 4) Field mismatch + DOM click skips BOTH verifyVisualClaims and screenshotJpeg/askVisual, using text-only scoreNoul.
+    const fieldPage = {
+      url: "https://demo.test/cart",
+      title: "Cart",
+      text: "数量",
+      w: 1280,
+      h: 720,
+      actions: [
+        { id: "q", kind: "fill", node: 1, role: "spinbutton", label: "数量", value: "1" },
+        { id: "inc", kind: "click", node: 2, role: "button", label: "増やす", value: "" },
+      ],
+    };
+    seedFakeSession("act-vision-field", {
+      page: fieldPage,
+      plan: { ...ratingPlan, values: [{ label: "数量", value: "3" }] },
+    });
+    const verifyBefore = verifyCalls;
+    const shotsBefore = screenshotCalls;
+    textFinalizes = 0.05;
+    const inc = await executeAct({ session: "act-vision-field", action: "click", target: "2" });
+    expect(inc.ok).toBe(true);
+    expect(verifyCalls).toBe(verifyBefore);
+    expect(askCalls).toBe(askBefore);
+    expect(screenshotCalls).toBe(shotsBefore);
+    expect(scoreCalls).toBe(1);
+
+    // 5) Field mismatch + visual click_box skips verifyVisualClaims, but uses askVisual for finality.
+    askNoul = 0.05;
+    const boxInc = await executeAct({
+      session: "act-vision-field",
+      action: "click",
+      visual_target: "increment icon button",
+    });
+    expect(boxInc.ok).toBe(true);
+    expect(verifyCalls).toBe(verifyBefore);
+    expect(askCalls).toBe(askBefore + 1);
+    expect(acts).toEqual(["Rating 3 stars", "Submit Review", "増やす", "increment icon button"]);
+  } finally {
+    deps.policy = origPolicy;
+  }
+});
+
 test("browser_do asks for a numeric field's value up front, then runs once the host supplies it", async () => {
   seedFakeSession("numeric-missing", {
     page: {

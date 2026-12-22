@@ -2,7 +2,6 @@
 
 import type { Decision, Item } from "../../core/types.ts";
 import { type AgentResult, ESCALATE, STUCK } from "../outcomes.ts";
-import { markForGuard } from "../value-guard.ts";
 import { type Loop, type RunOptions, throwIfAborted } from "./context.ts";
 
 /** A read item is the host agent's to do. */
@@ -46,7 +45,7 @@ export async function runScan({ run, checklist, options }: Loop, item: Item): Pr
 }
 
 /** J: one request for the operation, its target and value, and the `done_<id>` judgments. */
-export async function askJev({ run, checklist, options }: Loop, focus: string | null): Promise<Decision> {
+export async function askJev({ run, checklist, values, options }: Loop, focus: string | null): Promise<Decision> {
   const { history } = run;
   run.decisions += 1;
   options.onDecision?.(run.decisions);
@@ -58,7 +57,7 @@ export async function askJev({ run, checklist, options }: Loop, focus: string | 
         ask_done: checklist.askDone(focus),
       }
     : run.activePlan();
-  const decision = await run.policy.choose(markForGuard(run.page, run.plan.values ?? []), active, history);
+  const decision = await run.policy.choose(values.markPage(run.page), active, history);
   throwIfAborted(options.signal);
   run.decision = decision;
   run.flushCalls();

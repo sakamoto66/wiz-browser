@@ -116,13 +116,13 @@ flowchart TD
     SJS -- 途中で停止 --> T4a([③ 中断報告へ])
     SRF --> Efc([scan]) --> SJS["SJS Jev: スキャン"]
     SJJ --> SRD{"SRD 選んだもの"}
-    SRD --> Ecd([chose_done]) --> SRV["SRV 未完了のチェック項目か数値の食い違いが残るか"]
+    SRD --> Ecd([chose_done]) --> SRV["SRV 未完了のチェック項目か数値の食い違いが残るか<br/>本文由来は Jev Vision で確認"]
     SRV -- 残らない --> T7b([⑥ DONEへ])
     SRV -- 残る 2回まで --> T2d([① プラン実行へ])
     SRV -- 残る 3回目 --> T5d([④ 免除提案へ])
     SRD --> Ecn([chose_not_visible]) --> SJZ["SJZ Jev: Vision で探して実行"]
     SJZ --> T2e([① プラン実行へ])
-    SRD --> Eco([chose_operate CLICK TYPE_TEXT SELECT HOVER UPLOAD_FILE スクロールなど]) --> SRG["SRG ガード: 値の不足 読み取り専用 繰り返し<br/>値の食い違い 資格情報 列挙中の確定操作"]
+    SRD --> Eco([chose_operate CLICK TYPE_TEXT SELECT HOVER UPLOAD_FILE スクロールなど]) --> SRG["SRG ガード: 値の不足 読み取り専用 繰り返し<br/>値の食い違い（本文由来は Jev Vision で確認） 資格情報 列挙中の確定操作"]
     SBE -- 開いた --> T2f([① プラン実行へ])
     SBE -- 開けない --> T4b([③ 中断報告へ])
     SRD --> Ece([chose_escalate]) --> SJC["SJC Jev: 断るボタンを探す"]
@@ -425,6 +425,12 @@ sequenceDiagram
                 Jev-->>Wh: 番号と確率
             end
             Wh->>Wh: S9 ガード
+            opt 本文由来の数値不一致を止めるとき（未確認の画面状態だけ）
+                rect rgb(207, 226, 255)
+                    Wh->>Jev: S9b Vision で視覚上の一致を確認
+                    Jev-->>Wh: MET / NOT_MET / UNKNOWN
+                end
+            end
             Wh->>Br: S10 操作を実行
             Br-->>Wh: 新しいページ
         end
@@ -541,6 +547,16 @@ flowchart TD
 | B | CSV や JSON のファイルを読む | 不採用。ファイルに個人情報が残り、置き場所と寿命の規則が要る |
 | C | ユーザーごとの台帳を保存する | 不採用。個人情報を持たない方針に反する |
 | D | 値の更新専用の呼び出しを足す | 不採用。A の差分で足りる |
+
+### 数値不一致の確認はフォーム欄と本文を分け、本文由来は Vision を使う
+
+入力欄（`TYPE_TEXT` / `SELECT`）の `value` はコードで確実に比較できるが、星評価やスライダーのように選択状態を色やアイコンで表す UI では、ページ本文から拾った数値が実際の選択値と食い違うことがある。単語リスト（増減ボタンの語や記号）で例外を並べる方式は、サイトや言語・UI の種類が変わると外れやすい。
+
+そのため数値ガードでは、次の2段に分ける。
+
+- フォーム欄由来の不一致は、DOM の値で決定的に比較する（Vision は呼ばない）。
+- 本文由来の不一致で操作や `DONE` を止める直前だけ、表示範囲の JPEG を Jev Vision（`verifyVisualClaims`）に渡し、`MET` なら誤検出として通す。結果は同じ画面状態の間だけキャッシュし、繰り返し呼ばない。
+- ホストが直接押す `browser_act` でも、不一致で止める直前は本文由来または `click_box` のときだけ Vision を使う（本文由来の一致確認に `verifyVisualClaims`、未解消や `click_box` の確定可否判定に `askVisual`）。フォーム欄由来の通常クリックでは JPEG を送らず、テキストのみの `scoreNoul`（`finalizes` 質問）で確定可否を判定する。単語リストは Vision やポリシーが使えないときの最後のフォールバックとしてだけ残す。
 
 ### 集計はホストが行う
 
