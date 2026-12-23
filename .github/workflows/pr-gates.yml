@@ -24,14 +24,16 @@ jobs:
           fetch-depth: 0
 
       - name: Lint GitHub Actions workflows (actionlint)
+        env:
+          BASE_REF: ${{ github.base_ref }}
         run: |
-          changed=$(git diff --name-only "origin/${{ github.base_ref }}...HEAD" -- '.github/workflows/')
-          if [ -z "$changed" ]; then
+          mapfile -t changed < <(git diff --name-only --diff-filter=ACMR "origin/${BASE_REF}...HEAD" -- '.github/workflows/')
+          if [ "${#changed[@]}" -eq 0 ]; then
             echo "No workflow changes; skipping actionlint."
             exit 0
           fi
           curl -sSL https://raw.githubusercontent.com/rhysd/actionlint/main/scripts/download-actionlint.bash | bash -s -- 1.7.7 /tmp
-          /tmp/actionlint $changed
+          /tmp/actionlint "${changed[@]}"
 
       - name: Dependency review (vulnerability and license gate)
         uses: actions/dependency-review-action@v4
@@ -49,12 +51,14 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           IS_SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+          BASE_REF: origin/${{ github.base_ref }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
         run: |
           if [ "$IS_SAME_REPO" = "true" ]; then
             node scripts/review/pr-triage.ts
           else
             # Untrusted fork PRs stay read-only and print deterministic risk to the job summary.
-            BASE_REF="origin/${{ github.base_ref }}" PR_AUTHOR="${{ github.event.pull_request.user.login }}" node scripts/review/pr-triage.ts --dry-run
+            node scripts/review/pr-triage.ts --dry-run
           fi
 
   # Stage 1 AI screening (OpenRouter: DeepSeek V4.1 Flash 1214). Only runs for same-repo PRs (never exposes secrets to forks).
