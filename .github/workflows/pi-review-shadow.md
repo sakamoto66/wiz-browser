@@ -41,6 +41,12 @@ max-tool-calls: 60
 timeout-minutes: 15
 
 pre-agent-steps:
+  # Pi's grep and find tools need rg and fd, and the firewall blocks Pi from downloading them.
+  - name: Install ripgrep and fd
+    run: |
+      sudo apt-get update -qq
+      sudo apt-get install -y -qq ripgrep fd-find
+      sudo ln -sf "$(command -v fdfind)" /usr/local/bin/fd
   - name: Write the PR diff and metadata for the agent
     env:
       BASE_REF: ${{ github.base_ref }}
