@@ -38,6 +38,8 @@ Stage 1 と Stage 2 は共通の憲章（`.github/review/charter.md`）、リス
 
 ### 4. リスク合成と自動マージ
 
+- `AGENTS.md`、`.github/review/`、`scripts/review/` の変更は決定論で `high` にする（レビューの規則とレビュー自体の変更が、自分を承認しないようにする）。
+- Stage 1 は、差分を 55,000 文字で打ち切った場合は `low` でも承認せず、Stage 2 へ引き継ぐ。
 - `finalRisk = max(deterministicRisk, stage1AiRisk, stage2AiRisk)` とし、AI が決定論リスクを引き下げることは禁止する。
 - `finalRisk === "low"` かつ未解決 P0/P1 = 0 かつ Draft / 停止ラベルなしの場合に限り、`gh pr merge --auto --merge` で自動マージを有効化する（リポジトリの merge commit 慣習と `.github/workflows/check.yml` の post-merge スキップ最適化を維持するため `--merge` を用いる）。
 

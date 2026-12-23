@@ -64,9 +64,17 @@ const HIGH_RISK_EXACT_PATHS = new Set([
   "scripts/release.ts",
   "vitest.config.ts",
   "tests/setup.ts",
+  "AGENTS.md",
 ]);
 
-const HIGH_RISK_PREFIXES = [".github/workflows/", ".husky/", "tests/golden/"];
+const HIGH_RISK_PREFIXES = [
+  ".github/workflows/",
+  // The review rules and the reviewer itself: a change here must not approve itself.
+  ".github/review/",
+  "scripts/review/",
+  ".husky/",
+  "tests/golden/",
+];
 
 const CORE_RUNTIME_PREFIXES = [
   "src/agent/",

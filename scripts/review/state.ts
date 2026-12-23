@@ -117,6 +117,21 @@ export type Stage1GateResult =
   | { allow: true; mode: "low_complete" | "screen_for_stage2" | "gha_full"; reason: string }
   | { allow: false; mode: "skip"; reason: string };
 
+/** Stage 1 may approve and auto-merge only what it read in full and found low risk. */
+export function canFinishInStage1(review: {
+  mode: Stage1GateResult["mode"];
+  risk: RiskLevel;
+  blockerCount: number;
+  diffTruncated: boolean;
+}): boolean {
+  return (
+    (review.mode === "low_complete" || review.mode === "gha_full") &&
+    review.risk === "low" &&
+    review.blockerCount === 0 &&
+    !review.diffTruncated
+  );
+}
+
 export function canStartStage1(
   state: ReviewState,
   headSha: string,
