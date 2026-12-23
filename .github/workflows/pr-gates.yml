@@ -23,11 +23,12 @@ jobs:
         with:
           fetch-depth: 0
 
+      # *.lock.yml is generated and validated by `gh aw compile`; actionlint does not know its newer syntax.
       - name: Lint GitHub Actions workflows (actionlint)
         env:
           BASE_REF: ${{ github.base_ref }}
         run: |
-          mapfile -t changed < <(git diff --name-only --diff-filter=ACMR "origin/${BASE_REF}...HEAD" -- '.github/workflows/')
+          mapfile -t changed < <(git diff --name-only --diff-filter=ACMR "origin/${BASE_REF}...HEAD" -- '.github/workflows/' ':(exclude).github/workflows/*.lock.yml')
           if [ "${#changed[@]}" -eq 0 ]; then
             echo "No workflow changes; skipping actionlint."
             exit 0
