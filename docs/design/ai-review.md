@@ -52,3 +52,4 @@ Stage 1 と Stage 2 は共通の憲章（`.github/review/charter.md`）、リス
 - Stage 1 AI レビューは Repository Secret `OPENROUTER_API_KEY` が設定されている場合のみ稼働する（未設定時は自動で `ai-review:deep-needed` を付与して Stage 2 へフォールバックする）。
 - セキュリティ上、外部 Fork からの PR には `OPENROUTER_API_KEY` と書き込みトークンを渡さず、決定論リスク判定の読み取り実行のみを行い人レビュー必須（`high`）とする。
 - Stage 2（Orca Bot）は Orca ランタイム稼働中に動作する。ローカル PC 停止中に中・高リスク PR の AI レビューが必要な場合は `ai-review:gha` ラベルまたは `ai-review-manual.yml` の手動実行を使用する。
+- 稼働状況は `orca automations list` と `orca automations runs --id <id>` で確認できる。特定 PR の自動レビューを一時停止したい場合は `ai-review:paused` ラベルを付与する。
