@@ -12,6 +12,7 @@ import { resolve } from "node:path";
 import { sanitizeFindings, sanitizeRisk } from "./findings.ts";
 import { classifyPrRisk, type FileDiff, maxRisk, type ReviewPerspective, type RiskLevel } from "./risk.ts";
 import {
+  canFinishInStage1,
   canStartStage1,
   computeFinalVerdict,
   createInitialState,
@@ -328,9 +329,15 @@ async function main(): Promise<void> {
   const merged = deduplicateFindings(prevState.findings, ai.findings, dismissed, "full");
   const effectiveRisk = maxRisk(riskResult.risk, ai.aiRisk, prevState.stage2AiRisk);
   const blockers = merged.active.filter((f) => f.severity === "P0" || f.severity === "P1");
-  const canFinishInStage1 =
-    (gate.mode === "low_complete" || gate.mode === "gha_full") && effectiveRisk === "low" && blockers.length === 0;
-  const needsStage2 = gate.mode === "gha_full" ? false : !canFinishInStage1;
+  const diffTruncated = diffText.length > MAX_DIFF_CHARS;
+  const truncationNote = diffTruncated ? `差分が ${MAX_DIFF_CHARS} 文字で打ち切られ、全体を確認できていません` : "";
+  const finishInStage1 = canFinishInStage1({
+    mode: gate.mode,
+    risk: effectiveRisk,
+    blockerCount: blockers.length,
+    diffTruncated,
+  });
+  const needsStage2 = gate.mode === "gha_full" ? false : !finishInStage1;
 
   const nextState: ReviewState = {
     ...prevState,
@@ -352,18 +359,20 @@ async function main(): Promise<void> {
     ciAllGreen: true,
     headShaMatchesReviewed: true,
   });
-  nextState.verdict = needsStage2 ? "pending" : verdict.verdict;
+  // Without a Stage 2 handoff (gha_full), a truncated diff must not be recorded as approved.
+  const finalVerdict = diffTruncated ? "needs_human" : verdict.verdict;
+  nextState.verdict = needsStage2 ? "pending" : finalVerdict;
 
   let verdictNote: string;
-  if (canFinishInStage1 && !pr.isDraft && !labels.includes("do-not-merge")) {
+  if (finishInStage1 && !pr.isDraft && !labels.includes("do-not-merge")) {
     editLabels(pr.number, labels, [LABEL_APPROVED], [LABEL_DEEP_NEEDED, LABEL_NEEDS_HUMAN]);
     verdictNote = tryEnableAutoMerge(pr.number);
   } else if (needsStage2) {
     editLabels(pr.number, labels, [LABEL_DEEP_NEEDED], [LABEL_APPROVED]);
-    verdictNote = `リスク \`${effectiveRisk}\` またはブロッカー ${blockers.length} 件のため、\`${LABEL_DEEP_NEEDED}\` を付与して Stage 2（Orca Bot）の深掘りレビューへ引き継ぎました。`;
+    verdictNote = `リスク \`${effectiveRisk}\` またはブロッカー ${blockers.length} 件のため、\`${LABEL_DEEP_NEEDED}\` を付与して Stage 2（Orca Bot）の深掘りレビューへ引き継ぎました。${truncationNote && `（${truncationNote}）`}`;
   } else {
     editLabels(pr.number, labels, [LABEL_NEEDS_HUMAN], [LABEL_APPROVED, LABEL_DEEP_NEEDED]);
-    verdictNote = `人レビューが必要です（理由: ${verdict.reasons.join(" / ")}）。`;
+    verdictNote = `人レビューが必要です（理由: ${[...verdict.reasons, truncationNote].filter(Boolean).join(" / ")}）。`;
   }
 
   const commentBody = renderReviewComment({

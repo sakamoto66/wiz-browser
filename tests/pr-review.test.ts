@@ -6,6 +6,7 @@ import { describe, expect, test } from "vitest";
 import { classifyPrRisk, maxRisk } from "../scripts/review/risk.ts";
 import {
   canApplyAutofix,
+  canFinishInStage1,
   canStartStage1,
   canStartStage2,
   computeFinalVerdict,
@@ -123,6 +124,16 @@ describe("deterministic PR risk classifier", () => {
     expect(skillEdit.needsStage2).toBe(true);
   });
 
+  test("changes to the review rules or the reviewer are high risk", () => {
+    for (const path of ["AGENTS.md", ".github/review/charter.md", "scripts/review/state.ts"]) {
+      const result = classifyPrRisk({
+        author: "sakamoto66",
+        files: [{ path, status: "modified", additions: 1, deletions: 0 }],
+      });
+      expect(result.risk, path).toBe("high");
+    }
+  });
+
   test("maxRisk conservatively returns highest risk level", () => {
     expect(maxRisk("low", undefined, "low")).toBe("low");
     expect(maxRisk("medium", "low")).toBe("medium");
@@ -160,6 +171,12 @@ describe("anti-infinite-loop state machine and safe autofix bounds", () => {
     });
     const parsed = parseStateFromComment(body);
     expect(parsed).toEqual(state);
+  });
+
+  test("Stage 1 does not auto-merge a truncated diff", () => {
+    const review = { mode: "low_complete", risk: "low", blockerCount: 0, diffTruncated: false } as const;
+    expect(canFinishInStage1(review)).toBe(true);
+    expect(canFinishInStage1({ ...review, diffTruncated: true })).toBe(false);
   });
 
   test("Stage 1 skips on paused label, already-reviewed SHA, or [ai-autofix] commit", () => {
