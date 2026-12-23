@@ -1,0 +1,5 @@
+#!/usr/bin/env sh
+# Run by git through `core.hooksPath` (set by `npm install`, see "prepare"). Tracked, so every worktree has it.
+set -e
+npm run check
+npm run test:unit

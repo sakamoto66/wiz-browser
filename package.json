@@ -54,7 +54,7 @@
     "smoke": "node research/smoke.ts",
     "verify:tasks": "node research/smoke.ts --all",
     "research-web": "node research/web.ts",
-    "prepare": "husky",
+    "prepare": "git config core.hooksPath .githooks || exit 0",
     "prepublishOnly": "npm run check && npm run build && npm run check:package"
   },
   "dependencies": {
@@ -67,7 +67,6 @@
     "@biomejs/biome": "^2.6.4",
     "@types/node": "^26.6.6",
     "@vitest/coverage-v8": "^5.1.0",
-    "husky": "^9.1.7",
     "knip": "^6.44.1",
     "typescript": "^7.0.2",
     "vitest": "^5.1.0"
