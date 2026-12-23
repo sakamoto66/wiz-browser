@@ -129,13 +129,11 @@ function sessionIdArg(args: Record<string, unknown>): string {
 }
 
 /**
- * Tools withheld from a research MCP run: the host must not operate the page itself (`browser_act`),
- * re-verify outside the checklist (`browser_verify`), drive tabs/diagnostics (`browser_inspect`),
+ * Tools withheld from a research MCP run: the host must not re-verify outside the checklist (`browser_verify`), drive tabs/diagnostics (`browser_inspect`),
  * or bypass checklist authoring with a playbook (`browser_playbook`). Jev acts through `browser_do`;
  * the host plans items, reads only for read/host items or replan evidence, and closes the session.
  */
 export const RESEARCH_DISABLED_TOOLS: ReadonlySet<string> = new Set([
-  "browser_act",
   "browser_verify",
   "browser_inspect",
   "browser_playbook",

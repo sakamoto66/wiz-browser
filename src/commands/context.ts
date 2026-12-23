@@ -9,8 +9,6 @@ export const OK = 0;
 
 export const FAILED = 1;
 
-export const STALE = 3;
-
 export const UNCERTAIN = 4;
 
 export const BUDGET = 5;

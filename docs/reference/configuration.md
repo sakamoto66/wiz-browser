@@ -47,7 +47,7 @@ Calling `browser_do` with `url` or `playbook` and without `session` opens a new 
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `TYPESAFE_API_KEY` | *(required for `browser_do`, `visual` mode of `browser_read`, `visual_target`, `visual:` checks, and `doctor --vision`)* | Jev (TypeSafe API) key. Read only from the environment, never from `.env` |
+| `TYPESAFE_API_KEY` | *(required for `browser_do`, `visual` mode of `browser_read`, `visual:` checks, and `doctor --vision`)* | Jev (TypeSafe API) key. Read only from the environment, never from `.env` |
 | `TYPESAFE_MODEL` | `jev-1.16.0` | Model name sent to the TypeSafe API |
 | `WIZ_BROWSER_HOME` | `~/.wiz-browser` | User data root (`playbooks/`, `playbooks-state/`, `memory/`, `runs/`, `state/`) |
 | `WIZ_BROWSER_LOG` | `~/.wiz-browser/runs/<stamp>/<name>.jsonl` | Override the JSONL run log file path (default creates a timestamped folder under `runs/`) |

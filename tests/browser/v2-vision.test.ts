@@ -5,7 +5,6 @@ import type { AddressInfo } from "node:net";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "vitest";
 import { deps, OK } from "../../src/commands/context.ts";
 import { Decision } from "../../src/core/types.ts";
-import { executeAct } from "../../src/service/act.ts";
 import { executeRead } from "../../src/service/read.ts";
 import { executeVerify } from "../../src/service/verify.ts";
 import { SiteMemory } from "../../src/storage/memory.ts";
@@ -119,16 +118,12 @@ test("VisionFallback clicks an unseen Canvas seat via click_box and visual read/
   expect(receivedJpeg.startsWith("/9j/")).toBe(true);
   expect(new SiteMemory().landmarks(baseUrl).length).toBeGreaterThanOrEqual(1);
 
-  // 2. `act fill --visual` fills unlabeled input by visual box coordinates
-  const filled = JSON.parse((await call(executeAct, { action: "fill", visual_target: "note box", text: "VIP" })).out);
-  expect(filled.ok).toBe(true);
-
-  // 3. `read visual --question` answers visual Q&A without sending image to host
+  // 2. `read visual --question` answers visual Q&A without sending image to host
   const visRead = JSON.parse((await call(executeRead, { mode: "visual", question: "Is the green seat visible?" })).out);
   expect(visRead.visual.answer).toBe(true);
   expect(visRead.visual.confidence).toBe(0.93);
 
-  // 4. `verify` mixes deterministic DOM check and Jev Vision `visual:` check
+  // 3. `verify` mixes deterministic DOM check and Jev Vision `visual:` check
   const ver = await call(executeVerify, { checks: ["text:Seat B4 Picked", "visual:Green seat rectangle is visible"] });
   expect(ver.code).toBe(OK);
   const verJson = JSON.parse(ver.out);

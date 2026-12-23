@@ -10,7 +10,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vi
 import { CHECK_FAIL, deps, OK } from "../../src/commands/context.ts";
 import { Decision, type Page, type Plan } from "../../src/core/types.ts";
 import { createMcpServer } from "../../src/mcp/server.ts";
-import { executeAct } from "../../src/service/act.ts";
+import { actionSpace, resolve } from "../../src/policies/base.ts";
 import {
   closeAllPersistentSessions,
   enablePersistentMode,
@@ -128,6 +128,22 @@ afterEach(async () => {
   process.chdir(startDirectory);
 });
 
+/** Has Jev put the city in the field and press Search on the current session. */
+async function search(city: string) {
+  ScriptedJev.moves = [
+    ["TYPE_TEXT", "City", "City"],
+    ["CLICK", "Search", null],
+    ["DONE", null, null],
+  ];
+  return await executeDo({ values: { City: city }, note: `Search for ${city}` });
+}
+
+/** Opens a page of the fixture site in the current session. */
+async function open(path: string) {
+  ScriptedJev.moves = [["DONE", null, null]];
+  await executeDo({ url: `${baseUrl}${path}` });
+}
+
 test("do --close completes a goal in a single turn; Jev's DONE alone does not make SiteMemory count it as worked", async () => {
   ScriptedJev.moves = [
     ["TYPE_TEXT", "City", "City"],
@@ -158,7 +174,7 @@ test("do --close completes a goal in a single turn; Jev's DONE alone does not ma
   expect(mem.memory.hosts[0].worked).toBe(0);
 });
 
-test("read (summary, elements --query, extract), act (fill/clear/click/press), and verify (DOM + Playbook regression)", async () => {
+test("read (summary, elements --query, extract) and verify (DOM + Playbook regression)", async () => {
   ScriptedJev.moves = [["DONE", null, null]];
   const started = await command("do", "--checklist", ITEMS_ARG, "--url", baseUrl, "--goal", "Open shop");
   expect(started.code).toBe(OK);
@@ -171,7 +187,6 @@ test("read (summary, elements --query, extract), act (fill/clear/click/press), a
   const found = JSON.parse((await call(executeRead, { mode: "elements", query: "City" })).out);
   expect(found.elements.length).toBe(1);
   expect(found.elements[0]).toContain('"City"');
-  const cityIndex = /^\[(\d+)\]/.exec(found.elements[0])?.[1] as string;
 
   // read extract table + write CSV file
   const csvOut = join(tmpPath(), "plans.csv");
@@ -183,15 +198,9 @@ test("read (summary, elements --query, extract), act (fill/clear/click/press), a
   expect(existsSync(csvOut)).toBe(true);
   expect(readFileSync(csvOut, "utf8")).toContain("Standard");
 
-  // act fill + clear + fill + click Search
-  expect((await call(executeAct, { action: "fill", target: cityIndex, text: "Osaka" })).code).toBe(OK);
-  expect((await call(executeAct, { action: "fill", target: cityIndex, text: "" })).code).toBe(OK);
-  expect((await call(executeAct, { action: "fill", target: cityIndex, text: "Sapporo" })).code).toBe(OK);
-  const searchEls = JSON.parse((await call(executeRead, { mode: "elements", query: "Search" })).out);
-  const searchIndex = /^\[(\d+)\]/.exec(searchEls.elements[0])?.[1] as string;
-  const clicked = JSON.parse((await call(executeAct, { action: "click", target: searchIndex })).out);
-  expect(clicked.ok).toBe(true);
-  expect(clicked.text).toContain("Results for Sapporo");
+  // Jev fills City and presses Search
+  const searched = await search("Sapporo");
+  expect(searched.text).toContain("Results for Sapporo");
 
   // verify deterministic DOM assertions
   const verified = await call(executeVerify, { checks: ["text:Results for Sapporo", "field:City=Sapporo"] });
@@ -217,8 +226,7 @@ test("read (summary, elements --query, extract), act (fill/clear/click/press), a
   expect(JSON.parse(reg1.out).overall).toBe("NO REGRESSION");
 
   // Change state so the saved expectation breaks -> NEW FAIL / REGRESSION
-  await call(executeAct, { action: "fill", target: cityIndex, text: "Tokyo" });
-  await call(executeAct, { action: "click", target: searchIndex });
+  await search("Tokyo");
   const reg2 = await call(executeVerify, { playbook: "demo/shop", read_whole: true });
   expect(reg2.code).toBe(CHECK_FAIL);
   const reg2Json = JSON.parse(reg2.out);
@@ -231,12 +239,19 @@ test("read (summary, elements --query, extract), act (fill/clear/click/press), a
 
 test("persistent MCP mode preserves live console, network, and tab inspection across calls", async () => {
   enablePersistentMode(true);
+  let press: string | null = null;
   deps.policy = () =>
     ({
       name: "stub",
       calls: [],
       config: () => ({ chooser: "stub" }),
-      choose: async (_p: Page, pl: Plan) => {
+      choose: async (p: Page, pl: Plan) => {
+        if (press) {
+          const [, targets] = actionSpace(p.actions);
+          const index = [...(targets.get("CLICK") ?? [])].find(([, a]) => a.label === press)?.[0];
+          press = null;
+          return resolve(p, "CLICK", index);
+        }
         const decision = new Decision("DONE");
         decision.itemVerdicts = new Map((pl.ask_done ?? []).map((id) => [id, "MET" as const]));
         return decision;
@@ -246,12 +261,9 @@ test("persistent MCP mode preserves live console, network, and tab inspection ac
   const d = await executeDo({ url: baseUrl, goal: "Open demo", checklist: GOAL_ITEMS });
   expect(d.status).toBe("done");
 
-  // Click Trigger Error via read+act in persistent mode -> console & network logs captured!
-  const els = await executeRead({ mode: "elements", query: "Trigger Error" });
-  const btnIdx = /^\[(\d+)\]/.exec(els.elements?.[0] ?? "")?.[1] as string;
-  const { executeAct } = await import("../../src/service/act.ts");
-  await executeAct({ action: "click", target: btnIdx });
-  await executeAct({ action: "wait" });
+  // Jev presses Trigger Error in persistent mode -> console & network logs captured!
+  press = "Trigger Error";
+  expect((await executeDo({ session: d.session, note: "Trigger the error" })).status).toBe("done");
 
   const consoleRes = await executeInspect({ what: "console", filter: "boom" });
   expect(consoleRes.console?.some((c) => c.text.includes("boom-error"))).toBe(true);
@@ -304,7 +316,7 @@ test("session auth_save and do --auth restore login cookies across sessions", as
   expect((await command("session", "auth_delete", "demo_login")).code).toBe(OK);
 });
 
-test("read drilldown, act (navigate/select/scroll/press/resume), and verify (RECOVERED/production refusal)", async () => {
+test("read drilldown and verify (RECOVERED/production refusal)", async () => {
   ScriptedJev.moves = [["DONE", null, null]];
   expect((await command("do", "--checklist", ITEMS_ARG, "--url", baseUrl, "--goal", "Open shop")).code).toBe(OK);
 
@@ -337,20 +349,7 @@ test("read drilldown, act (navigate/select/scroll/press/resume), and verify (REC
   expect(withTables.preview).toEqual(lines.slice(1));
   expect(withTables.notes).toContain("all 2 row(s) are in preview");
 
-  // act select, scroll, press, navigate, and --resume
-  const tierEls = JSON.parse((await call(executeRead, { mode: "elements", query: "Tier" })).out);
-  const optTarget = /opts=\[(\d+:\d+)/.exec(tierEls.elements[0])?.[1] as string;
-  expect((await call(executeAct, { action: "select", target: optTarget })).code).toBe(OK);
-  expect((await call(executeAct, { action: "scroll", direction: "down" })).code).toBe(OK);
-  expect((await call(executeAct, { action: "scroll", direction: "up" })).code).toBe(OK);
-  expect((await call(executeAct, { action: "press", key: "Tab" })).code).toBe(OK);
-
-  ScriptedJev.moves = [["DONE", null, null]];
-  const resumed = JSON.parse((await call(executeAct, { action: "wait", resume: true })).out);
-  expect(resumed.resumed.status).toBe("done");
-
-  const nav = JSON.parse((await call(executeAct, { action: "navigate", url: `${baseUrl}detail/2` })).out);
-  expect(nav.url).toContain("/detail/2");
+  await open("detail/2");
 
   // verify playbook production refusal (normal mode refused with --production)
   await call(executePlaybook, {
@@ -366,9 +365,9 @@ test("read drilldown, act (navigate/select/scroll/press/resume), and verify (REC
 
   // Verify PASS -> navigate to /detail/1 (NEW FAIL) -> back to /detail/2 (RECOVERED)
   expect(JSON.parse((await call(executeVerify, { playbook: "demo/detail" })).out).overall).toBe("NO REGRESSION");
-  await call(executeAct, { action: "navigate", url: `${baseUrl}detail/1` });
+  await open("detail/1");
   expect((await call(executeVerify, { playbook: "demo/detail" })).code).toBe(CHECK_FAIL);
-  await call(executeAct, { action: "navigate", url: `${baseUrl}detail/2` });
+  await open("detail/2");
   const recovered = JSON.parse((await call(executeVerify, { playbook: "demo/detail" })).out);
   expect(recovered.items[0].regression).toBe("RECOVERED");
 

@@ -85,15 +85,7 @@ function mismatchClaim(found: Mismatch): string {
   return `On the page, ${quote(found.label)} is currently set or selected to ${found.wanted}.`;
 }
 
-/** Question asked to Jev Vision when deciding whether a host press finalizes a mismatched value or only adjusts it. */
-export function finalizesVisualQuestion(target: string): string {
-  return (
-    `Does pressing ${quote(target)} submit, save, order, book, or confirm what is currently set on this page ` +
-    `(true), or only change, select, or adjust a value, open something, or navigate (false)?`
-  );
-}
-
-export interface VisionMismatchInput {
+interface VisionMismatchInput {
   found: Mismatch;
   jpeg: string;
   policy: Policy;
@@ -101,14 +93,14 @@ export interface VisionMismatchInput {
   onCalls?: (() => void) | undefined;
   recorder?: Recorder | undefined;
   attempt?: number | undefined;
-  by?: "jev" | "host" | "self_verify";
+  by?: "jev" | "self_verify";
 }
 
 /**
  * For non-field (page-text) numeric mismatches, ask Jev Vision whether the UI visually matches `wanted`.
  * Returns `"MET"` only when Vision confirms the value matches; other verdicts keep the guard armed.
  */
-export async function verifyMismatchByVision(
+async function verifyMismatchByVision(
   input: VisionMismatchInput,
 ): Promise<"MET" | "NOT_MET" | "UNKNOWN" | "unavailable"> {
   if (input.found.source !== "text" || !input.jpeg || !input.policy.verifyVisualClaims) return "unavailable";
@@ -175,11 +167,7 @@ export interface GuardRefusal {
 }
 
 /** A human-actor item, or a resumed human_done, is the only sign that submitting a password form is intended. */
-function personStepAllows(plan: {
-  items?: { actor?: string }[];
-  /** Persisted old sessions can reach browser_act before browser_do migrates their plan. */
-  instructions?: string[];
-}): boolean {
+function personStepAllows(plan: { items?: { actor?: string }[]; instructions?: string[] }): boolean {
   return (
     (plan.items ?? []).some((item) => item.actor === "human") ||
     (plan.instructions ?? []).some((i) => i.includes("completed the manual step"))
@@ -206,40 +194,6 @@ export function credentialRefusal(
     detail:
       `${quote(String(action.label))} was not pressed: it submits a form with a password field, and the plan ` +
       `has no human-actor item for sign-in. A person must enter credentials (resume with human_done afterwards if they have).`,
-  };
-}
-
-/** Zero-cost fallback when Vision/Jev is unavailable on a host-chosen press. */
-const ADJUSTS = /increase|decrease|increment|decrement|plus|minus|stepper|more|less|\+|−|－|▲|▼|↑|↓/iu;
-const ADJUST_ONLY = new Set(["+", "-", "−", "＋", "－"]);
-
-/**
- * The guards for a host-chosen press (`browser_act`), which never asks Jev whether the control finalizes:
- * a password-form submit (above), or any press other than adjusting the mismatched field itself while a
- * numeric plan value differs from what the page shows. Null means press it.
- */
-export function hostActRefusal(
-  page: Page,
-  decision: Decision,
-  plan: { items?: { actor?: string }[]; instructions?: string[]; values?: Value[] },
-): GuardRefusal | null {
-  const action = decision.action as Action | null;
-  if (!action) return null;
-  const credential = credentialRefusal(action, plan);
-  if (credential) return credential;
-  if (action.kind !== "click" && action.kind !== "click_box") return null;
-  const found = mismatch(page, plan.values ?? []);
-  if (!found) return null;
-  const label = String(action.label ?? "");
-  const key = labelKey(label);
-  const fieldKey = labelKey(found.label);
-  const adjusts = key === fieldKey || ADJUST_ONLY.has(label.trim()) || (key.includes(fieldKey) && ADJUSTS.test(label));
-  if (adjusts) return null;
-  return {
-    kind: "value",
-    detail:
-      `${quote(label)} was not pressed: ${quote(found.label)} shows ${found.shown}, but the plan's value is ${found.wanted}. ` +
-      `Change it on the page first, repeating a step if needed.`,
   };
 }
 

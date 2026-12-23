@@ -2,7 +2,7 @@
 
 [English](tools.md) | 日本語
 
-7つの MCP ツールの入力、動き、返答をまとめます。各ツールの正確な入力スキーマは MCP クライアントに表示されるもので、このページはその説明です。仕事別の使い方は[利用ガイド](../guide/usage.ja.md)を参照してください。
+6つの MCP ツールの入力、動き、返答をまとめます。各ツールの正確な入力スキーマは MCP クライアントに表示されるもので、このページはその説明です。仕事別の使い方は[利用ガイド](../guide/usage.ja.md)を参照してください。
 
 ## 一覧
 
@@ -10,7 +10,6 @@
 | --- | --- |
 | [`browser_do`](#browser_do) | 目的に向けて進める。チェックリストが済むまで、Jev が操作を1つずつ選ぶ |
 | [`browser_read`](#browser_read) | ページを読む。概要、要素、抽出、一覧から詳細、視覚の質問 |
-| [`browser_act`](#browser_act) | 操作を1つだけ自分で行う |
 | [`browser_verify`](#browser_verify) | 期待どおりかを確かめる。Playbook の検査で回帰も見る |
 | [`browser_inspect`](#browser_inspect) | タブ、コンソール、ネットワーク、ダウンロード |
 | [`browser_playbook`](#browser_playbook) | サイトプロファイル、Playbook、録画、サイト記憶 |
@@ -113,11 +112,11 @@ browser_do(
 | `needs_value` | 渡されていない値が必要 | `values` に足す。分からなければユーザーに聞く |
 | `needs_human` | ログイン、確認コード、CAPTCHA、`human` の項目 | `headed: true` の窓で人が操作し、その後 `human_done: true` |
 | `escalate` | `host`・`read` の項目に着手できる。または、目的にない手順に Jev が出会った | 項目を済ませて知らせる。または `needs.why` を読んで計画を直す |
-| `stuck` | 進んでいない。[止まる条件](#止まる条件)を参照 | チェックリストを直す、`note` を足す、`browser_act(resume: true)` で1手進める |
+| `stuck` | 進んでいない。[止まる条件](#止まる条件)を参照 | チェックリストを直す、`note` を足す |
 | `blocked` | 先に進む操作が画面にない | 別の `url` や `restart` で計画を直す。または `blocked` で閉じる |
 | `read_only` | `read_only` が操作を拒否した | 報告する。またはユーザーの承認を得て `allow_controls` に入れる |
 | `uncertain` | 変更が起きたかどうか分からない | **繰り返さない。** 画面を確かめ、`abandoned` で閉じて報告する |
-| `budget` | この試行で30操作または60回の判断に達した（`browser_act` の操作は数えない） | `restart: true`、または `budget` で閉じる |
+| `budget` | この試行で30操作または60回の判断に達した | `restart: true`、または `budget` で閉じる |
 | `jev_failed` | Jev から使える答えがなかった。何も実行していない | 呼び直す |
 | `error` | 対応するステータスがない結果 | `needs.why` を読んで閉じる |
 
@@ -147,7 +146,7 @@ browser_do(
 
 ### Vision への切り替え
 
-通常の操作はページの構造だけで進み、画像は送りません。必要な部品が観測した要素の中にないとき、または `stuck` で止まる直前に、画面の JPEG を1枚 Jev Vision に送って位置を探します（同じ URL で最大2回）。クリックの前にその位置の要素を調べるので、`read_only` は守られます。数値ガードが本文由来の不一致で止めるとき（および `browser_act` で本文由来または `click_box` の確定操作か判定するとき）にも、確認のため画面の JPEG を1枚 Jev Vision に送ることがあります。ホストに画像は届きません。
+通常の操作はページの構造だけで進み、画像は送りません。必要な部品が観測した要素の中にないとき、または `stuck` で止まる直前に、画面の JPEG を1枚 Jev Vision に送って位置を探します（同じ URL で最大2回）。クリックの前にその位置の要素を調べるので、`read_only` は守られます。数値ガードが本文由来の不一致で止めるときにも、確認のため画面の JPEG を1枚 Jev Vision に送ることがあります。ホストに画像は届きません。
 
 ## `browser_read`
 
@@ -156,7 +155,7 @@ browser_do(
 | `mode` | 返すもの | 入力 |
 | --- | --- | --- |
 | `summary`（既定） | 本文（4,000文字まで）と領域 | `read_kinds` |
-| `elements` | 画面内の要素。`browser_act` で使う番号付き | `query`、`all`（画面外も含める） |
+| `elements` | 画面内の要素。番号付き | `query`、`all`（画面外も含める） |
 | `extract` | コードがページから写したデータ。`COMPLETE` か `PARTIAL` と取得元 | `kind`（`table`・`list`・`link`・`fields`・`text`）、`within`、`columns`、`table`、`rows`（`raw`・`data`）、`expect_count`、`format`（`json`・`table`・`csv`・`markdown`）、`out` |
 | `drilldown` | 一致した一覧の行ごとに、詳細ページの項目（ファイルに保存） | `match`、`link_text`、`fields`、`max_items`（既定20、最大100）、`more`、`within`、`columns`、`table`、`rows`、`out` |
 | `visual` | 画面に見えるものについての Jev Vision の答え | `question`、`choices` |
@@ -164,24 +163,6 @@ browser_do(
 `drilldown` は同じオリジン（またはセッションの許可ドメイン）の詳細ページだけを `GET` で開き、最後に一覧へ戻ります。`more` がなければ、`max_items` まで一覧の次ページのリンクを `GET` でたどります。追加読み込みのボタンは押しません。一覧の残りがあるときは `notes` で知らせます。`match` は一覧の行の文字だけで判定し、詳細ページは見ません。`link_text` がないときは、サイドの列（メニューや関連一覧）の行を除きます。`fields` が取るのは項目名と値の組です。詳細ページの表も常に読むので、注文の明細のような複数列の表の値も取れます。行は返り値に直接入りません。表の1行を1行（その項目の一覧の行と URL 付き）にしたタブ区切りで、本人だけが読める一時フォルダのファイルに書き出し、セッションを閉じると削除します。強制終了で残ったフォルダは、最後の書き込みから1日たつと、後のセッションがフォルダを作るときに削除します。返るのは `file`、`columns`、`lines`、`preview`（先頭の約2,000文字までの行。全行が入ったときは `notes` で知らせます）です。`out` はファイル名の指定で、名前の部分だけを使います。`read_kinds` はページ全体の読み取りを足します。[観測の範囲](#観測の範囲)を参照してください。
 
 `summary` がページの一部を省いたときは `hint` で知らせます。`extract` はスクロールせずにページ全体を読みます。
-
-## `browser_act`
-
-操作を1つ行います。`target` は `browser_read(mode: "elements")` の番号です。`visual_target` は部品を言葉で指定し、Jev Vision が位置を探します（`click` と `fill` だけ）。
-
-| `action` | 入力 |
-| --- | --- |
-| `navigate` | `url` |
-| `click` | `target` または `visual_target` |
-| `fill` | `target` または `visual_target`、`text`（`""` で消去） |
-| `select` | `target`（`番号:選択肢`） |
-| `scroll` | `direction`。スクロール領域は `target` |
-| `press` | `key`（既定 `Enter`） |
-| `upload` | `target`、`file` |
-| `tab` | `tab`（1から） |
-| `wait` | |
-
-`resume: true` は、操作の後に `browser_do` へ制御を戻します。返答の `stale` は、ページが変わっていて何も実行しなかったことを示します。`refused` はガードが拒否した理由、`uncertain` は同名のステータスと同じ意味です。
 
 ## `browser_verify`
 
@@ -226,7 +207,7 @@ browser_do(
 | `record_start`・`record_stop` | 人の実演を録画する | `id`、`url`、`profile` |
 | `record` | 同じことを1回で行い、窓が閉じるまで待つ | `id`、`url`、`save` |
 | `memory` | サイト記憶を表示・消去する。教訓の候補を足す・却下する | `host`、`clear`、`url`、`lesson` |
-| `runs` | 直近5回の実行を要約する。呼び出し回数、Jev の利用量、`browser_act`、停止、計画の直し | `id` か `host` |
+| `runs` | 直近5回の実行を要約する。呼び出し回数、Jev の利用量、停止、計画の直し | `id` か `host` |
 
 [Playbook とサイト記憶](playbooks.ja.md)を参照してください。
 
@@ -266,6 +247,6 @@ browser_do(
 
 ## ファイル
 
-- **アップロード**: `browser_do(files)` または `browser_act(action: "upload")`。作業ディレクトリの中のファイルだけが使え、秘密らしい名前（`.env*`、`id_rsa`、`*.pem`、`*.key`、`credentials*`、`secrets.json`）は拒否します。Jev に見えるのはラベルだけで、パスは見えません。
+- **アップロード**: `browser_do(files)`。作業ディレクトリの中のファイルだけが使え、秘密らしい名前（`.env*`、`id_rsa`、`*.pem`、`*.key`、`credentials*`、`secrets.json`）は拒否します。Jev に見えるのはラベルだけで、パスは見えません。
 - **ダウンロード**: `browser_do(download_dir)`。同じ名前があれば ` (1)` を付けます。`remote` のブラウザには [`remote_tmp_dir`](browsers.ja.md#remote-のブラウザからのダウンロード) が必要です。
 - `browsers.json` のブラウザでできるかどうかは、ブラウザによります。`wiz-browser doctor --browser NAME` で試せます。

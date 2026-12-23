@@ -45,7 +45,6 @@ test("MCP server exposes exactly 7 compact browser_* tools and concise instructi
     expect(listed.tools.map((t) => t.name)).toEqual([
       "browser_do",
       "browser_read",
-      "browser_act",
       "browser_verify",
       "browser_inspect",
       "browser_playbook",
@@ -133,7 +132,6 @@ test("MCP server exposes exactly 7 compact browser_* tools and concise instructi
     for (const [name, args] of [
       ["browser_do", { goal: "Missing url" }],
       ["browser_read", { mode: "summary" }],
-      ["browser_act", { action: "wait" }],
       ["browser_verify", { checks: ["text:OK"] }],
       ["browser_inspect", { what: "tabs" }],
       ["unknown_tool", {}],
@@ -231,7 +229,6 @@ test("wiz-browser mcp stays alive over stdio and handles initialize, listTools, 
     expect(listed.tools.map((t) => t.name)).toEqual([
       "browser_do",
       "browser_read",
-      "browser_act",
       "browser_verify",
       "browser_inspect",
       "browser_playbook",
@@ -295,7 +292,7 @@ test("createMcpServer toolHooks transform args, inject hooks, and run after() ev
 
 test("createMcpServer disabledTools hides tools, rejects calls, and uses custom instructions", async () => {
   const server = createMcpServer({
-    disabledTools: new Set(["browser_act", "browser_verify"]),
+    disabledTools: new Set(["browser_inspect", "browser_verify"]),
     instructions: "restricted instructions",
   });
   const client = new Client({ name: "restricted-client", version: "1.0.0" });
@@ -307,14 +304,13 @@ test("createMcpServer disabledTools hides tools, rejects calls, and uses custom 
     expect(listed.tools.map((t) => t.name)).toEqual([
       "browser_do",
       "browser_read",
-      "browser_inspect",
       "browser_playbook",
       "browser_session",
     ]);
     expect(client.getInstructions()).toBe("restricted instructions");
-    const refused = await client.callTool({ name: "browser_act", arguments: { action: "click", target: "1" } });
+    const refused = await client.callTool({ name: "browser_inspect", arguments: { what: "tabs" } });
     expect(refused.isError).toBe(true);
-    expect((refused.content as { text: string }[])[0].text).toContain("browser_act is not available in this run");
+    expect((refused.content as { text: string }[])[0].text).toContain("browser_inspect is not available in this run");
   } finally {
     await client.close();
     await server.close();
@@ -916,72 +912,6 @@ test("Round 3: stopAllActiveRecordings passes AbortSignal to record_start and bo
   await expect(recPromise).rejects.toThrow();
 });
 
-test("Round 3: executeAct(resume: true) does not spawn executeDo concurrently with shutdown performClose", async () => {
-  vi.stubEnv("TYPESAFE_API_KEY", "test");
-  vi.spyOn(session, "stopChrome").mockResolvedValue(undefined);
-  const realChrome = engines.engineFor("chrome");
-  const actLog = joinTmp("act-resume-shut.jsonl");
-  session.use("act-resume-shut");
-  session.save(
-    {
-      id: "act-resume-shut",
-      engine: "chrome",
-      start_url: "https://demo.test/",
-      page: {
-        url: "https://demo.test/",
-        title: "Demo",
-        text: "ok",
-        w: 1280,
-        h: 720,
-        actions: [{ id: "e1", kind: "click", node: 1, role: "button", label: "Go", value: "", change: "control" }],
-      },
-      plan: { goal: "Demo", values: [], notes: [], attempt: 1 },
-      history: [],
-      decisions: 0,
-      max_attempts: 2,
-      max_actions: 30,
-      max_decisions: 60,
-      log: actLog,
-    },
-    "act-resume-shut",
-  );
-  let actEntered = () => {};
-  const actStarted = new Promise<void>((r) => {
-    actEntered = r;
-  });
-  vi.spyOn(engines, "engineFor").mockReturnValue({
-    ...realChrome,
-    attach: async () =>
-      ({
-        close: async () => {},
-        fresh: async () => true,
-        act: async () => {
-          actEntered();
-          await sleep(600);
-        },
-        observe: async () => session.load("act-resume-shut")?.page,
-      }) as never,
-  });
-  let policyCalls = 0;
-  deps.policy = () =>
-    ({
-      name: "stub",
-      calls: [],
-      config: () => ({ chooser: "stub" }),
-      choose: async () => {
-        policyCalls++;
-        return new Decision("DONE");
-      },
-    }) as never;
-  const mcp3 = await startFakeStdioMcp();
-  mcp3.sendCall(2, "browser_act", { session: "act-resume-shut", action: "click", target: "1", resume: true });
-  await actStarted;
-  mcp3.fakeIn.end();
-  await mcp3.running;
-  expect(policyCalls).toBe(0);
-  expect(session.load("act-resume-shut")).toBeNull();
-});
-
 function joinTmp(name: string): string {
   return `${tmpPath()}/${name}`;
 }
@@ -1070,7 +1000,6 @@ test("MCP allocates a fresh session per browser_do(url/playbook) without session
       ["browser_do", { goal: "continue without session" }],
       ["browser_do", { goal: "whitespace url", url: "   ", session: "   " }],
       ["browser_read", { mode: "summary" }],
-      ["browser_act", { action: "wait" }],
       ["browser_verify", { checks: ["text:OK"] }],
       ["browser_inspect", { what: "tabs" }],
       ["browser_session", { action: "close" }],

@@ -7,15 +7,14 @@ import { parseKv } from "../research/cli/kv.ts";
 import { createResearchMcpHooks } from "../research/wiz-browser.ts";
 import { Browser } from "../src/browser/index.ts";
 import { TabManager } from "../src/browser/tabs.ts";
-import { CHECK_INCONCLUSIVE, CliExit, deps, OK, STALE, UNCERTAIN } from "../src/commands/context.ts";
+import { CHECK_INCONCLUSIVE, CliExit, deps, OK } from "../src/commands/context.ts";
 import { sleep } from "../src/core/format.ts";
 import { safeUrl } from "../src/core/metrics.ts";
-import { Decision, MutationUncertain, type Page, type Plan, StalePage } from "../src/core/types.ts";
+import { Decision, type Page, type Plan, StalePage } from "../src/core/types.ts";
 import { home } from "../src/core/workspace.ts";
 import * as engines from "../src/engines/index.ts";
 import { JevPolicy } from "../src/policies/jev.ts";
 import { textBlocks } from "../src/scans/text-blocks.ts";
-import { executeAct } from "../src/service/act.ts";
 import { executeDo } from "../src/service/do.ts";
 import { compareCrossCheck, scanCaps } from "../src/service/do-scan.ts";
 import { closeAllPersistentSessions, enablePersistentMode, stopAllActiveRecordings } from "../src/service/index.ts";
@@ -164,116 +163,6 @@ test("executeDo validates conflicting flags, draft playbooks, and attempt limits
   }
 });
 
-test("executeAct handles StalePage, MutationUncertain, read-only refusal, and validation errors", async () => {
-  seedFakeSession("act");
-  mockAttach({
-    observe: async () => session.load()?.page,
-    fresh: async () => true,
-    act: async () => {
-      throw new StalePage("Changed", ["url"]);
-    },
-  });
-  const stale = await executeAct({ session: "act", action: "click", target: "1" });
-  expect(stale.ok).toBe(false);
-  expect(stale.stale).toBe(true);
-  expect(stale.exit_code).toBe(STALE);
-
-  mockAttach({
-    observe: async () => session.load()?.page,
-    fresh: async () => true,
-    act: async () => {
-      throw new MutationUncertain("Interrupted");
-    },
-  });
-  const unc = await executeAct({ session: "act", action: "click", target: "1" });
-  expect(unc.ok).toBe(false);
-  expect(unc.uncertain).toBe(true);
-  expect(unc.exit_code).toBe(UNCERTAIN);
-
-  // Validation errors & read-only refusal
-  seedFakeSession("act-ro", { read_only: { allow: [] } });
-  mockAttach({ observe: async () => session.load()?.page, fresh: async () => true });
-  await expect(executeAct({ session: "act-ro", action: "click", target: "1" })).rejects.toThrow("read-only");
-  await expect(executeAct({ session: "act-ro", action: "navigate" })).rejects.toThrow("`url` is required");
-  await expect(executeAct({ session: "act-ro", action: "tab" })).rejects.toThrow("`tab`");
-  await expect(executeAct({ session: "act-ro", action: "click" })).rejects.toThrow("`target`");
-  await expect(executeAct({ session: "act-ro", action: "click", target: "99" })).rejects.toThrow("not valid");
-  await expect(executeAct({ session: "act-ro", action: "upload", target: "3" })).rejects.toThrow("`file`");
-  await expect(executeAct({ session: "act-ro", action: "click", visual_target: "Missing icon" })).rejects.toThrow(
-    "does not support JPEG",
-  );
-});
-
-test("executeAct navigate records step, step_result, page, redacted URL, screenshot, and history", async () => {
-  const initial = seedFakeSession("act-nav", { screenshots: true });
-  const nextPage: Page = {
-    url: "https://demo.test/next?token=secret",
-    title: "Next",
-    text: "Next page",
-    w: 1280,
-    h: 720,
-    marker: ["next"],
-    regions: [],
-    actions: [],
-  };
-  let at = initial.page;
-  mockAttach({
-    goto: async (url: string) => {
-      at = { ...nextPage, url };
-    },
-    observe: async () => at,
-    screenshot: async () => Buffer.from("png"),
-  });
-
-  const res = await executeAct({
-    session: "act-nav",
-    action: "navigate",
-    url: "https://demo.test/next?token=secret",
-  });
-  expect(res.ok).toBe(true);
-  expect(res.url).toBe("https://demo.test/next?token=secret");
-
-  const saved = session.load("act-nav") as session.State;
-  expect(saved.ran).toBe(true);
-  expect(saved.history).toHaveLength(1);
-  expect(saved.history[0]).toMatchObject({
-    step: 1,
-    attempt: 1,
-    decided_by: "host",
-    operation: "NAVIGATE",
-    kind: "navigate",
-    action: "https://demo.test/next?token=%3Credacted%3E",
-    page_changed: true,
-  });
-
-  const events = readFileSync(initial.log, "utf8")
-    .trim()
-    .split("\n")
-    .map((line) => JSON.parse(line) as Record<string, unknown>);
-  expect(events.find((e) => e.type === "step")).toMatchObject({
-    step: 1,
-    attempt: 1,
-    decided_by: "host",
-    operation: "NAVIGATE",
-    kind: "navigate",
-    action: "https://demo.test/next?token=%3Credacted%3E",
-    url: "https://demo.test/",
-  });
-  expect(events.find((e) => e.type === "step_result")).toMatchObject({ step: 1, page_changed: true });
-  expect(events.find((e) => e.type === "page")).toMatchObject({
-    attempt: 1,
-    url: "https://demo.test/next?token=%3Credacted%3E",
-  });
-  expect(events.find((e) => e.type === "screenshot")).toMatchObject({
-    step: 1,
-    display_step: 1,
-    attempt: 1,
-    after: "action",
-    url: "https://demo.test/next?token=%3Credacted%3E",
-  });
-  expect(readFileSync(initial.log, "utf8")).not.toContain("secret");
-});
-
 test("executeRead, executeVerify, executeInspect, executePlaybook, and executeSession error/fallback branches", async () => {
   seedFakeSession("misc");
   mockAttach({
@@ -360,14 +249,14 @@ test("executeRead, executeVerify, executeInspect, executePlaybook, and executeSe
   expect(readFlags.code).toBe(OK);
 });
 
-test("resolveEngine resolves auto, compactElements surfaces scroll areas, act scroll uses area fallback, and close unwraps Verdict", async () => {
+test("resolveEngine resolves auto, compactElements surfaces scroll areas, and close unwraps Verdict", async () => {
   // resolveEngine never returns unresolved "auto"
   const eng = resolveEngine({});
   expect(eng).not.toBe("auto");
   expect(() => engines.engineFor(eng)).not.toThrow();
   expect(resolveEngine({ headed: true })).toBe("chrome");
 
-  // Scroll area surfacing + fallback when page cannot scroll directly
+  // Scroll area surfacing
   const pageWithArea = {
     url: "https://demo.test/terms",
     title: "Terms",
@@ -380,21 +269,6 @@ test("resolveEngine resolves auto, compactElements surfaces scroll areas, act sc
     ],
   };
   expect(compactElements(pageWithArea).items.some((i) => i.includes("SCROLL_AREA_2_DOWN"))).toBe(true);
-
-  const ranOps: string[] = [];
-  seedFakeSession("area", { page: pageWithArea });
-  mockAttach({
-    observe: async () => pageWithArea,
-    fresh: async () => true,
-    act: async (action: { id?: string }) => {
-      ranOps.push(String(action.id ?? ""));
-      return { page_changed: true };
-    },
-  });
-  const scrollRes = await executeAct({ session: "area", action: "scroll", direction: "down" });
-  expect(scrollRes.ok).toBe(true);
-  expect(scrollRes.action_summary).toBe("SCROLL_AREA_2_DOWN");
-  expect(ranOps).toEqual(["scroll_area_2_down"]);
 
   // session close unwraps { success, evidence } into boolean verified in run_end
   const state = seedFakeSession("verdict");
@@ -475,202 +349,6 @@ test("compactElements shows the format hints and states actionSpace carries, and
   const found = compactElements(page, { all: true, query: "DD/MM/YYYY" }).items;
   expect(found).toHaveLength(1);
   expect(found[0]).toContain('placeholder="DD/MM/YYYY"');
-});
-
-test("executeAct refuses a finalizing press at the wrong number and a password-form submit, but allows the fix", async () => {
-  const acts: string[] = [];
-  const page = {
-    url: "https://demo.test/shop",
-    title: "Shop",
-    text: "Notebook Quantity Place order",
-    w: 1280,
-    h: 720,
-    actions: [
-      { id: "q", kind: "fill", node: 1, role: "spinbutton", label: "Quantity", value: "1" },
-      { id: "inc", kind: "click", node: 2, role: "button", label: "Increase quantity", value: "" },
-      { id: "place", kind: "click", node: 3, role: "button", label: "Place order", value: "" },
-      {
-        id: "signin",
-        kind: "click",
-        node: 4,
-        role: "button",
-        label: "Sign in and place order",
-        value: "",
-        password_submit: true,
-      },
-    ],
-  };
-  const plan = {
-    goal: "Order 3 Notebooks: set the quantity to 3 and press Place order",
-    items: [{ id: "s1", what: "Set quantity to 3", done_when: "Set quantity to 3" }],
-    values: [{ label: "Quantity", value: "3" }],
-    notes: [],
-    attempt: 1,
-  };
-  seedFakeSession("act-guard", { page, plan });
-  mockAttach({
-    observe: async () => session.load()?.page,
-    fresh: async () => true,
-    act: async (action: { label?: string }) => {
-      acts.push(String(action.label ?? ""));
-      return { page_changed: true };
-    },
-  });
-
-  const place = await executeAct({ session: "act-guard", action: "click", target: "3" });
-  expect(place.ok).toBe(false);
-  expect(place.refused).toContain('"Quantity" shows 1');
-  expect(place.refused).toContain("but the plan's value is 3");
-  expect(acts).toEqual([]);
-
-  const inc = await executeAct({ session: "act-guard", action: "click", target: "2" });
-  expect(inc.ok).toBe(true);
-  expect(acts).toEqual(["Increase quantity"]);
-
-  const signin = await executeAct({ session: "act-guard", action: "click", target: "4" });
-  expect(signin.ok).toBe(false);
-  expect(signin.refused).toContain("password field");
-  expect(acts).toEqual(["Increase quantity"]);
-
-  // With a [person] sign-in step the same submit is allowed.
-  seedFakeSession("act-guard-person", {
-    page,
-    plan: { ...plan, values: [], items: [{ id: "s1", what: "Sign in", done_when: "Sign in", actor: "human" }] },
-  });
-  const person = await executeAct({ session: "act-guard-person", action: "click", target: "4" });
-  expect(person.ok).toBe(true);
-  expect(acts).toEqual(["Increase quantity", "Sign in and place order"]);
-});
-
-test("executeAct uses Vision only for text mismatches and click_box, and text-only scoreNoul for field clicks", async () => {
-  const acts: string[] = [];
-  let visualVerdict: "MET" | "NOT_MET" = "NOT_MET";
-  let askNoul = 0.05;
-  let textFinalizes = 0.05;
-  let verifyCalls = 0;
-  let askCalls = 0;
-  let scoreCalls = 0;
-  let screenshotCalls = 0;
-  const origPolicy = deps.policy;
-  deps.policy = () =>
-    ({
-      name: "stub-vision",
-      calls: [],
-      config: () => ({}),
-      choose: async () => new Decision("DONE"),
-      scoreNoul: async () => {
-        scoreCalls += 1;
-        return new Map([["finalizes", textFinalizes]]);
-      },
-      locateBox: async () => ({
-        visible: 0.95,
-        confidence: 0.95,
-        box: { top: 0.1, left: 0.1, bottom: 0.2, right: 0.2 },
-      }),
-      verifyVisualClaims: async (_jpeg: string, claims: string[]) => {
-        verifyCalls += 1;
-        return new Map(
-          claims.map((c) => [c, { verdict: visualVerdict, confidence: visualVerdict === "MET" ? 0.95 : 0.1 }]),
-        );
-      },
-      askVisual: async () => {
-        askCalls += 1;
-        return { noul: askNoul, confidence: 0.95 };
-      },
-    }) as never;
-
-  try {
-    const ratingPage = {
-      url: "https://demo.test/product",
-      title: "Product",
-      text: "Rating\n1 star\nSubmit Review",
-      w: 1280,
-      h: 720,
-      actions: [
-        { id: "r3", kind: "click", node: 1, role: "radio", label: "Rating 3 stars", value: "" },
-        { id: "sub", kind: "click", node: 2, role: "button", label: "Submit Review", value: "" },
-      ],
-    };
-    const ratingPlan = {
-      goal: "Leave a 3 star review",
-      items: [{ id: "rate", what: "Rate 3 stars", done_when: "3 stars selected" }],
-      values: [{ label: "Rating", value: "3" }],
-      notes: [],
-      attempt: 1,
-    };
-    seedFakeSession("act-vision-rating", { page: ratingPage, plan: ratingPlan });
-    mockAttach({
-      observe: async () => session.load()?.page,
-      fresh: async () => true,
-      screenshotJpeg: async () => {
-        screenshotCalls += 1;
-        return "fake-jpeg";
-      },
-      act: async (action: { label?: string }) => {
-        acts.push(String(action.label ?? ""));
-        return { page_changed: true };
-      },
-    });
-
-    // 1) Text mismatch is real (NOT_MET), but Vision says clicking the star does not finalize -> allowed.
-    const star = await executeAct({ session: "act-vision-rating", action: "click", target: "1" });
-    expect(star.ok).toBe(true);
-    expect(verifyCalls).toBe(1);
-    expect(askCalls).toBe(1);
-
-    // 2) Text mismatch is real (NOT_MET), and Vision says Submit Review finalizes -> refused.
-    askNoul = 0.95;
-    const blockedSubmit = await executeAct({ session: "act-vision-rating", action: "click", target: "2" });
-    expect(blockedSubmit.ok).toBe(false);
-    expect(blockedSubmit.refused).toContain('"Rating"');
-
-    // 3) Once 3 stars are visually selected (MET), Submit Review is allowed without asking askVisual.
-    visualVerdict = "MET";
-    const askBefore = askCalls;
-    const allowedSubmit = await executeAct({ session: "act-vision-rating", action: "click", target: "2" });
-    expect(allowedSubmit.ok).toBe(true);
-    expect(askCalls).toBe(askBefore);
-
-    // 4) Field mismatch + DOM click skips BOTH verifyVisualClaims and screenshotJpeg/askVisual, using text-only scoreNoul.
-    const fieldPage = {
-      url: "https://demo.test/cart",
-      title: "Cart",
-      text: "数量",
-      w: 1280,
-      h: 720,
-      actions: [
-        { id: "q", kind: "fill", node: 1, role: "spinbutton", label: "数量", value: "1" },
-        { id: "inc", kind: "click", node: 2, role: "button", label: "増やす", value: "" },
-      ],
-    };
-    seedFakeSession("act-vision-field", {
-      page: fieldPage,
-      plan: { ...ratingPlan, values: [{ label: "数量", value: "3" }] },
-    });
-    const verifyBefore = verifyCalls;
-    const shotsBefore = screenshotCalls;
-    textFinalizes = 0.05;
-    const inc = await executeAct({ session: "act-vision-field", action: "click", target: "2" });
-    expect(inc.ok).toBe(true);
-    expect(verifyCalls).toBe(verifyBefore);
-    expect(askCalls).toBe(askBefore);
-    expect(screenshotCalls).toBe(shotsBefore);
-    expect(scoreCalls).toBe(1);
-
-    // 5) Field mismatch + visual click_box skips verifyVisualClaims, but uses askVisual for finality.
-    askNoul = 0.05;
-    const boxInc = await executeAct({
-      session: "act-vision-field",
-      action: "click",
-      visual_target: "increment icon button",
-    });
-    expect(boxInc.ok).toBe(true);
-    expect(verifyCalls).toBe(verifyBefore);
-    expect(askCalls).toBe(askBefore + 1);
-    expect(acts).toEqual(["Rating 3 stars", "Submit Review", "増やす", "increment icon button"]);
-  } finally {
-    deps.policy = origPolicy;
-  }
 });
 
 test("browser_do asks for a numeric field's value up front, then runs once the host supplies it", async () => {
@@ -1638,7 +1316,7 @@ test("executeDo enforces explicit allowed_domains only, safely skips unmet-param
   await expect(executeDo({ playbook: "local/broken" })).rejects.toThrow("Playbook URL file not found");
 });
 
-test("Round 1 hardening: SiteMemory confirm guards, runVerifyHook attachDriver failure, executeAct StalePage('Every tab is closed'), and openNewSession failure cleanup", async () => {
+test("Round 1 hardening: SiteMemory confirm guards, runVerifyHook attachDriver failure, and openNewSession failure cleanup", async () => {
   const readEnds = (log: string) =>
     readFileSync(log, "utf8")
       .trim()
@@ -1690,33 +1368,7 @@ test("Round 1 hardening: SiteMemory confirm guards, runVerifyHook attachDriver f
   expect(failEnd?.verified).toBe(false);
   expect(failEnd?.evidence).toBe("attach boom");
 
-  // 3. executeAct rethrows StalePage("Every tab is closed") and allPagesClosedFor StalePage instead of returning stale elements.
-  seedFakeSession("act-all-closed");
-  mockAttach({
-    observe: async () => session.load("act-all-closed")?.page,
-    fresh: async () => true,
-    act: async () => {
-      throw new StalePage("Every tab is closed");
-    },
-  });
-  await expect(executeAct({ session: "act-all-closed", action: "click", target: "1" })).rejects.toThrow(
-    "Every tab is closed",
-  );
-
-  seedFakeSession("act-marked-closed");
-  mockAttach({
-    observe: async () => session.load("act-marked-closed")?.page,
-    fresh: async () => true,
-    act: async () => {
-      markAllPagesClosed("act-marked-closed", "https://demo.test/");
-      throw new StalePage("Page changed since this decision");
-    },
-  });
-  await expect(executeAct({ session: "act-marked-closed", action: "click", target: "1" })).rejects.toThrow(
-    "Page changed since this decision",
-  );
-
-  // 4. openNewSession failure during attachDriver cleans up Chrome, persistent driver, and allPagesClosedInfo.
+  // 3. openNewSession failure during attachDriver cleans up Chrome, persistent driver, and allPagesClosedInfo.
   deps.startChrome = async () => ({ pid: 77777, port: 44447, engine: "chrome" }) as never;
   const stopSpy = vi.spyOn(session, "stopChrome").mockResolvedValue(undefined);
   vi.spyOn(engines, "engineFor").mockReturnValue({
@@ -1736,7 +1388,7 @@ test("Round 1 hardening: SiteMemory confirm guards, runVerifyHook attachDriver f
   expect(session.load("open-attach-fail")).toBeNull();
 });
 
-test("Round 2 hardening: shutdown parallel/catch/har_error/SiteMemory guards, handleClose Recorder failure cleanup, executeAct observe error propagation, TabManager sid scoping, and markAllPagesClosed update", async () => {
+test("Round 2 hardening: shutdown parallel/catch/har_error/SiteMemory guards, handleClose Recorder failure cleanup, TabManager sid scoping, and markAllPagesClosed update", async () => {
   const readEnds = (log: string) =>
     readFileSync(log, "utf8")
       .trim()
@@ -1867,36 +1519,7 @@ test("Round 2 hardening: shutdown parallel/catch/har_error/SiteMemory guards, ha
   const raceRes = await executeDo({ session: "do-already-closed", close: true });
   expect(raceRes.closed).toBeUndefined();
 
-  // 5. executeAct propagates non-StalePage and Every-tab-closed errors from recovery driver.observe().
-  seedFakeSession("act-obs-all-closed");
-  mockAttach({
-    observe: async () => {
-      throw new StalePage("Every tab is closed");
-    },
-    fresh: async () => true,
-    act: async () => {
-      throw new StalePage("Document changed during evaluation");
-    },
-  });
-  await expect(executeAct({ session: "act-obs-all-closed", action: "click", target: "1" })).rejects.toThrow(
-    "Every tab is closed",
-  );
-
-  seedFakeSession("act-obs-proto-err");
-  mockAttach({
-    observe: async () => {
-      throw new Error("Protocol error: Target closed");
-    },
-    fresh: async () => true,
-    act: async () => {
-      throw new StalePage("Document changed during evaluation");
-    },
-  });
-  await expect(executeAct({ session: "act-obs-proto-err", action: "click", target: "1" })).rejects.toThrow(
-    "Protocol error: Target closed",
-  );
-
-  // 6. TabManager scoped by sessionId ignores global session.use() changes across awaits.
+  // 5. TabManager scoped by sessionId ignores global session.use() changes across awaits.
   session.use("tab-s1");
   const tabs = new TabManager("tab-s1");
   const fakePage1 = { isClosed: () => false } as never;
@@ -1913,12 +1536,12 @@ test("Round 2 hardening: shutdown parallel/catch/har_error/SiteMemory guards, ha
   expect(readFileSync(tabPathFor("tab-s1"), "utf8")).toBe("t2");
   expect(await tabs.rememberedTab(fakeCtx)).toBe(fakePage2);
 
-  // 7. markAllPagesClosed updates to the latest URL when called again after recovery.
+  // 6. markAllPagesClosed updates to the latest URL when called again after recovery.
   markAllPagesClosed("reclosed", "https://demo.test/first");
   markAllPagesClosed("reclosed", "https://demo.test/second");
   expect(allPagesClosedFor("reclosed")?.url).toBe("https://demo.test/second");
 
-  // 8. stopAllActiveRecordings stops multiple recordings concurrently via Promise.allSettled.
+  // 7. stopAllActiveRecordings stops multiple recordings concurrently via Promise.allSettled.
   vi.mocked(engines.engineFor).mockRestore(); // Recording attaches through the engine.
   deps.startChrome = async () => ({ pid: 99990, port: 44490, engine: "chrome", headed: true }) as never;
   vi.spyOn(session, "stopChrome").mockResolvedValue(undefined);
@@ -1941,7 +1564,7 @@ test("Round 2 hardening: shutdown parallel/catch/har_error/SiteMemory guards, ha
   expect(performance.now() - t0).toBeLessThan(1000);
 });
 
-test("Round 3 hardening: SiteMemory shutdown+null skip, resolveHooks throw, safeUrl hash/userinfo redaction, executeAct error state save, explicit close serialization, and 0-tab rememberedTab", async () => {
+test("Round 3 hardening: SiteMemory shutdown+null skip, resolveHooks throw, safeUrl hash/userinfo redaction, explicit close serialization, and 0-tab rememberedTab", async () => {
   const readEnds = (log: string) =>
     readFileSync(log, "utf8")
       .trim()
@@ -1982,24 +1605,7 @@ test("Round 3 hardening: SiteMemory shutdown+null skip, resolveHooks throw, safe
   );
   expect(safeUrl("https://alice@demo.test/path#section")).toBe("https://demo.test/path#section");
 
-  // 4. executeAct persists state.history on non-StalePage post-action errors (e.g. Target closed in observe()).
-  const actErrState = seedFakeSession("act-post-err");
-  let obsCount = 0;
-  mockAttach({
-    fresh: async () => true,
-    act: async () => {},
-    observe: async () => {
-      obsCount++;
-      if (obsCount > 0) throw new Error("Protocol error: Target closed");
-      return actErrState.page;
-    },
-  });
-  await expect(executeAct({ session: "act-post-err", action: "click", target: "1" })).rejects.toThrow(
-    "Protocol error: Target closed",
-  );
-  expect(session.load("act-post-err")?.history).toHaveLength(1);
-
-  // 5. Explicit handleClose waits for active non-closing session ops on the same sid before running performClose.
+  // 4. Explicit handleClose waits for active non-closing session ops on the same sid before running performClose.
   const serState = seedFakeSession("close-ser");
   const eventsOrder: string[] = [];
   let releaseRead!: () => void;

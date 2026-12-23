@@ -12,7 +12,7 @@
   </p>
 </div>
 
-**wiz-browser** gives your coding agent (**Claude Code**, **Antigravity**, **OpenAI Codex CLI**, **OpenCode**, **Pi**, or any MCP client) an isolated browser through **7 MCP tools**.
+**wiz-browser** gives your coding agent (**Claude Code**, **Antigravity**, **OpenAI Codex CLI**, **OpenCode**, **Pi**, or any MCP client) an isolated browser through **6 MCP tools**.
 
 Your agent writes a checklist of what must become true, supplies the values, and judges the result. **Jev** (TypeSafe's fast decision model) picks each operation on the page, so your agent's LLM does not spend tokens on every click, scroll, and screenshot.
 
@@ -36,13 +36,12 @@ Your agent writes a checklist of what must become true, supplies the values, and
 - **Your choice of browser.** Chrome works out of the box. Add other local or cloud browsers in `browsers.json`.
 - **Safe defaults.** Throwaway profile, no blind retries, `read_only` and `allow_domains` enforced in code.
 
-## The 7 MCP tools
+## The 6 MCP tools
 
 | Tool | What it does |
 | --- | --- |
 | `browser_do` | Work toward a goal through a checklist |
 | `browser_read` | Read a page, extract tables and lists, open each row's details, or ask about what is visible |
-| `browser_act` | One operation |
 | `browser_verify` | Check a page (`text:`, `no-text:`, `field:`, `count:`, `visual:`, ...) or a playbook's regression checks |
 | `browser_inspect` | Tabs, console, network, downloads |
 | `browser_playbook` | Save, approve, and record playbooks; list site memory |
@@ -126,7 +125,7 @@ npx -y wiz-browser@latest doctor --vision # optional: verify Jev Vision box API 
 
 ## Safety and privacy
 
-- **What leaves your machine:** Text and interactive targets of operated pages, plus compressed viewport JPEG screenshots when visual fallback, numeric-guard checks, `visual_target`, `mode: "visual"`, or `visual:` checks are used, are sent to **Jev (TypeSafe API)**.
+- **What leaves your machine:** Text and interactive targets of operated pages, plus compressed viewport JPEG screenshots when visual fallback, numeric-guard checks, `mode: "visual"`, or `visual:` checks are used, are sent to **Jev (TypeSafe API)**.
 - **Isolated profiles:** Throwaway temporary profiles by default (deleted on close). Saved profiles (`profile`) and saved logins (`auth`) are opt-in per run; everyday Chrome profiles are never touched.
 - **Credentials stay with you:** Passwords, 2FA codes, and CAPTCHAs are entered directly by you in a `headed: true` Chrome window (`needs_human`). Password field values are never read.
 - **No blind mutation retries:** Changing actions check freshness immediately before executing and stop with `uncertain` if interrupted.

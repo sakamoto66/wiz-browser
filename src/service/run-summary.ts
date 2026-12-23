@@ -46,7 +46,6 @@ function read(log: string): Event[] {
 function summarize(log: string, events: Event[]): RunSummary {
   const of = (type: string) => events.filter((event) => event.type === type);
   const steps = of("step");
-  const hostSteps = steps.filter((event) => event.decided_by === "host");
   const calls = of("call");
   const inputs = of("host_input");
   const stops = of("host_reply").filter((event) => !["GOAL_REPORTED", "NEEDS_PLAN"].includes(event.outcome));
@@ -57,17 +56,9 @@ function summarize(log: string, events: Event[]): RunSummary {
     ...(playbook ? { playbook } : {}),
     status: of("run_end").at(-1)?.status ?? "open",
     browser_do: inputs.length,
-    browser_act: hostSteps.length,
-    jev_steps: steps.length - hostSteps.length,
+    jev_steps: steps.length,
     jev_calls: calls.length,
     jev_input_tokens: calls.reduce((sum, event) => sum + (Number(event.input_tokens) || 0), 0),
-    acts: hostSteps.slice(0, ROWS_SHOWN).map((event) => ({
-      operation: short(event.operation),
-      target: short(typeof event.action === "string" ? event.action : JSON.stringify(event.action ?? null)),
-      ...(event.value ? { value: short(event.value) } : {}),
-      path: parsed(event.url)?.pathname ?? "",
-      ...(typeof event.page_changed === "boolean" ? { page_changed: event.page_changed } : {}),
-    })),
     stops: stops.slice(0, ROWS_SHOWN).map((event) => ({ outcome: short(event.outcome), detail: short(event.detail) })),
     replans: replans.slice(0, ROWS_SHOWN).map((event) => ({
       ...(event.checklist_edits ? { checklist_edits: short(JSON.stringify(event.checklist_edits)) } : {}),
