@@ -54,7 +54,7 @@ Stage 1 と Stage 2 は共通の憲章（`.github/review/charter.md`）、リス
 | `submit_review` | `scripts/review/stage1.ts publish`、`outcome.ts` | 指摘の整形と重複除去、管理コメント、ラベル、自動マージ |
 
 - 自動マージするのは、`low`、P0/P1 なし、指摘を読み取れた、差分が 55,000 文字以下、Draft でも `do-not-merge` でもない場合だけ。`--match-head-commit` でレビューしたコミットに限る。
-- 追加 push があると、`pr-gates.yml` の `revoke-approval` が以前の自動マージと `ai-review:approved` を取り消す。必須の `pr-gates` はこのジョブを待つので、未レビューのコミットは自動マージされない。
+- 追加 push があると、`pr-gates.yml` の `revoke-approval` が以前の自動マージ、`ai-review:approved`、`ai-review:deep-needed` を取り消す。必須の `pr-gates` はこのジョブを待つので、未レビューのコミットは自動マージされない。
 - エージェントが失敗した場合は何も承認しない。`orca-precheck.ts` が push から 20 分後に Stage 2 へ回す。
 - `ai-review:gha` ラベルは、Stage 2 の代わりに Stage 1 だけで全観点を見る。
 - 既定の脅威検出は Copilot の認証が要るため無効にしている。

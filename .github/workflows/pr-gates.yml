@@ -21,7 +21,7 @@ jobs:
       contents: write
       pull-requests: write
     steps:
-      - name: Disable auto-merge and remove the approval label
+      - name: Disable auto-merge and remove the previous review labels
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.html_url }}
@@ -29,9 +29,13 @@ jobs:
           if [ "$(gh pr view "$PR" --json autoMergeRequest --jq '.autoMergeRequest != null')" = "true" ]; then
             gh pr merge "$PR" --disable-auto
           fi
-          if [ "$(gh pr view "$PR" --json labels --jq 'any(.labels[]; .name == "ai-review:approved")')" = "true" ]; then
-            gh pr edit "$PR" --remove-label ai-review:approved
-          fi
+          # deep-needed goes too: left on, it starts Stage 2 while Stage 1 is still reviewing the new commit.
+          labels="$(gh pr view "$PR" --json labels --jq '.labels[].name')"
+          for label in ai-review:approved ai-review:deep-needed; do
+            if grep -qx "$label" <<<"$labels"; then
+              gh pr edit "$PR" --remove-label "$label"
+            fi
+          done
 
   # Required gate: always runs without path filtering so branch rulesets never stay pending.
   pr-gates:
