@@ -17,6 +17,21 @@
     "indentWidth": 2,
     "lineWidth": 120
   },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "correctness": {
+        "noUnusedImports": "error",
+        "noUnusedVariables": "error"
+      },
+      "style": {
+        "useNodejsImportProtocol": "error"
+      },
+      "suspicious": {
+        "noDebugger": "error"
+      }
+    }
+  },
   "assist": {
     "actions": {
       "source": {

@@ -1,0 +1,42 @@
+[
+  {
+    "name": "risk:low",
+    "color": "0e8a16",
+    "description": "Low-risk PR eligible for auto-merge when AI review and all CI checks pass"
+  },
+  {
+    "name": "risk:medium",
+    "color": "fbca04",
+    "description": "Medium-risk PR requiring deep AI review (Stage 2) and human review before merge"
+  },
+  {
+    "name": "risk:high",
+    "color": "d93f0b",
+    "description": "High-risk PR (security, schemas, golden, CI, large diff) requiring human review"
+  },
+  {
+    "name": "ai-review:deep-needed",
+    "color": "5319e7",
+    "description": "Queued for Stage 2 deep review and optional safe auto-fix by Orca Bot"
+  },
+  {
+    "name": "ai-review:approved",
+    "color": "1d76db",
+    "description": "AI review passed with zero P0/P1 blockers for the current head commit"
+  },
+  {
+    "name": "needs-human-review",
+    "color": "b60205",
+    "description": "Human review required (medium/high risk, unresolved P0/P1, or review/autofix cap reached)"
+  },
+  {
+    "name": "ai-review:paused",
+    "color": "cfd3d7",
+    "description": "Circuit breaker: pause all automated AI reviews and auto-fixes on this PR"
+  },
+  {
+    "name": "ai-review:gha",
+    "color": "006b75",
+    "description": "Trigger full 5-perspective AI review on GitHub Actions (OpenRouter fallback)"
+  }
+]

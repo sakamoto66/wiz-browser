@@ -12,7 +12,7 @@
     "research/batch/agents/codex/guard.ts",
     "research/batch/agents/pi/guard.ts",
     "tasks/*.ts",
-    "scripts/*.ts",
+    "scripts/**/*.ts",
     "tests/**/*.test.ts"
   ],
   "project": ["src/**/*.ts", "tests/**/*.ts", "tasks/**/*.ts", "research/**/*.ts", "scripts/**/*.ts"],
