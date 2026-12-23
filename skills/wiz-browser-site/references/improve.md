@@ -2,7 +2,7 @@
 
 The goal is a version that still succeeds with fewer host calls, smaller replies and fewer Jev calls. Change only the playbook.
 
-The purpose in `facts` limits what may change. For a UI test, keep every operation under test and add no URL shortcut; save tokens by getting `browser_do` through in one call (`type: "event"` for conditions on the way). If a result-only playbook exists for the same site, its facts are passed along too, so write in the test's `facts` not to open the result URL directly. If the file does not say the purpose, ask.
+The purpose in `facts` limits what may change. For a UI test, keep every operation under test and add no URL shortcut; save tokens by getting `browser_do` through in as few calls as possible, two at the minimum (`type: "event"` for conditions on the way). If a result-only playbook exists for the same site, its facts are passed along too, so write in the test's `facts` not to open the result URL directly. If the file does not say the purpose, ask.
 
 ## One round
 
