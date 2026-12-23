@@ -12,13 +12,41 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # A new commit must not merge on the approval of an older one. Runs no code from the PR.
+  # The required `pr-gates` job waits for this, so auto-merge is off before the checks can pass.
+  revoke-approval:
+    if: github.event.action == 'synchronize' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Disable auto-merge and remove the approval label
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.html_url }}
+        run: |
+          if [ "$(gh pr view "$PR" --json autoMergeRequest --jq '.autoMergeRequest != null')" = "true" ]; then
+            gh pr merge "$PR" --disable-auto
+          fi
+          if [ "$(gh pr view "$PR" --json labels --jq 'any(.labels[]; .name == "ai-review:approved")')" = "true" ]; then
+            gh pr edit "$PR" --remove-label ai-review:approved
+          fi
+
   # Required gate: always runs without path filtering so branch rulesets never stay pending.
   pr-gates:
+    needs: revoke-approval
+    # A skipped required check counts as passed, so run even when the job above did not succeed.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
       pull-requests: write
     steps:
+      - name: Stop if the earlier approval could not be revoked
+        if: needs.revoke-approval.result == 'failure'
+        run: exit 1
+
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
@@ -61,28 +89,3 @@ jobs:
             # Untrusted fork PRs stay read-only and print deterministic risk to the job summary.
             node scripts/review/pr-triage.ts --dry-run
           fi
-
-  # Stage 1 AI screening (OpenRouter: DeepSeek V4.1 Flash 1214). Only runs for same-repo PRs (never exposes secrets to forks).
-  ai-stage1:
-    needs: pr-gates
-    if: github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      pull-requests: write
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-      - name: Run Stage 1 AI screening & Low-risk auto-merge
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          AI_REVIEW_MODEL: ${{ vars.AI_REVIEW_MODEL }}
-        run: node scripts/review/stage1-ai-review.ts

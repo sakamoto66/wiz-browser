@@ -3,6 +3,7 @@
  */
 
 import { describe, expect, test } from "vitest";
+import { decideStage1Outcome, MAX_AUTO_MERGE_DIFF_CHARS } from "../scripts/review/outcome.ts";
 import { classifyPrRisk, maxRisk } from "../scripts/review/risk.ts";
 import {
   canApplyAutofix,
@@ -263,5 +264,46 @@ describe("anti-infinite-loop state machine and safe autofix bounds", () => {
     expect(downgradedAttempt.finalRisk).toBe("medium");
     expect(downgradedAttempt.autoMergeEligible).toBe(false);
     expect(downgradedAttempt.needsHuman).toBe(true);
+  });
+});
+
+describe("Stage 1 outcome decided by script", () => {
+  const clean = {
+    mode: "low_complete",
+    risk: "low",
+    blockerCount: 0,
+    diffChars: 10,
+    findingsReadable: true,
+    isDraft: false,
+    labels: [] as string[],
+  } as const;
+
+  test("auto-merges only a clean, low-risk review", () => {
+    expect(decideStage1Outcome(clean)).toMatchObject({ autoMerge: true, verdict: "approved", needsStage2: false });
+  });
+
+  test("hands anything doubtful to Stage 2 without auto-merge", () => {
+    const doubts = [
+      { risk: "medium" },
+      { blockerCount: 1 },
+      { diffChars: MAX_AUTO_MERGE_DIFF_CHARS + 1 },
+      { findingsReadable: false },
+    ] as const;
+    for (const doubt of doubts) {
+      expect(decideStage1Outcome({ ...clean, ...doubt }), JSON.stringify(doubt)).toMatchObject({
+        autoMerge: false,
+        needsStage2: true,
+        verdict: "pending",
+      });
+    }
+  });
+
+  test("never records approved for Draft, do-not-merge or an unfinished gha_full review", () => {
+    for (const held of [{ isDraft: true }, { labels: ["do-not-merge"] }, { mode: "gha_full", risk: "high" }] as const) {
+      expect(decideStage1Outcome({ ...clean, ...held }), JSON.stringify(held)).toMatchObject({
+        autoMerge: false,
+        verdict: "needs_human",
+      });
+    }
   });
 });

@@ -6,13 +6,7 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { classifyPrRisk, type FileDiff } from "./risk.ts";
-import {
-  createInitialState,
-  LABEL_DEEP_NEEDED,
-  parseStateFromComment,
-  REVIEW_COMMENT_MARKER,
-  renderReviewComment,
-} from "./state.ts";
+import { createInitialState, parseStateFromComment, REVIEW_COMMENT_MARKER, renderReviewComment } from "./state.ts";
 
 interface GhPrInfo {
   number: number;
@@ -94,18 +88,12 @@ function upsertReviewComment(repo: string, prNumber: number, existingId: number 
   }
 }
 
-function syncRiskLabels(
-  prNumber: number,
-  risk: "low" | "medium" | "high",
-  needsStage2: boolean,
-  existing: string[],
-): void {
+function syncRiskLabels(prNumber: number, risk: "low" | "medium" | "high", existing: string[]): void {
   const riskLabels = ["risk:low", "risk:medium", "risk:high"];
   const targetRiskLabel = `risk:${risk}`;
   const toRemove = riskLabels.filter((l) => l !== targetRiskLabel && existing.includes(l));
   const toAdd: string[] = [];
   if (!existing.includes(targetRiskLabel)) toAdd.push(targetRiskLabel);
-  if (needsStage2 && !existing.includes(LABEL_DEEP_NEEDED)) toAdd.push(LABEL_DEEP_NEEDED);
 
   if (toRemove.length > 0) {
     execFileSync("gh", ["pr", "edit", String(prNumber), ...toRemove.flatMap((l) => ["--remove-label", l])], {
@@ -154,7 +142,8 @@ function main(): void {
   });
 
   const existingLabels = pr.labels.map((l) => l.name);
-  syncRiskLabels(pr.number, result.risk, result.needsStage2, existingLabels);
+  // ai-review:deep-needed is added by Stage 1, so that Stage 2 does not start while Stage 1 is still running.
+  syncRiskLabels(pr.number, result.risk, existingLabels);
 
   const existingComment = findReviewComment(repo, pr.number);
   const prevState = existingComment ? parseStateFromComment(existingComment.body) : null;
