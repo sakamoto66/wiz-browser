@@ -17,6 +17,9 @@ engine:
   model: openrouter/deepseek/deepseek-v4.1-flash-1214
   model-provider: openai
   bare: true
+  # Pi enables only read, bash, edit and write by default. Add the search tools.
+  config: |
+    {"settings": {"defaultTools": ["+grep", "+find", "+ls", "+codemode", "+tool_search"]}}
   env:
     OPENAI_BASE_URL: https://openrouter.ai/api/v1
     OPENAI_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
@@ -45,7 +48,7 @@ pre-agent-steps:
       PR_BODY: ${{ github.event.pull_request.body }}
     run: |
       mkdir -p .pr-review
-      git diff --no-color "origin/${BASE_REF}...HEAD" -- . ':!package-lock.json' > .pr-review/diff.patch
+      git diff --no-color "origin/${BASE_REF}...HEAD" -- . ':!package-lock.json' ':!.github/workflows/*.lock.yml' > .pr-review/diff.patch
       printf 'Title: %s\n\n%s\n' "$PR_TITLE" "$PR_BODY" > .pr-review/metadata.txt
 
 safe-outputs:
