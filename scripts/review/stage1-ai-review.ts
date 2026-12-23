@@ -359,7 +359,9 @@ async function main(): Promise<void> {
     ciAllGreen: true,
     headShaMatchesReviewed: true,
   });
-  nextState.verdict = needsStage2 ? "pending" : verdict.verdict;
+  // Without a Stage 2 handoff (gha_full), a truncated diff must not be recorded as approved.
+  const finalVerdict = diffTruncated ? "needs_human" : verdict.verdict;
+  nextState.verdict = needsStage2 ? "pending" : finalVerdict;
 
   let verdictNote: string;
   if (finishInStage1 && !pr.isDraft && !labels.includes("do-not-merge")) {
