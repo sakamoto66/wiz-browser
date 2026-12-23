@@ -5,9 +5,6 @@ on:
 
 if: github.event.pull_request.draft == false
 
-# TEMPORARY: the prompt is loaded from the base branch, which does not have this file yet. Remove before merge.
-inlined-imports: true
-
 permissions:
   contents: read
   pull-requests: read

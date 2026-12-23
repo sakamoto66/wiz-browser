@@ -5,7 +5,7 @@
 
 import { appendFileSync, readFileSync } from "node:fs";
 import { sanitizeFindings, sanitizeRisk } from "./findings.ts";
-import { createInitialState, renderReviewComment } from "./state.ts";
+import type { ReviewFinding } from "./state.ts";
 
 interface SubmitReview {
   type: string;
@@ -14,20 +14,41 @@ interface SubmitReview {
   findings?: unknown;
 }
 
+/** Returns null when the model sent something other than a JSON array, so it is not read as "no findings". */
+function parseFindings(raw: unknown): ReviewFinding[] | null {
+  try {
+    const parsed: unknown = JSON.parse(String(raw));
+    return Array.isArray(parsed) ? sanitizeFindings(parsed) : null;
+  } catch {
+    return null;
+  }
+}
+
+function formatFinding(f: ReviewFinding): string {
+  const location = f.line ? `${f.file}:${f.line}` : f.file;
+  return `- **[${f.severity}]** \`${f.perspective}\` \`${location}\` (confidence: ${f.confidence}): ${f.summary} — _壊れる根拠_: ${f.failureScenario}`;
+}
+
 const output = JSON.parse(readFileSync(process.env.GH_AW_AGENT_OUTPUT ?? "", "utf8")) as { items?: SubmitReview[] };
 const review = output.items?.find((item) => item.type === "submit_review");
 if (!review) throw new Error("The agent did not call submit_review.");
 
-const aiRisk = sanitizeRisk(review.ai_risk);
-const findings = sanitizeFindings(JSON.parse(String(review.findings ?? "[]")));
-const body = renderReviewComment({
-  state: { ...createInitialState(aiRisk), stage1AiRisk: aiRisk, findings },
-  deterministicReasons: ["shadow run: deterministic triage is not evaluated"],
-  perspectives: [],
-  stage1Summary: String(review.summary ?? ""),
-});
+const findings = parseFindings(review.findings);
+let findingLines = ["指摘の JSON を読み取れませんでした。指摘なしではありません。"];
+if (findings) findingLines = findings.length > 0 ? findings.map(formatFinding) : ["指摘なし"];
 
-const report = `## Pi shadow review (AI risk: ${aiRisk}, findings: ${findings.length})\n\n${body}\n`;
+const report = [
+  "## Pi shadow review",
+  "",
+  `AI risk: \`${sanitizeRisk(review.ai_risk)}\` / findings: ${findings ? findings.length : "unreadable"}`,
+  "",
+  String(review.summary ?? ""),
+  "",
+  "### Findings",
+  ...findingLines,
+  "",
+].join("\n");
+
 const summaryPath = process.env.GITHUB_STEP_SUMMARY;
 if (summaryPath) appendFileSync(summaryPath, report);
 else process.stdout.write(report);
