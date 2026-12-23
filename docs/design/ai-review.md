@@ -41,6 +41,15 @@ Stage 1 と Stage 2 は共通の憲章（`.github/review/charter.md`）、リス
 - `finalRisk = max(deterministicRisk, stage1AiRisk, stage2AiRisk)` とし、AI が決定論リスクを引き下げることは禁止する。
 - `finalRisk === "low"` かつ未解決 P0/P1 = 0 かつ Draft / 停止ラベルなしの場合に限り、`gh pr merge --auto --merge` で自動マージを有効化する（リポジトリの merge commit 慣習と `.github/workflows/check.yml` の post-merge スキップ最適化を維持するため `--merge` を用いる）。
 
+### 5. Pi シャドーレビュー（比較用）
+
+`.github/workflows/pi-review-shadow.md`（GitHub Agentic Workflows・Pi エンジン、モデルは Stage 1 の既定と同じ）を、同一リポジトリの PR で Stage 1 と並べて実行する。
+
+- Stage 1 と違い、リポジトリのファイルを読んでレビューする。エージェントは読み取りと検索だけで、bash と編集は使えない。差分と PR 本文は実行前のステップが `.pr-review/` に書き出す。
+- 結果はジョブサマリーにだけ出す（`scripts/review/shadow-report.ts`）。コメント、ラベル、マージには触れない。
+- 既定の脅威検出は Copilot の認証が要るため無効にしている。
+- `pi-review-shadow.md` を直したら `gh aw compile pi-review-shadow`（gh-aw v1.4.8）で `.lock.yml` を作り直し、両方をコミットする。`.lock.yml` は `pr-gates` の actionlint の対象外。
+
 ## 判断と却下した案
 
 - **全レビューを GitHub Actions のみで完結させる案（却下）**: 高性能モデルを常時 API 課金するとコストがかさみ、実 Chrome テストを伴う安全な自動修正も CI ランナー権限・時間の制約が大きい。一次スクリーニングと Low リスク完結を安価な OpenRouter モデルに任せ、深掘りと自動修正をローカルサブスクの Orca Bot に分離した。
