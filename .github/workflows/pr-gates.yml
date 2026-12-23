@@ -36,7 +36,7 @@ jobs:
           /tmp/actionlint "${changed[@]}"
 
       - name: Dependency review (vulnerability and license gate)
-        uses: actions/dependency-review-action@v4
+        uses: actions/dependency-review-action@v5
         with:
           fail-on-severity: high
 
