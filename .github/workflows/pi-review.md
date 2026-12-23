@@ -5,9 +5,6 @@ on:
 
 if: needs.gate.outputs.review == 'true'
 
-# TEMPORARY: the prompt is loaded from the base branch, which does not have this file yet. Remove before merge.
-inlined-imports: true
-
 # A label other than ai-review:gha gets its own group, so that it cannot cancel a running review.
 concurrency:
   group: pi-review-${{ github.event.pull_request.number }}-${{ github.event.action == 'labeled' && github.event.label.name != 'ai-review:gha' && github.run_id || 'review' }}
@@ -27,9 +24,10 @@ jobs:
       review: ${{ steps.gate.outputs.review }}
       context: ${{ steps.gate.outputs.context }}
     steps:
-      # TEMPORARY: without `ref`, the PR's own scripts run. Before merge, add `ref: <base sha>`.
+      # The base branch's scripts judge the PR, so a PR cannot rewrite its own judge.
       - uses: actions/checkout@v7
         with:
+          ref: ${{ github.event.pull_request.base.sha }}
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@v7
@@ -125,9 +123,10 @@ safe-outputs:
           type: string
           max-length: 40000
       steps:
-        # TEMPORARY: same as in the gate job.
+        # Base branch scripts, as in the gate job.
         - uses: actions/checkout@v7
           with:
+            ref: ${{ github.event.pull_request.base.sha }}
             fetch-depth: 0
             persist-credentials: false
         - uses: actions/setup-node@v7

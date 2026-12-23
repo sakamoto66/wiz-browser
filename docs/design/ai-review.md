@@ -39,13 +39,13 @@ Stage 1 と Stage 2 は共通の憲章（`.github/review/charter.md`）、リス
 ### 4. リスク合成と自動マージ
 
 - `AGENTS.md`、`.github/review/`、`scripts/review/` の変更は決定論で `high` にする（レビューの規則とレビュー自体の変更を人に回す）。ただし判定は PR 側のスクリプトとワークフローで動くため、判定そのものを書き換える PR は防げない。
-- Stage 1 は、差分を 55,000 文字で打ち切った場合は `low` でも承認せず、Stage 2 へ引き継ぐ。
+- Stage 1 は、差分が 55,000 文字を超える場合は `low` でも自動マージしない（モデルが全部読んだかをスクリプトで確かめられないため）。通常は Stage 2 へ引き継ぎ、`ai-review:gha` では人に回す。
 - `finalRisk = max(deterministicRisk, stage1AiRisk, stage2AiRisk)` とし、AI が決定論リスクを引き下げることは禁止する。
 - `finalRisk === "low"` かつ未解決 P0/P1 = 0 かつ Draft / 停止ラベルなしの場合に限り、`gh pr merge --auto --merge` で自動マージを有効化する（リポジトリの merge commit 慣習と `.github/workflows/check.yml` の post-merge スキップ最適化を維持するため `--merge` を用いる）。
 
 ### 5. Stage 1 の分担
 
-`.github/workflows/pi-review.md` は、判断をスクリプトと AI に分ける。AI はコードを読んで指摘と AI 側のリスクを返すだけで、bash も編集も使えない。
+`.github/workflows/pi-review.md` は、判断をスクリプトと AI に分ける。判定スクリプトは base ブランチのものを実行する（ワークフロー自体を書き換える PR は防げない）。AI はコードを読んで指摘と AI 側のリスクを返すだけで、bash も編集も使えない。
 
 | ジョブ | 担当 | 内容 |
 | --- | --- | --- |

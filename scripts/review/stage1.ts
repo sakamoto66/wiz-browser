@@ -227,10 +227,11 @@ function parseFindings(raw: unknown): ReviewFinding[] | null {
 }
 
 function disableAutoMerge(prNumber: number): void {
-  try {
-    execFileSync("gh", ["pr", "merge", String(prNumber), "--disable-auto"], { stdio: "pipe" });
-  } catch {
-    // Fails when auto-merge was not enabled, which is the state wanted.
+  // Checked first so that a failure to disable is an error, not mistaken for "was not enabled".
+  if (
+    gh(["pr", "view", String(prNumber), "--json", "autoMergeRequest", "--jq", ".autoMergeRequest != null"]) === "true"
+  ) {
+    gh(["pr", "merge", String(prNumber), "--disable-auto"]);
   }
 }
 
@@ -259,7 +260,6 @@ function publish(): void {
   const { active } = deduplicateFindings(state.findings, findings ?? [], dismissed, "full");
   const stage2Done = state.stage2ReviewedSha === pr.headRefOid;
   const blockerCount = active.filter((f) => f.severity === "P0" || f.severity === "P1").length;
-  const blocked = blockerCount > 0 || findings === null;
   const outcome = decideStage1Outcome({
     mode: gate.mode,
     risk: maxRisk(context.risk.risk, aiRisk, state.stage2AiRisk),
@@ -270,7 +270,7 @@ function publish(): void {
     labels,
   });
 
-  const stage2Verdict = blocked ? "needs_human" : state.verdict;
+  const stage2Verdict = outcome.autoMerge ? state.verdict : "needs_human";
   const nextState: ReviewState = {
     ...state,
     stage1AiRisk: aiRisk,
@@ -283,12 +283,12 @@ function publish(): void {
     updatedAt: new Date().toISOString(),
   };
 
-  // Stage 2 has already decided this commit: keep its decision unless Stage 1 found something that blocks a merge.
+  // Stage 2 has already decided this commit: keep its decision only if Stage 1 would auto-merge too.
   let note = "Stage 2 が同じコミットを判定済みのため、ラベルと自動マージは変更していません。";
-  if (stage2Done && blocked) {
+  if (stage2Done && !outcome.autoMerge) {
     disableAutoMerge(pr.number);
     editLabels(pr.number, labels, [LABEL_NEEDS_HUMAN], [LABEL_APPROVED]);
-    note = `Stage 2 の判定後に Stage 1 がブロッカーを検出したため、承認と自動マージを取り消しました（${outcome.reasons.join(" / ")}）。`;
+    note = `Stage 2 の判定後の Stage 1 が自動マージできないと判定したため、承認と自動マージを取り消しました（${outcome.reasons.join(" / ")}）。`;
   } else if (!stage2Done) {
     editLabels(pr.number, labels, outcome.addLabels, outcome.removeLabels);
     if (outcome.autoMerge) note = enableAutoMerge(pr.number, pr.headRefOid);
