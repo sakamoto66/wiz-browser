@@ -12,7 +12,7 @@ function writeRun(root: string, stamp: string, events: object[], extra = ""): vo
 
 const page = { type: "page", url: "https://shop.example.com/list?q=1" };
 
-test("a run is summarized with the places the host stepped in", () => {
+test("a run is summarized with its calls, stops and replans", () => {
   const root = tmpPath();
   writeRun(
     root,
@@ -25,7 +25,6 @@ test("a run is summarized with the places the host stepped in", () => {
       { type: "call", input_tokens: 10 },
       { type: "call", input_tokens: 5 },
       { type: "step", operation: "CLICK", url: page.url },
-      { type: "step", decided_by: "host", operation: "TYPE_TEXT", action: "Price", value: "max", url: page.url },
       { type: "host_reply", outcome: "STUCK", detail: "x".repeat(500) },
       { type: "run_end", status: "done" },
     ],
@@ -37,11 +36,9 @@ test("a run is summarized with the places the host stepped in", () => {
     playbook: "shop/search",
     status: "done",
     browser_do: 2,
-    browser_act: 1,
     jev_steps: 1,
     jev_calls: 2,
     jev_input_tokens: 15,
-    acts: [{ operation: "TYPE_TEXT", target: "Price", value: "max", path: "/list" }],
     replans: [{ note: "scroll on" }],
   });
   expect(run.stops).toEqual([{ outcome: "STUCK", detail: "x".repeat(200) }]);

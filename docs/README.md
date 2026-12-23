@@ -16,7 +16,7 @@ wiz-browser 2.0 の文書です。設計と研究の文書は日本語だけで�
 
 | English | 日本語 | Contents / 内容 |
 | --- | --- | --- |
-| [Tools](reference/tools.md) | [ツール](reference/tools.ja.md) | The 7 tools, checklist, statuses / 7つのツール、チェックリスト、status |
+| [Tools](reference/tools.md) | [ツール](reference/tools.ja.md) | The 6 tools, checklist, statuses / 6つのツール、チェックリスト、status |
 | [Playbooks and site memory](reference/playbooks.md) | [Playbook とサイト記憶](reference/playbooks.ja.md) | TOML files, matching, approval / TOML の形式、照合、承認 |
 | [Browsers](reference/browsers.md) | [ブラウザ](reference/browsers.ja.md) | Built-in browsers, `browsers.json`, WSL / 内蔵ブラウザ、`browsers.json`、WSL |
 | [Configuration](reference/configuration.md) | [設定](reference/configuration.ja.md) | Files, sign-in, environment variables, logs / 保存場所、ログイン、環境変数、ログ |

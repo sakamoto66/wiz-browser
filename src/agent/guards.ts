@@ -126,8 +126,7 @@ export function stopReason(
   if (missingInUnseen(history, page, attempt)) {
     return [STUCK, "the needed element was not offered twice, and the page has parts wiz-browser cannot see"];
   }
-  // The budget bounds Jev's loop: what the host agent ran itself through browser_act does not spend it.
-  const done = actionsIn(history, attempt).filter((h) => h.decided_by !== "host").length;
+  const done = actionsIn(history, attempt).length;
   if (done >= budget.maxActions || decisions >= budget.maxDecisions) {
     return [ATTEMPT_BUDGET, `${done} actions, ${decisions} decisions`];
   }

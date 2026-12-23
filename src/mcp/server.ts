@@ -39,7 +39,7 @@ export function newMcpSessionId(): string {
   return `mcp-${process.pid}-${randomBytes(4).toString("hex")}`;
 }
 
-const SESSION_REQUIRED_TOOLS = new Set(["browser_read", "browser_act", "browser_verify", "browser_inspect"]);
+const SESSION_REQUIRED_TOOLS = new Set(["browser_read", "browser_verify", "browser_inspect"]);
 
 function hasText(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;

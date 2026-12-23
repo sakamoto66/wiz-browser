@@ -224,37 +224,3 @@ export interface ReadResult {
   };
   exit_code?: number;
 }
-
-type ActKind = "navigate" | "click" | "fill" | "select" | "scroll" | "press" | "wait" | "upload" | "tab";
-
-export interface ActInput {
-  session?: string;
-  action: ActKind;
-  target?: string;
-  /** Locate and act via Jev Vision `box` instead of DOM index. */
-  visual_target?: string;
-  text?: string;
-  url?: string;
-  direction?: "down" | "up";
-  key?: string;
-  file?: string;
-  tab?: number;
-  /** Hand control straight back to Jev (`browser_do`) after this action. */
-  resume?: boolean;
-}
-
-export interface ActResult {
-  session: string;
-  ok: boolean;
-  stale?: boolean;
-  uncertain?: boolean;
-  /** A deterministic guard (numeric mismatch or password-form submit) refused the press; nothing ran. */
-  refused?: string;
-  action_summary: string;
-  url: string;
-  title: string;
-  text?: string;
-  elements?: string[];
-  resumed?: DoResult;
-  exit_code?: number;
-}

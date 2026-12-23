@@ -12,7 +12,7 @@ import { SessionError } from "../core/errors.ts";
 import { sleep, stamp } from "../core/format.ts";
 import { isDir } from "../core/fs.ts";
 import { logOnce, Recorder, safeUrl } from "../core/metrics.ts";
-import { type Page, type Policy, PolicyError, type Value } from "../core/types.ts";
+import { type Page, type Policy, PolicyError } from "../core/types.ts";
 import * as workspace from "../core/workspace.ts";
 import { loadBrowsers } from "../engines/config.ts";
 import { chooseEngine, engineFor } from "../engines/index.ts";
@@ -135,7 +135,7 @@ export function throwIfOpAborted(signal?: AbortSignal): void {
   throw signal.reason instanceof Error ? signal.reason : new CliExit("Session operation aborted by MCP shutdown");
 }
 
-export function canWriteRecorder(signal?: AbortSignal, sid?: string): (() => boolean) | undefined {
+function canWriteRecorder(signal?: AbortSignal, sid?: string): (() => boolean) | undefined {
   if (!signal && sid === undefined) return undefined;
   return () => !(signal?.aborted || (sid !== undefined && isSessionClosing(sid)));
 }
@@ -394,10 +394,6 @@ export function sessionArtifacts(state: { log?: unknown; har?: unknown; screensh
     ...(har ? { har } : {}),
     ...(screenshots ? { screenshots } : {}),
   };
-}
-
-export function loggable(plan: { values: Value[]; files?: Value[] }): Value[] {
-  return [...plan.values, ...(plan.files ?? [])];
 }
 
 export function jevDiagnostic(error: Error): { jev?: Record<string, unknown> } {

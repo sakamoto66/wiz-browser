@@ -1,4 +1,3 @@
-export { executeAct } from "./act.ts";
 export { executeDo } from "./do.ts";
 export { executeInspect } from "./inspect.ts";
 export { executePlaybook, stopAllActiveRecordings } from "./playbook.ts";

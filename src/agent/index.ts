@@ -10,7 +10,7 @@ import { Attempt } from "./attempt.ts";
 import { Checklist } from "./checklist.ts";
 import { DeadEnd } from "./dead-end.ts";
 import { Decline } from "./decline.ts";
-import { captureScreenshot, checkPage, execute } from "./execute.ts";
+import { captureScreenshot, checkPage } from "./execute.ts";
 import { type Loop, type RunOptions, throwIfAborted } from "./flow/context.ts";
 import { runEvents } from "./flow/events.ts";
 import { executed } from "./guards.ts";
@@ -47,7 +47,6 @@ export {
   captureScreenshot,
   checkPage,
   ESCALATE,
-  execute,
   executed,
   GOAL_REPORTED,
   JEV_FAILED,

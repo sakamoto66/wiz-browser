@@ -107,11 +107,9 @@ export interface RunSummary {
   playbook?: string;
   status: string;
   browser_do: number;
-  browser_act: number;
   jev_steps: number;
   jev_calls: number;
   jev_input_tokens: number;
-  acts: Array<{ operation: string; target: string; value?: string; path: string; page_changed?: boolean }>;
   stops: Array<{ outcome: string; detail: string }>;
   replans: Array<{ checklist_edits?: string; note?: string }>;
 }

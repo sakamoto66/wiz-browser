@@ -1,4 +1,4 @@
-/** JSON Schema definitions for wiz-browser's 7 MCP tools. */
+/** JSON Schema definitions for wiz-browser's 6 MCP tools. */
 
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 
@@ -168,37 +168,6 @@ export const MCP_TOOLS: Tool[] = [
     },
   },
   {
-    name: "browser_act",
-    description:
-      "Run one browser action directly (navigate, click, fill, select, scroll, press, wait, upload, tab). Supports `visual_target` via Vision box and `resume: true`.",
-    inputSchema: {
-      type: "object",
-      required: ["action"],
-      properties: {
-        session: { type: "string" },
-        action: {
-          type: "string",
-          enum: ["navigate", "click", "fill", "select", "scroll", "press", "wait", "upload", "tab"],
-        },
-        target: {
-          type: "string",
-          description: 'Element index from browser_read(mode="elements") (or `index:option` for select).',
-        },
-        visual_target: {
-          type: "string",
-          description: "Visual description located via Jev Vision box (for click/fill).",
-        },
-        text: { type: "string", description: 'Text to type for fill (use "" to clear a field).' },
-        url: { type: "string", description: "URL for navigate." },
-        direction: { type: "string", enum: ["down", "up"], description: "Direction for scroll." },
-        key: { type: "string", description: "Key name for press (e.g. Enter, Escape, Tab)." },
-        file: { type: "string", description: "Local file path for upload." },
-        tab: { type: "integer", description: "1-based tab index for tab." },
-        resume: { type: "boolean", description: "Hand control back to browser_do right after this action." },
-      },
-    },
-  },
-  {
     name: "browser_verify",
     description:
       "Verify live page: DOM checks (`text:`, `no_text:`, `field:`, `checked:`, `count:`, `url:`, `title:`), `visual:...` checks, or playbook checks.",
@@ -330,7 +299,7 @@ export const MCP_TOOLS: Tool[] = [
 
 export const SERVER_INSTRUCTIONS = [
   "wiz-browser delegates browser actions to Jev (DOM + Vision fallback); you plan and verify, saving tokens.",
-  "Workflow: browser_do(url/playbook) opens a session and returns `session` (pass it to continue/read/act/verify/inspect/close; `values` for text; `close: true` for one-shot); browser_read (extract/drilldown/elements/visual); browser_act (DOM/`visual_target`); browser_verify (DOM/`visual:`); browser_inspect (tabs/console/network); browser_playbook; browser_session.",
+  "Workflow: browser_do(url/playbook) opens a session and returns `session` (pass it to continue/read/act/verify/inspect/close; `values` for text; `close: true` for one-shot); browser_read (extract/drilldown/elements/visual); browser_verify (DOM/`visual:`); browser_inspect (tabs/console/network); browser_playbook; browser_session.",
   "Checklist: first call returns `needs_plan`; then add `checklist`; replan via `checklist_edits`; human/host done via `completed_items`.",
   'Recovery & close: when `browser_do` stops (stuck, needs_human, blocked, budget), replan via `checklist_edits`/`values` and call it again. Without `close: true`, always close with `browser_session(action: "close", status: "done"|"blocked"|"abandoned")`; finish independent parts before closing `blocked`.',
   "Safety:",

@@ -12,7 +12,7 @@
   </p>
 </div>
 
-**wiz-browser** は、コーディングエージェント（**Claude Code**・**Antigravity**・**OpenAI Codex CLI**・**OpenCode**・**Pi** などの MCP クライアント）に、普段のブラウザから分離したブラウザを **7つの MCP ツール**で提供します。
+**wiz-browser** は、コーディングエージェント（**Claude Code**・**Antigravity**・**OpenAI Codex CLI**・**OpenCode**・**Pi** などの MCP クライアント）に、普段のブラウザから分離したブラウザを **6つの MCP ツール**で提供します。
 
 エージェントは、何が成り立てばよいかをチェックリストに書き、値を渡し、結果を判断します。画面ごとの操作は **Jev**（TypeSafe の高速な判断モデル）が選ぶので、クリックやスクロールのたびにエージェントの LLM のトークンを使いません。
 
@@ -36,13 +36,12 @@
 - **ブラウザを選べる。** Chrome はそのまま使えます。ほかの手元のブラウザやクラウドのブラウザは `browsers.json` で足します。
 - **安全な既定。** 使い捨てのプロファイルを使い、変更操作を勝手に再試行しません。`read_only` と `allow_domains` はコードで守ります。
 
-## 7つの MCP ツール
+## 6つの MCP ツール
 
 | ツール | 用途 |
 | --- | --- |
 | `browser_do` | チェックリストに沿って目的まで進める |
 | `browser_read` | 画面を読む、表や一覧を抽出する、各行の詳細を開いて集める、見た目について聞く |
-| `browser_act` | 操作を1つだけ行う |
 | `browser_verify` | 画面（`text:`・`no-text:`・`field:`・`count:`・`visual:` など）や Playbook の回帰を検査する |
 | `browser_inspect` | タブ、コンソール、通信、ダウンロード |
 | `browser_playbook` | Playbook の保存・承認・録画、サイト記憶の一覧 |
@@ -126,7 +125,7 @@ npx -y wiz-browser@latest doctor --vision # 任意: 320x320 テスト画像で J
 
 ## 安全性とプライバシー
 
-- **外部送信されるデータ:** 操作対象ページのテキスト・対話要素、および視覚フォールバック・数値ガード確認・`visual_target`・`mode: "visual"`・`visual:` 検証時の圧縮 viewport JPEG スクリーンショットは **Jev（TypeSafe API）** に送信されます。
+- **外部送信されるデータ:** 操作対象ページのテキスト・対話要素、および視覚フォールバック・数値ガード確認・`mode: "visual"`・`visual:` 検証時の圧縮 viewport JPEG スクリーンショットは **Jev（TypeSafe API）** に送信されます。
 - **分離されたプロファイル:** 既定は使い捨ての一時プロファイル（終了時に削除）です。保存プロファイル（`profile`）と保存ログイン（`auth`）は実行ごとの任意指定で、普段使いの Chrome プロファイルには一切接続しません。
 - **資格情報は手元に保持:** パスワード、2FA コード、CAPTCHA は `headed: true` の Chrome ウィンドウへ人が直接入力します（`needs_human`）。password 欄の値は決して読み取りません。
 - **盲目的な変更リトライなし:** 変更操作は実行直前に鮮度を確認し、中断された場合は `uncertain` で停止します。

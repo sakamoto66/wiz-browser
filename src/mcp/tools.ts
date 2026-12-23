@@ -5,9 +5,7 @@
 
 import { CliExit, type Hooks } from "../commands/context.ts";
 import {
-  type ActInput,
   type DoInput,
-  executeAct,
   executeDo,
   executeInspect,
   executePlaybook,
@@ -47,7 +45,6 @@ const MCP_DISPATCH: Record<string, (args: Record<string, unknown>, hooks?: Hooks
   // always pauses at needs_plan; see DoInput.via_mcp.
   browser_do: (args, hooks) => executeDo({ ...(args as unknown as DoInput), via_mcp: true }, hooks),
   browser_read: (args) => executeRead(args as unknown as ReadInput),
-  browser_act: (args) => executeAct(args as unknown as ActInput),
   browser_verify: (args) => executeVerify(args as unknown as VerifyInput),
   browser_inspect: (args) => executeInspect(args as unknown as InspectInput),
   browser_playbook: (args) => executePlaybook(args as unknown as PlaybookInput),

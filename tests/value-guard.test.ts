@@ -3,7 +3,7 @@
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { type Actor, runAgent } from "../src/agent/index.ts";
-import { credentialRefusal, hostActRefusal, mismatch, missingNumericValue } from "../src/agent/value-guard.ts";
+import { mismatch, missingNumericValue } from "../src/agent/value-guard.ts";
 import { Recorder } from "../src/core/metrics.ts";
 import { Decision, type ModelCall, type Page, type Plan } from "../src/core/types.ts";
 import { chooseQuestions, parseChoice } from "../src/policies/tasks/choose.ts";
@@ -129,33 +129,6 @@ test("a numeric field in a goal with a number but no plan value is asked for up 
     ],
   };
   expect(missingNumericValue(date, { goal: "Schedule for March 4, 2026", items: [], values: [] })).toBeNull();
-});
-
-test("the host-act guard refuses a finalizing press at the wrong number and password-form submits", () => {
-  const page: Page = { text: "", actions: [FIELD, ORDER] };
-  const plan = { goal: "g", items: [], values: values("Quantity", "3") };
-  const click = (label: string, extra: Record<string, unknown> = {}) =>
-    new Decision("CLICK", { id: "x", kind: "click", label, node: 9, ...extra });
-  expect(hostActRefusal(page, click("Place order"), plan)?.kind).toBe("value");
-  expect(hostActRefusal(page, click("Place order"), plan)?.detail).toContain('"Quantity" shows 1');
-  // Adjusting the mismatched field itself is the fix, not a refusal.
-  expect(hostActRefusal(page, click("Increase quantity"), plan)).toBeNull();
-  expect(hostActRefusal(page, click("+"), plan)).toBeNull();
-  expect(hostActRefusal(page, click("Quantity"), plan)).toBeNull();
-  // Numbers agree: nothing is refused.
-  expect(hostActRefusal({ text: "", actions: [{ ...FIELD, value: "3" }] }, click("Place order"), plan)).toBeNull();
-  // Fills are not presses.
-  expect(hostActRefusal(page, new Decision("TYPE_TEXT", FIELD), plan)).toBeNull();
-
-  const submit = { id: "p", kind: "click", label: "Sign in and place order", node: 5, password_submit: true };
-  expect(credentialRefusal(submit, { items: [] })?.kind).toBe("credential");
-  // An ordinary submit in a form that merely contains a password field is not a sign-in attempt.
-  expect(credentialRefusal({ ...submit, label: "Book" }, { items: [] })).toBeNull();
-  expect(hostActRefusal(page, new Decision("CLICK", submit), plan)?.kind).toBe("credential");
-  expect(credentialRefusal(submit, { items: [{ actor: "human" }] })).toBeNull();
-  expect(
-    credentialRefusal(submit, { items: [], instructions: ["The user completed the manual step in the browser."] }),
-  ).toBeNull();
 });
 
 test("the loop hands password-form sign-in to a person instead of pressing submit", async () => {

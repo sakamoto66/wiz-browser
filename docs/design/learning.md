@@ -136,7 +136,7 @@ flowchart TD
 ```mermaid
 flowchart TD
     SBX["SBX ブラウザ操作を実行"] -->|"click select hover<br/>リスト項目の中と危ないラベルは除く"| T[("transitions<br/>tried changed miss to")]
-    SJZ["Vision のクリック / browser_act の visual_target"] -->|"ループ内は画面が変わったときだけ"| L[("landmarks")]
+    SJZ["Vision のクリック"] -->|"ループ内は画面が変わったときだけ"| L[("landmarks")]
     CLOSE["セッションを閉じる"] --> OK{"done で verify が false でなく、<br/>根拠があるか"}
     OK -- "はい" --> K["ok を加算し ok_at を更新<br/>操作の判断には使わない"]
     OK -- "いいえ" --> N([数えない])
