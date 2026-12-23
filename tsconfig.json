@@ -14,5 +14,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src", "tests", "tasks", "research", "vitest.config.ts"]
+  "include": ["src", "tests", "tasks", "research", "scripts", "vitest.config.ts"]
 }

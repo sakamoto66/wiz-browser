@@ -39,6 +39,7 @@ wiz-browser 2.0 の文書です。設計と研究の文書は日本語だけで�
 | [学習](design/learning.md) | facts、Playbook、Site Memory、承認 |
 | [ブラウザの定義と接続](design/browsers.md) | 定義の型、起動、CDP 接続、移動先の制限 |
 | [セッションの終了](design/session-lifecycle.md) | 閉じる順序、異常時の後始末、HAR |
+| [AI レビュー体制と決定論的品質ゲート](design/ai-review.md) | 決定論ゲート、2 段階 AI レビュー、無限指摘防止、自動マージ |
 
 ## Research / 研究
 
