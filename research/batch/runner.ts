@@ -254,7 +254,7 @@ export async function runTask(
     end_reason: reason,
     exit_code: exit.code,
     stop_reason: said.stopReason,
-    usage: said.usage,
+    usage: said.usage ?? adapter.usageFromSession?.(said.sessionId, process.env) ?? null,
     acp_session_id: said.sessionId,
     acpx_log: existsSync(acpxLog) ? acpxLog : null,
     log: end?.log ?? null,

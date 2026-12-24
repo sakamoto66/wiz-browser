@@ -3,6 +3,7 @@
 import { execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import {
+  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -31,7 +32,7 @@ import {
 import { redactedWriter, runAcpx, stopGroup } from "../research/batch/acpx-run.ts";
 import { CLAUDE_ADAPTER, claudeSettings } from "../research/batch/agents/claude/index.ts";
 import { CODEX_ADAPTER, CODEX_MCP_ENV_VARS } from "../research/batch/agents/codex/index.ts";
-import { piDefaultModel } from "../research/batch/agents/pi/index.ts";
+import { pi, piDefaultModel } from "../research/batch/agents/pi/index.ts";
 import { AutoParallelController, parseMemAvailable, parsePsiSomeAvg10 } from "../research/batch/auto-parallel.ts";
 import { defaults } from "../research/batch/deps.ts";
 import { MAX_RUNNING, readBatches, register } from "../research/batch/registry.ts";
@@ -1142,6 +1143,57 @@ describe("research/batch.ts", () => {
         );
         expect(piDefaultModel(env)).toBe("openai/gpt-6-luna");
       } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it("sums pi session usage and returns null when missing or unreadable", () => {
+      const dir = mkdtempSync(join(tmpdir(), "pi-sessions-"));
+      const sessions = join(dir, "sessions");
+      const env = { PI_CODING_AGENT_DIR: dir };
+      const project = join(sessions, "proj");
+      const locked = join(sessions, "locked");
+      try {
+        expect(pi.usageFromSession?.(null, env)).toBeNull();
+        expect(pi.usageFromSession?.("missing", env)).toBeNull();
+
+        write(join(project, "2026-01-01_empty.jsonl"), { type: "session" });
+        expect(pi.usageFromSession?.("empty", env)).toBeNull();
+
+        write(
+          join(project, "2026-01-01_abc.jsonl"),
+          { type: "session" },
+          {
+            message: {
+              usage: { input: 10, output: 5, cacheRead: 20, cacheWrite: 3, reasoning: 2, totalTokens: 38 },
+            },
+          },
+          // Omits totalTokens: falls back to input + output + cacheRead + cacheWrite (not reasoning).
+          {
+            message: {
+              usage: { input: 4, output: 6, cacheRead: 1, reasoning: 3 },
+            },
+          },
+        );
+        expect(pi.usageFromSession?.("abc", env)).toEqual({
+          inputTokens: 14,
+          outputTokens: 11,
+          cachedReadTokens: 21,
+          cachedWriteTokens: 3,
+          thoughtTokens: 5,
+          totalTokens: 49,
+        });
+
+        // A directory matching _<id>.jsonl triggers EISDIR on readFileSync and must return null.
+        mkdirSync(join(project, "2026-01-01_dirmatch.jsonl"), { recursive: true });
+        expect(pi.usageFromSession?.("dirmatch", env)).toBeNull();
+
+        // An unreadable subdirectory triggers EACCES during listing and must return null.
+        mkdirSync(locked, { recursive: true });
+        chmodSync(locked, 0o000);
+        expect(pi.usageFromSession?.("missing", env)).toBeNull();
+      } finally {
+        if (existsSync(locked)) chmodSync(locked, 0o700);
         rmSync(dir, { recursive: true, force: true });
       }
     });
