@@ -16,7 +16,7 @@ import { DEFAULT_ID } from "../src/storage/session-paths.ts";
 const loadSession = () => import("../src/storage/session.ts");
 const loadReaper = () => import("./session-reaper.ts");
 const loadCommands = () => import("./webarena/commands.ts");
-const loadHar = () => import("./webarena/har.ts");
+const loadHarTrim = () => import("./webarena/har-trim.ts");
 async function ensureResearchBrowsers() {
   const { registerResearchBrowsers } = await import("./lib/cloakbrowser.ts");
   registerResearchBrowsers();
@@ -42,8 +42,8 @@ interface WebArenaHarMeta {
 async function materializeFromMeta(meta: unknown): Promise<void> {
   const wa = (meta as { webarena?: WebArenaHarMeta } | null | undefined)?.webarena;
   if (wa?.task_dir && wa.trace_file_name) {
-    const { materializeHar } = await loadHar();
-    materializeHar(wa.task_dir, wa.trace_file_name);
+    const { finalizeHar } = await loadHarTrim();
+    finalizeHar(wa.task_dir, wa.trace_file_name);
   }
 }
 
