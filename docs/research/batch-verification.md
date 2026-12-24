@@ -27,8 +27,8 @@
 | --- | --- |
 | 結果 | `verified`、`attempts`（`run_end` がなければ null） |
 | 時間 | `duration_ms`。acpx の起動から終了まで。順番待ちは含まない。上限は acpx の `--timeout` 20 分で、batch は 2 分後に kill する |
-| ホストのトークン | `usage`（基本は acpx の `--format json` の終端 `result.usage` をそのまま。`pi` は `pi-acp` の応答に含まれないため `usageFromSession` がセッション `.jsonl` から応答ごとの usage を合算し `inputTokens`・`outputTokens`・`cachedReadTokens`・`cachedWriteTokens`・`thoughtTokens`・`totalTokens`（各応答の `totalTokens` 優先、無ければ `input + output + cacheRead + cacheWrite`）を記録。取れない・読めない場合は null。`USAGE` 行に合計と取れなかった run 数）。claude は `inputTokens`・`outputTokens`・`cachedReadTokens`・`cachedWriteTokens`、agy と opencode は `inputTokens`・`outputTokens`・`thoughtTokens`（cache は 0 固定に見える）。区分がエージェントで違うので比較しない。codex・pi は未確認（pi はセッション `.jsonl` 集計をユニットテストで確認）。Jev の分は実行ログの `run_end.providers` |
-| 構成・モデル | `via`（`"mcp"`）、`agent`（`claude` / `codex` / `agy` / `opencode` / `pi`）、`profile`、`model`。`model` は `[--model MODEL]` の指定値で、実際に応答したモデルではない |
+| ホストのトークン | `usage`（基本は acpx の `--format json` の終端 `result.usage` をそのまま。`pi` は `pi-acp` の応答に含まれないため `sessionRecord` がセッション `.jsonl` から応答ごとの usage を合算し `inputTokens`・`outputTokens`・`cachedReadTokens`・`cachedWriteTokens`・`thoughtTokens`・`totalTokens`（各応答の `totalTokens` 優先、無ければ `input + output + cacheRead + cacheWrite`）と `costTotal`（各応答の `cost.total` の和。Pi が書いた値をそのまま使い、通貨は換算しない）を記録。acpx が 0 を埋めた項目はセッションの正の値を上書きせず、セッション固有のキーは残す。取れない・読めない場合は null。`USAGE` 行に合計と取れなかった run 数）。claude は `inputTokens`・`outputTokens`・`cachedReadTokens`・`cachedWriteTokens`、agy と opencode は `inputTokens`・`outputTokens`・`thoughtTokens`（cache は 0 固定に見える）。区分がエージェントで違うので比較しない。codex・pi は未確認（pi はセッション `.jsonl` 集計をユニットテストで確認）。Jev の分は実行ログの `run_end.providers` |
+| 構成・モデル | `via`（`"mcp"`）、`agent`（`claude` / `codex` / `agy` / `opencode` / `pi`）、`profile`、`model`、`session_model`。`model` は `[--model MODEL]` の指定値（または既定モデル）で、実際に応答したモデルではない。`session_model` は Pi のセッションで最後に応答した `provider/model`（取れない場合は行に出ない） |
 | acpx | `acpx_version`（`research/batch/acpx.ts` の `ACPX_VERSION`＝0.24.0、開始時に `--version` で照合）、`adapter`・`adapter_pinned`（claude は 0.95.0、codex は `@agentclientprotocol/codex-acp@1.13.1` に固定、pi は範囲指定のまま。codex の固定は `--agent "npx -y …@1.13.1"` で実機確認）、`agent_launch`、`agent_version`（agy・opencode のみ）、`agent_confirmed`（batch でタスクを実行した実績があるホストだけ true）、`exit_code`（0・1・2・3=時間切れ・5=権限拒否・130）、`stop_reason`、`acp_session_id`、`acpx_log`（`DIR/acpx/TASK-N.ndjson`）、`acpx_error` |
 | 分離 | `isolation` = `{applied, not_applied}`（§2）。エージェントごとに異なる |
 | commit | `commit`（HEAD）。起動直前は実行に持ち込まれるファイル（`carried`）に未コミット変更・未追跡ファイルなし。実行中の変更は行になく、ログの `run_start.git.dirty` |
@@ -55,7 +55,7 @@ acpx の `--format json` の出力には、claude のアカウントのメール
 | 渡せないもの | `--setting-sources`、`--strict-mcp-config`、`--permission-mode`、`--tools`、`--session-id`、agy・opencode・pi の設定のうち guard 以外 | `isolation.not_applied`（`tools`・`permission_mode`・`ask_user_question`・`mcp`）に記録。`--full` は claude の同梱スキルを残すだけの意味に縮小 |
 | 権限と質問 | `--approve-all`。claude は AskUserQuestion がなく本文で質問して `end_turn`、agy は `ask_question` を本文に出して `end_turn`、opencode は `question` が failed で `end_turn` | probe で確認（batch 経由は未実行）。codex は `--approve-all` で権限確認は出ず（full access で承認を求めない）、質問で止まることは**未確認**（`needs_extra_value` は質問せず verify() まで通った）。pi は未確認 |
 | 時間切れ | acpx `--timeout 1200`（終了コード 3）。batch は 2 分後に kill | 短い `--timeout` で終了コード 3 を確認。ツール実行中の挙動と kill の実機は**未確認**（kill はユニットのみ） |
-| トークン | 基本は終端 `result.usage` をそのまま `usage` に記録。`pi` は `pi-acp` が返さないため `usageFromSession` がセッション `.jsonl` から応答ごとの usage を合算（取れない・読めない場合は null） | claude・codex は batch 経由で確認（codex: totalTokens・inputTokens・cachedReadTokens・outputTokens・thoughtTokens）。agy・opencode は probe。pi はセッション `.jsonl` 集計を実装（ユニットテストで確認、実機は未確認） |
+| トークン | 基本は終端 `result.usage` をそのまま `usage` に記録。`pi` は `pi-acp` が返さないため `sessionRecord` がセッション `.jsonl` から応答ごとの usage を合算（取れない・読めない場合は null） | claude・codex は batch 経由で確認（codex: totalTokens・inputTokens・cachedReadTokens・outputTokens・thoughtTokens）。agy・opencode は probe。pi はセッション `.jsonl` 集計を実装（ユニットテストで確認、実機は未確認） |
 | 並列 | 子プロセスで `acpx exec` を同時に起動（並列数は tools.md の「並列と出力」） | claude の 3 並列を batch 経由で実機確認（衝突なし） |
 | ログ | `--format json` を `DIR/acpx/TASK-N.ndjson` に保存。`_auth/status_update` 行を落とし、他のメールは `[email]` に置換。stderr も同様 | `_auth/status_update` 以外の行に組織名が出ないことは**未確認**（メールは正規表現で置換）。保存ログにメールがないことは確認 |
 | 進捗 | run ごとにダッシュボードの表を端末に出す。ダッシュボードは自動で開かない（別端末で `npm run progress`） | コード |
@@ -72,7 +72,7 @@ acpx の `--format json` の出力には、claude のアカウントのメール
 | agy | `--agent "agy acp"` | 取れる（`thoughtTokens` あり） | `ask_question` を本文に出して `end_turn`。回答は待たない | 質問で止まれば `needs_input`。batch 経由は未実行。既定モデル `gemini-4-hydrogen`（下の注） |
 | opencode | `--agent "<絶対パス> acp"` | 取れる（`thoughtTokens` あり、cost は 0） | `question` が failed、本文で報告して `end_turn` | batch 経由は未実行。モデルは依頼元セッションの選択（プロバイダの確認は未実施） |
 | codex | `--agent "npx -y @agentclientprotocol/codex-acp@1.13.1"`（固定）。既定モデルは持たず、`--model` を渡さない | 取れる（`totalTokens`・`inputTokens`・`cachedReadTokens`・`outputTokens`・`thoughtTokens`） | **未確認**（質問を起こせていない） | 2026-12-12 に実機（ChatGPT ログイン）。`INITIAL_AGENT_MODE=agent-full-access` で起動し、guard は PreToolUse フック。tasks/ guest_add は `verify()` 1/1、WebArena 94 は run_end・eval 1/1（eval の得点）。結果行の `agent_confirmed` は true |
-| pi | `acpx pi` | `pi-acp` は返さないため、`usageFromSession` がセッション `.jsonl` から応答ごとの usage を合算（`inputTokens`・`outputTokens`・`cachedReadTokens`・`cachedWriteTokens`・`thoughtTokens`・`totalTokens`。取得・読込不能時は null。実機は未確認） | 未確認 | この機械では `~/.pi/agent/auth.json` が空で認証で停止 |
+| pi | `acpx pi` | `pi-acp` は返さないため、`sessionRecord` がセッション `.jsonl` から応答ごとの usage を合算（`inputTokens`・`outputTokens`・`cachedReadTokens`・`cachedWriteTokens`・`thoughtTokens`・`totalTokens`・`costTotal`。取得・読込不能時は null。実機は未確認） | 未確認 | この機械では `~/.pi/agent/auth.json` が空で認証で停止 |
 
 エージェントが違う結果は条件が複数違う（トークン区分、設定の分離の程度、ツール構成など）ため、1 変数の比較にはしない。
 

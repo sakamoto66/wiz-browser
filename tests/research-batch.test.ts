@@ -37,7 +37,7 @@ import { pi, piDefaultModel } from "../research/batch/agents/pi/index.ts";
 import { AutoParallelController, parseMemAvailable, parsePsiSomeAvg10 } from "../research/batch/auto-parallel.ts";
 import { defaults } from "../research/batch/deps.ts";
 import { MAX_RUNNING, readBatches, register } from "../research/batch/registry.ts";
-import { cleanCommit, isLiveMcpLine, waitForOpenMcpShutdown } from "../research/batch/runner.ts";
+import { cleanCommit, isLiveMcpLine, usageAndModel, waitForOpenMcpShutdown } from "../research/batch/runner.ts";
 import { runCleanOf, taskVerifiedOf } from "../research/batch/sessions.ts";
 import { SHARED_BROWSER_NAME, sharedBrowserConfig } from "../research/batch/shared-browser.ts";
 import type { Json, RunFile } from "../research/batch/types.ts";
@@ -54,7 +54,7 @@ const write = (file: string, ...lines: unknown[]) => {
 const HEAD = "a".repeat(40);
 
 /** What the host's last answer says, in acpx's `--format json` lines. */
-function acpxLog(text: string, stopReason = "end_turn"): string[] {
+function acpxLog(text: string, stopReason = "end_turn", usage: Record<string, number> | null = null): string[] {
   const update = (body: unknown) => ({ jsonrpc: "2.0", method: "session/update", params: { update: body } });
   return [
     { jsonrpc: "2.0", id: 1, result: { sessionId: "acp-1" } },
@@ -72,7 +72,13 @@ function acpxLog(text: string, stopReason = "end_turn"): string[] {
       id: 3,
       result: {
         stopReason,
-        usage: { inputTokens: 2, outputTokens: 9, cachedReadTokens: 20, cachedWriteTokens: 5, totalTokens: 36 },
+        usage: usage ?? {
+          inputTokens: 2,
+          outputTokens: 9,
+          cachedReadTokens: 20,
+          cachedWriteTokens: 5,
+          totalTokens: 36,
+        },
       },
     },
   ].map((line) => JSON.stringify(line));
@@ -112,6 +118,8 @@ interface Behavior {
   killed?: boolean;
   error?: string;
   text?: string;
+  /** The usage acpx's result reports; the default when absent. */
+  usage?: Record<string, number>;
 }
 
 /** Deps whose acpx finishes at once, leaving run_end for the tasks `verified` names (and every WebArena task). */
@@ -143,7 +151,7 @@ function fake(verified: Record<string, boolean>, behave: (call: Call) => Behavio
       time += 5_000;
       leaveRun(run.env, call.home, verified);
       mkdirSync(dirname(run.log), { recursive: true });
-      writeFileSync(run.log, `${acpxLog(how.text ?? "done").join("\n")}\n`);
+      writeFileSync(run.log, `${acpxLog(how.text ?? "done", "end_turn", how.usage ?? null).join("\n")}\n`);
       return { code: how.code === undefined ? 0 : how.code, killed: how.killed ?? false };
     },
     runDir(settings, files: RunFile[] | ((dir: string) => RunFile[]) = []) {
@@ -170,6 +178,7 @@ function fake(verified: Record<string, boolean>, behave: (call: Call) => Behavio
     defaultAgent: () => "claude",
     parentModel: () => null,
     piDefaultModel: () => null,
+    env: process.env,
     webarenaIds: () => [0, 11, 423],
     webarenaTask: (id) => ({
       intent: `Intent of task ${id}`,
@@ -1152,58 +1161,150 @@ describe("research/batch.ts", () => {
           JSON.stringify({ defaultProvider: "openai", defaultModel: "gpt-6-luna" }),
         );
         expect(piDefaultModel(env)).toBe("openai/gpt-6-luna");
+        expect(pi.callerModel?.({ ...defaults, env })).toBe("openai/gpt-6-luna");
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
     });
 
-    it("sums pi session usage and returns null when missing or unreadable", () => {
+    it("sums pi session usage and cost, and reads its model, from the session file", () => {
       const dir = mkdtempSync(join(tmpdir(), "pi-sessions-"));
       const sessions = join(dir, "sessions");
       const env = { PI_CODING_AGENT_DIR: dir };
       const project = join(sessions, "proj");
-      const locked = join(sessions, "locked");
       try {
-        expect(pi.usageFromSession?.(null, env)).toBeNull();
-        expect(pi.usageFromSession?.("missing", env)).toBeNull();
+        expect(pi.sessionRecord?.(null, env)).toBeNull();
+        expect(pi.sessionRecord?.("missing", env)).toBeNull();
 
         write(join(project, "2026-01-01_empty.jsonl"), { type: "session" });
-        expect(pi.usageFromSession?.("empty", env)).toBeNull();
+        expect(pi.sessionRecord?.("empty", env)).toEqual({ usage: null, model: null });
 
         write(
           join(project, "2026-01-01_abc.jsonl"),
           { type: "session" },
           {
             message: {
-              usage: { input: 10, output: 5, cacheRead: 20, cacheWrite: 3, reasoning: 2, totalTokens: 38 },
+              role: "assistant",
+              provider: "openai",
+              model: "gpt-6-luna",
+              usage: {
+                input: 10,
+                output: 5,
+                cacheRead: 20,
+                cacheWrite: 3,
+                reasoning: 2,
+                totalTokens: 38,
+                cost: {
+                  input: 0.1,
+                  output: 0.2,
+                  cacheRead: 0.01,
+                  cacheWrite: 0,
+                  total: 0.31,
+                  totalFromProvider: false,
+                },
+              },
             },
           },
-          // Omits totalTokens: falls back to input + output + cacheRead + cacheWrite (not reasoning).
+          // Omits totalTokens: falls back to input + output + cacheRead + cacheWrite (not reasoning). Carries no cost.
           {
             message: {
+              role: "assistant",
+              provider: "openai",
+              model: "gpt-6-mini",
               usage: { input: 4, output: 6, cacheRead: 1, reasoning: 3 },
             },
           },
         );
-        expect(pi.usageFromSession?.("abc", env)).toEqual({
-          inputTokens: 14,
-          outputTokens: 11,
-          cachedReadTokens: 21,
-          cachedWriteTokens: 3,
-          thoughtTokens: 5,
-          totalTokens: 49,
+        expect(pi.sessionRecord?.("abc", env)).toEqual({
+          usage: {
+            inputTokens: 14,
+            outputTokens: 11,
+            cachedReadTokens: 21,
+            cachedWriteTokens: 3,
+            thoughtTokens: 5,
+            costTotal: 0.31,
+            totalTokens: 49,
+          },
+          // The last reply's model is the session's.
+          model: "openai/gpt-6-mini",
         });
+
+        // A reply with a provider but no model, or a model with an empty provider, names no model.
+        write(
+          join(project, "2026-01-01_partial.jsonl"),
+          { message: { provider: "openai", usage: { input: 1 } } },
+          { message: { provider: "", model: "gpt-6-luna" } },
+        );
+        expect(pi.sessionRecord?.("partial", env)).toEqual({ usage: { inputTokens: 1, totalTokens: 1 }, model: null });
 
         // A directory matching _<id>.jsonl triggers EISDIR on readFileSync and must return null.
         mkdirSync(join(project, "2026-01-01_dirmatch.jsonl"), { recursive: true });
-        expect(pi.usageFromSession?.("dirmatch", env)).toBeNull();
+        expect(pi.sessionRecord?.("dirmatch", env)).toBeNull();
 
         // An unreadable subdirectory triggers EACCES during listing and must return null.
+        const locked = join(sessions, "locked");
         mkdirSync(locked, { recursive: true });
         chmodSync(locked, 0o000);
-        expect(pi.usageFromSession?.("missing", env)).toBeNull();
+        try {
+          expect(pi.sessionRecord?.("missing", env)).toBeNull();
+        } finally {
+          chmodSync(locked, 0o700);
+        }
       } finally {
-        if (existsSync(locked)) chmodSync(locked, 0o700);
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it("keeps acpx's counts when one is above zero, adds the session's other keys, and otherwise uses the session", () => {
+      const record = { usage: { inputTokens: 7, costTotal: 0.5 }, model: "openai/gpt-6-luna" };
+      expect(usageAndModel({ inputTokens: 2, outputTokens: 0 }, record)).toEqual({
+        usage: { inputTokens: 2, costTotal: 0.5, outputTokens: 0 },
+        session_model: "openai/gpt-6-luna",
+      });
+      // A zero in a partial acpx usage report must not overwrite a positive session count.
+      expect(
+        usageAndModel(
+          { inputTokens: 0, outputTokens: 60, totalTokens: 60 },
+          {
+            usage: { inputTokens: 100, outputTokens: 50, totalTokens: 150, costTotal: 0.5 },
+            model: "openai/gpt-6-luna",
+          },
+        ),
+      ).toEqual({
+        usage: { inputTokens: 100, outputTokens: 60, totalTokens: 60, costTotal: 0.5 },
+        session_model: "openai/gpt-6-luna",
+      });
+      expect(usageAndModel({ inputTokens: 0, outputTokens: 0 }, record)).toEqual({
+        usage: { inputTokens: 7, costTotal: 0.5 },
+        session_model: "openai/gpt-6-luna",
+      });
+      expect(usageAndModel({ inputTokens: 0 }, null)).toEqual({ usage: { inputTokens: 0 } });
+      expect(usageAndModel(null, null)).toEqual({ usage: null });
+      expect(usageAndModel(null, { usage: null, model: null })).toEqual({ usage: null });
+    });
+
+    it("uses pi's session usage and model in a row when acpx reports zeros, and keeps cost beside acpx's counts", async () => {
+      const dir = mkdtempSync(join(tmpdir(), "pi-zero-"));
+      try {
+        write(join(dir, "sessions", "proj", "2026-01-01_acp-1.jsonl"), {
+          message: {
+            role: "assistant",
+            provider: "openai",
+            model: "gpt-6-luna",
+            usage: { input: 7, output: 3, totalTokens: 10, cost: { total: 0.5 } },
+          },
+        });
+        const zeros = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
+        const host = fake({ hotel_filter: true }, () => ({ usage: zeros }));
+        host.deps.env = { PI_CODING_AGENT_DIR: dir };
+        const out = tmpPath();
+        await batch(["--tasks", "hotel_filter", "--agent", "pi", "--out", out], host.deps);
+        const row = readEvents(join(out, "results.jsonl"))[0];
+        expect(row).toMatchObject({
+          usage: { inputTokens: 7, outputTokens: 3, totalTokens: 10, costTotal: 0.5 },
+          session_model: "openai/gpt-6-luna",
+        });
+      } finally {
         rmSync(dir, { recursive: true, force: true });
       }
     });

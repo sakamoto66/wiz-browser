@@ -18,7 +18,18 @@ import {
 } from "./acpx.ts";
 import { jsonLines, list } from "./shared.ts";
 import { writeSharedBrowserConfig } from "./shared-browser.ts";
-import type { AcpxExit, AgentAdapter, Deps, Job, Json, McpServerSpec, Options, RunFile, TaskSource } from "./types.ts";
+import type {
+  AcpxExit,
+  AgentAdapter,
+  Deps,
+  Job,
+  Json,
+  McpServerSpec,
+  Options,
+  RunFile,
+  TaskSource,
+  UsageCounts,
+} from "./types.ts";
 
 const ACPX_MCP_FILE = ".wiz-browser-mcp.json";
 
@@ -118,6 +129,28 @@ export async function waitForOpenMcpShutdown(
 }
 
 /** Why a run with no host-initiated run_end stopped, from how acpx ended, untracked logs, and what the host said last. */
+/**
+ * The usage and the session's model a run records. acpx's own usage is used when a count in it is above zero (a host may
+ * fill in zeros); positive session counts and keys only the session record has, such as Pi's cost, are not overwritten
+ * by zeros from acpx. Without a count, the session record's usage is used, and the reported zeros when there is none.
+ */
+export function usageAndModel(
+  reported: UsageCounts | null,
+  record: { usage: UsageCounts | null; model: string | null } | null,
+): { usage: UsageCounts | null; session_model?: string } {
+  const counted = reported && Object.values(reported).some((value) => value > 0) ? reported : null;
+  let usage: UsageCounts | null;
+  if (counted) {
+    usage = { ...record?.usage };
+    for (const [key, value] of Object.entries(counted)) {
+      if (value > 0 || (usage[key] ?? 0) <= 0) usage[key] = value;
+    }
+  } else {
+    usage = record?.usage ?? reported ?? null;
+  }
+  return { usage, ...(record?.model ? { session_model: record.model } : {}) };
+}
+
 function whyStopped(
   code: number | null,
   killed: boolean,
@@ -215,7 +248,7 @@ export async function runTask(
     before = runEnds(job, task, home, options.out).length;
     exit = await deps.acpx(acpxArgs(launch.args, options.model, prompt, dir.dir, mcpConfig), {
       cwd: dir.dir,
-      env: childEnv(process.env, { ...run, ...guardEnv, ...(workspace ? workspaceEnv(dir.dir) : {}) }),
+      env: childEnv(deps.env, { ...run, ...guardEnv, ...(workspace ? workspaceEnv(dir.dir) : {}) }),
       log: acpxLog,
       limitMs: LIMIT_S * 1000 + KILL_GRACE_MS,
     });
@@ -262,7 +295,7 @@ export async function runTask(
     end_reason: reason,
     exit_code: exit.code,
     stop_reason: said.stopReason,
-    usage: said.usage ?? adapter.usageFromSession?.(said.sessionId, process.env) ?? null,
+    ...usageAndModel(said.usage, adapter.sessionRecord?.(said.sessionId, deps.env) ?? null),
     acp_session_id: said.sessionId,
     acpx_log: existsSync(acpxLog) ? acpxLog : null,
     log: end?.log ?? null,

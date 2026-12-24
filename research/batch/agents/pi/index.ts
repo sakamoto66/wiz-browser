@@ -24,12 +24,19 @@ export function piDefaultModel(env: Record<string, string | undefined> = process
   }
 }
 
+/** What Pi recorded for one session: its summed usage and the `provider/model` of its last reply. */
+interface PiSessionRecord {
+  usage: UsageCounts | null;
+  model: string | null;
+}
+
 /**
- * Sums the per-reply token usage Pi records in its session files, which pi-acp's prompt result omits.
- * Only the usage numbers are read. Pi's reasoning tokens are part of its output, so `totalTokens`
- * stays Pi's own per-reply sum rather than the sum of the mapped keys.
+ * Reads Pi's session file for `sessionId` once, for the usage and the model. The usage sums the per-reply token counts
+ * Pi records, which pi-acp's prompt result omits, and Pi's reported `cost.total` as `costTotal` (the figure Pi writes,
+ * not converted). Only these numbers and names are read. Pi's reasoning tokens are part of its output, so `totalTokens`
+ * stays Pi's own per-reply sum rather than the sum of the mapped keys. Null when the file is missing or unreadable.
  */
-function piSessionUsage(sessionId: string | null, env: Record<string, string | undefined>): UsageCounts | null {
+function piSessionRecord(sessionId: string | null, env: Record<string, string | undefined>): PiSessionRecord | null {
   if (!sessionId) return null;
   const dir = env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent");
   const sessions = join(dir, "sessions");
@@ -39,10 +46,14 @@ function piSessionUsage(sessionId: string | null, env: Record<string, string | u
       .find((path) => path.endsWith(`_${sessionId}.jsonl`));
     if (!file) return null;
     const total: UsageCounts = {};
+    let model: string | null = null;
     const add = (key: string, value: unknown) => {
       if (typeof value === "number") total[key] = (total[key] ?? 0) + value;
     };
     for (const entry of jsonLines(file)) {
+      // Only assistant replies carry the provider and model that answered; the last one is the model of the session.
+      const { provider, model: name } = entry?.message ?? {};
+      if (typeof provider === "string" && provider && typeof name === "string" && name) model = `${provider}/${name}`;
       const usage = entry?.message?.usage;
       if (!usage || typeof usage !== "object") continue;
       add("inputTokens", usage.input);
@@ -50,6 +61,7 @@ function piSessionUsage(sessionId: string | null, env: Record<string, string | u
       add("cachedReadTokens", usage.cacheRead);
       add("cachedWriteTokens", usage.cacheWrite);
       add("thoughtTokens", usage.reasoning);
+      add("costTotal", usage.cost?.total);
       add(
         "totalTokens",
         usage.totalTokens ??
@@ -59,7 +71,7 @@ function piSessionUsage(sessionId: string | null, env: Record<string, string | u
           ),
       );
     }
-    return Object.keys(total).length > 0 ? total : null;
+    return { usage: Object.keys(total).length > 0 ? total : null, model };
   } catch {
     return null;
   }
@@ -87,8 +99,8 @@ export const pi: AgentAdapter = {
   name: "pi",
   // No default of our own: callerModel names the model Pi itself is configured to start with, so a run records (and passes) the same one.
   defaultModel: null,
-  callerModel: (deps) => deps.piDefaultModel(),
-  usageFromSession: (sessionId, env) => piSessionUsage(sessionId, env),
+  callerModel: (deps) => deps.piDefaultModel(deps.env),
+  sessionRecord: (sessionId, env) => piSessionRecord(sessionId, env),
   confirmed: false,
   mcp: "acpx",
   profile: () => "full",
