@@ -5,7 +5,7 @@
 
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, resolve, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { hostEnvNames } from "./agents/index.ts";
 import { quote } from "./agents/shared.ts";
 import { jsonLines } from "./shared.ts";
@@ -144,7 +144,7 @@ export function totalUsage(rows: Json[]): UsageCounts {
 const isEnvFile = (name: string) => name === ".env" || name.startsWith(".env.");
 
 /** What a run's working directory does not carry: git, instruction files, runtime output, and folders it never reads. */
-export const NOT_COPIED = new Set([
+const NOT_COPIED = new Set([
   ".git",
   ".github",
   ".husky",
@@ -209,6 +209,29 @@ export function makeRunDir(
   return { dir, remove: () => removeRunDir(dir) };
 }
 
+/**
+ * Whether a run's working directory carries a path of the checkout (`rel`, relative to its root, `/`-separated).
+ * The one rule for both the copy and the check that a batch refuses changes by (cleanCommit), so the two cannot
+ * disagree: a change to a path no run carries never stops a batch.
+ */
+export function carried(rel: string, playbooks: boolean): boolean {
+  const parts = rel.split("/").filter((part) => part !== "" && part !== ".");
+  const [first] = parts;
+  if (first === undefined || NOT_COPIED.has(first)) return false;
+  if (parts.some(isEnvFile) || parts[parts.length - 1] === "settings.local.json") return false;
+  for (let i = 0; i < parts.length - 1; i++) {
+    const [part, next] = [parts[i], parts[i + 1]];
+    // Worktrees of the checkout, not the checkout itself.
+    if (part === ".claude" && next === "worktrees") return false;
+    if (part !== ".wiz-browser") continue;
+    // Site memory recorded in the checkout must not reach a run: each run starts from its arm's memory.
+    if (next === "memory" || next === "playbooks-state") return false;
+    // Approved playbooks reach a run only when the batch asks for them; off is the default.
+    if (next === "playbooks" && !playbooks) return false;
+  }
+  return true;
+}
+
 function fill(
   repo: string,
   dir: string,
@@ -217,18 +240,10 @@ function fill(
   playbooks = false,
 ): void {
   for (const name of readdirSync(repo)) {
-    if (NOT_COPIED.has(name) || isEnvFile(name)) continue;
+    if (!carried(name, playbooks)) continue;
     cpSync(join(repo, name), join(dir, name), {
       recursive: true,
-      filter: (source) =>
-        !isEnvFile(basename(source)) &&
-        !source.endsWith(`${sep}settings.local.json`) &&
-        !source.includes(`${sep}.claude${sep}worktrees`) &&
-        // Site memory recorded in the checkout must not reach a run: each run starts from its arm's memory.
-        !source.endsWith(`${sep}.wiz-browser${sep}memory`) &&
-        !source.endsWith(`${sep}.wiz-browser${sep}playbooks-state`) &&
-        // Approved playbooks reach a run only when the batch asks for them; off is the default.
-        (playbooks || !source.endsWith(`${sep}.wiz-browser${sep}playbooks`)),
+      filter: (source) => carried(relative(repo, source).split(sep).join("/"), playbooks),
     });
   }
   if (existsSync(join(repo, "node_modules"))) symlinkSync(join(repo, "node_modules"), join(dir, "node_modules"));

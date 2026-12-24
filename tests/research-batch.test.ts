@@ -19,6 +19,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ACPX_VERSION,
   acpxArgs,
+  carried,
   childEnv,
   EXIT,
   endsWithQuestion,
@@ -36,7 +37,7 @@ import { pi, piDefaultModel } from "../research/batch/agents/pi/index.ts";
 import { AutoParallelController, parseMemAvailable, parsePsiSomeAvg10 } from "../research/batch/auto-parallel.ts";
 import { defaults } from "../research/batch/deps.ts";
 import { MAX_RUNNING, readBatches, register } from "../research/batch/registry.ts";
-import { isLiveMcpLine, waitForOpenMcpShutdown } from "../research/batch/runner.ts";
+import { cleanCommit, isLiveMcpLine, waitForOpenMcpShutdown } from "../research/batch/runner.ts";
 import { runCleanOf, taskVerifiedOf } from "../research/batch/sessions.ts";
 import { SHARED_BROWSER_NAME, sharedBrowserConfig } from "../research/batch/shared-browser.ts";
 import type { Json, RunFile } from "../research/batch/types.ts";
@@ -2609,5 +2610,86 @@ describe("research/batch/acpx-run.ts", () => {
     );
     await batch([...args(tmpPath()), "--parallel", "1"], depsFixed);
     expect(probed).toBe(0);
+  });
+});
+
+describe("the clean check and the run copy", () => {
+  it("decides what a run carries by one rule, so an unrelated edit never stops a batch", () => {
+    expect(carried("src/a.ts", false)).toBe(true);
+    for (const gone of [
+      ".git/config",
+      "docs/d.md",
+      "tests/t.ts",
+      "AGENTS.md",
+      "state/x.json",
+      ".env",
+      "pkg/.env.local",
+      ".claude/settings.local.json",
+      ".claude/worktrees/w/x",
+      ".wiz-browser/memory/site.json",
+      ".wiz-browser/playbooks-state/x.json",
+      ".wiz-browser/playbooks/p.toml",
+    ])
+      expect(carried(gone, false), gone).toBe(false);
+    expect(carried(".wiz-browser/playbooks/p.toml", true)).toBe(true);
+    expect(carried(".claude/settings.json", false)).toBe(true);
+  });
+
+  it("refuses only the changes a run carries, and copies exactly those", () => {
+    const repo = tmpPath();
+    const git = (...args: string[]) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8" }).trimEnd();
+    git("init", "-q");
+    write(join(repo, "src", "a.ts"), "a");
+    write(join(repo, "docs", "d.md"), "d");
+    write(join(repo, ".claude", "skills", "one", "SKILL.md"), "s");
+    git("add", "-A");
+    git("-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-qm", "init");
+    const head = git("rev-parse", "HEAD");
+    const deps = { git } as unknown as Deps;
+
+    // Edits no run carries: docs, tests, site memory, settings.local, env files, worktrees, and a
+    // not-yet-approved playbook when playbooks are off.
+    write(join(repo, "docs", "d.md"), "changed");
+    write(join(repo, "tests", "new.ts"), "t");
+    write(join(repo, ".wiz-browser", "memory", "site.json"), "{}");
+    write(join(repo, ".claude", "settings.local.json"), "{}");
+    write(join(repo, ".env.local"), "S=1");
+    write(join(repo, ".claude", "worktrees", "w", "x"), "x");
+    write(join(repo, ".wiz-browser", "playbooks", "p.toml"), "x");
+    expect(cleanCommit(deps, false)).toBe(head);
+    expect(() => cleanCommit(deps, true)).toThrow("Commit, stash or ignore these files first");
+    rmSync(join(repo, ".wiz-browser", "playbooks"), { recursive: true, force: true });
+
+    // A change a run carries stops the batch, and only that file is named.
+    write(join(repo, "src", "b.ts"), "b");
+    let message = "";
+    try {
+      cleanCommit(deps, false);
+    } catch (error) {
+      message = String(error);
+    }
+    expect(message).toContain("src/b.ts");
+    expect(message).not.toMatch(/docs|tests|settings|memory|env/);
+    rmSync(join(repo, "src", "b.ts"));
+
+    // The copy holds what the check does not refuse, and nothing else.
+    write(join(repo, ".wiz-browser", "playbooks", "p.toml"), "x");
+    const run = makeRunDir(repo, null, [], undefined, true);
+    try {
+      const has = (name: string) => existsSync(join(run.dir, name));
+      expect(has("src/a.ts")).toBe(true);
+      expect(has(".wiz-browser/playbooks/p.toml")).toBe(true);
+      for (const gone of [
+        "docs",
+        "tests",
+        ".env.local",
+        ".claude/settings.local.json",
+        ".claude/worktrees",
+        ".wiz-browser/memory",
+      ])
+        expect(has(gone), gone).toBe(false);
+    } finally {
+      run.remove();
+    }
   });
 });

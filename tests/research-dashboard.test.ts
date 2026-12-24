@@ -85,6 +85,41 @@ describe("the dashboard", () => {
     expect(screenOf(registry)).toContain("  #2   2/ 3  OK  1  NG  1  pending  1  hab-B  stopped with error\n");
   });
 
+  it("counts a resumed batch with the start it resumes, so its runs are not frozen pending", () => {
+    const registry = join(tmpPath(), "b.db");
+    const out = join(tmpPath(), "resumed-out");
+    mkdirSync(out, { recursive: true });
+    const info = { out, cwd: "/repo", agent: "claude", model: "haiku", browser: "obscura", commit: "c", parallel: 7 };
+    const first = register(registry, info, [plan("terms_scroll", 1), plan("terms_scroll", 2), plan("terms_scroll", 3)]);
+    const homeOne = join(out, "homes", "terms_scroll-1-a");
+    first.start(0, homeOne);
+    first.finish(0);
+    const line = { task: "terms_scroll", n: 1, home: homeOne, verified: true, status: "done", end_reason: "run_end" };
+    write(join(out, "results.jsonl"), line);
+    first.end("stopped");
+
+    // The resume runs the two runs left, as a new start on the same folder.
+    const second = register(registry, info, [plan("terms_scroll", 2), plan("terms_scroll", 3)]);
+    const homeTwo = join(out, "homes", "terms_scroll-2-b");
+    second.start(0, homeTwo);
+    second.finish(0);
+    write(join(out, "results.jsonl"), line, {
+      task: "terms_scroll",
+      n: 2,
+      home: homeTwo,
+      verified: false,
+      status: "done",
+      end_reason: "run_end",
+    });
+    second.end("finished");
+
+    const shown = screenOf(registry);
+    // Both starts show the folder's 3 runs: 2 done (one OK, one NG) and the third not run, still pending.
+    expect(shown).toContain("#2   2/ 3  OK  1  NG  1  pending  1");
+    expect(shown).toContain("#1   2/ 3  OK  1  NG  1  pending  1");
+    expect(shown).not.toContain("#2   0/ 2");
+  });
+
   it("lists the batches waiting for their turn, one line each in queue order", () => {
     const registry = join(tmpPath(), "b.db");
     made(registry, "first", [plan("hotel_filter", 1)], 1);
