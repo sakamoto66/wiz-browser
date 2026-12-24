@@ -3,7 +3,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { type Actor, Budget, runAgent } from "../src/agent/index.ts";
 import { OK } from "../src/commands/context.ts";
 import { Recorder } from "../src/core/metrics.ts";
-import { type Action, Decision, type Page, type Plan, type Policy } from "../src/core/types.ts";
+import { type Action, Decision, type Page, type Plan, type Policy, PolicyError } from "../src/core/types.ts";
 import * as engines from "../src/engines/index.ts";
 import { type Fetch, JevPolicy } from "../src/policies/jev.ts";
 import * as session from "../src/storage/session.ts";
@@ -376,4 +376,38 @@ test("missed viewport URLs persist across browser_do turns (fresh JevPolicy inst
   }
   const cvEvents = readEvents(logPath).filter((e) => e.type === "context_visible");
   expect(cvEvents.at(-1)).toMatchObject({ skipped: true, skip_reason: "missed_before", fallback: false });
+});
+
+test("askJev preserves missed_viewport_urls on run.plan when policy.choose throws", async () => {
+  const dir = tmpPath();
+  const recorder = new Recorder(join(dir, "run.jsonl"));
+  const page: Page = { url: "http://local/orders", title: "Orders", text: "Orders", actions: [] };
+  const browser: Actor = {
+    observe: async () => page,
+    fresh: async () => true,
+    act: async () => {},
+  };
+  const plan: Plan = {
+    goal: "Check orders",
+    items: [{ id: "done_orders", what: "Orders checked", done_when: "All orders have been reviewed" }],
+    checklist: { done: [] },
+    values: [],
+    missed_viewport_urls: ["http://local/prev"],
+  };
+  const policy: Policy = {
+    name: "fake",
+    calls: [],
+    config: () => ({}),
+    async choose(_page, active) {
+      expect(active).not.toBe(plan);
+      active.missed_viewport_urls = [...(active.missed_viewport_urls ?? []), page.url];
+      throw new PolicyError("fallback failed");
+    },
+  };
+
+  const result = await runAgent(browser, policy, plan, recorder, new Budget());
+  recorder.close();
+
+  expect(result.outcome).toBe("JEV_FAILED");
+  expect(plan.missed_viewport_urls).toEqual(["http://local/prev", "http://local/orders"]);
 });
