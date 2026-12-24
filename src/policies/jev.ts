@@ -266,6 +266,9 @@ export class JevPolicy implements Policy {
     const reason = ASK_WHOLE.includes(decision.operation) ? decision.operation.toLowerCase() : null;
     if (reason) {
       this.missedViewport.add(whole.url);
+      if (typeof whole.url === "string" && !plan.missed_viewport_urls?.includes(whole.url)) {
+        plan.missed_viewport_urls = [...(plan.missed_viewport_urls ?? []), whole.url];
+      }
       decision = await this.chooseFrom(whole, plan, history);
     }
     this.events.push({

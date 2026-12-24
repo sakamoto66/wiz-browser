@@ -3,7 +3,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { type Actor, Budget, runAgent } from "../src/agent/index.ts";
 import { OK } from "../src/commands/context.ts";
 import { Recorder } from "../src/core/metrics.ts";
-import { type Action, Decision, type Page, type Plan, type Policy } from "../src/core/types.ts";
+import { type Action, Decision, type Page, type Plan, type Policy, PolicyError } from "../src/core/types.ts";
 import * as engines from "../src/engines/index.ts";
 import { type Fetch, JevPolicy } from "../src/policies/jev.ts";
 import * as session from "../src/storage/session.ts";
@@ -264,4 +264,150 @@ test("do --note on the same URL records state.page.url in plan.whole_urls, while
   expect(urlRes.code).toBe(OK);
   session.use(urlId);
   expect(session.load()?.plan.whole_urls).toBeUndefined();
+});
+
+test("missed viewport URLs persist across browser_do turns (fresh JevPolicy instances) without leaking to Jev state", async () => {
+  const home = tmpPath();
+  vi.stubEnv("WIZ_BROWSER_HOME", home);
+  vi.stubEnv("TYPESAFE_API_KEY", "test");
+
+  const bodies: { state: { plan: Record<string, unknown> }; questions?: Record<string, unknown> }[] = [];
+  let chooseCalls = 0;
+  const { deps } = await import("../src/commands/context.ts");
+  deps.policy = () =>
+    new JevPolicy({
+      fetch: async (_url, init) => {
+        const req = JSON.parse(init.body);
+        bodies.push(req);
+        if (!req.questions?.operation) {
+          const answers: Record<string, unknown> = {};
+          for (const key of Object.keys(req.questions ?? {})) {
+            if (key.startsWith("exempt_")) {
+              answers[key] = {
+                choice: "REQUIRED",
+                confidence: 0.9,
+                probabilities: { EXEMPT: 0, REQUIRED: 1, UNKNOWN: 0 },
+              };
+            }
+          }
+          return { status: 200, json: async () => ({ model: "jev-1.16.0", answers }) };
+        }
+        chooseCalls++;
+        // Turn 1: choose 1 returns CLICK->NOT_VISIBLE (falls back to whole), choose 2 returns ESCALATE so turn 2 runs on the same URL.
+        const resp = chooseCalls === 1 ? choiceResponse(req, "CLICK", "NOT_VISIBLE") : choiceResponse(req, "ESCALATE");
+        if (req.questions.done_done_orders) {
+          resp.answers.done_done_orders = {
+            choice: "NOT_MET",
+            confidence: 0.99,
+            probabilities: { MET: 0, NOT_MET: 1, UNKNOWN: 0 },
+          };
+        }
+        return {
+          status: 200,
+          json: async () => resp,
+        };
+      },
+    });
+
+  const manyHidden = {
+    url: "http://local/orders",
+    title: "Orders",
+    text: "Orders",
+    w: 1280,
+    h: 720,
+    actions: [
+      ...makeClickActions([1, 2], "Near"),
+      ...makeClickActions(
+        Array.from({ length: 22 }, (_, i) => i + 10),
+        "Far",
+        { offscreen: true, at: "below 900px" },
+      ),
+    ],
+  };
+  const realChrome = engines.engineFor("chrome");
+  vi.spyOn(engines, "engineFor").mockReturnValue({
+    ...realChrome,
+    attach: async () =>
+      ({
+        observe: async () => manyHidden,
+        fresh: async () => true,
+        close: async () => {},
+      }) as never,
+  });
+
+  const id = "persist-missed";
+  const logPath = join(home, `${id}.jsonl`);
+  session.use(id);
+  session.save({
+    id,
+    engine: "chrome",
+    start_url: "http://local/orders",
+    page: manyHidden,
+    plan: {
+      goal: "Check orders",
+      items: [{ id: "done_orders", what: "Orders checked", done_when: "All orders have been reviewed" }],
+      checklist: { done: [] },
+      values: [],
+      notes: [],
+      attempt: 1,
+    },
+    history: [],
+    decisions: 0,
+    max_attempts: 5,
+    max_actions: 30,
+    max_decisions: 60,
+    log: logPath,
+  });
+
+  // Turn 1: fresh JevPolicy tries viewport-first (call 1 -> NOT_VISIBLE), falls back to whole (call 2 -> DONE).
+  // Note: checklist clones `plan` inside askJev, so this also verifies copy-back to `run.plan`.
+  const first = await command("do", "--id", id);
+  expect(first.code).toBe(OK);
+  expect(chooseCalls).toBe(2);
+  session.use(id);
+  expect(session.load()?.plan.missed_viewport_urls).toEqual(["http://local/orders"]);
+
+  // Turn 2: brand-new JevPolicy instance skips viewport-first immediately (only 1 choose call: missed_before).
+  const second = await command("do", "--id", id);
+  expect(second.code).toBe(OK);
+  expect(chooseCalls).toBe(3);
+  for (const body of bodies) {
+    expect(body.state.plan).not.toHaveProperty("missed_viewport_urls");
+  }
+  const cvEvents = readEvents(logPath).filter((e) => e.type === "context_visible");
+  expect(cvEvents.at(-1)).toMatchObject({ skipped: true, skip_reason: "missed_before", fallback: false });
+});
+
+test("askJev preserves missed_viewport_urls on run.plan when policy.choose throws", async () => {
+  const dir = tmpPath();
+  const recorder = new Recorder(join(dir, "run.jsonl"));
+  const page: Page = { url: "http://local/orders", title: "Orders", text: "Orders", actions: [] };
+  const browser: Actor = {
+    observe: async () => page,
+    fresh: async () => true,
+    act: async () => {},
+  };
+  const plan: Plan = {
+    goal: "Check orders",
+    items: [{ id: "done_orders", what: "Orders checked", done_when: "All orders have been reviewed" }],
+    checklist: { done: [] },
+    values: [],
+    missed_viewport_urls: ["http://local/prev"],
+  };
+  const policy: Policy = {
+    name: "fake",
+    calls: [],
+    config: () => ({}),
+    async choose(_page, active) {
+      expect(active).not.toBe(plan);
+      active.missed_viewport_urls = [...(active.missed_viewport_urls ?? []), page.url];
+      throw new PolicyError("fallback failed");
+    },
+  };
+
+  const result = await runAgent(browser, policy, plan, recorder, new Budget());
+  recorder.close();
+
+  expect(result.outcome).toBe("JEV_FAILED");
+  expect(plan.missed_viewport_urls).toEqual(["http://local/prev", "http://local/orders"]);
 });

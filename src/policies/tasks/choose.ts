@@ -54,7 +54,9 @@ export function visibleOnly(page: Page): Page {
 /** Why the whole page is asked about at once, or null when the viewport is asked first. */
 export function viewportSkipReason(whole: Page, plan: Plan, hidden: number, missed: Set<unknown>): string | null {
   if (hidden < MIN_HIDDEN_ELEMENTS) return "few_hidden";
-  if (missed.has(whole.url)) return "missed_before";
+  if (missed.has(whole.url) || (typeof whole.url === "string" && plan.missed_viewport_urls?.includes(whole.url))) {
+    return "missed_before";
+  }
   if (typeof whole.url === "string" && plan.whole_urls?.includes(whole.url)) return "replan_same_url";
   return null;
 }

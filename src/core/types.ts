@@ -135,6 +135,8 @@ export interface Plan {
   } | null;
   /** URLs where a previous attempt replanned without navigating away, so viewport-first is skipped on the retry; never sent to Jev. */
   whole_urls?: string[];
+  /** URLs where viewport-first already fell back to the whole page in this session, so later turns skip viewport-first; never sent to Jev. */
+  missed_viewport_urls?: string[];
   /** Per-item scan continuation state (cursor and progress) for compare/collect scans that stopped short. */
   scan_resume?: Record<string, unknown>;
   /** Row texts from the last completed collect scan in this attempt, for cross-checking compare results. */
