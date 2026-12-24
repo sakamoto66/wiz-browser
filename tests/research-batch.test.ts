@@ -799,6 +799,7 @@ describe("research/batch.ts", () => {
     expect(call.prompt).toMatch(
       /^Use wiz-browser\. Intent of task 0 Start page: http:\/\/127\.0\.0\.1:7780\/admin Use a new/,
     );
+    expect(call.prompt).toContain("Use a new temporary session and close it when you finish.");
     expect(call.prompt).not.toMatch(/webarena|--task|--out-dir|session: new/);
     expect(call.env).toMatchObject({
       WIZ_BROWSER_WEBARENA_TASK: "0",
