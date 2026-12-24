@@ -16,6 +16,7 @@ import {
   formatScaleEvent,
   readMemorySnapshot,
 } from "./auto-parallel.ts";
+import { ARMS, type ArmName, armLines, armMetrics, armRun, DEFAULT_CDP } from "./browser-arms.ts";
 import { defaults } from "./deps.ts";
 import { checkOut, MAX_RUNNING, physicalCores, type Registration, register } from "./registry.ts";
 import { cleanCommit, leaseWeb, runTask } from "./runner.ts";
@@ -23,12 +24,13 @@ import { refreshSessions, saveKey, trySessions } from "./sessions.ts";
 import { jsonLines, list } from "./shared.ts";
 import { SHARED_BROWSER_NAME } from "./shared-browser.ts";
 import { parseJobs, resolveSerial, sourceFor, TASK_SOURCES } from "./tasks/index.ts";
-import type { AgentAdapter, Deps, Job, Json, MemoryArm } from "./types.ts";
+import type { AgentAdapter, ArmRun, Deps, Job, Json, MemoryArm } from "./types.ts";
 
 const USAGE =
   `usage: node research/batch.ts [--tasks A,B,webarena/0] [--webarena 0,11] (give one or both) [--model MODEL] --out DIR ` +
   `[--agent ${AGENT_CHOICES.join("|")}] [--repeat N] [--parallel N | --max-parallel N] [--serial A,B,webarena/0] [--reset-serial] [--full] ` +
-  "[--eval-every N] [--max-ng N] [--memory cold|warmup | --memory-from DIR] [--playbooks on|off] [--shared-browser]";
+  "[--eval-every N] [--max-ng N] [--memory cold|warmup | --memory-from DIR] [--playbooks on|off] [--shared-browser] " +
+  `[--arms ${ARMS.join(",")} [--cdp URL]]`;
 
 const split = (text: string | undefined) => (text ?? "").split(",").filter(Boolean);
 
@@ -54,6 +56,8 @@ function readOptions(argv: string[], deps: Deps) {
       "memory-from": { type: "string" },
       playbooks: { type: "string" },
       "shared-browser": { type: "boolean", default: false },
+      arms: { type: "string" },
+      cdp: { type: "string" },
     },
   });
   const { full } = values;
@@ -89,9 +93,24 @@ function readOptions(argv: string[], deps: Deps) {
   if (sharedBrowser && process.env.WIZ_BROWSER_ENGINE) {
     throw new Error(`--shared-browser cannot be combined with WIZ_BROWSER_ENGINE=${process.env.WIZ_BROWSER_ENGINE}`);
   }
+  const arms = readArms(values.arms, values.cdp);
+  if (arms) {
+    const not = [
+      agent !== "claude" && `--agent ${agent}`,
+      asked > 1 && explicitParallel && "--parallel",
+      values["max-parallel"] !== undefined && "--max-parallel",
+      specs.some((spec) => spec.startsWith("webarena/")) && "WebArena tasks",
+      memory && "--memory",
+      playbooks === "on" && "--playbooks on",
+      sharedBrowser && "--shared-browser",
+      process.env.WIZ_BROWSER_ENGINE && "WIZ_BROWSER_ENGINE",
+    ].filter(Boolean);
+    if (not.length > 0) throw new Error(`--arms cannot be combined with ${not.join(", ")}`);
+  }
   // Runs that share one memory folder take turns, so that no run's record is lost to another's.
-  const autoParallel = !explicitParallel && memory?.arm !== "warmup";
-  const parallel = memory?.arm === "warmup" ? 1 : autoParallel ? Math.min(asked, askedMax) : asked;
+  const oneAtATime = memory?.arm === "warmup" || Boolean(arms);
+  const autoParallel = !explicitParallel && !oneAtATime;
+  const parallel = oneAtATime ? 1 : autoParallel ? Math.min(asked, askedMax) : asked;
   const maxParallel = autoParallel ? Math.max(parallel, askedMax) : parallel;
   if (memory?.arm === "warmup" && asked > 1) deps.out("NOTE: --memory warmup runs one at a time");
   return {
@@ -111,8 +130,22 @@ function readOptions(argv: string[], deps: Deps) {
     memory,
     playbooks,
     sharedBrowser,
+    arms,
     out: values.out,
   };
+}
+
+/** The browser tools to compare, and the dedicated Chrome they act on; null without --arms. */
+function readArms(text: string | undefined, cdp: string | undefined): { names: ArmName[]; cdp: string } | null {
+  if (text === undefined) {
+    if (cdp !== undefined) throw new Error("--cdp is only for --arms");
+    return null;
+  }
+  const names = split(text) as ArmName[];
+  if (names.length === 0 || new Set(names).size !== names.length || names.some((name) => !ARMS.includes(name))) {
+    throw new Error(USAGE);
+  }
+  return { names, cdp: cdp ?? DEFAULT_CDP };
 }
 
 /** The memory arm asked for: cold, warmup, or a copy of a finished warmup batch's folder; undefined for none. */
@@ -163,6 +196,7 @@ function checkResults(
   arm: string,
   playbooksArm: string,
   sharedBrowser: boolean,
+  arms: boolean,
   deps: Deps,
 ) {
   if (!relative(process.cwd(), out).startsWith("..")) {
@@ -199,20 +233,40 @@ function checkResults(
       `${results} has a run of shared_browser=${Boolean(otherShared.shared_browser)}, not ${sharedBrowser}. Use a new --out.`,
     );
   }
+  if (existing.some((row) => (row.arm !== undefined) !== arms)) {
+    throw new Error(`${results} has runs ${arms ? "without" : "with"} --arms. Use a new --out.`);
+  }
   return { commit, existing };
 }
 
 type Queued = { job: Job; key: Json };
 
 /** Splits the runs into done, parallel-safe, exclusive non-serial, and --serial runs. */
-function planRuns(all: Job[], repeat: number, serial: Set<string>, existing: Json[], fixed: Json, deps: Deps) {
+function planRuns(
+  all: Job[],
+  repeat: number,
+  serial: Set<string>,
+  existing: Json[],
+  fixed: Json,
+  arms: ArmName[] | null,
+  deps: Deps,
+) {
   const rows: Json[] = [];
   const queued: Queued[] = [];
   const exclusiveQueued: Queued[] = [];
   const later: Queued[] = [];
   for (let n = 1; n <= repeat; n++) {
-    for (const job of all) {
-      const key = { agent: fixed.agent, task: job.task, n, profile: fixed.profile, model: fixed.model };
+    // The arms of a task run one after the other, and swap who goes first at each repeat.
+    const order: (ArmName | null)[] = arms ? (n % 2 ? arms : [...arms].reverse()) : [null];
+    for (const [job, arm] of all.flatMap((job) => order.map((arm) => [job, arm] as const))) {
+      const key = {
+        agent: fixed.agent,
+        task: job.task,
+        n,
+        profile: fixed.profile,
+        model: fixed.model,
+        ...(arm ? { arm } : {}),
+      };
       const row = existing.find((one) =>
         Object.entries(key).every(([k, v]) => (k === "agent" ? (one.agent ?? DEFAULT_AGENT) : one[k]) === v),
       );
@@ -249,6 +303,8 @@ interface Batch {
   sharedBrowser: boolean;
   /** CDP endpoint URL of the active shared Chrome while the batch owns the turn. */
   sharedBrowserUrl: string | null;
+  /** The browser tools being compared (--arms); null for a normal batch. */
+  arms: { names: ArmName[]; cdp: string } | null;
   /** Start no more runs once this many runs of this batch are NG (--max-ng); null never stops. */
   maxNg: number | null;
   /** The runs this batch has made, and those of them not yet handed to evalEvery. */
@@ -305,12 +361,24 @@ async function runQueued(
   firstOfKind.add(job.kind);
   source.beforeRun?.(job, { parallel, serial, exclusive, firstOfKind: first, resetSerial }, deps);
   // A new home for every run, so a log left by an interrupted run is never taken for this one.
-  const home = join(out, "homes", `${job.task}-${key.n}-${randomUUID().slice(0, 8)}`);
+  const home = join(
+    out,
+    "homes",
+    `${key.arm ? `${job.task}-${key.arm}` : job.task}-${key.n}-${randomUUID().slice(0, 8)}`,
+  );
   await source.load?.(job, deps);
   const web = await leaseWeb(job, source, deps);
+  const name = key.arm ? `${job.task}-${key.arm}` : job.task;
+  const base = web?.base ?? process.env.WIZ_BROWSER_RESEARCH_BASE_URL;
+  let arm: ArmRun | null = null;
   try {
     if (cleanCommit(deps, batch.playbooks === "on") !== commit)
       throw new Error(`HEAD moved from ${commit} during the batch. Stopped.`);
+    if (batch.arms) {
+      if (!base) throw new Error("--arms needs the research web server");
+      await prepareArmBrowser(batch.arms.cdp, key.arm, base, deps);
+      arm = await armRun(key.arm, job);
+    }
   } catch (error) {
     await web?.release();
     throw error;
@@ -324,13 +392,16 @@ async function runQueued(
     job,
     source,
     home,
-    join(out, "acpx", `${job.task}-${key.n}.ndjson`),
+    join(out, "acpx", `${name}-${key.n}.ndjson`),
     options,
     adapter,
     deps,
     web,
-    batch.sharedBrowserUrl,
+    // Every arm acts on the dedicated Chrome: for wiz it is written as the run's browser.
+    batch.arms?.cdp ?? batch.sharedBrowserUrl,
+    arm,
   );
+  const judged = batch.arms ? await judgeArm(batch.arms.cdp, key.arm, job, base as string, run, home, deps) : null;
   const read = source.sessions;
   const sessions = read ? trySessions(() => read(job, home), home, deps.out) : null;
   // The line is written even when the sessions cannot be read; without them the run is counted as unchecked.
@@ -343,11 +414,12 @@ async function runQueued(
     playbooks: batch.playbooks,
     shared_browser: batch.sharedBrowser,
     ...run,
+    ...judged,
     home,
     ...(sessions ? { sessions } : {}),
   };
   appendFileSync(results, `${JSON.stringify(row)}\n`);
-  deps.out(`  ${job.task} #${key.n} ${source.resultLine(row)} end_reason=${row.end_reason} exit=${row.exit_code}`);
+  deps.out(`  ${name} #${key.n} ${source.resultLine(row)} end_reason=${row.end_reason} exit=${row.exit_code}`);
   if (row.end_reason === "wrapper_bypassed") {
     const logs = Array.isArray(row.untracked_logs) ? row.untracked_logs.join(", ") : "";
     deps.out(`WARNING: ${job.task} #${key.n} bypassed the research wrapper (wrote untracked log: ${logs})`);
@@ -358,6 +430,52 @@ async function runQueued(
   if (batch.evalEvery > 0 && batch.pendingEval.length >= batch.evalEvery) evalNow(batch);
   checkNg(batch);
   return home;
+}
+
+/** Stops before a run that could act on another Chrome than the dedicated one, and clears the task's old tabs. */
+async function prepareArmBrowser(cdp: string, arm: ArmName, base: string, deps: Deps): Promise<void> {
+  const browser = deps.armBrowser;
+  if (!browser) throw new Error("--arms is not supported in this environment");
+  if (!(await browser.up(cdp))) throw new Error(`No Chrome answers at ${cdp}. Start the dedicated Chrome first.`);
+  if (arm === "chrome") {
+    const others = browser.otherChromes(cdp);
+    if (others === null)
+      deps.out("WARNING: could not check that no other Chrome is connected to the Claude in Chrome extension");
+    else if (others > 0) {
+      throw new Error("Another Chrome is running; Claude in Chrome could act on it. Quit it, background apps too.");
+    }
+  }
+  await browser.closeTabs(cdp, base);
+}
+
+/**
+ * The metrics of an arm's run. wiz closes its tab and is judged by its run_end; chrome leaves it open and is judged
+ * here, by the same verify().
+ */
+async function judgeArm(
+  cdp: string,
+  arm: ArmName,
+  job: Job,
+  base: string,
+  run: Json,
+  home: string,
+  deps: Deps,
+): Promise<Json> {
+  const metrics = armMetrics(home, run.acpx_log);
+  if (arm !== "chrome") return metrics;
+  try {
+    const found = await (deps.armBrowser as NonNullable<Deps["armBrowser"]>).verify(cdp, base, job.task);
+    return {
+      ...metrics,
+      verified: found.verified,
+      tabs: found.tabs,
+      evidence: found.evidence,
+      // There is no run_end to stop at: a host that exited normally has ended.
+      end_reason: run.end_reason === "no_run_end" ? "host_exit" : run.end_reason,
+    };
+  } catch (error) {
+    return { ...metrics, verify_error: error instanceof Error ? error.message : String(error) };
+  }
 }
 
 /** Scores the runs made since the last time, so a weak batch shows early; a failed eval does not stop the batch. */
@@ -588,9 +706,11 @@ function recordLateSessions(batch: Batch, all: Job[]): void {
 /** Each source's own summary, the one verify() tally over every run of the batch, then the tokens. */
 function report(batch: Batch, all: Job[]): void {
   const { rows, out, deps } = batch;
+  for (const line of batch.arms ? armLines(rows) : []) deps.out(line);
   for (const source of TASK_SOURCES) {
     const jobs = all.filter((job) => job.kind === source.kind);
-    if (jobs.length === 0) continue;
+    // A source's summary reads wiz-browser's sessions, which an arm of another tool has none of.
+    if (jobs.length === 0 || batch.arms) continue;
     for (const line of source.afterAll?.(jobs, rows, out, deps) ?? []) deps.out(line);
   }
   const kindOfTask = new Map(all.map((job) => [job.task, job.kind]));
@@ -632,12 +752,22 @@ export async function batch(argv: string[], deps: Deps = defaults): Promise<void
     memory,
     playbooks,
     sharedBrowser,
+    arms,
   } = options;
   const all = readJobs(options.specs, repeat, deps);
   const serial = serialSpecs(options.serial, all);
   const out = resolve(options.out);
   const results = join(out, "results.jsonl");
-  const { commit, existing } = checkResults(out, results, agent, memory?.arm ?? "none", playbooks, sharedBrowser, deps);
+  const { commit, existing } = checkResults(
+    out,
+    results,
+    agent,
+    memory?.arm ?? "none",
+    playbooks,
+    sharedBrowser,
+    Boolean(arms),
+    deps,
+  );
   // Stops here, with nothing recorded, when the pinned acpx cannot run; also fetches it before the parallel runs do.
   deps.out(`ACPX ${deps.acpxVersion()}`);
   try {
@@ -662,6 +792,7 @@ export async function batch(argv: string[], deps: Deps = defaults): Promise<void
     serial,
     existing,
     { agent, profile, model },
+    arms?.names ?? null,
     deps,
   );
   const state: Batch = {
@@ -684,6 +815,7 @@ export async function batch(argv: string[], deps: Deps = defaults): Promise<void
     playbooks,
     sharedBrowser,
     sharedBrowserUrl: null,
+    arms,
     made: [],
     pendingEval: [],
     stop: null,

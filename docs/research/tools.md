@@ -58,6 +58,31 @@ npm run batch -- [--tasks A,B,webarena/0] [--webarena 0,11] [--model MODEL] --ou
 - 20 分で `run_end` がない実行は記録して次へ進み、再試行しません。
 - 実行に持ち込まれるファイル（docs・tests・指示ファイル・サイト記憶などを除く）に未コミット変更・未追跡ファイルがある場合と、DIR の行や次の実行の commit が違う場合は停止します。DIR はリポジトリ外か git の無視対象にします。
 
+### ブラウザツールの比較（`--arms`）
+
+```bash
+npm run batch -- --tasks A,B --arms wiz,chrome --model MODEL --out DIR [--repeat N] [--cdp URL]
+```
+
+同じタスク、ホスト（claude）、指示文、Chrome で、ブラウザ操作のツールだけを変えて比べます。`wiz` は wiz-browser の MCP、`chrome` は Claude Code の Claude in Chrome（`--chrome`）です。
+
+事前の準備（WSL と Windows の Chrome）:
+
+- 比較専用のプロファイルで Chrome を起動し、Claude in Chrome 拡張を入れてログインします。`chrome.exe --remote-debugging-port=9333 --user-data-dir=<専用フォルダ>`。接続先が違う場合は `--cdp` で指定します。
+- ほかの Chrome は、バックグラウンド実行も含めて終了します。同じアカウントの拡張が接続されていると、そちらが操作されることがあります。batch は `chrome` の実行の前に確かめて停止します（確かめられない環境では警告だけ）。
+- WSL での Claude in Chrome は公式には非対応です。Claude Code の更新で動かなくなる可能性があります。
+
+揃える条件:
+
+- 指示は `Use the browser tools.` + GOAL + 開始 URL + タブを開いたままにする指定です。ツール名は伝えません。
+- 組み込みツールは ToolSearch だけです。ホストは acpx のアダプタ経由で、PATH の `claude` を `CLAUDE_CODE_EXECUTABLE` のラッパーから起動します。claude.ai のコネクタは無効にします。
+- 1件ずつ実行し、タスクごとに構成を続けて回します。`--repeat` の回ごとに順番を入れ替えます。
+- claude 以外のホスト、WebArena、`--parallel`、`--memory`、`--playbooks on`、`--shared-browser`、`WIZ_BROWSER_ENGINE` とは併用できません。
+
+判定は両方ともタスクの `verify()` です。`wiz` は終了時にタブが消えるので `run_end` の判定を使い、`chrome` はホストの終了後に専用 Chrome に残ったタブで判定します。タブがなければ `ng` です。
+
+行には `arm`、`cost_usd`（`host_cost_usd` + `jev_cost_usd`）、`jev_input_tokens`、`tool_calls`、`page_script_calls` が追加されます。`host_cost_usd` は Claude Code が報告する値（定価換算）、Jev は入力 100万トークン $0.042（第三者の記事の値）で計算します。最後に構成ごとの `ARM` 行（費用の合計、成功1件あたりの費用、成功数、時間の中央値、ページの JavaScript を使った実行数）を表示します。`RUN_CLEAN` と `MULTI_SESSION` は表示しません。
+
 ### ホストの選択
 
 - `--agent` 未指定時は呼び出し元から自動判定します（Antigravity → `agy`、Claude Code → `claude`、OpenCode → `opencode`、Pi → `pi`、通常端末 → `claude`。Codex は判定されないので `--agent codex` で指定します）。

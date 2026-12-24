@@ -12,6 +12,7 @@ import { runAcpx } from "./acpx-run.ts";
 import { codexHookHash } from "./agents/codex/index.ts";
 import { opencodeParentModel } from "./agents/opencode/index.ts";
 import { piDefaultModel } from "./agents/pi/index.ts";
+import { armBrowser } from "./arm-chrome.ts";
 import { readMemorySnapshot } from "./auto-parallel.ts";
 import { detectCallerAgent } from "./detect.ts";
 import { registryFile } from "./registry.ts";
@@ -56,6 +57,7 @@ const trimmed = (command: string, args: string[]) => {
 export const defaults: Deps = {
   registry: registryFile,
   acpx: runAcpx,
+  armBrowser,
   runDir: (settings, files, workspace, playbooks) => makeRunDir(process.cwd(), settings, files, workspace, playbooks),
   researchWeb: () => acquireResearchWeb(),
   acpxVersion: () => {

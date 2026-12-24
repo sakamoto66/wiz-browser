@@ -136,7 +136,31 @@ export interface AcpxExit {
   said?: string;
 }
 
+/** What an arm of `--arms` changes in one run's start (see browser-arms.ts). */
+export interface ArmRun {
+  name: string;
+  /** Whether the run gets the wiz-browser MCP server. */
+  mcp: boolean;
+  files: RunFile[];
+  /** The environment the arm adds, given the run's working directory. */
+  env(dir: string): Record<string, string>;
+  /** The whole request, in place of the task source's. `env` is what the run adds. */
+  prompt(env: Record<string, string>): string;
+}
+
+/** The dedicated Chrome that the arms act on. */
+export interface ArmBrowser {
+  up(cdp: string): Promise<boolean>;
+  /** Other Chrome processes of the machine, which Claude in Chrome could act on; null when it cannot be told. */
+  otherChromes(cdp: string): number | null;
+  /** Closes the tabs whose address starts with `base`. */
+  closeTabs(cdp: string, base: string): Promise<void>;
+  /** The task's verify() on the tabs of `base`; one passing tab passes. */
+  verify(cdp: string, base: string, task: string): Promise<{ verified: boolean; tabs: number; evidence: unknown }>;
+}
+
 export interface Deps {
+  armBrowser?: ArmBrowser;
   /** The database of the machine's batches: whose turn it is, and what each batch plans and has done. */
   registry(): string;
   /**

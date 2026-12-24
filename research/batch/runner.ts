@@ -21,6 +21,7 @@ import { writeSharedBrowserConfig } from "./shared-browser.ts";
 import type {
   AcpxExit,
   AgentAdapter,
+  ArmRun,
   Deps,
   Job,
   Json,
@@ -202,6 +203,7 @@ export async function runTask(
   deps: Deps,
   web: Awaited<ReturnType<typeof leaseWeb>> = null,
   sharedBrowserUrl: string | null = null,
+  arm: ArmRun | null = null,
 ) {
   const started = deps.now();
   let managedBrowser: Awaited<ReturnType<typeof startManagedBrowser>> | null = null;
@@ -234,7 +236,7 @@ export async function runTask(
           text: JSON.stringify({ mcpServers: [{ name: mcp.name, command: mcp.command, args: mcp.args, env: [] }] }),
         });
       }
-      return adapterFiles;
+      return [...adapterFiles, ...(arm?.files ?? [])];
     };
     dir = deps.runDir(settings, files, workspace, options.playbooks === "on");
     const mcp = workspace ? mcpSpecFor(dir.dir) : null;
@@ -242,13 +244,18 @@ export async function runTask(
       ...(guard ? (adapter.guardEnv?.(dir.dir) ?? {}) : {}),
       ...(adapter.hostEnv ? await adapter.hostEnv(dir.dir, Boolean(guard), deps, mcp) : {}),
     };
-    const mcpConfig = workspace && adapter.mcp === "acpx" ? join(dir.dir, ACPX_MCP_FILE) : null;
-    prompt = task.prompt(job, options.out, run);
+    const mcpConfig = workspace && adapter.mcp === "acpx" && (arm?.mcp ?? true) ? join(dir.dir, ACPX_MCP_FILE) : null;
+    prompt = arm ? arm.prompt(run) : task.prompt(job, options.out, run);
     // An earlier, interrupted run of a WebArena task leaves its log in the same folder.
     before = runEnds(job, task, home, options.out).length;
     exit = await deps.acpx(acpxArgs(launch.args, options.model, prompt, dir.dir, mcpConfig), {
       cwd: dir.dir,
-      env: childEnv(deps.env, { ...run, ...guardEnv, ...(workspace ? workspaceEnv(dir.dir) : {}) }),
+      env: childEnv(deps.env, {
+        ...run,
+        ...guardEnv,
+        ...(workspace ? workspaceEnv(dir.dir) : {}),
+        ...(arm?.env(dir.dir) ?? {}),
+      }),
       log: acpxLog,
       limitMs: LIMIT_S * 1000 + KILL_GRACE_MS,
     });
