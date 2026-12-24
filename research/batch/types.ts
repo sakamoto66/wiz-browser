@@ -132,7 +132,7 @@ export interface AcpxExit {
   killed: boolean;
   /** Why it did not start, when it did not. */
   error?: string;
-  /** The host's last message before the log's masking; absent when there was none. Never stored as it is. */
+  /** Up to the host's last two messages joined by a newline, before the log's masking; absent when there was none. Never stored as it is. */
   said?: string;
 }
 

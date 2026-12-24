@@ -560,6 +560,12 @@ describe("answerOf", () => {
     'Tool output: {"result":{"task_type":"RETRIEVE","status":"SUCCESS","retrieved_data":["x"]}}',
     // A broken object is not read, and a fragment of it is not taken either.
     '{"task_type":"MUTATE","status":"SUCCESS",}',
+    // An invalid final task_type object does not fall back to an earlier valid answer.
+    '{"task_type":"MUTATE","status":"SUCCESS"}\n{"task_type":"GUESS","status":"SUCCESS"}',
+    '{"task_type":"MUTATE","status":"SUCCESS"}\n{"task_type":"RETRIEVE","status":"SUCCESS"}',
+    // A nested task_type inside a malformed balanced outer object is not extracted.
+    '{"result":{"task_type":"RETRIEVE","status":"SUCCESS","retrieved_data":["x"]},}',
+    '{bad: {"task_type":"MUTATE","status":"SUCCESS"}}',
   ])("is null for %j", (said) => {
     expect(answerOf(said)).toBeNull();
   });
