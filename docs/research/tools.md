@@ -157,7 +157,7 @@ npm run batch -- [--tasks A,B,webarena/0] [--webarena 0,11] [--model MODEL] --ou
 
 - `via`（`"mcp"`）・`verified`・`status`・`attempts`・`duration_ms`・`home`・`sessions`
 - `acpx_version`、`adapter`、`adapter_pinned`、`agent_launch`、`agent_version`（agy・opencode のみ）、`agent_confirmed`、`batch_node_version`、`exit_code`、`stop_reason`
-- `usage`（acpx の `result.usage` そのまま。取れなければ null）、`acp_session_id`、`acpx_log`（`DIR/acpx/TASK-N.ndjson`）、`acpx_error`、`end_reason`、`untracked_logs`（未追跡ログがある場合）、`isolation`
+- `usage`（基本は acpx の `result.usage` そのまま。`pi` は `pi-acp` が返さないため `usageFromSession` が Pi のセッション `.jsonl` から応答ごとの usage を合算し `inputTokens`・`outputTokens`・`cachedReadTokens`・`cachedWriteTokens`・`thoughtTokens`・`totalTokens`（各応答の `totalTokens` 優先、無ければ `input`・`output`・`cacheRead`・`cacheWrite` の和）を記録。取れない・読めない場合は null）、`acp_session_id`、`acpx_log`（`DIR/acpx/TASK-N.ndjson`）、`acpx_error`、`end_reason`、`untracked_logs`（未追跡ログがある場合）、`isolation`
 
 廃止したフィールド: `blocked`・`tokens`・`auto_answers`・`session_id`・`restarts`・`claude_version`・`opencode_version`・`launch`。
 
