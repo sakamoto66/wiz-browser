@@ -32,11 +32,7 @@ function startStampKey(name: string, stem: string): string {
 }
 
 /** The newest HAR file in the task folder (per-run files win over the canonical fallback), or null. */
-export function newestHarFile(taskDir: string, traceName: string, onlyFileName?: string): string | null {
-  if (onlyFileName) {
-    const only = join(taskDir, onlyFileName);
-    return statSync(only, { throwIfNoEntry: false })?.isFile() ? only : null;
-  }
+export function newestHarFile(taskDir: string, traceName: string): string | null {
   const { stem, ext } = stemAndExt(traceName);
   let names: string[];
   try {
@@ -69,11 +65,11 @@ export function newestHarFile(taskDir: string, traceName: string, onlyFileName?:
 }
 
 /**
- * Copies the run's HAR atomically (mode 0600) onto the canonical trace name the external evaluator expects.
- * `onlyFileName` pins the exact per-run file (from session meta); otherwise the newest per-run HAR wins.
+ * Copies the newest per-run HAR atomically (mode 0600) onto the canonical trace name the external evaluator expects.
+ * The newest wins even when an older session closes late: that is the run the task was last driven by.
  */
-export function materializeHar(taskDir: string, traceName: string, onlyFileName?: string): string | null {
-  const source = newestHarFile(taskDir, traceName, onlyFileName);
+export function materializeHar(taskDir: string, traceName: string): string | null {
+  const source = newestHarFile(taskDir, traceName);
   if (!source) return null;
   const canonical = join(taskDir, traceName);
   if (source !== canonical) {

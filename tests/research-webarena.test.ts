@@ -11,6 +11,9 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test, vi } from "vitest";
+import { lastMessage } from "../research/batch/acpx.ts";
+import { webarenaSource } from "../research/batch/tasks/webarena.ts";
+import type { Deps } from "../research/batch/types.ts";
 import { answerOf } from "../research/webarena/answer.ts";
 import {
   COMMANDS,
@@ -533,16 +536,67 @@ describe("answerOf", () => {
       { task_type: "RETRIEVE", status: "NOT_FOUND_ERROR" },
     ],
     ['`{"task_type":"navigate","status":"success"}`', { task_type: "NAVIGATE", status: "SUCCESS" }],
+    // A multi-line object with no fence, and one after prose on the same line.
+    ['Final:\n{\n  "task_type": "MUTATE",\n  "status": "SUCCESS"\n}', { task_type: "MUTATE", status: "SUCCESS" }],
+    ['Answer: {"task_type":"NAVIGATE","status":"SUCCESS"} (done)', { task_type: "NAVIGATE", status: "SUCCESS" }],
+    // Braces and escaped quotes inside a string do not end the object early.
+    ['{"task_type":"MUTATE","status":"SUCCESS","note":"a \\"} b {"}', { task_type: "MUTATE", status: "SUCCESS" }],
+    // The last valid answer wins over an earlier one.
+    [
+      '{"task_type":"MUTATE","status":"SUCCESS"}\n{"task_type":"NAVIGATE","status":"SUCCESS"}',
+      { task_type: "NAVIGATE", status: "SUCCESS" },
+    ],
   ])("reads %j", (said, answer) => {
     expect(answerOf(said)).toEqual(answer);
   });
 
-  test.each(["done", "{}", '{"task_type":"GUESS","status":"SUCCESS"}', '{"task_type":"RETRIEVE","status":"SUCCESS"}'])(
-    "is null for %j",
-    (said) => {
-      expect(answerOf(said)).toBeNull();
-    },
-  );
+  test.each([
+    "done",
+    "{}",
+    '{"task_type":"GUESS","status":"SUCCESS"}',
+    '{"task_type":"RETRIEVE","status":"SUCCESS"}',
+    // Not an answer: no task_type at the top level, or one only nested inside another object.
+    '{"status":"SUCCESS","retrieved_data":["x"]}',
+    'Tool output: {"result":{"task_type":"RETRIEVE","status":"SUCCESS","retrieved_data":["x"]}}',
+    // A broken object is not read, and a fragment of it is not taken either.
+    '{"task_type":"MUTATE","status":"SUCCESS",}',
+    // An invalid final task_type object does not fall back to an earlier valid answer.
+    '{"task_type":"MUTATE","status":"SUCCESS"}\n{"task_type":"GUESS","status":"SUCCESS"}',
+    '{"task_type":"MUTATE","status":"SUCCESS"}\n{"task_type":"RETRIEVE","status":"SUCCESS"}',
+    // A nested task_type inside a malformed balanced outer object is not extracted.
+    '{"result":{"task_type":"RETRIEVE","status":"SUCCESS","retrieved_data":["x"]},}',
+    '{bad: {"task_type":"MUTATE","status":"SUCCESS"}}',
+  ])("is null for %j", (said) => {
+    expect(answerOf(said)).toBeNull();
+  });
+
+  test("finds the answer in the message before a short closing line", () => {
+    const message = lastMessage();
+    const chunk = (messageId: string, text: string) =>
+      message.add({ params: { update: { sessionUpdate: "agent_message_chunk", messageId, content: { text } } } });
+    chunk("a", '{"task_type":"MUTATE",');
+    chunk("a", '"status":"SUCCESS"}');
+    chunk("b", "Thanks!");
+    expect(message.text()).toBe("Thanks!");
+    expect(answerOf(message.recent())).toEqual({ task_type: "MUTATE", status: "SUCCESS" });
+  });
+});
+
+describe("webarena afterRun", () => {
+  const deps = { webarenaTask: () => ({ responseFile: "agent_response.json" }) } as unknown as Deps;
+  const job = webarenaSource.parse("11", new Set(["11"]), deps);
+
+  test("writes the answer whole with mode 0600, and removes an earlier answer when this run has none", async () => {
+    const out = tmpPath();
+    await webarenaSource.load?.(job, deps);
+    const path = join(out, "11", "agent_response.json");
+    webarenaSource.afterRun?.(job, out, 'Done.\n{"task_type":"MUTATE","status":"SUCCESS"}');
+    expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ task_type: "MUTATE", status: "SUCCESS" });
+    expect(statSync(path).mode & 0o777).toBe(0o600);
+    expect(readdirSync(join(out, "11"))).toEqual(["agent_response.json"]);
+    expect(webarenaSource.afterRun?.(job, out, "no answer here")).toEqual({ answered: false });
+    expect(existsSync(path)).toBe(false);
+  });
 });
 
 describe("per-run HAR files", () => {
@@ -571,9 +625,9 @@ describe("per-run HAR files", () => {
     // Even if canonical network.har exists with a newer mtime, the per-run file wins.
     utimesSync(join(dir, "network.har"), new Date("2026-01-01T01:00:00Z"), new Date("2026-01-01T01:00:00Z"));
     expect(newestHarFile(dir, "network.har")).toBe(newerStart);
-    // A pinned per-run file wins over the newest choice.
-    expect(materializeHar(dir, "network.har", "network-20260101-000000-aaaaaa.har")).toBe(join(dir, "network.har"));
-    expect(readFileSync(join(dir, "network.har"), "utf8")).toBe("old");
+    // The newest per-run file is copied again, so a canonical file with a newer mtime does not replace it.
+    expect(materializeHar(dir, "network.har")).toBe(join(dir, "network.har"));
+    expect(readFileSync(join(dir, "network.har"), "utf8")).toBe("new");
     expect(materializeHar(tmpPath(), "network.har")).toBe(null);
 
     // Legacy folder with only canonical network.har still falls back to it.
