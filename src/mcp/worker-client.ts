@@ -89,12 +89,18 @@ export function sessionWorker(spec: WorkerSpec) {
         return await new Promise((resolve, reject) => {
           const id = nextId++;
           pending.set(id, { resolve, reject });
-          running().send({ id, name, args } satisfies WorkerRequest, (error) => {
-            if (!error) return;
+          const fail = (error: unknown) => {
             pending.delete(id);
             if (tracksSession && !alreadyTracked) sessions.delete(sid);
             reject(error);
-          });
+          };
+          try {
+            running().send({ id, name, args } satisfies WorkerRequest, (error) => {
+              if (error) fail(error);
+            });
+          } catch (error) {
+            fail(error);
+          }
         });
       } catch (error) {
         // A busy error means another process owns the session; never clean it up if this worker dies.

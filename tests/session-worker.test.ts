@@ -91,3 +91,16 @@ test("runWorker updates inFlightCloses from onPrepared so shutdown waits past no
   expect(existsSync(marker)).toBe(true);
   expect(readFileSync(marker, "utf8")).toBe("done");
 });
+
+test("a synchronous send failure rejects without leaking the session tracking entry", async () => {
+  const worker = sessionWorker({ script: standIn() });
+  session.save({ engine: "chrome", pid: 999_999_999, profile: "" }, "unsent");
+  const circular: Record<string, unknown> = { session: "unsent" };
+  circular.self = circular;
+  await expect(worker.call("x", circular)).rejects.toThrow();
+  await expect(worker.call("die", { session: "gone" })).rejects.toThrow("The session's browser process died (exit 1)");
+  // If "unsent" had leaked into `sessions`, cleanUp() on worker exit would have deleted its saved state.
+  expect(session.load("unsent")).not.toBeNull();
+  session.clear("unsent");
+  await worker.close();
+});

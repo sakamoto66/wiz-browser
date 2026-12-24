@@ -26,9 +26,11 @@ function pageEvidence(page: Page | null | undefined) {
   const paginationControls = [
     ...new Set(labels.filter((label) => /next page|previous page|show more|load more|show all/i.test(label))),
   ].slice(0, 5);
-  const scroll = (page?.scroll ?? {}) as { h?: number; height?: number };
+  const scroll = (page?.scroll ?? {}) as { height?: number };
+  const viewportHeight = typeof page?.h === "number" ? page.h : undefined;
   return {
-    scrollable: typeof scroll.height === "number" && typeof scroll.h === "number" && scroll.height > scroll.h,
+    scrollable:
+      typeof scroll.height === "number" && typeof viewportHeight === "number" && scroll.height > viewportHeight,
     pagination_controls: paginationControls,
     terminal_markers: terminalMarkers,
     visible_actions: actions.length,

@@ -42,6 +42,9 @@ test("MCP server exposes exactly 7 compact browser_* tools and concise instructi
 
   try {
     const listed = await client.listTools();
+    const playbookProps = listed.tools.find((t) => t.name === "browser_playbook")?.inputSchema.properties ?? {};
+    expect(playbookProps).not.toHaveProperty("dry_run");
+    expect(playbookProps).not.toHaveProperty("keep_approved");
     expect(listed.tools.map((t) => t.name)).toEqual([
       "browser_do",
       "browser_read",
@@ -301,6 +304,9 @@ test("createMcpServer disabledTools hides tools, rejects calls, and uses custom 
 
   try {
     const listed = await client.listTools();
+    const playbookProps = listed.tools.find((t) => t.name === "browser_playbook")?.inputSchema.properties ?? {};
+    expect(playbookProps).not.toHaveProperty("dry_run");
+    expect(playbookProps).not.toHaveProperty("keep_approved");
     expect(listed.tools.map((t) => t.name)).toEqual([
       "browser_do",
       "browser_read",
