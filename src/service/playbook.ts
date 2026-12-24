@@ -333,7 +333,6 @@ function handleMemory(input: PlaybookInput): PlaybookResult {
   return { action: "memory", memory: { hosts: memory.hosts() } };
 }
 
-/** The browser's own engine connects, so a `local` browser is recorded as Chrome is. Every engine gives a Browser. */
 function handleRuns(input: PlaybookInput): PlaybookResult {
   const key = input.id || input.host;
   if (!key) throw new CliExit('action="runs" needs `id` (a playbook) or `host`.');

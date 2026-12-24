@@ -41,6 +41,7 @@ interface PendingRecording {
 const activeRecordings = new Map<string, ActiveRecording>();
 const pendingRecordings = new Map<string, PendingRecording>();
 
+/** The browser's own engine connects, so a `local` browser is recorded as Chrome is. Every engine gives a Browser. */
 async function attachRecorder(state: session.State): Promise<Browser> {
   const engine = engineFor(state.engine, state.browser ?? null);
   return (await engine.attach(state, null, null, undefined, undefined, undefined, false)) as Browser;
