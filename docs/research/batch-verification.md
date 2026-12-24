@@ -31,7 +31,7 @@
 | 構成・モデル | `via`（`"mcp"`）、`agent`（`claude` / `codex` / `agy` / `opencode` / `pi`）、`profile`、`model`。`model` は `[--model MODEL]` の指定値で、実際に応答したモデルではない |
 | acpx | `acpx_version`（`research/batch/acpx.ts` の `ACPX_VERSION`＝0.24.0、開始時に `--version` で照合）、`adapter`・`adapter_pinned`（claude は 0.95.0、codex は `@agentclientprotocol/codex-acp@1.13.1` に固定、pi は範囲指定のまま。codex の固定は `--agent "npx -y …@1.13.1"` で実機確認）、`agent_launch`、`agent_version`（agy・opencode のみ）、`agent_confirmed`（batch でタスクを実行した実績があるホストだけ true）、`exit_code`（0・1・2・3=時間切れ・5=権限拒否・130）、`stop_reason`、`acp_session_id`、`acpx_log`（`DIR/acpx/TASK-N.ndjson`）、`acpx_error` |
 | 分離 | `isolation` = `{applied, not_applied}`（§2）。エージェントごとに異なる |
-| commit | `commit`（HEAD）。起動直前は未コミット変更なし。実行中の変更は行になく、ログの `run_start.git.dirty` |
+| commit | `commit`（HEAD）。起動直前は実行に持ち込まれるファイル（`carried`）に未コミット変更・未追跡ファイルなし。実行中の変更は行になく、ログの `run_start.git.dirty` |
 | 版 | Chrome の版は行になく、ログの `run_start.chrome`。`batch_node_version` は batch プロセスの Node |
 | Jev のモデル | 行になく、ログの `call` の `model`（応答にあればその値）。既定の指定は `jev-1.16.0`（`TYPESAFE_MODEL` で変えられる） |
 | 終了理由 | `end_reason`（`run_end`・`timeout`・`interrupted`・`permission_denied`・`acpx_error`・`wrapper_bypassed`・`needs_input`・`no_run_end`・`launch_failed`）、`untracked_logs`（ラッパー未経由の `.jsonl` がある場合）、`error`。`run_end` があれば終了コードが非 0 でも `run_end` |
