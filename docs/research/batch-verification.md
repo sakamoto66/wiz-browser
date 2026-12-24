@@ -9,7 +9,7 @@
 | 前提 | 現状 |
 | --- | --- |
 | 成功は `verify()` のみ（`DONE`・`status` は申告） | 満たす。`VERIFIED` は記録されたタスクセッションのいずれかで `verify()` が成功した run を数える。`RUN_CLEAN` はすべてのセッションが `done` かつ `verify()` 成功の場合だけ数える。なお `batch` 実行時の `WIZ_BROWSER_TASK` では、ホストへの `browser_session(close)` 応答から `verified` を隠し、ログの `run_end` にだけ記録する |
-| 1 タスク 1 新規セッション | **複数セッションを記録する**。タスク達成とセッション全体の健全性を分け、追加セッションの成功で最初の結果行を上書きしない。並列数は `--parallel`（既定 3、上限 3、子プロセス）、`--serial` のタスクは最後に 1 件ずつ。batch はマシンで起動順に1つずつ実行する（限界は DEVELOPMENT.ja.md）。並列数は行にないので、比較する回ではそろえる |
+| 1 タスク 1 新規セッション | **複数セッションを記録する**。タスク達成とセッション全体の健全性を分け、追加セッションの成功で最初の結果行を上書きしない。並列数は `--parallel`（固定）か既定の自動調整（[tools.md](tools.md) の「並列と出力」）、`--serial` のタスクは最後に 1 件ずつ。batch はマシンで起動順に1つずつ実行する（限界は DEVELOPMENT.ja.md）。並列数は行にないので、比較する回ではそろえる |
 | `session: new`（使い捨てプロファイル） | 起動文で指定。実際の値（ログの `run_start.session`）は batch が照合しない。acpx は `exec`（保存セッションを作らない1ターン）で起動する |
 | 質問・権限確認の扱い | 権限は `--approve-all` で全許可。質問に答える仕組みはない（固定文を送る追加ターンも実装しない）。`run_end` がなく、`end_turn` で止まり、最後の発言が `?` か `？` で終わる実行は `needs_input`（コードの判定。実機で質問を起こしていない）とし、成功に数えない。判定は `run_end` の有無で足り、最終判断は `verify()` |
 | 失敗も記録し、自動再試行しない | 時間切れ（acpx の終了コード 3、または上限の 2 分後に batch が kill）・起動失敗も 1 行になる。ただし batch 自体が中断された実行は行が残らず、再実行でやり直される（セッション内の再計画は wiz-browser の試行上限に従う） |
@@ -34,7 +34,7 @@
 | commit | `commit`（HEAD）。起動直前は未コミット変更なし。実行中の変更は行になく、ログの `run_start.git.dirty` |
 | 版 | Chrome の版は行になく、ログの `run_start.chrome`。`batch_node_version` は batch プロセスの Node |
 | Jev のモデル | 行になく、ログの `call` の `model`（応答にあればその値）。既定の指定は `jev-1.16.0`（`TYPESAFE_MODEL` で変えられる） |
-| 終了理由 | `end_reason`（`run_end`・`timeout`・`interrupted`・`permission_denied`・`acpx_error`・`wrapper_bypassed`・`needs_input`・`no_run_end`・`launch_failed`）、`untracked_logs`（ラッパー未経由の `.jsonl` がある場合）、`error`。`run_end` があれば終了コードが非 0 でも `run_end` |
+| 終了理由 | `end_reason`（`run_end`・`shutdown`・`closed_by_page`・`timeout`・`interrupted`・`permission_denied`・`acpx_error`・`wrapper_bypassed`・`needs_input`・`no_run_end`・`launch_failed`。意味は tools.md の表）、`untracked_logs`（ラッパー未経由の `.jsonl` がある場合）、`error`。`run_end` があれば終了コードが非 0 でも `run_end` |
 
 起動前に失敗した行や `run_end` がない行は `log` が null で、ログ側の項目は取れないことがある。`blocked`・`tokens`・`auto_answers`・`session_id`・`restarts`・`claude_version`・`opencode_version`・`launch` は廃止した（権限は全許可、質問は `needs_input`）。
 
@@ -56,7 +56,7 @@ acpx の `--format json` の出力には、claude のアカウントのメール
 | 権限と質問 | `--approve-all`。claude は AskUserQuestion がなく本文で質問して `end_turn`、agy は `ask_question` を本文に出して `end_turn`、opencode は `question` が failed で `end_turn` | probe で確認（batch 経由は未実行）。codex は `--approve-all` で権限確認は出ず（full access で承認を求めない）、質問で止まることは**未確認**（`needs_extra_value` は質問せず verify() まで通った）。pi は未確認 |
 | 時間切れ | acpx `--timeout 1200`（終了コード 3）。batch は 2 分後に kill | 短い `--timeout` で終了コード 3 を確認。ツール実行中の挙動と kill の実機は**未確認**（kill はユニットのみ） |
 | トークン | 基本は終端 `result.usage` をそのまま `usage` に記録。`pi` は `pi-acp` が返さないため `usageFromSession` がセッション `.jsonl` から応答ごとの usage を合算（取れない・読めない場合は null） | claude・codex は batch 経由で確認（codex: totalTokens・inputTokens・cachedReadTokens・outputTokens・thoughtTokens）。agy・opencode は probe。pi はセッション `.jsonl` 集計を実装（ユニットテストで確認、実機は未確認） |
-| 並列 | 子プロセスで `acpx exec` を同時に起動（最大 3） | claude の 3 並列を batch 経由で実機確認（衝突なし） |
+| 並列 | 子プロセスで `acpx exec` を同時に起動（並列数は tools.md の「並列と出力」） | claude の 3 並列を batch 経由で実機確認（衝突なし） |
 | ログ | `--format json` を `DIR/acpx/TASK-N.ndjson` に保存。`_auth/status_update` 行を落とし、他のメールは `[email]` に置換。stderr も同様 | `_auth/status_update` 以外の行に組織名が出ないことは**未確認**（メールは正規表現で置換）。保存ログにメールがないことは確認 |
 | 進捗 | run ごとにダッシュボードの表を端末に出す。ダッシュボードは自動で開かない（別端末で `npm run progress`） | コード |
 
@@ -71,7 +71,7 @@ acpx の `--format json` の出力には、claude のアカウントのメール
 | claude | claude-agent-acp 0.95.0（固定） | 取れる（4 区分、cost あり） | AskUserQuestion なし。本文で質問して `end_turn` | 動作 |
 | agy | `--agent "agy acp"` | 取れる（`thoughtTokens` あり） | `ask_question` を本文に出して `end_turn`。回答は待たない | 質問で止まれば `needs_input`。batch 経由は未実行。既定モデル `gemini-4-hydrogen`（下の注） |
 | opencode | `--agent "<絶対パス> acp"` | 取れる（`thoughtTokens` あり、cost は 0） | `question` が failed、本文で報告して `end_turn` | batch 経由は未実行。モデルは依頼元セッションの選択（プロバイダの確認は未実施） |
-| codex | `--agent "npx -y @agentclientprotocol/codex-acp@1.13.1"`（固定）。既定モデル `gpt-6-luna[medium]` | 取れる（`totalTokens`・`inputTokens`・`cachedReadTokens`・`outputTokens`・`thoughtTokens`） | **未確認**（質問を起こせていない） | 2026-12-12 に実機（ChatGPT ログイン）。`INITIAL_AGENT_MODE=agent-full-access` で起動し、guard は PreToolUse フック。tasks/ guest_add は `verify()` 1/1、WebArena 94 は run_end・eval 1/1（eval の得点）。結果行の `agent_confirmed` は true |
+| codex | `--agent "npx -y @agentclientprotocol/codex-acp@1.13.1"`（固定）。既定モデルは持たず、`--model` を渡さない | 取れる（`totalTokens`・`inputTokens`・`cachedReadTokens`・`outputTokens`・`thoughtTokens`） | **未確認**（質問を起こせていない） | 2026-12-12 に実機（ChatGPT ログイン）。`INITIAL_AGENT_MODE=agent-full-access` で起動し、guard は PreToolUse フック。tasks/ guest_add は `verify()` 1/1、WebArena 94 は run_end・eval 1/1（eval の得点）。結果行の `agent_confirmed` は true |
 | pi | `acpx pi` | `pi-acp` は返さないため、`usageFromSession` がセッション `.jsonl` から応答ごとの usage を合算（`inputTokens`・`outputTokens`・`cachedReadTokens`・`cachedWriteTokens`・`thoughtTokens`・`totalTokens`。取得・読込不能時は null。実機は未確認） | 未確認 | この機械では `~/.pi/agent/auth.json` が空で認証で停止 |
 
 エージェントが違う結果は条件が複数違う（トークン区分、設定の分離の程度、ツール構成など）ため、1 変数の比較にはしない。

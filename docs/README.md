@@ -1,7 +1,7 @@
 # wiz-browser documentation / 文書の案内
 
-Documentation for wiz-browser 2.0. Design and research documents are in Japanese only.
-wiz-browser 2.0 の文書です。設計と研究の文書は日本語だけです。
+Documentation for wiz-browser 2.2.0. Design and research documents are in Japanese only.
+wiz-browser 2.2.0 の文書です。設計と研究の文書は日本語だけです。
 
 ## Use it / 使う
 

@@ -46,7 +46,7 @@
 リポジトリのルートから実行します（`node research/batch.ts …` でも同じです）。
 
 ```bash
-npm run batch -- [--tasks A,B,webarena/0] [--webarena 0,11] [--model MODEL] --out DIR [--agent claude|codex|agy|opencode|pi] [--repeat N] [--parallel N] [--serial A,B,webarena/0] [--full]
+npm run batch -- [--tasks A,B,webarena/0] [--webarena 0,11] [--model MODEL] --out DIR [--agent claude|codex|agy|opencode|pi] [--repeat N] [--parallel N | --max-parallel N] [--serial A,B,webarena/0] [--full]
 ```
 
 - `--tasks` と `--webarena` は、どちらか一方または両方を指定します。スラッシュのない `--tasks` の項目は `tasks/` のタスク（`verify()` で検証）、`webarena/ID` は WebArena-Verified のタスクです。`--webarena ID` は `--tasks webarena/ID` と同じで、両方を 1 回のバッチで実行できます。
@@ -61,8 +61,8 @@ npm run batch -- [--tasks A,B,webarena/0] [--webarena 0,11] [--model MODEL] --ou
 ### ホストの選択
 
 - `--agent` 未指定時は呼び出し元から自動判定します（Antigravity → `agy`、Claude Code → `claude`、OpenCode → `opencode`、Pi → `pi`、通常端末 → `claude`。Codex は判定されないので `--agent codex` で指定します）。
-- `--model` 未指定時は `claude` と `agy` が既定モデル（`claude`: `haiku`、`agy`: `gemini-4-hydrogen`）を使い、`opencode` は依頼元の OpenCode セッションが選択中のモデルを使い、`codex` と `pi` はモデルを渡しません。
-- ホストごとに違う処理（起動引数、guard のファイル、isolation、既定モデル、呼び出し元の判定）は `research/batch/agents/<tool>.ts` に1ツール1ファイルで置き、`agents/index.ts` に登録します。共通のコードはホストの名前を知りません。
+- `--model` 未指定時は `claude` と `agy` が既定モデル（`claude`: `haiku`、`agy`: `gemini-4-hydrogen`）を使い、`opencode` は依頼元の OpenCode セッションが選択中のモデルを使い、`pi` は Pi 自身の設定の既定モデル（`PI_CODING_AGENT_DIR` または `~/.pi/agent/settings.json` の `defaultProvider/defaultModel`、`piDefaultModel()`）を使い、設定がなければモデルを渡しません。`codex` は既定モデルを持たず、モデルを渡しません。
+- ホストごとに違う処理（起動引数、guard のファイル、isolation、既定モデル、呼び出し元の判定）は `research/batch/agents/<tool>/index.ts` に1ツール1フォルダで置き（補助ファイルも同じフォルダ）、`agents/index.ts` に登録します。共通のコードはホストの名前を知りません。
 
 ### 実行の起動（acpx）
 
@@ -103,6 +103,7 @@ npm run batch -- [--tasks A,B,webarena/0] [--webarena 0,11] [--model MODEL] --ou
 並列と出力:
 
 - 並列実行は子プロセスで、各実行の `acpx exec` の出力は `--out` 配下の実行ごとのログファイルに保存します。
+- 並列数は既定では `AutoParallelController`（`research/batch/auto-parallel.ts`）が決めます。`MAX_RUNNING`（`min(物理コア数, 空きメモリ / 2GB)`、`research/batch/registry.ts`）から始め、Linux の `MemAvailable` と memory PSI に応じて1件ずつ増減します（実行中の実行は止めません）。増やす上限は `max(MAX_RUNNING, 物理コア数)` で、`--max-parallel N` で変えられます。`--parallel N` を指定すると N に固定し、上限はありません。`--memory warmup` は1件ずつです。
 - 実行が終わるたびに、batch は自分の端末にダッシュボードの表（`research/progress.ts`、[進捗と結果を見る](#進捗と結果を見る)）を出します。ダッシュボードは自動で開かないので、常時表示したい場合は別の端末で `npm run progress` を実行します。
 
 作業コピー:
@@ -113,7 +114,6 @@ npm run batch -- [--tasks A,B,webarena/0] [--webarena 0,11] [--model MODEL] --ou
 ### 順番待ち
 
 - **batch はマシンで1つずつ**です。起動順に流し、次の batch は前の batch の実行がすべて終わってから始まります（枠が空いていても待ちます）。実行の後の `eval` と `report` は次の batch を待たせません。
-- 1つの batch が同時に動かす実行は 3 件までです（`--parallel` に 4 以上を指定すると 3 になり `NOTE:` を出します）。
 - 待つ batch は `WAIT:` を1行出し、順番が来てから準備処理をします。順番待ちの時間は、実行の 20 分の制限にも `duration_ms` にも含みません。
 - 同じ `--out` の batch が終わっていない間は、2つ目の起動をエラーにします。
 - 順番待ちと各 batch の実行の記録は SQLite の1ファイル `~/.wiz-browser/research/batches.db` で、すべての checkout と worktree で共有し、`WIZ_BROWSER_HOME` では動きません（`WIZ_BROWSER_RESEARCH_BATCHES` はテスト用に別のファイルを指定します）。
@@ -225,7 +225,7 @@ guard の実装:
 
 表示するもの:
 
-- 実行中の実行と順番待ちの件数（`Running tasks …/3 waiting …`。3は同時実行の上限）
+- 実行中の実行と順番待ちの件数（`Running tasks X　waiting Y`。X は実行中の実行数、Y は順番待ちの件数で、間は全角スペース）
 - 実行中の batch（順番が来ているもの。`#番号 完了数/予定数 OK NG 未判定 名前` の1行目と、開始時刻・tool・model・browser の2行目。browser は batch の登録時に解決した通常の実行のブラウザ（`WIZ_BROWSER_ENGINE`、次に `browsers.json` の `default`、次に `auto`）で、一時的な headed ログインの Chrome や、ホストが1回の呼び出しで指定したブラウザは反映しません。実行中の実行の最後の step・経過時間・ログが止まっている時間（`--stall MIN`、既定 5）、待ちの件数）
 - 直近1時間の batch を使わない実行（`$WIZ_BROWSER_HOME`、`~/.wiz-browser`、リポジトリの全 worktree を探します。順番待ちには数えません）
 - 実行予定の batch（順番待ちの列の順に、終了した batch と同じ1行で。次のものから順に全部）
