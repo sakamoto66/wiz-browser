@@ -41,7 +41,7 @@ function fake({ others = 0, passes = true } = {}) {
         const log = join(run.env.WIZ_BROWSER_HOME, "runs", "now", "hotel_filter.jsonl");
         write(
           log,
-          { type: "model_call", provider: "typesafe", input_tokens: 1_000_000 },
+          { type: "call", provider: "typesafe", input_tokens: 1_000_000 },
           { type: "run_end", verified: true },
         );
       }

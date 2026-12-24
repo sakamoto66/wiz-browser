@@ -74,7 +74,7 @@ function jevInputTokens(home: string): number {
     const dir = join(home, "runs", stamp);
     for (const file of list(dir).filter((name) => name.endsWith(".jsonl"))) {
       for (const line of jsonLines(join(dir, file)) as Json[]) {
-        if (line?.type === "model_call" && line.provider === "typesafe") total += line.input_tokens ?? 0;
+        if (line?.type === "call" && line.provider === "typesafe") total += line.input_tokens ?? 0;
       }
     }
   }

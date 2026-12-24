@@ -573,7 +573,8 @@ async function runPending(
   // The browser a normal run resolves to (WIZ_BROWSER_ENGINE, then the browsers.json default, then auto), recorded
   // like the tool and model so the dashboard can show it from registration on. A temporary headed Chrome login
   // does not change it, and neither does a browser a host asks for in one call.
-  const browser = batch.sharedBrowser ? SHARED_BROWSER_NAME : resolveEngine({});
+  const named = batch.sharedBrowser ? SHARED_BROWSER_NAME : batch.arms ? "dedicated-chrome" : null;
+  const browser = named ?? resolveEngine({});
   const registration = register(
     deps.registry(),
     { out, cwd: process.cwd(), agent: adapter.name, model: batch.model, browser, commit: batch.commit, parallel },
