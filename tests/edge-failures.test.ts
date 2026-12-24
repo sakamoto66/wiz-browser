@@ -28,6 +28,22 @@ test("evaluate surfaces a closed browser or dropped connection as it is, not as 
   expect((error as Error).message).toBe("Browser has been closed");
 });
 
+test("evaluate surfaces 'Inspected target navigated or closed' as the original error, not StalePage", async () => {
+  const browser = browserWithSend(async () => {
+    throw new Error("Protocol error (Runtime.evaluate): Inspected target navigated or closed");
+  });
+  const error = await browser.evaluate("scrollY").catch((e: unknown) => e);
+  expect(error).not.toBeInstanceOf(StalePage);
+  expect((error as Error).message).toBe("Protocol error (Runtime.evaluate): Inspected target navigated or closed");
+});
+
+test("evaluate still reports 'Inspected target navigated' without closure as StalePage", async () => {
+  const browser = browserWithSend(async () => {
+    throw new Error("Protocol error (Runtime.evaluate): Inspected target navigated");
+  });
+  await expect(browser.evaluate("scrollY")).rejects.toThrow(StalePage);
+});
+
 test("evaluate keeps a JavaScript exception in the page as StalePage", async () => {
   const browser = browserWithSend(async () => ({ exceptionDetails: { text: "ReferenceError" } }));
   await expect(browser.evaluate("missing()")).rejects.toThrow(StalePage);
@@ -56,6 +72,34 @@ test("a scroll aims the wheel at the middle of the visible viewport", async () =
   const page = {} as Page;
   await dispatchAction(ctx, action, page, null);
   expect(dispatched).toEqual([expect.objectContaining({ type: "mouseWheel", x: 400, y: 300, deltaY: 200 })]);
+});
+
+test.each([
+  ["throws", async () => Promise.reject(new Error("Page.getLayoutMetrics not supported"))],
+  ["omits cssVisualViewport", async () => ({})],
+  ["returns non-positive dimensions", async () => ({ cssVisualViewport: { clientWidth: 0, clientHeight: 600 } })],
+])("scroll falls back to (550, 650) when Page.getLayoutMetrics %s", async (_label, metrics) => {
+  const dispatched: Record<string, unknown>[] = [];
+  let scrollY = 0;
+  const ctx = {
+    page: {} as never,
+    downloads: {} as never,
+    call: vi.fn(async (method: string, params: Record<string, unknown> = {}) => {
+      if (method === "Page.getLayoutMetrics") return await metrics();
+      if (method === "Input.dispatchMouseEvent") {
+        dispatched.push(params);
+        scrollY = 200;
+      }
+      return undefined;
+    }),
+    evaluate: vi.fn(async () => scrollY),
+    evaluateFor: vi.fn(),
+    frames: {} as never,
+    switchTab: vi.fn(),
+  } as unknown as ActionContext;
+  const action = { id: "s1", kind: "scroll", delta: 200, label: "Scroll" } as unknown as Action;
+  await dispatchAction(ctx, action, {} as Page, null);
+  expect(dispatched).toEqual([expect.objectContaining({ type: "mouseWheel", x: 550, y: 650, deltaY: 200 })]);
 });
 
 test("a Jev connection failure keeps its error name and system code in the diagnostic, not the URL", async () => {

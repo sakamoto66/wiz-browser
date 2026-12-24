@@ -44,7 +44,8 @@ import type { OpenOptions, PageCheck, PageClosedInfo } from "./types.ts";
 import { DEFAULT_VIEWPORT, resolveViewport, type Viewport } from "./viewport.ts";
 
 /** What Chrome and the Playwright protocol say when a navigation replaced the context under an evaluation. */
-const NAVIGATED = /Execution context was destroyed|Cannot find context with specified id|Inspected target navigated/i;
+const NAVIGATED =
+  /Execution context was destroyed|Cannot find context with specified id|Inspected target navigated(?! or closed)/i;
 
 export {
   asset,
@@ -572,17 +573,16 @@ export class Browser {
       this.closing = true;
       this.cancelPendingPageCloses();
       if (this.browser) {
-        // Closing the connection ends its sessions. While one intercepts requests, detaching it first makes Lightpanda 1.1.0
-        // nightly answer out of turn, and Playwright ends the process on that. A context made for this session alone is
-        // closed as a context: the endpoint and the sessions sharing it are not this session's to end.
+        // Closing the connection ends its sessions. Detaching an intercepting tab session first makes Lightpanda 1.1.0
+        // nightly answer out of turn. An ownContext is closed as a context without ending the shared endpoint.
         if (this.ownContext) await this.context?.close().catch(() => {});
         else if (this.attached && !this.guarded) await this.cdp?.detach().catch(() => {});
         this.contextGuard?.close();
         this.contextGuard = null;
-        await this.browser.close().catch(() => {});
-        // After close: an attached browser outlives the connection, and its guard must go with this session.
+        // Detach before close so the browser-wide guard drops while the CDP connection is still open.
         await this.browserCdp?.detach().catch(() => {});
         this.browserCdp = null;
+        await this.browser.close().catch(() => {});
       }
     }
   }

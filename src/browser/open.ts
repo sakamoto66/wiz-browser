@@ -89,8 +89,8 @@ export async function openAttachedBrowser(
     contextGuard?.close();
     if (ownContext) await context?.close().catch(() => {});
     else if (attached) await cdp?.detach().catch(() => {});
-    await browser.close().catch(() => {});
     await browserCdp?.detach().catch(() => {});
+    await browser.close().catch(() => {});
     throw error;
   }
 }

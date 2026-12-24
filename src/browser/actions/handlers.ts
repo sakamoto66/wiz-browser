@@ -24,6 +24,30 @@ interface ActionHandler {
 
 const SCROLL_WAIT_MS = 500;
 const SCROLL_POLL_MS = 25;
+const SCROLL_FALLBACK = { x: 550, y: 650 };
+
+async function scrollCenter(ctx: ActionContext): Promise<{ x: number; y: number }> {
+  try {
+    const metrics = (await ctx.call("Page.getLayoutMetrics")) as {
+      cssVisualViewport?: { clientWidth?: unknown; clientHeight?: unknown };
+    } | null;
+    const width = metrics?.cssVisualViewport?.clientWidth;
+    const height = metrics?.cssVisualViewport?.clientHeight;
+    if (
+      typeof width === "number" &&
+      Number.isFinite(width) &&
+      width > 0 &&
+      typeof height === "number" &&
+      Number.isFinite(height) &&
+      height > 0
+    ) {
+      return { x: Math.floor(width / 2), y: Math.floor(height / 2) };
+    }
+  } catch {
+    // Engines without Page.getLayoutMetrics or cssVisualViewport fall back to a default point.
+  }
+  return SCROLL_FALLBACK;
+}
 
 async function click(ctx: ActionContext, x: number, y: number): Promise<void> {
   for (const type of ["mousePressed", "mouseReleased"]) {
@@ -89,11 +113,11 @@ const ACTION_HANDLERS: Record<string, ActionHandler> = {
         before = undefined;
       }
       // The wheel goes to the middle of the visible viewport: a fixed point can fall outside a small one.
-      const { cssVisualViewport: view } = await ctx.call("Page.getLayoutMetrics");
+      const { x, y } = await scrollCenter(ctx);
       await ctx.call("Input.dispatchMouseEvent", {
         type: "mouseWheel",
-        x: Math.floor(view.clientWidth / 2),
-        y: Math.floor(view.clientHeight / 2),
+        x,
+        y,
         deltaX: 0,
         deltaY: action.delta,
       });
