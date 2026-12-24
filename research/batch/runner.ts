@@ -131,15 +131,23 @@ export async function waitForOpenMcpShutdown(
 /** Why a run with no host-initiated run_end stopped, from how acpx ended, untracked logs, and what the host said last. */
 /**
  * The usage and the session's model a run records. acpx's own usage is used when a count in it is above zero (a host may
- * fill in zeros); the keys only the session record has, such as Pi's cost, are kept beside it. Without a count, the
- * session record's usage is used, and the reported zeros when there is none.
+ * fill in zeros); positive session counts and keys only the session record has, such as Pi's cost, are not overwritten
+ * by zeros from acpx. Without a count, the session record's usage is used, and the reported zeros when there is none.
  */
 export function usageAndModel(
   reported: UsageCounts | null,
   record: { usage: UsageCounts | null; model: string | null } | null,
 ): { usage: UsageCounts | null; session_model?: string } {
   const counted = reported && Object.values(reported).some((value) => value > 0) ? reported : null;
-  const usage = counted ? { ...record?.usage, ...counted } : (record?.usage ?? reported ?? null);
+  let usage: UsageCounts | null;
+  if (counted) {
+    usage = { ...record?.usage };
+    for (const [key, value] of Object.entries(counted)) {
+      if (value > 0 || (usage[key] ?? 0) <= 0) usage[key] = value;
+    }
+  } else {
+    usage = record?.usage ?? reported ?? null;
+  }
   return { usage, ...(record?.model ? { session_model: record.model } : {}) };
 }
 

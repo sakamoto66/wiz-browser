@@ -1160,6 +1160,7 @@ describe("research/batch.ts", () => {
           JSON.stringify({ defaultProvider: "openai", defaultModel: "gpt-6-luna" }),
         );
         expect(piDefaultModel(env)).toBe("openai/gpt-6-luna");
+        expect(pi.callerModel?.({ ...defaults, env })).toBe("openai/gpt-6-luna");
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
@@ -1257,6 +1258,19 @@ describe("research/batch.ts", () => {
       const record = { usage: { inputTokens: 7, costTotal: 0.5 }, model: "openai/gpt-6-luna" };
       expect(usageAndModel({ inputTokens: 2, outputTokens: 0 }, record)).toEqual({
         usage: { inputTokens: 2, costTotal: 0.5, outputTokens: 0 },
+        session_model: "openai/gpt-6-luna",
+      });
+      // A zero in a partial acpx usage report must not overwrite a positive session count.
+      expect(
+        usageAndModel(
+          { inputTokens: 0, outputTokens: 60, totalTokens: 60 },
+          {
+            usage: { inputTokens: 100, outputTokens: 50, totalTokens: 150, costTotal: 0.5 },
+            model: "openai/gpt-6-luna",
+          },
+        ),
+      ).toEqual({
+        usage: { inputTokens: 100, outputTokens: 60, totalTokens: 60, costTotal: 0.5 },
         session_model: "openai/gpt-6-luna",
       });
       expect(usageAndModel({ inputTokens: 0, outputTokens: 0 }, record)).toEqual({

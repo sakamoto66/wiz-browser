@@ -99,7 +99,7 @@ export const pi: AgentAdapter = {
   name: "pi",
   // No default of our own: callerModel names the model Pi itself is configured to start with, so a run records (and passes) the same one.
   defaultModel: null,
-  callerModel: (deps) => deps.piDefaultModel(),
+  callerModel: (deps) => deps.piDefaultModel(deps.env),
   sessionRecord: (sessionId, env) => piSessionRecord(sessionId, env),
   confirmed: false,
   mcp: "acpx",

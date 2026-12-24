@@ -176,7 +176,7 @@ export interface Deps {
   defaultAgent(): AgentName;
   parentModel(): string | null;
   /** Pi's configured startup model (`provider/model`); null when Pi names none. */
-  piDefaultModel(): string | null;
+  piDefaultModel(env?: Record<string, string | undefined>): string | null;
   /** The environment the batch reads its settings from, and the children inherit from; process.env by default. */
   env: Record<string, string | undefined>;
   /** The IDs in the WebArena dataset. */

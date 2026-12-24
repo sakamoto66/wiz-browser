@@ -85,7 +85,7 @@ export const defaults: Deps = {
   now: Date.now,
   defaultAgent: () => detectCallerAgent(),
   parentModel: () => opencodeParentModel(),
-  piDefaultModel: () => piDefaultModel(process.env),
+  piDefaultModel,
   env: process.env,
   webarenaIds: () => {
     const { config } = loadConfig(null);
