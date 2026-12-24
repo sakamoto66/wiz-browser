@@ -284,7 +284,9 @@ export function localEngine(name: string, def: LocalDef, label?: string): Engine
         });
         child.on("error", () => {});
         child.unref();
-        pid = child.pid as number;
+        // spawn reports a failure (such as a missing program) as an error event, and leaves no pid.
+        if (child.pid === undefined) throw new SessionError(`${label ?? name} could not be started.`);
+        pid = child.pid;
         children.set(pid, child);
       } catch (error) {
         discard();

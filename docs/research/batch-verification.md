@@ -13,7 +13,7 @@
 | `session: new`（使い捨てプロファイル） | 起動文で指定。実際の値（ログの `run_start.session`）は batch が照合しない。acpx は `exec`（保存セッションを作らない1ターン）で起動する |
 | 質問・権限確認の扱い | 権限は `--approve-all` で全許可。質問に答える仕組みはない（固定文を送る追加ターンも実装しない）。`run_end` がなく、`end_turn` で止まり、最後の発言が `?` か `？` で終わる実行は `needs_input`（コードの判定。実機で質問を起こしていない）とし、成功に数えない。判定は `run_end` の有無で足り、最終判断は `verify()` |
 | 失敗も記録し、自動再試行しない | 時間切れ（acpx の終了コード 3、または上限の 2 分後に batch が kill）・起動失敗も 1 行になる。ただし batch 自体が中断された実行は行が残らず、再実行でやり直される（セッション内の再計画は wiz-browser の試行上限に従う） |
-| 変える変数は 1 つ。条件が違う回は比較しない | **commit と agent 混在だけ強制**。DIR に HEAD と違う commit の行や異種 `agent` の行があれば停止し、開始時と各実行の直前に未コミット変更・未追跡ファイル（git の無視対象を除く）があるか、実行の間に HEAD が動いても停止する。再実行で飛ばす判定は `agent`・`task`・`n`・`profile`・`model` で（acpx では `profile` の lean は「同梱スキル無効」だけで、旧と同じ意味ではない）、版や環境変数が違っても同じ DIR の行を流用するので、条件を変えたら新しい `--out` を使う |
+| 変える変数は 1 つ。条件が違う回は比較しない | **commit と agent 混在だけ強制**。DIR に HEAD と違う commit の行や異種 `agent` の行があれば停止し、開始時と各実行の直前に、実行に持ち込まれるファイル（`carried`：docs・tests・指示ファイル・`.env*`・`.claude/settings.local.json`・サイト記憶・承認前の Playbook などを除く）に未コミット変更や未追跡ファイルがあるか、実行の間に HEAD が動いても停止する。再実行で飛ばす判定は `agent`・`task`・`n`・`profile`・`model` で（acpx では `profile` の lean は「同梱スキル無効」だけで、旧と同じ意味ではない）、版や環境変数が違っても同じ DIR の行を流用するので、条件を変えたら新しい `--out` を使う |
 | wiz-browser 自身のコードが直接呼び出し（`claude -p`・`codex exec`・`agy -p` など）と各社 SDK を使わない | **研究検証に限り acpx 経由を許可**（AGENTS.md）。ホストの認証方式（ログインか API キーか）は AI ツール側に一任し、wiz-browser は制御・検査・記録しない。子の環境は許可リスト方式（`*_API_KEY` 系は AI ツールが環境変数のキーで接続できるよう通す。ライセンスキー・トークン・呼び出し元のセッション印は渡さない。`TYPESAFE_API_KEY`・各ホストの設定フォルダ・プロキシ・システム変数は渡す）。配布する CLI とスキルは対象外 |
 | ユーザー環境の差を持ち込まない | **エージェントごとに一部**。acpx のオプションと環境変数で可能な範囲だけ分け、残りは行の `isolation` に記録する（§2） |
 | 項目を記録する | **一部**。下の表 |
@@ -31,7 +31,7 @@
 | 構成・モデル | `via`（`"mcp"`）、`agent`（`claude` / `codex` / `agy` / `opencode` / `pi`）、`profile`、`model`、`session_model`。`model` は `[--model MODEL]` の指定値（または既定モデル）で、実際に応答したモデルではない。`session_model` は Pi のセッションで最後に応答した `provider/model`（取れない場合は行に出ない） |
 | acpx | `acpx_version`（`research/batch/acpx.ts` の `ACPX_VERSION`＝0.24.0、開始時に `--version` で照合）、`adapter`・`adapter_pinned`（claude は 0.95.0、codex は `@agentclientprotocol/codex-acp@1.13.1` に固定、pi は範囲指定のまま。codex の固定は `--agent "npx -y …@1.13.1"` で実機確認）、`agent_launch`、`agent_version`（agy・opencode のみ）、`agent_confirmed`（batch でタスクを実行した実績があるホストだけ true）、`exit_code`（0・1・2・3=時間切れ・5=権限拒否・130）、`stop_reason`、`acp_session_id`、`acpx_log`（`DIR/acpx/TASK-N.ndjson`）、`acpx_error` |
 | 分離 | `isolation` = `{applied, not_applied}`（§2）。エージェントごとに異なる |
-| commit | `commit`（HEAD）。起動直前は未コミット変更なし。実行中の変更は行になく、ログの `run_start.git.dirty` |
+| commit | `commit`（HEAD）。起動直前は実行に持ち込まれるファイル（`carried`）に未コミット変更・未追跡ファイルなし。実行中の変更は行になく、ログの `run_start.git.dirty` |
 | 版 | Chrome の版は行になく、ログの `run_start.chrome`。`batch_node_version` は batch プロセスの Node |
 | Jev のモデル | 行になく、ログの `call` の `model`（応答にあればその値）。既定の指定は `jev-1.16.0`（`TYPESAFE_MODEL` で変えられる） |
 | 終了理由 | `end_reason`（`run_end`・`shutdown`・`closed_by_page`・`timeout`・`interrupted`・`permission_denied`・`acpx_error`・`wrapper_bypassed`・`needs_input`・`no_run_end`・`launch_failed`。意味は tools.md の表）、`untracked_logs`（ラッパー未経由の `.jsonl` がある場合）、`error`。`run_end` があれば終了コードが非 0 でも `run_end` |
@@ -60,7 +60,7 @@ acpx の `--format json` の出力には、claude のアカウントのメール
 | ログ | `--format json` を `DIR/acpx/TASK-N.ndjson` に保存。`_auth/status_update` 行を落とし、他のメールは `[email]` に置換。stderr も同様 | `_auth/status_update` 以外の行に組織名が出ないことは**未確認**（メールは正規表現で置換）。保存ログにメールがないことは確認 |
 | 進捗 | run ごとにダッシュボードの表を端末に出す。ダッシュボードは自動で開かない（別端末で `npm run progress`） | コード |
 
-`--out` はリポジトリ外か git の無視対象でなければ拒否する。未追跡の文書なども未コミット扱いで拒否するので、専用の worktree から実行する。無視対象のファイルと、実行中に変えて戻したファイルは検出しない。
+`--out` はリポジトリ外か git の無視対象でなければ拒否する。実行に持ち込まれるファイルの未コミット変更・未追跡ファイルは拒否する（docs など持ち込まれないものは対象外）ので、専用の worktree から実行する。無視対象のファイルと、実行中に変えて戻したファイルは検出しない。
 
 比較する回では `TYPESAFE_MODEL` で Jev のモデルを固定する。acpx は親の環境を子へ継承するので、batch を起動するシェルで指定すれば届く見込みだが、wiz-browser までの到達は実機で未確認なので、実行後に各ログの `call` の `model` を確かめる。モデルは行にも再実行の判定にも含まれないので、変えるときは新しい `--out` を使う。
 

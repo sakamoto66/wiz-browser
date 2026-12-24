@@ -65,8 +65,11 @@ jobs:
             echo "No workflow changes; skipping actionlint."
             exit 0
           fi
-          curl -sSL https://raw.githubusercontent.com/rhysd/actionlint/main/scripts/download-actionlint.bash | bash -s -- 1.7.7 /tmp
-          /tmp/actionlint "${changed[@]}"
+          # Pinned release tarball, checked against the SHA-256 published in the v1.7.7 checksums file.
+          curl -sSfL -o "$RUNNER_TEMP/actionlint.tar.gz" https://github.com/rhysd/actionlint/releases/download/v1.7.7/actionlint_1.7.7_linux_amd64.tar.gz
+          echo "023070a287cd8cccd71515fedc843f1985bf96c436b7effaecce67290e7e0757  $RUNNER_TEMP/actionlint.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" "${changed[@]}"
 
       - name: Dependency review (vulnerability and license gate)
         uses: actions/dependency-review-action@v5

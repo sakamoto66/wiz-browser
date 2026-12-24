@@ -339,6 +339,14 @@ export function readBatches(file: string): BatchRecord[] {
   }
 }
 
+/**
+ * The starts of the batch's --out folder, latest first. A resumed batch is a new start on the same folder: its runs
+ * and the earlier start's runs are one set, and the earlier start's runs that the resume made are not counted twice.
+ */
+export function startsOf(batches: BatchRecord[], batch: BatchRecord): BatchRecord[] {
+  return batches.filter((one) => one.out === batch.out).sort((a, b) => b.id - a.id);
+}
+
 /** How long a batch's claim to open the dashboard holds before the dashboard itself has said that it runs. */
 const CLAIM_MS = 30_000;
 

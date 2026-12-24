@@ -118,7 +118,8 @@ export function runAcpx(args: string[], run: AcpxRun, spawnFn: typeof spawn = sp
       cancel();
       running.delete(child);
       await Promise.all([out.end(), err.end()]);
-      const said = message.text();
+      // The last two messages: the answer may end the one before a short closing line.
+      const said = message.recent();
       done({ code, killed, ...(said ? { said } : {}), ...(error ? { error } : {}) });
     };
     child.on("error", (error) => void finish(null, error.message));

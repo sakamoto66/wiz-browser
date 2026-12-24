@@ -87,6 +87,17 @@ export async function postMultipart(
   return sendWithRetry(fetchJson, headers, request, request.length, rawBody, signal);
 }
 
+/**
+ * Why the connection failed, for the run log only: the error's name and, when fetch gives one, its system code
+ * (such as ETIMEDOUT or ECONNRESET). The message and the URL are left out.
+ */
+function connectionReason(error: unknown): string {
+  const name = error instanceof Error ? error.name : "unknown";
+  const cause = error instanceof Error ? (error.cause as { code?: unknown } | undefined) : undefined;
+  const code = typeof cause?.code === "string" && /^[A-Z_]+$/.test(cause.code) ? cause.code : null;
+  return code ? `${name}:${code}` : name;
+}
+
 async function sendWithRetry(
   fetchJson: Fetch,
   headers: Record<string, string>,
@@ -109,9 +120,9 @@ async function sendWithRetry(
         ...(rawBody ? { rawBody } : {}),
         signal,
       });
-    } catch {
+    } catch (error) {
       if (externalSignal?.aborted) throw abortError(externalSignal);
-      throw new PolicyError("Jev connection failed; no action executed.");
+      throw new PolicyError("Jev connection failed; no action executed.", { connection: connectionReason(error) });
     }
     if (externalSignal?.aborted) throw abortError(externalSignal);
     if ([429, 503, 529].includes(response.status) && attempt < 2) {

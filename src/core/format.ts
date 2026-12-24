@@ -5,6 +5,11 @@ export function quote(value: unknown): string {
   return toJson(value);
 }
 
+/** The option's own label: a dropdown option is shown as its last ` → ` segment. */
+export function optionLabel(label: unknown): string {
+  return String(label).split(" → ").at(-1) as string;
+}
+
 /** Strings as they are, anything else as JSON. */
 export function show(value: unknown): string {
   return typeof value === "string" ? value : quote(value);

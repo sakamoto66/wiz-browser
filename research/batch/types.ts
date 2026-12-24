@@ -71,7 +71,7 @@ export interface TaskSource {
   /** Present when the run's host is to be an ordinary user of the skills, not a reader of a research skill. */
   workspace?(job: Job): Workspace;
   env(job: Job, options: Options): Record<string, string>;
-  /** After the host exits, from what it said last; what it returns is added to the run's line. */
+  /** After the host exits, from its last messages; what it returns is added to the run's line. */
   afterRun?(job: Job, out: string, said: string): Json;
   /** The run logs to watch: one per started run. */
   logs(job: Job, home: string, out: string): string[];
@@ -132,7 +132,7 @@ export interface AcpxExit {
   killed: boolean;
   /** Why it did not start, when it did not. */
   error?: string;
-  /** The host's last message before the log's masking; absent when there was none. Never stored as it is. */
+  /** Up to the host's last two messages joined by a newline, before the log's masking; absent when there was none. Never stored as it is. */
   said?: string;
 }
 
