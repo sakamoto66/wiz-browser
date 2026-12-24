@@ -9,7 +9,7 @@
 
 import { execFileSync } from "node:child_process";
 import { basename, join, sep } from "node:path";
-import { type BatchRecord, type RunRecord, readBatches } from "../batch/registry.ts";
+import { type BatchRecord, type RunRecord, readBatches, startsOf } from "../batch/registry.ts";
 import { list } from "../batch/shared.ts";
 import { type Summary, summarize } from "../batch/summary.ts";
 import { webarenaDir } from "../batch/tasks/webarena.ts";
@@ -103,8 +103,7 @@ function startedLine(batch: BatchRecord, now: number): string {
   return `  Started at ${time(batch.startedAt, now)} with ${batch.agent}${model}${browser}.`;
 }
 
-function openLines(batch: BatchRecord, kept: Kept, now: number): string[] {
-  const summary = summarize(batch);
+function openLines(batch: BatchRecord, summary: Summary, kept: Kept, now: number): string[] {
   const running = batch.runs.filter((run) => run.state === "running");
   const waiting = batch.runs.filter((run) => run.state === "waiting").length;
   // ▷ while beforeAll runs (sites starting, bookmarks resetting), ▶ once the runs themselves are under way.
@@ -124,15 +123,14 @@ function batchLine(batch: BatchRecord, summary: Summary): string {
 
 const ENDS: Record<string, string> = { stopped: "  stopped with error", dead: "  process disappeared" };
 
-function endedLine(batch: BatchRecord): string {
-  const summary = summarize(batch);
+function endedLine(batch: BatchRecord, summary: Summary): string {
   const gone = summary.missing ? "  results file missing" : "";
   const how = ENDS[batch.endReason ?? ""] ?? "";
   return `${batchLine(batch, summary)}${how}${gone}`;
 }
 
 /** A batch waiting for its turn: the same one line as an ended batch, without how it ended. */
-const scheduledLine = (batch: BatchRecord): string => batchLine(batch, summarize(batch));
+const scheduledLine = (batch: BatchRecord, summary: Summary): string => batchLine(batch, summary);
 
 const MANUAL_RESULT: Record<string, string> = {
   ok: "✓",
@@ -173,21 +171,30 @@ export function screen(kept: Kept, now: number): string {
     open.reduce((sum, batch) => sum + batch.runs.filter((run) => run.state === state).length, 0);
   const manual = manualRuns(batches, kept, now);
   const ended = batches.filter((batch) => batch.endReason !== null).slice(0, ENDED_SHOWN);
+  const summaries = new Map<string, Summary>();
+  /** The counts of a batch's --out folder: a resumed batch shares its runs with the start it resumes. */
+  const folderSummary = (batch: BatchRecord): Summary => {
+    const cached = summaries.get(batch.out);
+    if (cached) return cached;
+    const summary = summarize(...startsOf(batches, batch));
+    summaries.set(batch.out, summary);
+    return summary;
+  };
   // One blank line between the screen's major sections.
   const lines = [
     `Running tasks ${count("running")}　waiting ${count("waiting")}`,
     "",
     "Running batches",
-    ...(current ? openLines(current, kept, now) : ["  None"]),
+    ...(current ? openLines(current, folderSummary(current), kept, now) : ["  None"]),
     "",
     "Runs outside batches",
     ...(manual.length > 0 ? manual.map((run) => manualLine(run, now)) : ["  None"]),
     "",
     "Scheduled batches",
-    ...(scheduled.length > 0 ? scheduled.map(scheduledLine) : ["  None"]),
+    ...(scheduled.length > 0 ? scheduled.map((batch) => scheduledLine(batch, folderSummary(batch))) : ["  None"]),
     "",
     "Ended batches (latest)",
-    ...(ended.length > 0 ? ended.map(endedLine) : ["  None"]),
+    ...(ended.length > 0 ? ended.map((batch) => endedLine(batch, folderSummary(batch))) : ["  None"]),
   ];
   return `${lines.join("\n")}\n`;
 }

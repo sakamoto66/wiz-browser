@@ -172,7 +172,7 @@ function checkResults(
       throw new Error("--out must be outside the repository or ignored by git");
     }
   }
-  const commit = cleanCommit(deps);
+  const commit = cleanCommit(deps, playbooksArm === "on");
   const existing = jsonLines(results);
   const other = existing.find((row) => row.commit !== commit);
   if (other) throw new Error(`${results} has a run of commit ${other.commit}, not HEAD ${commit}. Use a new --out.`);
@@ -309,7 +309,8 @@ async function runQueued(
   await source.load?.(job, deps);
   const web = await leaseWeb(job, source, deps);
   try {
-    if (cleanCommit(deps) !== commit) throw new Error(`HEAD moved from ${commit} during the batch. Stopped.`);
+    if (cleanCommit(deps, batch.playbooks === "on") !== commit)
+      throw new Error(`HEAD moved from ${commit} during the batch. Stopped.`);
   } catch (error) {
     await web?.release();
     throw error;
