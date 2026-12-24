@@ -17,7 +17,6 @@ import { autoPrune } from "../storage/runs.ts";
 import * as session from "../storage/session.ts";
 import {
   attachDriver,
-  createPolicy,
   defaultLog,
   detachPersistentDriver,
   forgetAllPagesClosed,
@@ -166,8 +165,6 @@ export async function openNewSession(
       "TYPESAFE_API_KEY is not set. Export TYPESAFE_API_KEY in your shell profile and restart your coding agent.",
     );
   }
-  const precheck = createPolicy();
-  await precheck.close?.();
 
   const rawViewport = playbookViewport ?? matchedPb?.viewport ?? matchedSite?.viewport;
   const viewport = rawViewport ? parseViewport(rawViewport, "playbook.viewport") : resolveViewport();

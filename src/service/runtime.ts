@@ -593,7 +593,7 @@ export function validateUploadPath(rawPath: string, cwd = process.cwd()): string
   return real;
 }
 
-export function createPolicy(signal?: AbortSignal): Policy {
+function createPolicy(signal?: AbortSignal): Policy {
   return deps.policy(signal ? { signal } : undefined);
 }
 
