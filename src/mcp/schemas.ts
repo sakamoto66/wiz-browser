@@ -251,8 +251,6 @@ export const MCP_TOOLS: Tool[] = [
         url: { type: "string" },
         profile: { type: "string" },
         save: { type: "boolean" },
-        dry_run: { type: "boolean" },
-        keep_approved: { type: "boolean" },
         host: { type: "string" },
         lesson: { type: "string" },
         clear: { type: "boolean" },

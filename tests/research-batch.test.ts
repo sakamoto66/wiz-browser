@@ -1038,6 +1038,14 @@ describe("research/batch.ts", () => {
           args: ["mcp"],
           env_vars: CODEX_MCP_ENV_VARS,
         });
+        for (const key of [
+          "WIZ_BROWSER_PLAN_KNOWLEDGE",
+          "WIZ_BROWSER_MEMORY_SITE",
+          "WIZ_BROWSER_MEMORY_USE",
+          "WIZ_BROWSER_REVIEW",
+        ]) {
+          expect(CODEX_MCP_ENV_VARS).toContain(key);
+        }
         expect(JSON.parse(call.files[".wiz-browser-guard/rules.json"]).patterns).toContain("eval_result\\.json");
         expect(row.isolation.applied.guard).toContain("PreToolUse hook");
         expect(row.isolation.applied.wiz_browser_mcp).toContain("CODEX_CONFIG");

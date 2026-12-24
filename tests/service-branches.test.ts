@@ -827,7 +827,7 @@ test("needs_plan on a whole-list page carries list evidence and a suggested skel
       text: "Plans\nAlpha €30\nBeta €21\nAll plans are shown.",
       w: 1280,
       h: 720,
-      scroll: { y: 0, h: 720, height: 3000 },
+      scroll: { y: 0, height: 3000 },
       actions: [
         { id: "n", kind: "click", node: 1, role: "button", label: "Next page" },
         { id: "c", kind: "click", node: 2, role: "button", label: "Choose Alpha" },
