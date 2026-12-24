@@ -3,6 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 import { finalizeHar, isStaticAssetUrl, trimHarFile, trimHarLog } from "../research/webarena/har-trim.ts";
+import { createWebArenaMcpHooks } from "../research/webarena-wiz-browser.ts";
+import type * as session from "../src/storage/session.ts";
 
 const dirs: string[] = [];
 function tempDir(): string {
@@ -39,6 +41,7 @@ describe("isStaticAssetUrl", () => {
 
   test("keeps URLs whose path webarena-verified might split differently", () => {
     expect(isStaticAssetUrl("http://h/a;x=1.js")).toBe(false);
+    expect(isStaticAssetUrl("http://h/a;x=1/b.js")).toBe(false);
     expect(isStaticAssetUrl("ws://h/a.js")).toBe(true);
     expect(isStaticAssetUrl("http://h/a.js ")).toBe(false);
     expect(isStaticAssetUrl("/relative/a.js")).toBe(false);
@@ -135,5 +138,30 @@ describe("trimHarFile and finalizeHar", () => {
 
   test("finalizeHar returns null when the task has no HAR", () => {
     expect(finalizeHar(tempDir(), "network.har")).toBeNull();
+  });
+
+  test("createWebArenaMcpHooks trims the HAR when finalizing on session close", async () => {
+    const dir = tempDir();
+    const perRun = join(dir, "network-20260101T000000-000-aaaaaa.har");
+    const doc = {
+      log: {
+        version: "1.2",
+        entries: [
+          entry("http://h/app.js", "text/javascript", "x".repeat(100)),
+          entry("http://h/p", "text/html", "<p>hi</p>"),
+        ],
+      },
+    };
+    writeFileSync(perRun, JSON.stringify(doc), { mode: 0o600 });
+
+    const hooks = createWebArenaMcpHooks();
+    const fallback = await hooks.onCloseFallback?.("wa-mcp-trim", {
+      meta: { webarena: { task_dir: dir, trace_file_name: "network.har" } },
+    } as session.State);
+    await fallback?.after?.();
+
+    const canonical = JSON.parse(readFileSync(join(dir, "network.har"), "utf8")) as typeof doc;
+    expect(canonical.log.entries.map((e) => e.request.url)).toEqual(["http://h/p"]);
+    expect(canonical.log.entries[0]?.response.content).not.toHaveProperty("text");
   });
 });

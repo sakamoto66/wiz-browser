@@ -49,15 +49,15 @@ interface HarEntry {
 
 /**
  * True only when webarena-verified would certainly see this URL's path as a static asset. Any URL whose path it might
- * split differently (whitespace or control characters, `;` in the last segment) is kept, since keeping an entry the
- * evaluator ignores changes nothing.
+ * split differently (whitespace or control characters, `;` in the path) is kept, since keeping an entry the evaluator
+ * ignores changes nothing.
  */
 export function isStaticAssetUrl(url: string): boolean {
   if (url !== url.trim() || /[\t\r\n]/.test(url)) return false;
   const match = ABSOLUTE_URL.exec(url);
   if (!match) return false;
   const path = match[1];
-  if (path.lastIndexOf(";") > path.lastIndexOf("/")) return false;
+  if (path.includes(";")) return false;
   return STATIC_SUFFIXES.some((suffix) => path.endsWith(suffix));
 }
 
