@@ -44,7 +44,7 @@ test("a process that dies fails its calls, has its sessions cleared, and is repl
   await worker.close();
 });
 
-test("runWorker updates inFlightCloses from onPrepared so shutdown waits past 500ms", async () => {
+test("runWorker updates inFlightCloses from onPrepared so shutdown waits past non-close grace", async () => {
   const dir = tmpPath();
   mkdirSync(dir, { recursive: true });
   const marker = join(dir, "after-finished");
@@ -59,7 +59,9 @@ test("runWorker updates inFlightCloses from onPrepared so shutdown waits past 50
         return {
           args: { action: "close", session: "missing-session" },
           after: async () => {
-            await new Promise((r) => setTimeout(r, 800));
+            // Exceeds non-close shutdown wait (500ms pre-abort + 500ms post-abort + 100ms send delay)
+            // while staying within the close-call wait window (500ms + 2000ms).
+            await new Promise((r) => setTimeout(r, 1500));
             writeFileSync(${JSON.stringify(marker)}, "done");
           },
         };
