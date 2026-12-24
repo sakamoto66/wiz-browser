@@ -33,32 +33,36 @@ function piSessionUsage(sessionId: string | null, env: Record<string, string | u
   if (!sessionId) return null;
   const dir = env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent");
   const sessions = join(dir, "sessions");
-  const file = list(sessions)
-    .flatMap((part) => list(join(sessions, part)).map((name) => join(sessions, part, name)))
-    .find((path) => path.endsWith(`_${sessionId}.jsonl`));
-  if (!file) return null;
-  const total: UsageCounts = {};
-  const add = (key: string, value: unknown) => {
-    if (typeof value === "number") total[key] = (total[key] ?? 0) + value;
-  };
-  for (const entry of jsonLines(file)) {
-    const usage = entry?.message?.usage;
-    if (!usage || typeof usage !== "object") continue;
-    add("inputTokens", usage.input);
-    add("outputTokens", usage.output);
-    add("cachedReadTokens", usage.cacheRead);
-    add("cachedWriteTokens", usage.cacheWrite);
-    add("thoughtTokens", usage.reasoning);
-    add(
-      "totalTokens",
-      usage.totalTokens ??
-        [usage.input, usage.output, usage.cacheRead, usage.cacheWrite].reduce<number>(
-          (sum, value) => sum + (typeof value === "number" ? value : 0),
-          0,
-        ),
-    );
+  try {
+    const file = list(sessions)
+      .flatMap((part) => list(join(sessions, part)).map((name) => join(sessions, part, name)))
+      .find((path) => path.endsWith(`_${sessionId}.jsonl`));
+    if (!file) return null;
+    const total: UsageCounts = {};
+    const add = (key: string, value: unknown) => {
+      if (typeof value === "number") total[key] = (total[key] ?? 0) + value;
+    };
+    for (const entry of jsonLines(file)) {
+      const usage = entry?.message?.usage;
+      if (!usage || typeof usage !== "object") continue;
+      add("inputTokens", usage.input);
+      add("outputTokens", usage.output);
+      add("cachedReadTokens", usage.cacheRead);
+      add("cachedWriteTokens", usage.cacheWrite);
+      add("thoughtTokens", usage.reasoning);
+      add(
+        "totalTokens",
+        usage.totalTokens ??
+          [usage.input, usage.output, usage.cacheRead, usage.cacheWrite].reduce<number>(
+            (sum, value) => sum + (typeof value === "number" ? value : 0),
+            0,
+          ),
+      );
+    }
+    return Object.keys(total).length > 0 ? total : null;
+  } catch {
+    return null;
   }
-  return Object.keys(total).length > 0 ? total : null;
 }
 
 /**
