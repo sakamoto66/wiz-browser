@@ -115,8 +115,8 @@ export function trimHarFile(path: string): TrimStats | null {
  * Trims the run's newest per-run HAR, then copies it onto the canonical trace name (what `materializeHar` does).
  * Trimming is idempotent, so calling this again on a finished run changes nothing.
  */
-export function finalizeHar(taskDir: string, traceName: string, onlyFileName?: string): string | null {
-  const source = newestHarFile(taskDir, traceName, onlyFileName);
+export function finalizeHar(taskDir: string, traceName: string): string | null {
+  const source = newestHarFile(taskDir, traceName);
   if (source) trimHarFile(source);
-  return materializeHar(taskDir, traceName, onlyFileName);
+  return materializeHar(taskDir, traceName);
 }
