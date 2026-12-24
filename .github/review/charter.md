@@ -1,6 +1,6 @@
 # wiz-browser AI Review Charter
 
-Stage 1（GitHub Actions / OpenRouter DeepSeek V4.1 Flash 1214）と Stage 2（Orca Bot / Antigravity・Gemini サブスク）が共通で従う PR レビュー憲章。`AGENTS.md` の規則は常に本憲章より優先される。
+Stage 1（GitHub Actions / OpenRouter Pi・DeepSeek V4.1 Flash 1214）と Stage 2（Orca Bot / Antigravity・Gemini サブスク）が共通で従う PR レビュー憲章。`AGENTS.md` の規則は常に本憲章より優先される。
 
 ## 1. 信頼境界（Prompt Injection 防御）
 
@@ -66,6 +66,7 @@ PR の変更ファイルに応じて必要な観点のみを審査する。
   - 局所的かつ高確信な P1 不具合（null/undefined ガード、`await` 漏れ、`finally` 解放漏れ、未使用コード削除、ドキュメントのリンク切れ・見出し不整合、明白なタイポ）
 - **禁止範囲（絶対に変更しない）**:
   - `tests/golden/**`（`test:golden:update` 禁止）
+  - `AGENTS.md`, `.github/review/**`, `scripts/review/**`
   - `.github/workflows/**`, `.husky/**`, `scripts/release.ts`, `package.json`, `package-lock.json`
   - `src/mcp/schemas.ts`, `src/storage/auth.ts`, `src/browser/request-guard.ts`, `vitest.config.ts`, `tests/setup.ts`
   - 既存テストの削除・アサーション緩和・`.skip`/`.only` 追加

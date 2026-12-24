@@ -26,7 +26,8 @@ interface GhComment {
   body: string;
 }
 
-const FAILOVER_GRACE_MS = 3 * 60 * 1000;
+// Longer than a Stage 1 run (about 7 minutes, 15 at most for the agent).
+const FAILOVER_GRACE_MS = 20 * 60 * 1000;
 
 function gh(args: string[]): string {
   return execFileSync("gh", args, { encoding: "utf8" }).trim();
@@ -66,7 +67,7 @@ function main(): void {
     const ageMs = now - Date.parse(pr.updatedAt);
 
     // Wait briefly if Stage 1 GHA is still running on a brand-new commit without the deep-needed label.
-    if (!hasDeepLabel && !state.needsStage2 && !stage1DoneForHead && ageMs < FAILOVER_GRACE_MS) {
+    if (!hasDeepLabel && !stage1DoneForHead && ageMs < FAILOVER_GRACE_MS) {
       continue;
     }
 

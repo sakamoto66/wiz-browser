@@ -61,9 +61,16 @@ const FORBIDDEN_AUTOFIX_EXACT = new Set([
   "package-lock.json",
   "vitest.config.ts",
   "tests/setup.ts",
+  "AGENTS.md",
 ]);
 
-const FORBIDDEN_AUTOFIX_PREFIXES = ["tests/golden/", ".github/workflows/", ".husky/"];
+const FORBIDDEN_AUTOFIX_PREFIXES = [
+  "tests/golden/",
+  ".github/workflows/",
+  ".github/review/",
+  "scripts/review/",
+  ".husky/",
+];
 
 export function createInitialState(deterministicRisk: RiskLevel = "low"): ReviewState {
   return {
