@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { ViewChoice } from "./browser/index.ts";
-import { quote, show } from "./core/format.ts";
+import { optionLabel, quote, show } from "./core/format.ts";
 import type { Downloaded, HistoryEntry, Page, Plan } from "./core/types.ts";
 import { actionSpace, checklistText, offscreen } from "./policies/base.ts";
 import { type Collected, MAX_COLLECTED } from "./scans/collect.ts";
@@ -90,7 +90,7 @@ function optionLines(element: Record<string, any>, maxOptions: number | undefine
   const opts = element.options ?? [];
   const shown = maxOptions !== undefined ? opts.slice(0, maxOptions) : opts;
   const lines: string[] = shown.map(
-    (option: { index: unknown; label: unknown }) => `  [${option.index}] ${String(option.label).split(" → ").at(-1)}`,
+    (option: { index: unknown; label: unknown }) => `  [${option.index}] ${optionLabel(option.label)}`,
   );
   if (opts.length > shown.length) {
     lines.push(`  ... ${opts.length - shown.length} more options (run observe --all to list all)`);

@@ -5,7 +5,7 @@
  */
 
 import { describeItem, unmetRequires } from "../core/checklist.ts";
-import { quote } from "../core/format.ts";
+import { optionLabel, quote } from "../core/format.ts";
 import {
   type Action,
   Decision,
@@ -143,9 +143,7 @@ function compactElement(element: Element): string {
     }
   }
   if ("options" in element && Array.isArray(element.options)) {
-    const opts = element.options.map(
-      (o: { index: string; label: string }) => `${o.index}:${String(o.label).split(" → ").at(-1) as string}`,
-    );
+    const opts = element.options.map((o: { index: string; label: string }) => `${o.index}:${optionLabel(o.label)}`);
     parts.push(`options=[${opts.join(", ")}]`);
   }
   if (Array.isArray(element.operations) && element.operations.length > 0) {
