@@ -9,7 +9,9 @@
       "scripts/**/*.ts",
       "assets/snapshot/*.js",
       "*.ts",
-      "*.json"
+      "*.json",
+      "research/**/*.json",
+      ".github/**/*.json"
     ]
   },
   "formatter": {
