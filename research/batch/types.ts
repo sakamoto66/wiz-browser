@@ -255,6 +255,11 @@ export interface AgentAdapter {
    */
   callerModel?(deps: Deps): string | null;
   /**
+   * Token usage for a run's session when acpx's prompt result carries none (Pi), summed per key
+   * from the host's own session record; null when no record can be read for that session.
+   */
+  usageFromSession?(sessionId: string | null, env: Record<string, string | undefined>): UsageCounts | null;
+  /**
    * The settings a host reads from its working directory, written to `.claude/settings.json` (Claude's), with the
    * run's environment. Absent for a host that has none; its guard/MCP files are then in `runFiles`.
    */
