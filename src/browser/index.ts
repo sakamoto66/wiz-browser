@@ -43,6 +43,9 @@ import { type ConsoleEntry, type NetworkEntry, TelemetryTracker } from "./teleme
 import type { OpenOptions, PageCheck, PageClosedInfo } from "./types.ts";
 import { DEFAULT_VIEWPORT, resolveViewport, type Viewport } from "./viewport.ts";
 
+/** What Chrome and the Playwright protocol say when a navigation replaced the context under an evaluation. */
+const NAVIGATED = /Execution context was destroyed|Cannot find context with specified id|Inspected target navigated/i;
+
 export {
   asset,
   type ConsoleEntry,
@@ -67,6 +70,7 @@ export class Browser {
   private ownContext = false;
   private endpoint: NonNullable<OpenOptions["endpoint"]> | null = null;
   private contextGuard: ContextGuard | null = null;
+  private browserCdp: CDPSession | null = null;
   private onPageClosed: ((info: PageClosedInfo) => void) | null = null;
   private closing = false;
   private browserDisconnected = false;
@@ -131,6 +135,7 @@ export class Browser {
       instance.cdp = opened.cdp;
       instance.ownContext = opened.ownContext;
       instance.contextGuard = opened.contextGuard;
+      instance.browserCdp = opened.browserCdp;
       instance.endpoint =
         options.endpoint ?? (options.port != null ? { url: `http://127.0.0.1:${options.port}`, headers: {} } : null);
       opened.browser.on("disconnected", () => {
@@ -320,10 +325,15 @@ export class Browser {
     }
     this.guarded = allow;
     await guardDocuments(this.cdp, () => this.guarded ?? []);
+    let session: CDPSession | null = null;
     try {
-      await guardDocuments(await this.browser.newBrowserCDPSession(), () => this.guarded ?? []);
+      session = await this.browser.newBrowserCDPSession();
+      await guardDocuments(session, () => this.guarded ?? []);
+      // Kept, not detached here: Fetch stays on only while this session is attached. close() detaches it.
+      this.browserCdp = session;
     } catch {
       // No browser-wide session, or no Fetch on it: the tab's guard is what there is.
+      await session?.detach().catch(() => {});
     }
   }
 
@@ -388,8 +398,12 @@ export class Browser {
         returnByValue: true,
         awaitPromise: options.awaitPromise ?? false,
       });
-    } catch {
-      throw new StalePage("Document changed during evaluation");
+    } catch (error) {
+      // Only a navigation makes the observation stale. A closed browser or a dropped connection is not, and retrying
+      // it would end as "Page did not settle", so it surfaces as it is.
+      if (error instanceof Error && NAVIGATED.test(error.message))
+        throw new StalePage("Document changed during evaluation");
+      throw error;
     }
     if (response.exceptionDetails) throw new StalePage("Document changed during evaluation");
     return response.result?.value ?? null;
@@ -566,6 +580,9 @@ export class Browser {
         this.contextGuard?.close();
         this.contextGuard = null;
         await this.browser.close().catch(() => {});
+        // After close: an attached browser outlives the connection, and its guard must go with this session.
+        await this.browserCdp?.detach().catch(() => {});
+        this.browserCdp = null;
       }
     }
   }

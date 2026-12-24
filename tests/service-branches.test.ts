@@ -1816,3 +1816,21 @@ test("performClose still writes run_end with har_error and clears session when s
   expect(session.load("lesson-throw-close")).toBeNull();
   expect(readEnds(lessonErrState.log)[0]).toMatchObject({ status: "done", har_entries: 3 });
 });
+
+test("MCP-exit fallback also closes a session on disk left by a dead MCP process, and leaves a live one alone", async () => {
+  const orphan = seedFakeSession("mcp-999999999-orphan1");
+  const otherLive = seedFakeSession(`mcp-${process.ppid}-live0001`);
+  const seen: string[] = [];
+  await closeOpenSessionsForShutdown(async (sid) => {
+    seen.push(sid);
+    return { hooks: {} };
+  });
+  expect(seen).toContain("mcp-999999999-orphan1");
+  expect(seen).not.toContain(`mcp-${process.ppid}-live0001`);
+  expect(orphan.id).toBe("mcp-999999999-orphan1");
+  expect(otherLive.id).toBe(`mcp-${process.ppid}-live0001`);
+  session.use("mcp-999999999-orphan1");
+  session.clear();
+  session.use(`mcp-${process.ppid}-live0001`);
+  session.clear();
+});

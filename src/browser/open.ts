@@ -23,6 +23,8 @@ export interface OpenedBrowser {
   ownContext: boolean;
   /** Context-scoped allowed_domains guard on a shared CDP endpoint, when active. */
   contextGuard: ContextGuard | null;
+  /** The browser-wide session carrying the document guard, when one was made. The Browser detaches it on close. */
+  browserCdp: CDPSession | null;
 }
 
 async function selectRunTab(context: BrowserContext, tabs: TabManager, fresh: boolean): Promise<PlaywrightPage> {
@@ -52,6 +54,7 @@ export async function openAttachedBrowser(
   let ownContext = false;
   let harStarted = false;
   let contextGuard: ContextGuard | null = null;
+  let browserCdp: CDPSession | null = null;
   try {
     if (options.freshContext) {
       context = await browser.newContext(options.viewport ? { viewport: { ...options.viewport } } : undefined);
@@ -72,20 +75,22 @@ export async function openAttachedBrowser(
       if (ownContext) {
         contextGuard = await guardContextDocuments(resolvedEndpoint, cdp, () => allow);
       } else {
-        await guardDocuments(await browser.newBrowserCDPSession(), () => allow); // Before any page opens.
+        browserCdp = await browser.newBrowserCDPSession();
+        await guardDocuments(browserCdp, () => allow); // Before any page opens.
       }
     }
     if (options.viewport) await setViewport(cdp, options.viewport.width, options.viewport.height);
     watchContext(context);
     if (url) await page.goto(url, { waitUntil: "load" });
     await tabs.rememberTab(context, page, attached, keepsTab);
-    return { browser, context, page, cdp, ownContext, contextGuard };
+    return { browser, context, page, cdp, ownContext, contextGuard, browserCdp };
   } catch (error) {
     if (harStarted && options.har && context) await stopHar(context, options.har).catch(() => {});
     contextGuard?.close();
     if (ownContext) await context?.close().catch(() => {});
     else if (attached) await cdp?.detach().catch(() => {});
     await browser.close().catch(() => {});
+    await browserCdp?.detach().catch(() => {});
     throw error;
   }
 }
@@ -104,7 +109,7 @@ export async function openThrowawayBrowser(
     const cdp = await context.newCDPSession(page);
     watchContext(context);
     if (url) await page.goto(url, { waitUntil: "load" });
-    return { browser, context, page, cdp, ownContext: false, contextGuard: null };
+    return { browser, context, page, cdp, ownContext: false, contextGuard: null, browserCdp: null };
   } catch (error) {
     await browser.close().catch(() => {});
     throw error;

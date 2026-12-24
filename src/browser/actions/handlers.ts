@@ -88,10 +88,12 @@ const ACTION_HANDLERS: Record<string, ActionHandler> = {
       } catch {
         before = undefined;
       }
+      // The wheel goes to the middle of the visible viewport: a fixed point can fall outside a small one.
+      const { cssVisualViewport: view } = await ctx.call("Page.getLayoutMetrics");
       await ctx.call("Input.dispatchMouseEvent", {
         type: "mouseWheel",
-        x: 550,
-        y: 650,
+        x: Math.floor(view.clientWidth / 2),
+        y: Math.floor(view.clientHeight / 2),
         deltaX: 0,
         deltaY: action.delta,
       });
