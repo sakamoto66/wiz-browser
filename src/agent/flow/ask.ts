@@ -58,6 +58,11 @@ export async function askJev({ run, checklist, values, options }: Loop, focus: s
       }
     : run.activePlan();
   const decision = await run.policy.choose(values.markPage(run.page), active, history);
+  if (active !== run.plan && active.missed_viewport_urls?.length) {
+    run.plan.missed_viewport_urls = [
+      ...new Set([...(run.plan.missed_viewport_urls ?? []), ...active.missed_viewport_urls]),
+    ];
+  }
   throwIfAborted(options.signal);
   run.decision = decision;
   run.flushCalls();
