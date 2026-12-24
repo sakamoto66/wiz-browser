@@ -16,6 +16,7 @@ import { type Page, type Policy, PolicyError } from "../core/types.ts";
 import * as workspace from "../core/workspace.ts";
 import { loadBrowsers } from "../engines/config.ts";
 import { chooseEngine, engineFor } from "../engines/index.ts";
+import { alive } from "../engines/process.ts";
 import { actionSpace } from "../policies/base.ts";
 import { JevPolicy } from "../policies/jev.ts";
 import { loadPlaybook, notFoundMessage, type Playbook } from "../storage/playbook.ts";
@@ -328,6 +329,23 @@ export function liveDriverFor(id: string): Driver | undefined {
 
 export function liveSessionIds(): string[] {
   return [...liveDrivers.keys()];
+}
+
+/**
+ * Sessions left on disk that no live driver in this process holds: those this process started and then lost (a
+ * restarted worker), and those whose MCP process has exited. A session of another live MCP process is not this one's
+ * to close. A CLI session (no MCP process in its id) belongs to its command.
+ */
+export function orphanedSessionIds(): string[] {
+  return session
+    .active()
+    .map(([sid]) => sid)
+    .filter((sid) => {
+      const owner = /^mcp-(\d+)-/.exec(sid);
+      if (!owner) return false;
+      const pid = Number(owner[1]);
+      return pid === process.pid || !alive(pid);
+    });
 }
 
 export function enablePersistentMode(on = true): void {

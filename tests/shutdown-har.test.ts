@@ -33,6 +33,32 @@ test("Browser.close still sets closing and closes browser when stopHar throws", 
   expect(instance.contextGuard).toBeNull();
 });
 
+test("Browser.close detaches browserCdp before closing the browser connection", async () => {
+  const order: string[] = [];
+  const detach = vi.fn(async () => {
+    order.push("browserCdp.detach");
+  });
+  const browserClose = vi.fn(async () => {
+    order.push("browser.close");
+  });
+  const instance = Object.create(Browser.prototype) as Record<string, unknown>;
+  instance.closing = false;
+  instance.browserDisconnected = false;
+  instance.ownContext = false;
+  instance.attached = true;
+  instance.guarded = ["example.test"];
+  instance.contextGuard = null;
+  instance.browserCdp = { detach };
+  instance.pendingPageCloseTimers = new Set();
+  instance.pendingPageCloseResolvers = new Set();
+  instance.browser = { close: browserClose };
+  instance.stopHar = vi.fn(async () => null);
+
+  await (instance as unknown as { close(): Promise<void> }).close();
+  expect(order).toEqual(["browserCdp.detach", "browser.close"]);
+  expect(instance.browserCdp).toBeNull();
+});
+
 test("openAttachedBrowser calls stopHar and removes partial HAR on setup failure after startHar succeeds", async () => {
   const harPath = join(tmpPath(), "network.har");
   const partPath = `${harPath}.part-${process.pid}`;
@@ -80,6 +106,65 @@ test("openAttachedBrowser calls stopHar and removes partial HAR on setup failure
     expect(stopHar).toHaveBeenCalledTimes(1);
     expect(existsSync(partPath)).toBe(false);
     expect(browserClose).toHaveBeenCalledTimes(1);
+  } finally {
+    connectSpy.mockRestore();
+  }
+});
+
+test("openAttachedBrowser detaches browserCdp before closing the browser when setup fails", async () => {
+  const order: string[] = [];
+  const browserCdp = {
+    on: vi.fn(),
+    send: vi.fn(async () => ({})),
+    detach: vi.fn(async () => {
+      order.push("browserCdp.detach");
+    }),
+  };
+  const pageCdp = { detach: vi.fn(async () => {}) };
+  const fakePage = {
+    goto: vi.fn(async () => {
+      throw new Error("goto boom");
+    }),
+  };
+  const fakeContext = {
+    pages: () => [],
+    newPage: async () => fakePage,
+    newCDPSession: async () => pageCdp,
+    close: vi.fn(async () => {}),
+  };
+  const fakeBrowser = {
+    contexts: () => [fakeContext],
+    newContext: async () => fakeContext,
+    newBrowserCDPSession: async () => browserCdp,
+    close: vi.fn(async () => {
+      order.push("browser.close");
+    }),
+  };
+  const connectSpy = vi.spyOn(chromium, "connectOverCDP").mockResolvedValueOnce(fakeBrowser as never);
+  const tabs = {
+    findPlaceholder: vi.fn(async () => {}),
+    openTabs: () => [],
+    rememberTab: vi.fn(async () => {}),
+  };
+
+  try {
+    await expect(
+      openAttachedBrowser(
+        "https://example.test",
+        {
+          endpoint: { url: "http://127.0.0.1:9222", headers: {} },
+          allowedDomains: ["example.test"],
+          newTabIfNone: true,
+        },
+        tabs as never,
+        () => {},
+        async () => {},
+        true,
+        true,
+      ),
+    ).rejects.toThrow("goto boom");
+
+    expect(order).toEqual(["browserCdp.detach", "browser.close"]);
   } finally {
     connectSpy.mockRestore();
   }

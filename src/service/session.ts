@@ -32,6 +32,7 @@ import {
   liveSessionIds,
   markCloseQueued,
   markSessionClosing,
+  orphanedSessionIds,
   registerInteractiveAbort,
   releasePersistentLockIfUnused,
   requireActiveSession,
@@ -310,7 +311,13 @@ export async function closeOpenSessionsForShutdown(
   let waitedForInProgressClose = false;
   let abortedInFlight = false;
   const sids = [
-    ...new Set([...liveSessionIds(), ...closingSessions.keys(), ...getPendingOpeningIds(), ...getActiveSessionOpIds()]),
+    ...new Set([
+      ...liveSessionIds(),
+      ...closingSessions.keys(),
+      ...getPendingOpeningIds(),
+      ...getActiveSessionOpIds(),
+      ...orphanedSessionIds(),
+    ]),
   ];
   await Promise.allSettled(
     sids.map(async (sid) => {
