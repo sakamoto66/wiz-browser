@@ -552,17 +552,21 @@ export class Browser {
   }
 
   async close(): Promise<void> {
-    await this.stopHar();
-    this.closing = true;
-    this.cancelPendingPageCloses();
-    if (!this.browser) return;
-    // Closing the connection ends its sessions. While one intercepts requests, detaching it first makes Lightpanda 1.1.0
-    // nightly answer out of turn, and Playwright ends the process on that. A context made for this session alone is
-    // closed as a context: the endpoint and the sessions sharing it are not this session's to end.
-    if (this.ownContext) await this.context?.close().catch(() => {});
-    else if (this.attached && !this.guarded) await this.cdp?.detach().catch(() => {});
-    this.contextGuard?.close();
-    this.contextGuard = null;
-    await this.browser.close().catch(() => {});
+    try {
+      await this.stopHar();
+    } finally {
+      this.closing = true;
+      this.cancelPendingPageCloses();
+      if (this.browser) {
+        // Closing the connection ends its sessions. While one intercepts requests, detaching it first makes Lightpanda 1.1.0
+        // nightly answer out of turn, and Playwright ends the process on that. A context made for this session alone is
+        // closed as a context: the endpoint and the sessions sharing it are not this session's to end.
+        if (this.ownContext) await this.context?.close().catch(() => {});
+        else if (this.attached && !this.guarded) await this.cdp?.detach().catch(() => {});
+        this.contextGuard?.close();
+        this.contextGuard = null;
+        await this.browser.close().catch(() => {});
+      }
+    }
   }
 }

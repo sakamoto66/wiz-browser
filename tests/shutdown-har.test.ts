@@ -1,0 +1,86 @@
+/** Regression tests for HAR cleanup and Browser.close() finality. */
+
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { chromium } from "playwright-core";
+import { expect, test, vi } from "vitest";
+import { Browser } from "../src/browser/index.ts";
+import { openAttachedBrowser } from "../src/browser/open.ts";
+import { tmpPath } from "./helpers.ts";
+
+test("Browser.close still sets closing and closes browser when stopHar throws", async () => {
+  const browserClose = vi.fn(async () => {});
+  const contextClose = vi.fn(async () => {});
+  const instance = Object.create(Browser.prototype) as Record<string, unknown>;
+  instance.closing = false;
+  instance.browserDisconnected = false;
+  instance.ownContext = true;
+  instance.attached = true;
+  instance.guarded = false;
+  instance.contextGuard = { close: vi.fn() };
+  instance.pendingPageCloseTimers = new Set();
+  instance.pendingPageCloseResolvers = new Set();
+  instance.context = { close: contextClose };
+  instance.browser = { close: browserClose };
+  instance.stopHar = vi.fn(async () => {
+    throw new Error("stopHar boom");
+  });
+
+  await expect((instance as unknown as { close(): Promise<void> }).close()).rejects.toThrow("stopHar boom");
+  expect(instance.closing).toBe(true);
+  expect(contextClose).toHaveBeenCalledTimes(1);
+  expect(browserClose).toHaveBeenCalledTimes(1);
+  expect(instance.contextGuard).toBeNull();
+});
+
+test("openAttachedBrowser calls stopHar and removes partial HAR on setup failure after startHar succeeds", async () => {
+  const harPath = join(tmpPath(), "network.har");
+  const partPath = `${harPath}.part-${process.pid}`;
+  const startHar = vi.fn(async () => {
+    mkdirSync(dirname(partPath), { recursive: true });
+    writeFileSync(partPath, '{"log":{"version":"1.2","entries":[]}}');
+  });
+  const stopHar = vi.fn(async () => {});
+  const browserClose = vi.fn(async () => {});
+  const fakeContext = {
+    pages: () => [],
+    tracing: { startHar, stopHar },
+    newPage: async () => {
+      throw new Error("newPage boom");
+    },
+    close: vi.fn(async () => {}),
+  };
+  const fakeBrowser = {
+    contexts: () => [fakeContext],
+    newContext: async () => fakeContext,
+    close: browserClose,
+  };
+  const connectSpy = vi.spyOn(chromium, "connectOverCDP").mockResolvedValueOnce(fakeBrowser as never);
+
+  const tabs = {
+    findPlaceholder: vi.fn(async () => {}),
+    openTabs: () => [],
+    rememberTab: vi.fn(async () => {}),
+  };
+
+  try {
+    await expect(
+      openAttachedBrowser(
+        "https://example.test",
+        { endpoint: { url: "http://127.0.0.1:9222", headers: {} }, har: harPath, newTabIfNone: true },
+        tabs as never,
+        () => {},
+        async () => {},
+        true,
+        true,
+      ),
+    ).rejects.toThrow("newPage boom");
+
+    expect(startHar).toHaveBeenCalledTimes(1);
+    expect(stopHar).toHaveBeenCalledTimes(1);
+    expect(existsSync(partPath)).toBe(false);
+    expect(browserClose).toHaveBeenCalledTimes(1);
+  } finally {
+    connectSpy.mockRestore();
+  }
+});

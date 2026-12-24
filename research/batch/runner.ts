@@ -73,13 +73,21 @@ async function startManagedBrowser(job: Job, task: TaskSource, env: Record<strin
 
 const FALLBACK_STATUSES = new Set(["shutdown", "closed_by_page"]);
 
+/** Matches the MCP server's session-worker shutdown window (`CLOSE_MS` in `src/mcp/worker-client.ts`). */
+const DEFAULT_MCP_SHUTDOWN_WAIT_MS = 30_000;
+
+/** True when a `ps` command line belongs to an MCP server or `mcp-worker` using `runDir`. */
+export function isLiveMcpLine(line: string, runDir: string): boolean {
+  return line.includes(runDir) && /(?:^|\s)mcp(?:-worker)?(?:\s|$)/.test(line);
+}
+
 function hasLiveMcpForRunDir(runDir: string): boolean {
   try {
     const out = execFileSync("ps", ["-ww", "-eo", "args="], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
     });
-    return out.split(/\r?\n/).some((line) => line.includes(runDir) && /(?:^|\s)mcp(?:\s|$)/.test(line));
+    return out.split(/\r?\n/).some((line) => isLiveMcpLine(line, runDir));
   } catch {
     return false;
   }
@@ -102,7 +110,7 @@ export async function waitForOpenMcpShutdown(
   if (!hasLive(runDir)) return;
   const sleepFn = options.sleep ?? sleep;
   const nowFn = options.now ?? Date.now;
-  const deadline = nowFn() + (options.maxMs ?? 5000);
+  const deadline = nowFn() + (options.maxMs ?? DEFAULT_MCP_SHUTDOWN_WAIT_MS);
   while (nowFn() < deadline) {
     await sleepFn(100);
     if (!hasLive(runDir)) return;

@@ -150,41 +150,50 @@ async function performClose(
           : status === "shutdown"
             ? "MCP exited without session close"
             : status);
-    // Once all tabs have closed, verify() has no live page to read: record the fact, do not attempt it.
-    const { verified, evidence } = effectivePageClosed
-      ? { verified: null, evidence: undefined }
-      : await runVerifyHook(sid, state, hooks);
-
-    const lessonNote = keepCandidate(state, input.lesson);
-    const review = reviewRun(state, status);
-
-    const harResult = state.har?.path ? await finishHar(sid, state.har.path) : null;
-    if (
-      ((status === "done" && !effectivePageClosed && verified !== false && doneIsEvidenced(state, input, verified)) ||
-        (status === "shutdown" && verified === true)) &&
-      memoryEnabled() &&
-      Array.isArray(state.history) &&
-      state.history.length > 0
-    ) {
+    const tryQuiet = <T>(fn: () => T): T | undefined => {
       try {
-        new SiteMemory(undefined, memoryUseEnabled()).confirm(state.history);
+        return fn();
       } catch {
-        // Memory I/O failures must never abort run_end recording.
+        return undefined;
       }
-    }
-
-    const actionsCount = agent.executed(state.history ?? []).length;
-    const runEvidence = effectivePageClosed
-      ? {
-          page_closed: true,
-          page_closed_url: safeUrl(effectivePageClosed.url),
-          snapshot_url: safeUrl(state.page?.url),
-          snapshot_title: state.page?.title ?? null,
-          snapshot_step: actionsCount,
-        }
-      : evidence;
-
+    };
+    let lessonNote: string | null = null;
+    let review: ReturnType<typeof reviewRun> | undefined;
     try {
+      // Once all tabs have closed, verify() has no live page to read: record the fact, do not attempt it.
+      const { verified, evidence } = effectivePageClosed
+        ? { verified: null, evidence: undefined }
+        : await runVerifyHook(sid, state, hooks);
+      lessonNote = tryQuiet(() => keepCandidate(state, input.lesson)) ?? null;
+      review = tryQuiet(() => reviewRun(state, status));
+      const harPath = state.har?.path;
+      const harResult = harPath
+        ? await finishHar(sid, harPath).catch((error) => ({
+            entries: recordedEntries(harPath),
+            error: error instanceof Error ? error.message : String(error),
+          }))
+        : null;
+      if (
+        ((status === "done" && !effectivePageClosed && verified !== false && doneIsEvidenced(state, input, verified)) ||
+          (status === "shutdown" && verified === true)) &&
+        memoryEnabled() &&
+        Array.isArray(state.history) &&
+        state.history.length > 0
+      ) {
+        tryQuiet(() => new SiteMemory(undefined, memoryUseEnabled()).confirm(state.history));
+      }
+
+      const actionsCount = agent.executed(state.history ?? []).length;
+      const runEvidence = effectivePageClosed
+        ? {
+            page_closed: true,
+            page_closed_url: safeUrl(effectivePageClosed.url),
+            snapshot_url: safeUrl(state.page?.url),
+            snapshot_title: state.page?.title ?? null,
+            snapshot_step: actionsCount,
+          }
+        : evidence;
+
       const recorder = new Recorder(state.log);
       try {
         recorder.event("run_end", {
@@ -202,24 +211,23 @@ async function performClose(
       } finally {
         recorder.close();
       }
+      return {
+        action: "close",
+        session: sid,
+        status,
+        attempts: state.plan?.attempt ?? 1,
+        log: state.log,
+        ...sessionArtifacts(state),
+        ...(verified !== null && !hooks.hideVerified ? { verified } : {}),
+        ...(lessonNote ? { note: lessonNote } : {}),
+        ...(review ? { review } : {}),
+      };
     } finally {
       await detachPersistentDriver(sid).catch(() => {});
       await session.stopChrome(state).catch(() => {});
       session.clear(sid);
       forgetAllPagesClosed(sid);
     }
-
-    return {
-      action: "close",
-      session: sid,
-      status,
-      attempts: state.plan?.attempt ?? 1,
-      log: state.log,
-      ...sessionArtifacts(state),
-      ...(verified !== null && !hooks.hideVerified ? { verified } : {}),
-      ...(lessonNote ? { note: lessonNote } : {}),
-      ...(review ? { review } : {}),
-    };
   } finally {
     markSessionClosing(sid, false);
     releasePersistentLockIfUnused(sid);

@@ -8,7 +8,7 @@ import {
   type Page as PlaywrightPage,
 } from "playwright-core";
 import { connectCdp } from "./connect.ts";
-import { startHar } from "./har.ts";
+import { startHar, stopHar } from "./har.ts";
 import { type ContextGuard, guardContextDocuments, guardDocuments } from "./request-guard.ts";
 import type { TabManager } from "./tabs.ts";
 import type { OpenOptions } from "./types.ts";
@@ -50,6 +50,7 @@ export async function openAttachedBrowser(
   let cdp: CDPSession | undefined;
   let context: BrowserContext | undefined;
   let ownContext = false;
+  let harStarted = false;
   let contextGuard: ContextGuard | null = null;
   try {
     if (options.freshContext) {
@@ -59,7 +60,10 @@ export async function openAttachedBrowser(
       context = browser.contexts()[0] ?? (await browser.newContext());
     }
     await tabs.findPlaceholder(context);
-    if (options.har) await startHar(context, options.har); // Before anything is asked for.
+    if (options.har) {
+      await startHar(context, options.har); // Before anything is asked for.
+      harStarted = true;
+    }
     const none = options.newTabIfNone && tabs.openTabs(context).length === 0;
     const page = none ? await context.newPage() : await selectRunTab(context, tabs, Boolean(url));
     cdp = await context.newCDPSession(page);
@@ -77,6 +81,7 @@ export async function openAttachedBrowser(
     await tabs.rememberTab(context, page, attached, keepsTab);
     return { browser, context, page, cdp, ownContext, contextGuard };
   } catch (error) {
+    if (harStarted && options.har && context) await stopHar(context, options.har).catch(() => {});
     contextGuard?.close();
     if (ownContext) await context?.close().catch(() => {});
     else if (attached) await cdp?.detach().catch(() => {});
