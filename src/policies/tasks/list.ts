@@ -55,7 +55,15 @@ export function parseMore(answers: Json, candidates: Candidate[]): string {
   return validateChoice(answers.more ?? {}, keys).choice;
 }
 
-/** The collection questions: one per item, MATCH or NO. The plan is in the state. */
+/**
+ * The collection's state: the plan, and the criterion with its rules once, for all the item questions of a batch.
+ * Each question repeating them cost about 150 tokens an item.
+ */
+export function collectState(page: Page, plan: Plan, criterion: string): Record<string, unknown> {
+  return { ...compareState(page, plan), collect_task: { criterion, rules: COLLECT_RULES } };
+}
+
+/** The collection questions: one per item, MATCH or NO. The criterion and rules are in the state. */
 export function buildCollect(criterion: string, rows: Row[]): Record<string, unknown> {
   const questions: Record<string, unknown> = {};
   for (const row of rows) {
@@ -65,7 +73,7 @@ export function buildCollect(criterion: string, rows: Row[]): Record<string, unk
         [MATCH, `It meets the criterion: ${criterion}`],
         [NO, "It does not, its text does not show it, or it is not an item of the list"],
       ]),
-      instructions: { criterion, item: row.text, rules: COLLECT_RULES },
+      instructions: { item: row.text },
     };
   }
   return questions;

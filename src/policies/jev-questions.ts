@@ -8,7 +8,7 @@ import type { Controls, Targets } from "./base.ts";
 import { chooseQuestions } from "./tasks/choose.ts";
 
 export { buildDetailLink, buildFieldMatch } from "./tasks/drilldown.ts";
-export { buildCollect, buildCompare, buildMore, compareState } from "./tasks/list.ts";
+export { buildCollect, buildCompare, buildMore, collectState, compareState } from "./tasks/list.ts";
 
 export function buildQuestions(
   plan: Plan,

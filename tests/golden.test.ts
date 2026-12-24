@@ -19,6 +19,7 @@ import {
   buildFieldMatch,
   buildMore,
   buildQuestions,
+  collectState,
   compareState,
 } from "../src/policies/jev-questions.ts";
 import { ROOT } from "./helpers.ts";
@@ -174,6 +175,7 @@ test("the collection and what Claude is told after it are as recorded", () => {
   golden(collectedLine({ ...collected, matched: 150, stopped: "limit" }), "collect", "line_limit");
   golden(describePlan(plan, null), "collect", "describe_plan");
   const page = pages.plans_reveal;
+  golden(toJson(collectState(page, plan, "200 GB and less than €40 a month")), "collect", "state");
   const [, targets, controls] = actionSpace(page.actions);
   const after = {
     ...plan,

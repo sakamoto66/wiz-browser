@@ -36,6 +36,7 @@ import {
   buildCollect,
   buildCompare,
   buildMore,
+  collectState,
   compareState,
   parseCompare,
   parseMatches,
@@ -117,7 +118,7 @@ export class JevPolicy implements Policy {
   }
 
   async collect(page: Page, plan: Plan, criterion: string, rows: Row[]): Promise<Set<string>> {
-    const answers = await this.ask(compareState(page, plan), buildCollect(criterion, rows), "collect");
+    const answers = await this.ask(collectState(page, plan, criterion), buildCollect(criterion, rows), "collect");
     return parseMatches(answers, "item", rows);
   }
 
