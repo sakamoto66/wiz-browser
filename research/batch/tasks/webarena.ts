@@ -104,7 +104,7 @@ export const webarenaSource: TaskSource = {
     const more = others.length ? `Other pages for this task: ${others.join(" ")} ` : "";
     return (
       `Use wiz-browser. ${intent} Start page: ${first} ${more}` +
-      `Use a new temporary session. I cannot answer questions or sign in while you work. ${ANSWER_FORMAT}`
+      `Use a new temporary session and close it when you finish. I cannot answer questions or sign in while you work. ${ANSWER_FORMAT}`
     );
   },
   env(job, { out }) {
