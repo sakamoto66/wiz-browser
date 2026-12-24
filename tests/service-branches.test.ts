@@ -1766,3 +1766,53 @@ test("browser_read summary says when it leaves part of the page out", async () =
     expect((await executeRead({ session: "hint" })).hint).toEqual(hint);
   }
 });
+
+test("performClose still writes run_end with har_error and clears session when stopHar or review throws", async () => {
+  const readEnds = (log: string) =>
+    readFileSync(log, "utf8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l))
+      .filter((l) => l.type === "run_end");
+
+  const harThrowState = seedFakeSession("har-throw-close", { har: { path: join(tmpPath(), "x.har") } });
+  vi.spyOn(session, "stopChrome").mockResolvedValue(undefined);
+  enablePersistentMode(true);
+  mockAttach({
+    observe: async () => harThrowState.page,
+    stopHar: async () => {
+      throw new Error("stopHar crashed");
+    },
+  });
+  await attachDriver(harThrowState, null, harThrowState.view, "har-throw-close");
+  await executeSession({ action: "close", session: "har-throw-close", status: "done" });
+  expect(session.load("har-throw-close")).toBeNull();
+  expect(readEnds(harThrowState.log)[0]).toMatchObject({ status: "done", har_error: "stopHar crashed" });
+
+  // keepCandidate / SiteMemory.recordLesson throwing must not skip finishHar or run_end.
+  vi.spyOn(SiteMemory.prototype, "recordLesson").mockImplementation(() => {
+    throw new Error("lesson write failed");
+  });
+  const lessonErrState = seedFakeSession("lesson-throw-close", {
+    har: { path: join(tmpPath(), "y.har") },
+    page: { url: "https://example.test/p", title: "P", text: "ok", actions: [] },
+  });
+  let harStopped = false;
+  mockAttach({
+    observe: async () => lessonErrState.page,
+    stopHar: async () => {
+      harStopped = true;
+      return { entries: 3 };
+    },
+  });
+  await attachDriver(lessonErrState, null, lessonErrState.view, "lesson-throw-close");
+  await executeSession({
+    action: "close",
+    session: "lesson-throw-close",
+    status: "done",
+    lesson: "Keep going",
+  });
+  expect(harStopped).toBe(true);
+  expect(session.load("lesson-throw-close")).toBeNull();
+  expect(readEnds(lessonErrState.log)[0]).toMatchObject({ status: "done", har_entries: 3 });
+});

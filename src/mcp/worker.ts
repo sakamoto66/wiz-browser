@@ -44,12 +44,17 @@ export function runWorker(toolHooks?: McpToolHooks): Promise<never> {
   async function answer({ id, name, args }: Extract<WorkerRequest, { id: number }>): Promise<void> {
     let reply: WorkerReply;
     let isClose = isCloseToolCall(name, args);
-    const run = dispatchMcpTool(name, args, toolHooks, {
-      isAbortingShutdown: () => aborting,
-      onPrepared: (prepared) => {
-        isClose = isCloseToolCall(name, prepared);
-      },
-    });
+    let run!: Promise<unknown>;
+    run = Promise.resolve().then(() =>
+      dispatchMcpTool(name, args, toolHooks, {
+        isAbortingShutdown: () => aborting,
+        onPrepared: (prepared) => {
+          isClose = isCloseToolCall(name, prepared);
+          if (isClose) inFlightCloses.add(run);
+          else inFlightCloses.delete(run);
+        },
+      }),
+    );
     inFlight.add(run);
     if (isClose) inFlightCloses.add(run);
     try {

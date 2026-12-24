@@ -1,6 +1,7 @@
 /** The MCP server's side of its session process, against a small script standing in for it. */
 
-import { mkdirSync, writeFileSync } from "node:fs";
+import { fork } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { sessionWorker } from "../src/mcp/worker-client.ts";
@@ -41,4 +42,52 @@ test("a process that dies fails its calls, has its sessions cleared, and is repl
   expect(session.load("gone")).toBeNull();
   expect(await worker.call("x", {})).not.toBe(first);
   await worker.close();
+});
+
+test("runWorker updates inFlightCloses from onPrepared so shutdown waits past non-close grace", async () => {
+  const dir = tmpPath();
+  mkdirSync(dir, { recursive: true });
+  const marker = join(dir, "after-finished");
+  const script = join(dir, "real-worker.ts");
+  const workerUrl = new URL("../src/mcp/worker.ts", import.meta.url).href;
+  writeFileSync(
+    script,
+    `import { writeFileSync } from "node:fs";
+    import { runWorker } from ${JSON.stringify(workerUrl)};
+    void runWorker({
+      async beforeTool() {
+        return {
+          args: { action: "close", session: "missing-session" },
+          after: async () => {
+            // Exceeds non-close shutdown wait (500ms pre-abort + 500ms post-abort + 100ms send delay)
+            // while staying within the close-call wait window (500ms + 2000ms).
+            await new Promise((r) => setTimeout(r, 1500));
+            writeFileSync(${JSON.stringify(marker)}, "done");
+          },
+        };
+      },
+    });`,
+  );
+  // Start real runWorker in a child process (with Node's native TS stripping).
+  const child = fork(script, [], { stdio: ["ignore", "ignore", "pipe", "ipc"] });
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("worker did not start")), 5000);
+    child.on("error", (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    // Give the worker one tick to attach its message listener, then send a non-close browser_session call
+    // whose beforeTool rewrites args to { action: "close" }, then immediately request shutdown.
+    setTimeout(() => {
+      clearTimeout(timer);
+      resolve();
+    }, 250);
+  });
+  child.send({ id: 1, name: "browser_session", args: { action: "list" } });
+  await new Promise((r) => setTimeout(r, 100));
+  child.send({ shutdown: true });
+  const exitCode = await new Promise<number | null>((resolve) => child.once("exit", resolve));
+  expect(exitCode).toBe(0);
+  expect(existsSync(marker)).toBe(true);
+  expect(readFileSync(marker, "utf8")).toBe("done");
 });

@@ -36,7 +36,7 @@ import { pi, piDefaultModel } from "../research/batch/agents/pi/index.ts";
 import { AutoParallelController, parseMemAvailable, parsePsiSomeAvg10 } from "../research/batch/auto-parallel.ts";
 import { defaults } from "../research/batch/deps.ts";
 import { MAX_RUNNING, readBatches, register } from "../research/batch/registry.ts";
-import { waitForOpenMcpShutdown } from "../research/batch/runner.ts";
+import { isLiveMcpLine, waitForOpenMcpShutdown } from "../research/batch/runner.ts";
 import { runCleanOf, taskVerifiedOf } from "../research/batch/sessions.ts";
 import { SHARED_BROWSER_NAME, sharedBrowserConfig } from "../research/batch/shared-browser.ts";
 import type { Json, RunFile } from "../research/batch/types.ts";
@@ -2375,9 +2375,17 @@ describe("research/batch/acpx-run.ts", () => {
     // so dir.remove and web.release only ran after check 3 saw MCP exit.
     expect(order).toEqual(["mcpCheck:1", "mcpCheck:2", "mcpCheck:3", "dir.remove", "web.release"]);
 
-    // Direct test with real idleProcess matching `<runDir>/bin/wiz-browser mcp`, verifying maxMs cap and ps detection.
+    // Direct test matching both `mcp` and `mcp-worker` lines and rejecting unrelated commands.
     const runDir = tmpPath();
-    const fakeMcp = await idleProcess(`${runDir}/bin/wiz-browser`, "mcp");
+    expect(isLiveMcpLine(`/usr/bin/node ${runDir}/bin/wiz-browser mcp`, runDir)).toBe(true);
+    expect(isLiveMcpLine(`/usr/bin/node ${runDir}/bin/wiz-browser mcp-worker`, runDir)).toBe(true);
+    expect(isLiveMcpLine(`/usr/bin/node ${runDir}/bin/wiz-browser mcp-worker --flag`, runDir)).toBe(true);
+    expect(isLiveMcpLine(`/usr/bin/node ${runDir}/bin/wiz-browser mcp-other`, runDir)).toBe(false);
+    expect(isLiveMcpLine(`/usr/bin/node /other/dir/bin/wiz-browser mcp-worker`, runDir)).toBe(false);
+    expect(isLiveMcpLine(`/usr/bin/node ${runDir}/bin/wiz-browser do`, runDir)).toBe(false);
+
+    // Direct test with real idleProcess matching `<runDir>/bin/wiz-browser mcp-worker`, verifying maxMs cap and ps detection.
+    const fakeMcp = await idleProcess(`${runDir}/bin/wiz-browser`, "mcp-worker");
     try {
       let time = 0;
       await waitForOpenMcpShutdown(runDir, {
