@@ -177,6 +177,8 @@ export interface Deps {
   parentModel(): string | null;
   /** Pi's configured startup model (`provider/model`); null when Pi names none. */
   piDefaultModel(): string | null;
+  /** The environment the batch reads its settings from, and the children inherit from; process.env by default. */
+  env: Record<string, string | undefined>;
   /** The IDs in the WebArena dataset. */
   webarenaIds(): number[];
   /** What a user would ask for a WebArena task, and the files its run and its answer need. */
@@ -255,10 +257,13 @@ export interface AgentAdapter {
    */
   callerModel?(deps: Deps): string | null;
   /**
-   * Token usage for a run's session when acpx's prompt result carries none (Pi), summed per key
-   * from the host's own session record; null when no record can be read for that session.
+   * What the host recorded for a run's session, for a host whose prompt result leaves its usage out (Pi): the usage
+   * summed per key, and the `provider/model` that answered last. Null when no record can be read for that session.
    */
-  usageFromSession?(sessionId: string | null, env: Record<string, string | undefined>): UsageCounts | null;
+  sessionRecord?(
+    sessionId: string | null,
+    env: Record<string, string | undefined>,
+  ): { usage: UsageCounts | null; model: string | null } | null;
   /**
    * The settings a host reads from its working directory, written to `.claude/settings.json` (Claude's), with the
    * run's environment. Absent for a host that has none; its guard/MCP files are then in `runFiles`.

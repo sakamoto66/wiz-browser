@@ -85,7 +85,8 @@ export const defaults: Deps = {
   now: Date.now,
   defaultAgent: () => detectCallerAgent(),
   parentModel: () => opencodeParentModel(),
-  piDefaultModel: () => piDefaultModel(),
+  piDefaultModel: () => piDefaultModel(process.env),
+  env: process.env,
   webarenaIds: () => {
     const { config } = loadConfig(null);
     return listTasksPublic(resolveDatasetPath(config, null), config).tasks.map((task) => task.task_id);

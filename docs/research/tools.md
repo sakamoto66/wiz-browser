@@ -157,7 +157,7 @@ npm run batch -- [--tasks A,B,webarena/0] [--webarena 0,11] [--model MODEL] --ou
 
 - `via`（`"mcp"`）・`verified`・`status`・`attempts`・`duration_ms`・`home`・`sessions`
 - `acpx_version`、`adapter`、`adapter_pinned`、`agent_launch`、`agent_version`（agy・opencode のみ）、`agent_confirmed`、`batch_node_version`、`exit_code`、`stop_reason`
-- `usage`（基本は acpx の `result.usage` そのまま。`pi` は `pi-acp` が返さないため `usageFromSession` が Pi のセッション `.jsonl` から応答ごとの usage を合算し `inputTokens`・`outputTokens`・`cachedReadTokens`・`cachedWriteTokens`・`thoughtTokens`・`totalTokens`（各応答の `totalTokens` 優先、無ければ `input`・`output`・`cacheRead`・`cacheWrite` の和）を記録。取れない・読めない場合は null）、`acp_session_id`、`acpx_log`（`DIR/acpx/TASK-N.ndjson`）、`acpx_error`、`end_reason`、`untracked_logs`（未追跡ログがある場合）、`isolation`
+- `usage`（基本は acpx の `result.usage` そのまま。`pi` は `pi-acp` が返さないため `sessionRecord` が Pi のセッション `.jsonl` から応答ごとの usage を合算し `inputTokens`・`outputTokens`・`cachedReadTokens`・`cachedWriteTokens`・`thoughtTokens`・`totalTokens`（各応答の `totalTokens` 優先、無ければ `input`・`output`・`cacheRead`・`cacheWrite` の和）と `costTotal`（各応答の `cost.total` の和。Pi が書いた値をそのまま使い、通貨は換算しない）を記録。acpx が 0 を埋めた usage を返したときはセッションの値を使い、acpx の数値は残す。取れない・読めない場合は null）、`session_model`（Pi のセッションで最後に応答した `provider/model`。取れない場合は行に出ない）、`acp_session_id`、`acpx_log`（`DIR/acpx/TASK-N.ndjson`）、`acpx_error`、`end_reason`、`untracked_logs`（未追跡ログがある場合）、`isolation`
 
 廃止したフィールド: `blocked`・`tokens`・`auto_answers`・`session_id`・`restarts`・`claude_version`・`opencode_version`・`launch`。
 
