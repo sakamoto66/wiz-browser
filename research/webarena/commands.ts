@@ -19,6 +19,7 @@ import { preAuthenticate } from "./auth.ts";
 import { inspectSiteConfigs, loadConfig, resolveAutoLoginTargets, type WebArenaConfig } from "./config.ts";
 import { listTasksPublic, loadTaskPublic, resolveDatasetPath } from "./dataset.ts";
 import { materializeHar, uniqueHarPath } from "./har.ts";
+import { finalizeHar } from "./har-trim.ts";
 import { writeHtmlReport } from "./html.ts";
 import { formatReportMarkdown, summarizeRunDir } from "./report.ts";
 import { validateAgentResponse } from "./response.ts";
@@ -448,7 +449,7 @@ async function commandStart(args: string[], io: IO): Promise<number> {
   const stillOpen = Boolean(session.load(sid));
   if (!stillOpen && existsSync(harPath)) {
     const traceName = (hooks.meta as { webarena?: WebArenaSessionMeta } | undefined)?.webarena?.trace_file_name;
-    if (traceName) materializeHar(taskDir, traceName);
+    if (traceName) finalizeHar(taskDir, traceName);
   }
   if (code === OK || stillOpen) {
     io.out(`WEBARENA_TASK: id=${taskId} sites=${task.sites.join(",") || "none"} dir=${taskDir}\n`);
@@ -509,7 +510,7 @@ async function commandFinish(args: string[], io: IO): Promise<number> {
   if (statusOption(rest) === "abandoned" && !hasWaOptions) {
     const code = await runCommand(["session", "close", ...rest], io);
     if (code === OK && meta.trace_file_name) {
-      materializeHar(meta.task_dir, meta.trace_file_name);
+      finalizeHar(meta.task_dir, meta.trace_file_name);
     }
     return code;
   }
@@ -527,7 +528,7 @@ async function commandFinish(args: string[], io: IO): Promise<number> {
 
   // The recorder flushed to this run's unique HAR file; put the newest per-run HAR under the canonical name eval expects.
   if (meta.trace_file_name) {
-    materializeHar(meta.task_dir, meta.trace_file_name);
+    finalizeHar(meta.task_dir, meta.trace_file_name);
   }
 
   // The reason for an error goes to the log, not the response: webarena-verified 1.2.3 never compares its value, yet
