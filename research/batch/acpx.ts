@@ -88,18 +88,28 @@ export interface AcpxLog {
   lastText: string;
 }
 
-/** Gathers the text of the host's last message from the protocol's messages, fed one at a time. */
-export function lastMessage(): { add(line: Json): void; text(): string } {
+/**
+ * Gathers the host's messages from the protocol, fed one at a time. `text` is the last message; `recent` is the last
+ * two messages in order, so an answer that ends the message before a short closing line is still found.
+ */
+export function lastMessage(): { add(line: Json): void; text(): string; recent(): string } {
   const parts = new Map<string, string>();
+  const order: string[] = [];
   let last = "";
   return {
     add(line) {
       const update = line?.params?.update;
       if (update?.sessionUpdate !== "agent_message_chunk" || typeof update.content?.text !== "string") return;
       last = String(update.messageId ?? "");
+      if (!parts.has(last)) order.push(last);
       parts.set(last, (parts.get(last) ?? "") + update.content.text);
     },
     text: () => parts.get(last) ?? "",
+    recent: () =>
+      order
+        .slice(-2)
+        .map((id) => parts.get(id) ?? "")
+        .join("\n"),
   };
 }
 

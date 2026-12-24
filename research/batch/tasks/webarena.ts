@@ -1,8 +1,9 @@
 /** WebArena-Verified tasks: IDs from the dataset, verified by webarena.ts eval — the same verify() verdict, judged from the eval score. */
 
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { writeFileAtomic } from "../../../src/core/fs.ts";
 import { scoreFailed, scoreOf } from "../../progress/board.ts";
 import { answerOf } from "../../webarena/answer.ts";
 import type { Deps, Job, Json, TaskGuard, TaskSource } from "../types.ts";
@@ -124,12 +125,13 @@ export const webarenaSource: TaskSource = {
   afterRun(job, out, said) {
     const dir = join(out, String(idOf(job)));
     const path = join(dir, taskOf(job).responseFile);
-    // An earlier, interrupted run's answer is not this run's.
-    rmSync(path, { force: true });
     const answer = answerOf(said);
     if (answer) {
-      mkdirSync(dir, { recursive: true, mode: 0o700 });
-      writeFileSync(path, `${JSON.stringify(answer, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+      // Written whole, so an interrupted write never leaves a partial answer behind.
+      writeFileAtomic(path, `${JSON.stringify(answer, null, 2)}\n`, { mode: 0o600, dirMode: 0o700 });
+    } else {
+      // An earlier, interrupted run's answer is not this run's.
+      rmSync(path, { force: true });
     }
     return { answered: Boolean(answer) };
   },
