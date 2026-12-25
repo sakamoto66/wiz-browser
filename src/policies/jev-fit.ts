@@ -31,13 +31,28 @@ function choiceCount(questions: Record<string, unknown>): number {
   return total;
 }
 
+// The serialized form of each request body, kept while the body is alive: fitting, the run log and the refusal
+// estimate read the same body, and serializing a large one is the costly part.
+const serialized = new WeakMap<object, string>();
+
+/** The body as sent: toJson, computed once per body object. */
+export function requestJson(body: unknown): string {
+  if (typeof body !== "object" || body === null) return toJson(body);
+  let json = serialized.get(body);
+  if (json === undefined) {
+    json = toJson(body);
+    serialized.set(body, json);
+  }
+  return json;
+}
+
 /** What a request holds, as counts: for the run log, so a refusal can be set beside the requests that went through. */
 export function requestSize(fitted: {
   body: unknown;
   questions: Record<string, unknown>;
   targets?: Map<string, Map<string, unknown>>;
 }) {
-  const chars = toJson(fitted.body);
+  const chars = requestJson(fitted.body);
   return {
     estimated_tokens: estimateTokens(chars),
     request_chars: chars.length,
@@ -50,7 +65,7 @@ function fits(body: unknown, questions: Record<string, unknown>, budget: number)
   for (const question of Object.values(questions)) {
     if (criteriaSize(question) > MAX_CHOICES) return false;
   }
-  return estimateTokens(toJson(body)) <= budget;
+  return estimateTokens(requestJson(body)) <= budget;
 }
 
 function overChoiceLimit(questions: Record<string, unknown>): { op: string; excess: number }[] {

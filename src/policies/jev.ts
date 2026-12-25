@@ -5,7 +5,6 @@
  */
 
 import { Agent, fetch as undiciFetch } from "undici";
-import { toJson } from "../core/format.ts";
 import {
   type ClaimVerdict,
   type Decision,
@@ -26,7 +25,16 @@ import type { Best, Candidate } from "../scans/compare.ts";
 import type { FieldMatch, LabelView, LinkView } from "../scans/drilldown.ts";
 import { fileChoices, modelState, valueChoices } from "./base.ts";
 import { type BinaryPart, type Fetch, type Json, postJson, postMultipart, validateChoice } from "./jev-client.ts";
-import { estimateTokens, FIT_TRIES, fitChoose, OVER_LIMIT, requestSize, SHRINK, TOKEN_BUDGET } from "./jev-fit.ts";
+import {
+  estimateTokens,
+  FIT_TRIES,
+  fitChoose,
+  OVER_LIMIT,
+  requestJson,
+  requestSize,
+  SHRINK,
+  TOKEN_BUDGET,
+} from "./jev-fit.ts";
 import { buildVerifyClaims, parseVerifyClaims } from "./tasks/attempt.ts";
 import { ASK_WHOLE, chooseRequest, parseChoice, viewportSkipReason, visibleOnly } from "./tasks/choose.ts";
 import { buildDecline, type DeclineAnswer, parseDecline } from "./tasks/decline.ts";
@@ -311,7 +319,7 @@ export class JevPolicy implements Policy {
         if (tries >= FIT_TRIES) {
           throw new PolicyError(error.message, { ...error.diagnostic, refused });
         }
-        this.budget = Math.floor(estimateTokens(toJson(fitted.body)) * SHRINK);
+        this.budget = Math.floor(estimateTokens(requestJson(fitted.body)) * SHRINK);
         fitted = fitChoose(whole, build, this.budget);
       }
     }
