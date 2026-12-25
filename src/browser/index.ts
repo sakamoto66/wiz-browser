@@ -16,25 +16,13 @@ import { DownloadTracker } from "./downloads.ts";
 import { FrameRegistry, frameOf } from "./frames.ts";
 import { staleParts } from "./freshness.ts";
 import { type HarResult, stopHar } from "./har.ts";
+import { ListReads } from "./list-reads.ts";
 import { openAttachedBrowser, openThrowawayBrowser } from "./open.ts";
 import { PageCloseMonitor } from "./page-close.ts";
 import { PendingTracker } from "./pending.ts";
 import { inspectPoint, type PointInfo } from "./point.ts";
 import { type ContextGuard, guardContextDocuments, guardDocuments } from "./request-guard.ts";
-import {
-  COMPAT,
-  CONTEXTS,
-  LIST_END,
-  MAIN_LIST_SIGS,
-  PAGE_CHECK,
-  PAGE_CONTENT,
-  ROWS,
-  rowsScript,
-  STATUS,
-  TAKE_WINDOWS,
-  TRACK_WINDOWS,
-  UNSEEN,
-} from "./scripts/index.ts";
+import { COMPAT, CONTEXTS, PAGE_CHECK, STATUS, TAKE_WINDOWS, TRACK_WINDOWS, UNSEEN } from "./scripts/index.ts";
 import { SentTracker } from "./sent.ts";
 import { settlePage } from "./settle.ts";
 import { asset, READ_STATE, readState, type ViewChoice } from "./snapshot.ts";
@@ -63,7 +51,7 @@ export {
   type Viewport,
 };
 
-export class Browser {
+export class Browser extends ListReads {
   view: ViewChoice | null;
   readonly attached: boolean;
   private keepsTab = true;
@@ -91,6 +79,7 @@ export class Browser {
   cdp!: CDPSession;
 
   private constructor(attached: boolean, options: OpenOptions) {
+    super();
     this.attached = attached;
     this.view = options.view ?? null;
     this.downloads = new DownloadTracker(options.downloadDir ?? null, options.downloadStaging);
@@ -400,22 +389,6 @@ export class Browser {
 
   async textLines(): Promise<TextLine[] | null> {
     return (await this.evaluate(readState({ ...this.view, lines: true })))?.lines ?? null;
-  }
-
-  async rows(knownSigs: string[] = []): Promise<string[]> {
-    return (await this.evaluate(knownSigs.length ? rowsScript(knownSigs) : ROWS)) ?? [];
-  }
-
-  async mainListSigs(): Promise<string[]> {
-    return (await this.evaluate(MAIN_LIST_SIGS)) ?? [];
-  }
-
-  async pageContent(): Promise<string | null> {
-    return (await this.evaluate(PAGE_CONTENT)) ?? null;
-  }
-
-  async listEnd(): Promise<number | null> {
-    return (await this.evaluate(LIST_END)) ?? null;
   }
 
   /** Execute once. StalePage means nothing happened; MutationUncertain means do not retry. */

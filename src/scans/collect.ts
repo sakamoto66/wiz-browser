@@ -11,6 +11,8 @@ import { type LoadMore, MAX_PAGES, MAX_SCROLLS, type ScanStop, scanList, scroll 
 export const MAX_COLLECTED = 100;
 /** Items asked about in one Jev request. */
 const BATCH = 40;
+/** Jev requests under way at once. */
+const PARALLEL = 5;
 
 export const MATCH = "MATCH";
 export const NO = "NO";
@@ -53,8 +55,57 @@ export interface Collector {
 /** What collectScan needs from the browser beyond the Actor: the items in view. */
 export interface RowReader extends Actor {
   rows(knownSigs?: string[]): Promise<string[]>;
+  /** The items in view and those already loaded right after them, with how far down they reach. */
+  rowsAhead?(knownSigs?: string[]): Promise<{ rows: string[]; reach: number }>;
   /** Signatures of the main list(s) on the current page, carried onto shorter later pages. */
   mainListSigs?(): Promise<string[]>;
+}
+
+/** The rows that meet the condition, in the order given. */
+async function matching(
+  collector: Collector,
+  page: Page,
+  plan: Plan,
+  criterion: string,
+  texts: string[],
+  recorder: Recorder,
+): Promise<string[]> {
+  const batches: Row[][] = [];
+  for (let start = 0; start < texts.length; start += BATCH) {
+    batches.push(texts.slice(start, start + BATCH).map((text, i) => ({ key: String(start + i + 1), text })));
+  }
+  const found: string[] = [];
+  for (let at = 0; at < batches.length; at += PARALLEL) {
+    const group = batches.slice(at, at + PARALLEL);
+    const answers = await Promise.all(group.map((rows) => collector.collect(page, plan, criterion, rows)));
+    recorder.flushCalls(collector);
+    group.forEach((rows, i) => {
+      for (const row of rows) if (answers[i].has(row.key)) found.push(row.text);
+    });
+  }
+  return found;
+}
+
+/**
+ * Judges the rows of a finished scan against another condition without reading the list again. Null when the page is
+ * no longer the one that was read: another address or height, or an item in view that the scan did not see.
+ */
+export async function collectAgain(
+  browser: RowReader,
+  collector: Collector,
+  plan: Plan,
+  criterion: string,
+  recorder: Recorder,
+  read: { url: string; height: number; rows: string[] },
+): Promise<{ collected: Collected; page: Page } | null> {
+  const page = await browser.observe();
+  if (page.url !== read.url || page.scroll.height !== read.height) return null;
+  const known = new Set(read.rows);
+  if (!(await browser.rows()).every((text) => known.has(text))) return null;
+  const found = await matching(collector, page, plan, criterion, read.rows, recorder);
+  const counts = { criterion, matched: found.length, seen: read.rows.length, rounds: 0, stopped: "bottom" as const };
+  recorder.event("collect_end", { attempt: plan.attempt ?? 1, reused: true, ...counts });
+  return { collected: { ...counts, items: found.slice(0, MAX_COLLECTED), seenRows: read.rows }, page };
 }
 
 export async function collectScan(
@@ -90,19 +141,14 @@ export async function collectScan(
         }
       }
       const useSigs = pageNo > 0 && knownListSigs.size > 0;
-      const texts = await (useSigs ? browser.rows([...knownListSigs]) : browser.rows());
+      const sigs = useSigs ? [...knownListSigs] : [];
+      const { rows: texts, reach } = browser.rowsAhead
+        ? await browser.rowsAhead(sigs)
+        : { rows: await (sigs.length ? browser.rows(sigs) : browser.rows()), reach: undefined };
       const fresh = texts.filter((text) => !seen.has(text) && seen.add(text));
-      let found = 0;
-      for (let start = 0; start < fresh.length; start += BATCH) {
-        const rows = fresh.slice(start, start + BATCH).map((text, i) => ({ key: String(start + i + 1), text }));
-        const keys = await collector.collect(page, plan, criterion, rows);
-        recorder.flushCalls(collector);
-        for (const row of rows) {
-          if (!keys.has(row.key)) continue;
-          found += 1;
-          if (items.length < MAX_COLLECTED) items.push(row.text);
-        }
-      }
+      const hits = await matching(collector, page, plan, criterion, fresh, recorder);
+      items.push(...hits.slice(0, Math.max(0, MAX_COLLECTED - items.length)));
+      const found = hits.length;
       matched += found;
       recorder.event("collect_round", {
         attempt,
@@ -113,6 +159,7 @@ export async function collectScan(
         new: fresh.length,
         matched: found,
       });
+      return reach;
     },
     options.loadMore ?? null,
     options.maxPages ?? MAX_PAGES,
