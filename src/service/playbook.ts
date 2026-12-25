@@ -81,20 +81,41 @@ function resolveSiteNote(site: ReturnType<typeof loadSite>): string | undefined 
   return resolvedUrls.length ? `Resolved local URLs: ${resolvedUrls.join(", ")}` : undefined;
 }
 
+type SiteProfile = NonNullable<ReturnType<typeof loadSite>>;
+
+function siteGetResult(site: SiteProfile): PlaybookResult {
+  const sitePlaybooks = listPlaybooks()
+    .filter((p) => p.id.startsWith(`${site.site}/`))
+    .map((p) => p.id);
+  return {
+    action: "get",
+    site,
+    site_playbooks: sitePlaybooks,
+    note: resolveSiteNote(site),
+  };
+}
+
+/**
+ * Runs `use` on the site profile for a bare id (no `/`), or returns undefined when there is none.
+ * A broken profile file is not "not found": other errors are rethrown.
+ */
+function withBareSite<T>(id: string, use: (site: SiteProfile) => T): T | undefined {
+  if (id.includes("/")) return undefined;
+  try {
+    const site = loadSite(id);
+    return site ? use(site) : undefined;
+  } catch (err) {
+    if (!(err instanceof PlaybookError)) throw err;
+    return undefined;
+  }
+}
+
 function handleGet(input: PlaybookInput): PlaybookResult {
   if (!input.id) throw new CliExit('`id` is required for action="get".');
   if (input.kind === "site") {
     const site = loadSite(input.id);
     if (!site) throw new CliExit(notFoundMessage("Site profile", input.id));
-    const sitePlaybooks = listPlaybooks()
-      .filter((p) => p.id.startsWith(`${site.site}/`))
-      .map((p) => p.id);
-    return {
-      action: "get",
-      site,
-      site_playbooks: sitePlaybooks,
-      note: resolveSiteNote(site),
-    };
+    return siteGetResult(site);
   }
   const pb = loadPlaybook(input.id);
   if (pb) {
@@ -105,24 +126,8 @@ function handleGet(input: PlaybookInput): PlaybookResult {
       ...(parentSite ? { site: parentSite } : {}),
     };
   }
-  if (!input.id.includes("/")) {
-    try {
-      const site = loadSite(input.id);
-      if (site) {
-        const sitePlaybooks = listPlaybooks()
-          .filter((p) => p.id.startsWith(`${site.site}/`))
-          .map((p) => p.id);
-        return {
-          action: "get",
-          site,
-          site_playbooks: sitePlaybooks,
-          note: resolveSiteNote(site),
-        };
-      }
-    } catch (err) {
-      if (!(err instanceof PlaybookError)) throw err;
-    }
-  }
+  const siteResult = withBareSite(input.id, siteGetResult);
+  if (siteResult) return siteResult;
   throw new CliExit(notFoundMessage("Playbook", input.id));
 }
 
@@ -286,17 +291,9 @@ function handleApprove(input: PlaybookInput): PlaybookResult {
     const approved = approvePlaybook(input.id);
     return { action: "approve", playbook: approved, note: `Playbook "${approved.id}" is now approved.` };
   }
-  if (!input.id.includes("/")) {
-    try {
-      const existingSite = loadSite(input.id);
-      if (existingSite) {
-        const approved = approveSite(input.id);
-        return { action: "approve", site: approved, note: `Site profile "${approved.site}" is now approved.` };
-      }
-    } catch (err) {
-      if (!(err instanceof PlaybookError)) throw err;
-    }
-  }
+  const id = input.id;
+  const approved = withBareSite(id, () => approveSite(id));
+  if (approved) return { action: "approve", site: approved, note: `Site profile "${approved.site}" is now approved.` };
   throw new CliExit(notFoundMessage("Playbook", input.id));
 }
 
