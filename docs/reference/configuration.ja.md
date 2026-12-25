@@ -99,6 +99,7 @@ CLI のコマンドは2つです。ブラウザの操作はすべて MCP ツー�
 | `call` | Jev API 呼び出しごとのトークン数とレイテンシ |
 | `step` / `step_result` | 実行操作、領域、入力値のラベルと `text_chars`（入力本文なし）、`decided_by`、確信度、`page_changed` |
 | `into_view` / `not_visible` / `stale` / `decision_dropped` | 要素へのスクロール、見つからない選択、鮮度切れ拒否（`changed` 箇所）、再取得による破棄 |
+| `find` | 長いページの検索スクロール（`attempt`・`rows`・`target`） |
 | `vision_fallback` | Jev Vision フォールバックの `attempt`・`visible`・`confidence`・`found` |
 | `self_verify` | 自己検証の結果 |
 | `needs_plan` / `needs_value` / `checklist_scan` / `item_verdicts` / `pick_item` | 計画待ち、値の不足、チェックリスト項目の判定と選択 |

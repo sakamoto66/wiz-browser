@@ -35,7 +35,7 @@ test("names no place when nothing is shared or equals are far apart", () => {
   expect(bestRow("Tote", twins, 720)).toBe(0);
 });
 
-function world(count: number, opts: { fresh?: () => Promise<boolean> } = {}) {
+function world(count: number, opts: { fresh?: () => Promise<boolean>; nextPage?: Record<string, unknown> } = {}) {
   let rowCount = count;
   const events: Record<string, unknown>[] = [];
   const evaluate = vi.fn(async (expression: string) =>
@@ -44,14 +44,16 @@ function world(count: number, opts: { fresh?: () => Promise<boolean> } = {}) {
   const fresh = vi.fn(opts.fresh ?? (async () => true));
   const act = vi.fn(async () => {});
   const applyVerdicts = vi.fn();
+  const releaseLastFocus = vi.fn();
+  const nextPage = opts.nextPage ?? { url: "u", scrolled: true, marker: 1, text: "Add Cushion 250 to cart" };
   const run = {
     number: 1,
-    page: { url: "u" },
+    page: { url: "u", marker: 0, text: "Top of catalog" },
     plan: { goal: "Add Cushion 250", values: [] },
     policy: { name: "test" },
     history: [],
     recorder: { event: (type: string, fields: object) => events.push({ type, ...fields }) },
-    browser: { evaluate, fresh, act, observe: async () => ({ url: "u", scrolled: true }) },
+    browser: { evaluate, fresh, act, observe: async () => nextPage },
     onChange: () => {},
   };
   const checklist = {
@@ -59,7 +61,7 @@ function world(count: number, opts: { fresh?: () => Promise<boolean> } = {}) {
     openItems: () => [],
     applyVerdicts,
     evaluate: vi.fn(),
-    releaseLastFocus: vi.fn(),
+    releaseLastFocus,
   };
   const loop = {
     run,
@@ -75,6 +77,7 @@ function world(count: number, opts: { fresh?: () => Promise<boolean> } = {}) {
     fresh,
     act,
     applyVerdicts,
+    releaseLastFocus,
     events,
     setCount: (next: number) => {
       rowCount = next;
@@ -88,7 +91,7 @@ test("scrolls to the match in place of a screenful, once per search", async () =
   const { loop, run, evaluate, events } = world(300);
   expect(await findInstead(loop, down)).toBe(true);
   expect(evaluate.mock.calls.at(-1)?.[0]).toContain("[249]");
-  expect(run.page).toEqual({ url: "u", scrolled: true });
+  expect(run.page).toEqual({ url: "u", scrolled: true, marker: 1, text: "Add Cushion 250 to cart" });
   expect(events).toEqual([{ type: "find", attempt: 1, rows: 300, target: "Add Cushion 250 to cart" }]);
   expect(await findInstead(loop, down)).toBe(false);
 });
@@ -138,4 +141,18 @@ test("applies itemVerdicts once when findInstead falls through to executeAction"
   expect(act).toHaveBeenCalledTimes(1);
   expect(applyVerdicts).toHaveBeenCalledTimes(1);
   expect(applyVerdicts).toHaveBeenCalledWith(decision.itemVerdicts);
+});
+
+test("releases last focus only when findInstead scrolls to new content", async () => {
+  const scrolled = world(300);
+  expect(await findInstead(scrolled.loop, down)).toBe(true);
+  expect(scrolled.releaseLastFocus).toHaveBeenCalledTimes(1);
+
+  const unchanged = world(300, { nextPage: { url: "u", marker: 1, text: "Top of catalog" } });
+  expect(await findInstead(unchanged.loop, down)).toBe(true);
+  expect(unchanged.releaseLastFocus).not.toHaveBeenCalled();
+
+  const skipped = world(200);
+  expect(await findInstead(skipped.loop, down)).toBe(false);
+  expect(skipped.releaseLastFocus).not.toHaveBeenCalled();
 });

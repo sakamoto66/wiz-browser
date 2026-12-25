@@ -7,6 +7,7 @@
 
 import type { Decision } from "../../core/types.ts";
 import type { Attempt } from "../attempt.ts";
+import { revealedNewContent, samePage } from "../guards.ts";
 import { type Loop, throwIfAborted } from "./context.ts";
 
 /** The observation already offers up to this many controls beyond the viewport, so fewer need no search. */
@@ -22,6 +23,16 @@ export const FIND_ROWS = String.raw`(() => {
     "button, input:not([type=hidden]), select, textarea, a[href], [role=button], " +
     "[role=link], summary, [contenteditable]:not([contenteditable=false]), tr[data-href]";
   const clean = (text) => (text || "").replace(/\s+/g, " ").trim().slice(0, 100);
+  const texts = new Map();
+  const textOf = (el) => {
+    if (!el) return "";
+    let value = texts.get(el);
+    if (value === undefined) {
+      value = clean(el.innerText);
+      texts.set(el, value);
+    }
+    return value;
+  };
   for (const element of document.querySelectorAll(controls)) {
     if (
       element.disabled ||
@@ -34,11 +45,15 @@ export const FIND_ROWS = String.raw`(() => {
     const top = element.getBoundingClientRect().top;
     if (top < innerHeight) continue;
     let box = element;
-    while (box.parentElement && box.parentElement !== document.body && (box.innerText || "").trim().length < 20) {
+    for (
+      let depth = 0;
+      depth < 4 && box.parentElement && box.parentElement !== document.body && textOf(box).length < 20;
+      depth++
+    ) {
       box = box.parentElement;
     }
-    const name = clean(element.getAttribute("aria-label") || element.labels?.[0]?.innerText || element.innerText);
-    const around = clean(box.innerText);
+    const name = clean(element.getAttribute("aria-label") || textOf(element.labels?.[0]) || textOf(element));
+    const around = textOf(box);
     const text = around.startsWith(name) ? around : name + " " + around;
     if (!text.trim() || seen.has(text)) continue;
     seen.add(text);
@@ -125,8 +140,12 @@ export async function findInstead(loop: Loop, decision: Decision): Promise<boole
   if (best === null) return false;
   await browser.evaluate(findReveal(best));
   throwIfAborted(options.signal);
-  run.page = await browser.observe();
+  const next = await browser.observe();
   throwIfAborted(options.signal);
+  run.page = next;
   run.onChange(run.page);
+  if (!samePage(next, page) && revealedNewContent(page, next)) {
+    loop.checklist?.releaseLastFocus();
+  }
   return true;
 }

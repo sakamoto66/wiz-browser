@@ -2,7 +2,7 @@
 
 import type { Action, Decision } from "../../core/types.ts";
 import { execute, intoView } from "../execute.ts";
-import { missingValue } from "../guards.ts";
+import { missingValue, revealedNewContent } from "../guards.ts";
 import { type AgentResult, NEEDS_HUMAN, NEEDS_VALUE, READ_ONLY, REPEATED_CLICK, STUCK } from "../outcomes.ts";
 import { refusal } from "../readonly.ts";
 import { credentialRefusal } from "../value-guard.ts";
@@ -87,41 +87,6 @@ async function guardAction(loop: Loop, decision: Decision): Promise<AgentResult 
     return run.finish(NEEDS_HUMAN, credential.detail);
   }
   return refusedByOpenScan(loop, action) ? "refused" : "pass";
-}
-
-function elementCounts(page: { actions?: Action[] }): Map<string, number> {
-  const counts = new Map<string, number>();
-  for (const action of page.actions ?? []) {
-    if (action.kind === "scroll" || action.kind === "scroll_element" || action.kind === "wait") continue;
-    const key = `${String(action.kind ?? "")}\0${String(action.role ?? "")}\0${String(action.label ?? "")}`;
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-  }
-  return counts;
-}
-
-function textLines(page: { text?: unknown }): Set<string> {
-  const lines = new Set<string>();
-  for (const line of String(page.text ?? "").split("\n")) {
-    const trimmed = line.trim();
-    if (trimmed) lines.add(trimmed);
-  }
-  return lines;
-}
-
-/** True when a scroll exposed an element (including duplicate labels) or a text line absent before it. */
-function revealedNewContent(
-  before: { actions?: Action[]; text?: unknown },
-  after: { actions?: Action[]; text?: unknown },
-): boolean {
-  const beforeElements = elementCounts(before);
-  for (const [key, count] of elementCounts(after)) {
-    if (count > (beforeElements.get(key) ?? 0)) return true;
-  }
-  const beforeLines = textLines(before);
-  for (const line of textLines(after)) {
-    if (!beforeLines.has(line)) return true;
-  }
-  return false;
 }
 
 /** X: scrolls the target into view when needed, runs the action once, and judges the items against what followed. */

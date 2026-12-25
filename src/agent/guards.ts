@@ -1,6 +1,6 @@
 /** Progress tracking, stuck/looping detectors, page comparison, and attempt stop conditions. */
 
-import type { Decision, HistoryEntry, Page, Value } from "../core/types.ts";
+import type { Action, Decision, HistoryEntry, Page, Value } from "../core/types.ts";
 import { ATTEMPT_BUDGET, type Budget, MISSING, STALE, STUCK } from "./outcomes.ts";
 
 /** Executed actions only, in every attempt: not a person's step, self-check, recovery, NOT_VISIBLE, or refused stale. */
@@ -109,6 +109,41 @@ export function samePage(a: Page, b: Page): boolean {
     sameMarker(a.tabs ?? null, b.tabs ?? null) &&
     sameMarker(a.frame_markers ?? null, b.frame_markers ?? null)
   );
+}
+
+function elementCounts(page: { actions?: Action[] }): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const action of page.actions ?? []) {
+    if (action.kind === "scroll" || action.kind === "scroll_element" || action.kind === "wait") continue;
+    const key = `${String(action.kind ?? "")}\0${String(action.role ?? "")}\0${String(action.label ?? "")}`;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return counts;
+}
+
+function textLines(page: { text?: unknown }): Set<string> {
+  const lines = new Set<string>();
+  for (const line of String(page.text ?? "").split("\n")) {
+    const trimmed = line.trim();
+    if (trimmed) lines.add(trimmed);
+  }
+  return lines;
+}
+
+/** True when a scroll exposed an element (including duplicate labels) or a text line absent before it. */
+export function revealedNewContent(
+  before: { actions?: Action[]; text?: unknown },
+  after: { actions?: Action[]; text?: unknown },
+): boolean {
+  const beforeElements = elementCounts(before);
+  for (const [key, count] of elementCounts(after)) {
+    if (count > (beforeElements.get(key) ?? 0)) return true;
+  }
+  const beforeLines = textLines(before);
+  for (const line of textLines(after)) {
+    if (!beforeLines.has(line)) return true;
+  }
+  return false;
 }
 
 /** Why the attempt stops before Jev is asked again: [outcome, detail], or null to go on. */

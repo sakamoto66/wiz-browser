@@ -99,6 +99,7 @@ Each session writes one JSONL file, `~/.wiz-browser/runs/<stamp>-<hex>/<name>.js
 | `call` | Tokens and latency per Jev API call |
 | `step` / `step_result` | Executed action, region, typed value label & `text_chars` (never value text), `decided_by`, confidence, `page_changed` |
 | `into_view` / `not_visible` / `stale` / `decision_dropped` | Scroll-into-view, missing targets, stale refusals (with `changed` part names), dropped decisions |
+| `find` | Long-page scroll search (`attempt`, `rows`, `target`) |
 | `vision_fallback` | `attempt`, `visible`, `confidence`, `found` from Jev Vision fallback |
 | `self_verify` | Self-verification outcomes |
 | `needs_plan` / `needs_value` / `checklist_scan` / `item_verdicts` / `pick_item` | Waiting for a plan, a missing value, judging and picking checklist items |
