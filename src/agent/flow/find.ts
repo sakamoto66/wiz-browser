@@ -18,11 +18,21 @@ export const FIND_ROWS = String.raw`(() => {
   const seen = new Set();
   const rows = [];
   window.__wizFind = [];
-  const controls = "button, input:not([type=hidden]), select, textarea, a[href], [role=button]";
+  const controls =
+    "button, input:not([type=hidden]), select, textarea, a[href], [role=button], " +
+    "[role=link], summary, [contenteditable]:not([contenteditable=false]), tr[data-href]";
   const clean = (text) => (text || "").replace(/\s+/g, " ").trim().slice(0, 100);
   for (const element of document.querySelectorAll(controls)) {
+    if (
+      element.disabled ||
+      element.getAttribute("aria-disabled") === "true" ||
+      element.closest("[aria-hidden=true], [inert]") ||
+      !element.checkVisibility({ opacityProperty: true, visibilityProperty: true })
+    ) {
+      continue;
+    }
     const top = element.getBoundingClientRect().top;
-    if (!element.checkVisibility() || top < innerHeight) continue;
+    if (top < innerHeight) continue;
     let box = element;
     while (box.parentElement && box.parentElement !== document.body && (box.innerText || "").trim().length < 20) {
       box = box.parentElement;
@@ -93,11 +103,20 @@ export async function findInstead(loop: Loop, decision: Decision): Promise<boole
   const key = `${page.url}\n${query}`;
   const done = asked.get(run) ?? new Set<string>();
   if (done.has(key)) return false;
-  asked.set(run, done.add(key));
+  throwIfAborted(options.signal);
+  const freshBeforeScan = await browser.fresh(page);
+  throwIfAborted(options.signal);
+  if (!freshBeforeScan) return false;
   const found = (await browser.evaluate(FIND_ROWS)) as { rows: FindRow[]; height: number } | null | undefined;
   throwIfAborted(options.signal);
   if (!found || found.rows.length <= MIN_ROWS) return false;
   const best = bestRow(query, found.rows, found.height);
+  if (best !== null) {
+    const freshBeforeReveal = await browser.fresh(page);
+    throwIfAborted(options.signal);
+    if (!freshBeforeReveal) return false;
+  }
+  asked.set(run, done.add(key));
   recorder.event("find", {
     attempt,
     rows: found.rows.length,
@@ -105,7 +124,9 @@ export async function findInstead(loop: Loop, decision: Decision): Promise<boole
   });
   if (best === null) return false;
   await browser.evaluate(findReveal(best));
+  throwIfAborted(options.signal);
   run.page = await browser.observe();
+  throwIfAborted(options.signal);
   run.onChange(run.page);
   return true;
 }

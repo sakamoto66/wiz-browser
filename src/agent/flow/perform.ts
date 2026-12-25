@@ -169,7 +169,10 @@ async function executeAction(loop: Loop, chosenDecision: Decision): Promise<void
 export async function perform(loop: Loop, decision: Decision): Promise<AgentResult | null> {
   const guarded = await guardAction(loop, decision);
   if (guarded === "pass") {
-    if (await findInstead(loop, decision)) return null;
+    if (await findInstead(loop, decision)) {
+      applyItemVerdicts(loop, decision.itemVerdicts);
+      return null;
+    }
     await executeAction(loop, decision);
     return null;
   }

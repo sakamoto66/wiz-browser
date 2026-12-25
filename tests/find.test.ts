@@ -2,7 +2,8 @@
 
 import { expect, test, vi } from "vitest";
 import { bestRow, FIND_ROWS, type FindRow, findInstead } from "../src/agent/flow/find.ts";
-import { Decision } from "../src/core/types.ts";
+import { perform } from "../src/agent/flow/perform.ts";
+import { type ClaimVerdict, Decision } from "../src/core/types.ts";
 
 type Loop = Parameters<typeof findInstead>[0];
 
@@ -34,23 +35,54 @@ test("names no place when nothing is shared or equals are far apart", () => {
   expect(bestRow("Tote", twins, 720)).toBe(0);
 });
 
-function world(count: number) {
+function world(count: number, opts: { fresh?: () => Promise<boolean> } = {}) {
+  let rowCount = count;
   const events: Record<string, unknown>[] = [];
   const evaluate = vi.fn(async (expression: string) =>
-    expression === FIND_ROWS ? { rows: cards(count), height: 720 } : undefined,
+    expression === FIND_ROWS ? { rows: cards(rowCount), height: 720 } : undefined,
   );
+  const fresh = vi.fn(opts.fresh ?? (async () => true));
+  const act = vi.fn(async () => {});
+  const applyVerdicts = vi.fn();
   const run = {
     number: 1,
     page: { url: "u" },
-    plan: { goal: "Add Cushion 250" },
+    plan: { goal: "Add Cushion 250", values: [] },
+    policy: { name: "test" },
+    history: [],
     recorder: { event: (type: string, fields: object) => events.push({ type, ...fields }) },
-    browser: { evaluate, observe: async () => ({ url: "u", scrolled: true }) },
+    browser: { evaluate, fresh, act, observe: async () => ({ url: "u", scrolled: true }) },
     onChange: () => {},
   };
-  return { loop: { run, checklist: null, options: {} } as unknown as Loop, run, evaluate, events };
+  const checklist = {
+    readyItems: () => [],
+    openItems: () => [],
+    applyVerdicts,
+    evaluate: vi.fn(),
+    releaseLastFocus: vi.fn(),
+  };
+  const loop = {
+    run,
+    checklist,
+    noEffect: { repeats: () => false, note: vi.fn() },
+    values: { check: async () => null },
+    options: {},
+  } as unknown as Loop;
+  return {
+    loop,
+    run,
+    evaluate,
+    fresh,
+    act,
+    applyVerdicts,
+    events,
+    setCount: (next: number) => {
+      rowCount = next;
+    },
+  };
 }
 
-const down = new Decision("SCROLL_DOWN");
+const down = new Decision("SCROLL_DOWN", { kind: "scroll", label: "scroll down" });
 
 test("scrolls to the match in place of a screenful, once per search", async () => {
   const { loop, run, evaluate, events } = world(300);
@@ -64,4 +96,46 @@ test("scrolls to the match in place of a screenful, once per search", async () =
 test("leaves the scroll to Jev on a short page or for another operation", async () => {
   expect(await findInstead(world(200).loop, down)).toBe(false);
   expect(await findInstead(world(300).loop, new Decision("SCROLL_UP"))).toBe(false);
+});
+
+test("does not consume the search key when rows are at or below MIN_ROWS", async () => {
+  const { loop, evaluate, setCount } = world(200);
+  expect(await findInstead(loop, down)).toBe(false);
+  setCount(300);
+  expect(await findInstead(loop, down)).toBe(true);
+  expect(evaluate.mock.calls.at(-1)?.[0]).toContain("[249]");
+});
+
+test("skips scrolling when browser.fresh() returns false before scan or reveal", async () => {
+  const staleBeforeScan = world(300, { fresh: async () => false });
+  expect(await findInstead(staleBeforeScan.loop, down)).toBe(false);
+  expect(staleBeforeScan.evaluate).not.toHaveBeenCalled();
+
+  let checks = 0;
+  const staleBeforeReveal = world(300, { fresh: async () => ++checks === 1 });
+  expect(await findInstead(staleBeforeReveal.loop, down)).toBe(false);
+  expect(staleBeforeReveal.evaluate).toHaveBeenCalledTimes(1);
+  expect(staleBeforeReveal.evaluate).toHaveBeenCalledWith(FIND_ROWS);
+  expect(staleBeforeReveal.events).toEqual([]);
+});
+
+test("applies itemVerdicts when findInstead handles the scroll in perform()", async () => {
+  const { loop, act, applyVerdicts, events } = world(300);
+  const decision = new Decision("SCROLL_DOWN", { kind: "scroll", label: "scroll down" });
+  decision.itemVerdicts = new Map<string, ClaimVerdict>([["done_a", "MET"]]);
+  expect(await perform(loop, decision)).toBeNull();
+  expect(act).not.toHaveBeenCalled();
+  expect(applyVerdicts).toHaveBeenCalledTimes(1);
+  expect(applyVerdicts).toHaveBeenCalledWith(decision.itemVerdicts);
+  expect(events).toContainEqual({ type: "item_verdicts", attempt: 1, verdicts: { done_a: "MET" } });
+});
+
+test("applies itemVerdicts once when findInstead falls through to executeAction", async () => {
+  const { loop, act, applyVerdicts } = world(200);
+  const decision = new Decision("SCROLL_DOWN", { kind: "scroll", label: "scroll down" });
+  decision.itemVerdicts = new Map<string, ClaimVerdict>([["done_a", "MET"]]);
+  expect(await perform(loop, decision)).toBeNull();
+  expect(act).toHaveBeenCalledTimes(1);
+  expect(applyVerdicts).toHaveBeenCalledTimes(1);
+  expect(applyVerdicts).toHaveBeenCalledWith(decision.itemVerdicts);
 });
