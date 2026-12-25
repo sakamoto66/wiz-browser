@@ -245,7 +245,7 @@ export async function runTask(
       ...(adapter.hostEnv ? await adapter.hostEnv(dir.dir, Boolean(guard), deps, mcp) : {}),
     };
     const mcpConfig = workspace && adapter.mcp === "acpx" && (arm?.mcp ?? true) ? join(dir.dir, ACPX_MCP_FILE) : null;
-    prompt = arm ? arm.prompt(run) : task.prompt(job, options.out, run);
+    prompt = arm ? arm.prompt() : task.prompt(job, options.out, run);
     // An earlier, interrupted run of a WebArena task leaves its log in the same folder.
     before = runEnds(job, task, home, options.out).length;
     exit = await deps.acpx(acpxArgs(launch.args, options.model, prompt, dir.dir, mcpConfig), {

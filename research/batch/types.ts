@@ -144,8 +144,10 @@ export interface ArmRun {
   files: RunFile[];
   /** The environment the arm adds, given the run's working directory. */
   env(dir: string): Record<string, string>;
-  /** The whole request, in place of the task source's. `env` is what the run adds. */
-  prompt(env: Record<string, string>): string;
+  /** The origin of the task's start page: where its tabs are looked for. */
+  origin: string;
+  /** The whole request, in place of the task source's. */
+  prompt(): string;
 }
 
 /** The dedicated Chrome that the arms act on. */
@@ -153,10 +155,10 @@ export interface ArmBrowser {
   up(cdp: string): Promise<boolean>;
   /** Other Chrome processes of the machine, which Claude in Chrome could act on; null when it cannot be told. */
   otherChromes(cdp: string): number | null;
-  /** Closes the tabs whose address starts with `base`. */
-  closeTabs(cdp: string, base: string): Promise<void>;
-  /** The task's verify() on the tabs of `base`; one passing tab passes. */
-  verify(cdp: string, base: string, task: string): Promise<{ verified: boolean; tabs: number; evidence: unknown }>;
+  /** Closes the tabs whose address starts with `origin`. */
+  closeTabs(cdp: string, origin: string): Promise<void>;
+  /** The task's verify() on the tabs of `origin`; one passing tab passes. */
+  verify(cdp: string, origin: string, task: string): Promise<{ verified: boolean; tabs: number; evidence: unknown }>;
 }
 
 export interface Deps {

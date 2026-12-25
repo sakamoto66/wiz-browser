@@ -36,8 +36,10 @@ exec claude "\${args[@]}" --tools ToolSearch${arm === "chrome" ? " --chrome" : "
 `;
 
 /** What one run of an arm changes in how its host is started. The task's GOAL and start URL are all it is told. */
-export async function armRun(arm: ArmName, job: Job): Promise<ArmRun> {
+export async function armRun(arm: ArmName, job: Job, base: string): Promise<ArmRun> {
   const task = await loadTask(job.task);
+  // A task's page is on the research web server, or on a site of its own.
+  const url = researchStartUrl(task.startUrl(process.cwd()), process.cwd(), base);
   return {
     name: arm,
     mcp: arm === "wiz",
@@ -47,9 +49,9 @@ export async function armRun(arm: ArmName, job: Job): Promise<ArmRun> {
       // The account's connectors would add tools that no arm is about.
       ENABLE_CLAUDEAI_MCP_SERVERS: "false",
     }),
-    prompt: (env) =>
-      `Use the browser tools. ${task.GOAL} Start page: ` +
-      `${researchStartUrl(task.startUrl(process.cwd()), process.cwd(), env.WIZ_BROWSER_RESEARCH_BASE_URL)} ` +
+    origin: new URL(url).origin,
+    prompt: () =>
+      `Use the browser tools. ${task.GOAL} Start page: ${url} ` +
       "Open it in a new tab and leave that tab open when you are done. I cannot answer questions or sign in while you work.",
   };
 }

@@ -23,11 +23,11 @@ function otherChromes(cdp: string): number | null {
   }
 }
 
-async function withTabs<T>(cdp: string, base: string, use: (tabs: import("playwright-core").Page[]) => Promise<T>) {
+async function withTabs<T>(cdp: string, origin: string, use: (tabs: import("playwright-core").Page[]) => Promise<T>) {
   const browser = await chromium.connectOverCDP(cdp, { timeout: 10_000 });
   try {
     const pages = browser.contexts().flatMap((context) => context.pages());
-    return await use(pages.filter((page) => page.url().startsWith(base)));
+    return await use(pages.filter((page) => page.url().startsWith(origin)));
   } finally {
     await browser.close();
   }
@@ -42,13 +42,13 @@ export const armBrowser: ArmBrowser = {
     }
   },
   otherChromes,
-  closeTabs: (cdp, base) =>
-    withTabs(cdp, base, async (tabs) => {
+  closeTabs: (cdp, origin) =>
+    withTabs(cdp, origin, async (tabs) => {
       for (const tab of tabs) await tab.close();
     }),
-  async verify(cdp, base, name) {
+  async verify(cdp, origin, name) {
     const task = await loadTask(name);
-    return withTabs(cdp, base, async (tabs) => {
+    return withTabs(cdp, origin, async (tabs) => {
       for (const page of tabs) {
         // The parts of Browser that a task's verify() reads.
         const view = {

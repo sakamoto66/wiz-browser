@@ -131,6 +131,12 @@ describe("research/batch.ts --arms", () => {
     expect(lines).toContain("VERIFY ok=1 ng=1 pending=0");
   });
 
+  it("looks for the tabs on the task's own site when it is not on the research server", async () => {
+    const host = fake();
+    await batch(["--tasks", "hotel_reserve", "--model", "m", "--out", tmpPath(), "--arms", "chrome"], host.deps);
+    expect(host.closed).toEqual(["https://hotel-example-site.takeyaqa.dev"]);
+  });
+
   it("stops before a chrome run while another Chrome is running", async () => {
     const host = fake({ others: 1 });
     await expect(batch(args(tmpPath(), "--arms", "chrome"), host.deps)).rejects.toThrow(/Another Chrome/);

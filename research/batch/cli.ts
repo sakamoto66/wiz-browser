@@ -376,8 +376,8 @@ async function runQueued(
       throw new Error(`HEAD moved from ${commit} during the batch. Stopped.`);
     if (batch.arms) {
       if (!base) throw new Error("--arms needs the research web server");
-      await prepareArmBrowser(batch.arms.cdp, key.arm, base, deps);
-      arm = await armRun(key.arm, job);
+      arm = await armRun(key.arm, job, base);
+      await prepareArmBrowser(batch.arms.cdp, key.arm, arm.origin, deps);
     }
   } catch (error) {
     await web?.release();
@@ -401,7 +401,9 @@ async function runQueued(
     batch.arms?.cdp ?? batch.sharedBrowserUrl,
     arm,
   );
-  const judged = batch.arms ? await judgeArm(batch.arms.cdp, key.arm, job, base as string, run, home, deps) : null;
+  const judged = batch.arms
+    ? await judgeArm(batch.arms.cdp, key.arm, job, (arm as ArmRun).origin, run, home, deps)
+    : null;
   const read = source.sessions;
   const sessions = read ? trySessions(() => read(job, home), home, deps.out) : null;
   // The line is written even when the sessions cannot be read; without them the run is counted as unchecked.
@@ -433,7 +435,7 @@ async function runQueued(
 }
 
 /** Stops before a run that could act on another Chrome than the dedicated one, and clears the task's old tabs. */
-async function prepareArmBrowser(cdp: string, arm: ArmName, base: string, deps: Deps): Promise<void> {
+async function prepareArmBrowser(cdp: string, arm: ArmName, origin: string, deps: Deps): Promise<void> {
   const browser = deps.armBrowser;
   if (!browser) throw new Error("--arms is not supported in this environment");
   if (!(await browser.up(cdp))) throw new Error(`No Chrome answers at ${cdp}. Start the dedicated Chrome first.`);
@@ -445,7 +447,7 @@ async function prepareArmBrowser(cdp: string, arm: ArmName, base: string, deps: 
       throw new Error("Another Chrome is running; Claude in Chrome could act on it. Quit it, background apps too.");
     }
   }
-  await browser.closeTabs(cdp, base);
+  await browser.closeTabs(cdp, origin);
 }
 
 /**
@@ -456,7 +458,7 @@ async function judgeArm(
   cdp: string,
   arm: ArmName,
   job: Job,
-  base: string,
+  origin: string,
   run: Json,
   home: string,
   deps: Deps,
@@ -464,7 +466,7 @@ async function judgeArm(
   const metrics = armMetrics(home, run.acpx_log);
   if (arm !== "chrome") return metrics;
   try {
-    const found = await (deps.armBrowser as NonNullable<Deps["armBrowser"]>).verify(cdp, base, job.task);
+    const found = await (deps.armBrowser as NonNullable<Deps["armBrowser"]>).verify(cdp, origin, job.task);
     return {
       ...metrics,
       verified: found.verified,
