@@ -857,7 +857,7 @@ test("needs_plan on a whole-list page carries list evidence and a suggested skel
   expect(suggested[2]?.requires).toEqual(["collect_all", "find_best"]);
 });
 
-test("via_mcp first call on a new session always pauses at needs_plan, then runs the resent checklist", async () => {
+test("via_mcp first call without a checklist pauses at needs_plan, then runs the checklist sent next", async () => {
   deps.startChrome = async () => ({ pid: 99997, port: 44446, engine: "chrome" }) as never;
   mockAttach({
     observe: async () => ({
@@ -879,7 +879,6 @@ test("via_mcp first call on a new session always pauses at needs_plan, then runs
     via_mcp: true,
     url: "https://demo.test/form",
     goal: "Save the form",
-    checklist: [{ id: "saved", what: "The form is saved", done_when: "text:Saved" }],
   });
   expect(first.status).toBe("needs_plan");
   expect(first.needs?.why).toContain("first call on a new session");
@@ -895,6 +894,15 @@ test("via_mcp first call on a new session always pauses at needs_plan, then runs
   });
   expect(second.status).toBe("done");
   expect(second.checklist).toEqual({ done: ["saved"], open: [] });
+
+  const atOnce = await executeDo({
+    session: "first-checklist",
+    via_mcp: true,
+    url: "https://demo.test/form",
+    goal: "Save the form",
+    checklist: [{ id: "saved", what: "The form is saved", done_when: "text:Saved" }],
+  });
+  expect(atOnce.status).toBe("done");
 });
 
 test("a repeat browser_do on an unchanged page returns a delta instead of resending text", async () => {
@@ -1743,7 +1751,7 @@ test("over MCP an approved playbook's steps are a draft for the host, and a stop
   expect(stopped.status).not.toBe("done");
   expect(stopped.site_knowledge?.facts).toEqual(["Terms first"]);
 
-  // A checklist sent with the first call is dropped, and must not come back as the playbook's steps.
+  // With a playbook, a checklist sent with the first call is dropped, and must not come back as the playbook's steps.
   const early = await executeDo({
     session: "early",
     via_mcp: true,

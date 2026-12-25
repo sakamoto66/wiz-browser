@@ -111,14 +111,13 @@ function decidePlan(
 ): PlanDecision {
   // Exempting every item leaves an empty checklist, which pauses for a new plan below.
   if (emptiedByEdits) state.plan.items = [];
-  // The first MCP call on a new session always pauses at needs_plan after opening the page
-  // (H1 goal/url -> open -> needs_plan -> host writes checklist -> evaluate). A checklist sent on
-  // that first call is dropped; the host resends it on the next call after seeing the page
-  // evidence. An approved playbook's steps go to the host as suggested_items, not straight to Jev.
-  const forcedPlan = Boolean(input.via_mcp && isNewSession);
+  // The first MCP call on a new session runs the checklist it carries. Without one it pauses at needs_plan after
+  // opening the page. So does a call an approved playbook matches: its steps go to the host as suggested_items, so
+  // that a checklist written without them cannot skip the person's steps.
+  const steps = context.matchedPb?.steps ?? [];
+  const forcedPlan = Boolean(input.via_mcp && isNewSession && (steps.length || !state.plan.items?.length));
   if (forcedPlan) {
     // The playbook's own steps: state.plan.items may be the checklist the host sent with this call.
-    const steps = context.matchedPb?.steps ?? [];
     if (steps.length) state.playbook_items = playbookItems(steps.map((step) => fillParams(step, input.params ?? {})));
     state.plan.items = [];
     state.plan.checklist = { done: [] };

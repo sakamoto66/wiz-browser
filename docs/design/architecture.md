@@ -67,8 +67,8 @@ flowchart LR
 
 ### 1回の作業の流れ
 
-1. ホストが `browser_do` に `goal` と `url` を渡す。ページが開き、`needs_plan` が返る。
-2. ホストが画面の概要を見て、`checklist` と `values` を渡す。
+1. ホストが `browser_do` に `goal` と `url` を渡す。`checklist` と `values` も渡せる。
+2. `checklist` がなければ `needs_plan` が返り、ホストは画面の概要を見て渡す。
 3. Jev とコードが、全項目が済むか、停止条件に当たるまで、観測、選択、ガード、実行を繰り返す。
 4. ホストが結果を読み、足りなければチェックリストを直して続け、足りていればセッションを閉じる。
 
