@@ -67,7 +67,8 @@ export async function stopWithExemptions(loop: Loop, reason: string): Promise<Ag
 /** VR: a stop of the attempt, after Vision had its turn. "retry" goes back to E. */
 export async function recoverFromStop(loop: Loop, stop: [string, string]): Promise<AgentResult | "retry"> {
   const { run, checklist, options } = loop;
-  if (stop[0] === STUCK && loop.vision.canTry(run)) {
+  // Not while a number differs from the plan, for the same reason as locateByVision.
+  if (stop[0] === STUCK && loop.vision.canTry(run) && !loop.values.currentMismatch(run.page)) {
     const visual = await loop.vision.tryLocateAndAct(run, {
       readOnly: options.readOnly,
       memory: options.memory,
