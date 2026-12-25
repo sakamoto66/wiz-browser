@@ -1,0 +1,99 @@
+/** Checks what results.jsonl already holds against this batch, and splits the runs to make into their queues. */
+
+import { relative } from "node:path";
+import { DEFAULT_AGENT } from "./agents/index.ts";
+import type { ArmName } from "./browser-arms.ts";
+import { cleanCommit } from "./runner.ts";
+import { jsonLines } from "./shared.ts";
+import type { Queued } from "./state.ts";
+import { sourceFor } from "./tasks/index.ts";
+import type { Deps, Job, Json } from "./types.ts";
+
+/** HEAD and the runs already in results.jsonl, which have to be of this commit and agent. */
+export function checkResults(
+  out: string,
+  results: string,
+  agent: string,
+  arm: string,
+  playbooksArm: string,
+  sharedBrowser: boolean,
+  arms: boolean,
+  deps: Deps,
+) {
+  if (!relative(process.cwd(), out).startsWith("..")) {
+    try {
+      deps.git("check-ignore", "-q", results);
+    } catch {
+      throw new Error("--out must be outside the repository or ignored by git");
+    }
+  }
+  const commit = cleanCommit(deps, playbooksArm === "on");
+  const existing = jsonLines(results);
+  const other = existing.find((row) => row.commit !== commit);
+  if (other) throw new Error(`${results} has a run of commit ${other.commit}, not HEAD ${commit}. Use a new --out.`);
+  const otherAgent = existing.find((row) => (row.agent ?? DEFAULT_AGENT) !== agent);
+  if (otherAgent) {
+    throw new Error(
+      `${results} has a run of agent ${otherAgent.agent ?? DEFAULT_AGENT}, not ${agent}. Use a new --out.`,
+    );
+  }
+  const otherArm = existing.find((row) => (row.memory ?? "none") !== arm);
+  if (otherArm) {
+    throw new Error(`${results} has a run of memory arm ${otherArm.memory ?? "none"}, not ${arm}. Use a new --out.`);
+  }
+  // Rows written before --playbooks existed carry no arm; only recorded arms must not mix.
+  const otherPlaybooks = existing.find((row) => row.playbooks !== undefined && row.playbooks !== playbooksArm);
+  if (otherPlaybooks) {
+    throw new Error(
+      `${results} has a run of playbooks arm ${otherPlaybooks.playbooks}, not ${playbooksArm}. Use a new --out.`,
+    );
+  }
+  const otherShared = existing.find((row) => Boolean(row.shared_browser) !== sharedBrowser);
+  if (otherShared) {
+    throw new Error(
+      `${results} has a run of shared_browser=${Boolean(otherShared.shared_browser)}, not ${sharedBrowser}. Use a new --out.`,
+    );
+  }
+  if (existing.some((row) => (row.arm !== undefined) !== arms)) {
+    throw new Error(`${results} has runs ${arms ? "without" : "with"} --arms. Use a new --out.`);
+  }
+  return { commit, existing };
+}
+
+/** Splits the runs into done, parallel-safe, exclusive non-serial, and --serial runs. */
+export function planRuns(
+  all: Job[],
+  repeat: number,
+  serial: Set<string>,
+  existing: Json[],
+  fixed: Json,
+  arms: ArmName[] | null,
+  deps: Deps,
+) {
+  const rows: Json[] = [];
+  const queued: Queued[] = [];
+  const exclusiveQueued: Queued[] = [];
+  const later: Queued[] = [];
+  for (let n = 1; n <= repeat; n++) {
+    // The arms of a task run one after the other, and swap who goes first at each repeat.
+    const order: (ArmName | null)[] = arms ? (n % 2 ? arms : [...arms].reverse()) : [null];
+    for (const [job, arm] of all.flatMap((job) => order.map((arm) => [job, arm] as const))) {
+      const key = {
+        agent: fixed.agent,
+        task: job.task,
+        n,
+        profile: fixed.profile,
+        model: fixed.model,
+        ...(arm ? { arm } : {}),
+      };
+      const row = existing.find((one) =>
+        Object.entries(key).every(([k, v]) => (k === "agent" ? (one.agent ?? DEFAULT_AGENT) : one[k]) === v),
+      );
+      if (row) rows.push(row);
+      else if (serial.has(job.spec)) later.push({ job, key });
+      else if (sourceFor(job.kind).mustRunExclusively?.(job, deps)) exclusiveQueued.push({ job, key });
+      else queued.push({ job, key });
+    }
+  }
+  return { rows, queued, exclusiveQueued, later };
+}
