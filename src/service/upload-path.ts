@@ -1,0 +1,23 @@
+/** Upload paths the host agent may name: inside the workspace and not a common secret file. */
+
+import { existsSync, realpathSync } from "node:fs";
+import { basename, relative, resolve } from "node:path";
+import { CliExit } from "../commands/context.ts";
+
+const SECRET_FILE = /(^\.env(\.|$)|id_rsa|id_ed25519|\.pem$|\.key$|credentials|secrets?\.json$)/i;
+
+/** Ensures an upload path exists, is inside the current workspace, and is not a common secret file. */
+export function validateUploadPath(rawPath: string, cwd = process.cwd()): string {
+  const abs = resolve(cwd, rawPath);
+  if (!existsSync(abs)) throw new CliExit(`Upload file not found: ${rawPath}`);
+  const root = realpathSync(cwd);
+  const real = realpathSync(abs);
+  const rel = relative(root, real);
+  if (rel.startsWith("..") || rel.startsWith("/") || /^[A-Za-z]:/.test(rel)) {
+    throw new CliExit(`Upload file must be inside the current working directory: ${rawPath}`);
+  }
+  if (SECRET_FILE.test(basename(real))) {
+    throw new CliExit(`Refusing to upload potential secret file: ${basename(real)}`);
+  }
+  return real;
+}
