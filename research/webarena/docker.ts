@@ -1,0 +1,230 @@
+/**
+ * WebArena's Docker side: the shopping_admin bookmark reset and starting or restarting a site's container.
+ * Every call goes through an injectable `exec`, so tests do not run Docker or uvx.
+ */
+
+import { execFileSync } from "node:child_process";
+import type { IO } from "../../src/cli.ts";
+import type { WebArenaConfig } from "./config.ts";
+import { normalizeSiteKey, SITES_BY_ID, WebArenaError } from "./sites.ts";
+
+const DEFAULT_SHOPPING_ADMIN_CONTAINER = "webarena_verified_shopping_admin";
+const RESET_BOOKMARKS_SQL = "DELETE FROM ui_bookmark WHERE identifier = 'current'; SELECT ROW_COUNT();";
+
+type ExecDocker = (file: string, args: string[]) => string;
+
+const defaultExecDocker: ExecDocker = (file, args) =>
+  execFileSync(file, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+
+/**
+ * Clears Magento Admin's saved `ui_bookmark` (`identifier = 'current'`) rows so leftover grid filters,
+ * visible columns, or sort state from an earlier arm or task cannot leak into the next WebArena run.
+ */
+export function resetShoppingAdminBookmarks(options?: {
+  container?: string | null;
+  allowMissing?: boolean;
+  exec?: ExecDocker;
+  onWarning?: (message: string) => void;
+}): { container: string; deleted: number } | null {
+  const container =
+    options?.container || process.env.WEBARENA_SHOPPING_ADMIN_CONTAINER || DEFAULT_SHOPPING_ADMIN_CONTAINER;
+  const exec = options?.exec ?? defaultExecDocker;
+  try {
+    const out = exec("docker", [
+      "exec",
+      container,
+      "mysql",
+      "-N",
+      "-B",
+      "-u",
+      "magentouser",
+      "-pMyPassword",
+      "magentodb",
+      "-e",
+      RESET_BOOKMARKS_SQL,
+    ]);
+    const lastLine = out
+      .trim()
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .at(-1);
+    const parsed = lastLine ? Number.parseInt(lastLine, 10) : 0;
+    return { container, deleted: Number.isFinite(parsed) && parsed >= 0 ? parsed : 0 };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    const detail = `Failed to reset Magento ui_bookmark in container ${container}: ${message}`;
+    if (options?.allowMissing) {
+      options.onWarning?.(detail);
+      return null;
+    }
+    throw new WebArenaError(detail);
+  }
+}
+
+/**
+ * Resets Magento Admin's `ui_bookmark` rows automatically before starting a `shopping_admin` task,
+ * emitting `WARNING:` on failure without aborting the run.
+ */
+export function maybeResetShoppingAdminBookmarks(
+  sites: string[],
+  io: IO,
+  resetFn: typeof resetShoppingAdminBookmarks = resetShoppingAdminBookmarks,
+): { container: string; deleted: number } | null {
+  if (!sites.some((s) => normalizeSiteKey(s) === "shopping_admin")) return null;
+  const result = resetFn({
+    allowMissing: true,
+    onWarning: (msg) => {
+      io.err(`WARNING: ${msg}\n`);
+    },
+  });
+  if (result && result.deleted > 0) {
+    io.out(`RESET_BOOKMARKS container=${result.container} deleted=${result.deleted}\n`);
+  }
+  return result;
+}
+
+const ENV_CTRL_PORT_BINDING = "8877/tcp";
+const HTTP_PORT_BINDING = "80/tcp";
+
+function extractHostPort(bindings: unknown): number | undefined {
+  if (!Array.isArray(bindings)) return undefined;
+  for (const entry of bindings) {
+    if (!entry || typeof entry !== "object") continue;
+    const raw = (entry as { HostPort?: unknown }).HostPort;
+    if (typeof raw !== "string" && typeof raw !== "number") continue;
+    const rawStr = String(raw).trim();
+    if (!/^\d+$/.test(rawStr)) continue;
+    const parsed = Number.parseInt(rawStr, 10);
+    if (Number.isSafeInteger(parsed) && parsed > 0) return parsed;
+  }
+  return undefined;
+}
+
+function parseContainerPorts(raw: string): { port?: number; envCtrlPort?: number } {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return {};
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+  const entries = parsed as Record<string, unknown>;
+  const envCtrlPort = extractHostPort(entries[ENV_CTRL_PORT_BINDING]);
+  let port = extractHostPort(entries[HTTP_PORT_BINDING]);
+  if (port === undefined) {
+    for (const [key, bindings] of Object.entries(entries)) {
+      if (key === ENV_CTRL_PORT_BINDING || !key.endsWith("/tcp")) continue;
+      const hostPort = extractHostPort(bindings);
+      if (hostPort !== undefined) {
+        port = hostPort;
+        break;
+      }
+    }
+  }
+  return {
+    ...(port !== undefined ? { port } : {}),
+    ...(envCtrlPort !== undefined ? { envCtrlPort } : {}),
+  };
+}
+
+function portFromConfig(config: WebArenaConfig | undefined, site: string): number | undefined {
+  const env = config?.environments[site];
+  if (!env?.urls.length) return undefined;
+  const idx = env.active_url_idx ?? 0;
+  const rawUrl = env.urls[idx] ?? env.urls[0];
+  if (!rawUrl) return undefined;
+  try {
+    const parsed = new URL(rawUrl);
+    if (!/^\d+$/.test(parsed.port)) return undefined;
+    const port = Number.parseInt(parsed.port, 10);
+    return Number.isSafeInteger(port) && port > 0 ? port : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The host ports a site's container already binds, falling back to the configured URL port when there is no container. */
+function sitePorts(
+  site: string,
+  container: string,
+  exec: ExecDocker,
+  config?: WebArenaConfig,
+): { port?: number; envCtrlPort?: number } {
+  let ports: { port?: number; envCtrlPort?: number } = {};
+  try {
+    const inspectOut = exec("docker", ["inspect", "--format", "{{json .HostConfig.PortBindings}}", container]);
+    ports = parseContainerPorts(inspectOut);
+  } catch {
+    // Container may not exist yet; fall back to configured URL port if available.
+  }
+  if (ports.port === undefined) {
+    const fallbackPort = portFromConfig(config, site);
+    if (fallbackPort !== undefined) ports = { ...ports, port: fallbackPort };
+  }
+  return ports;
+}
+
+/** Runs `env start` for one site, keeping the ports its container already binds when there is one. */
+function startSiteExec(site: string, exec: ExecDocker, ports: { port?: number; envCtrlPort?: number }): void {
+  const startArgs = ["webarena-verified", "env", "start", "--site", site];
+  if (ports.port !== undefined) startArgs.push("--port", String(ports.port));
+  if (ports.envCtrlPort !== undefined) startArgs.push("--env-ctrl-port", String(ports.envCtrlPort));
+  try {
+    exec("uvx", startArgs);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new WebArenaError(`Failed to start WebArena site "${site}": ${message}`);
+  }
+}
+
+function siteResult(site: string, container: string, ports: { port?: number; envCtrlPort?: number }) {
+  return {
+    site,
+    container,
+    ...(ports.port !== undefined ? { port: ports.port } : {}),
+    ...(ports.envCtrlPort !== undefined ? { envCtrlPort: ports.envCtrlPort } : {}),
+  };
+}
+
+/**
+ * Recreates the Docker container for a WebArena site via `uvx webarena-verified env stop` + `env start`,
+ * preserving existing host port bindings when the container currently exists.
+ */
+export function resetSiteContainer(
+  site: string,
+  options?: { exec?: ExecDocker; config?: WebArenaConfig },
+): { site: string; container: string; port?: number; envCtrlPort?: number } {
+  const normalizedSite = normalizeSiteKey(site);
+  if (!SITES_BY_ID.has(normalizedSite)) {
+    throw new WebArenaError(`Unknown WebArena site "${site}"`);
+  }
+  const container = `webarena_verified_${normalizedSite}`;
+  const exec = options?.exec ?? defaultExecDocker;
+  const ports = sitePorts(normalizedSite, container, exec, options?.config);
+
+  try {
+    exec("uvx", ["webarena-verified", "env", "stop", "--site", normalizedSite]);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new WebArenaError(`Failed to stop WebArena site "${normalizedSite}": ${message}`);
+  }
+  startSiteExec(normalizedSite, exec, ports);
+  return siteResult(normalizedSite, container, ports);
+}
+
+/** Starts a WebArena site's container via `env start` (no stop): the start half of a reset, for a site that is down. */
+export function startSiteContainer(
+  site: string,
+  options?: { exec?: ExecDocker; config?: WebArenaConfig },
+): { site: string; container: string; port?: number; envCtrlPort?: number } {
+  const normalizedSite = normalizeSiteKey(site);
+  if (!SITES_BY_ID.has(normalizedSite)) {
+    throw new WebArenaError(`Unknown WebArena site "${site}"`);
+  }
+  const container = `webarena_verified_${normalizedSite}`;
+  const exec = options?.exec ?? defaultExecDocker;
+  const ports = sitePorts(normalizedSite, container, exec, options?.config);
+  startSiteExec(normalizedSite, exec, ports);
+  return siteResult(normalizedSite, container, ports);
+}
