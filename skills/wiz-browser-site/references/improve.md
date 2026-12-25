@@ -26,7 +26,7 @@ Stop when a round brings no saving. Show only a version that kept succeeding and
 ## Gotchas
 
 - `title` becomes the goal. A number in it, a `{param}` included, makes the field holding the value count as unspecified, and the run stops with `needs_value`.
-- The first `browser_do` of a new session returns `needs_plan` even with a `checklist`, so two calls is the minimum.
+- A first `browser_do` with a matched playbook returns `needs_plan` even with a `checklist`, so two calls is the minimum there.
 - `browser_do` does not run the playbook's `checks` (the log says `verified: null`).
 - The facts of other approved playbooks of the site are passed along. If an old one says the opposite, propose tidying it up.
 - `steps` come back as the `done_when` of `suggested_items`, where nothing can judge them. Write the checklist yourself.

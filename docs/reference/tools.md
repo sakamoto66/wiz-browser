@@ -29,8 +29,8 @@ Omitting `session` on `browser_do` with `url` or `playbook` opens a new session 
 
 ### The calls
 
-1. **First call**: `goal` and `url` (or `playbook`). It opens a session and the page, and always returns `needs_plan` with the page's fields and evidence. A `checklist` sent on this call is dropped.
-2. **Second call**: `checklist` and `values`. Jev works until every item is done or something stops it.
+1. **First call**: `goal` and `url` (or `playbook`), and `checklist` with `values` when you can write them. It opens a session and the page, and Jev works on the checklist at once. Without a `checklist`, or when an approved playbook with steps matches (the `checklist` is then not used), it returns `needs_plan` with the page's fields and evidence.
+2. **After `needs_plan`**: `checklist` and `values`. Jev works until every item is done or something stops it.
 3. **After a stop**: call again with what changes (`checklist_edits`, `values`, `note`, `human_done`, `completed_items`, `restart`).
 4. **End**: `close: true` closes as soon as the status is `done`. Otherwise close with `browser_session`.
 

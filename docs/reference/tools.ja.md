@@ -29,8 +29,8 @@
 
 ### 呼び出しの流れ
 
-1. **最初の呼び出し**: `goal` と `url`（または `playbook`）。セッションとページを開き、入力欄と画面の手がかりを付けて必ず `needs_plan` を返します。この呼び出しで渡した `checklist` は使われません。
-2. **2回目**: `checklist` と `values`。全項目が済むか、何かで止まるまで Jev が進めます。
+1. **最初の呼び出し**: `goal` と `url`（または `playbook`）と、書ける場合は `checklist` と `values`。セッションとページを開き、Jev がそのままチェックリストを進めます。`checklist` がないときと、手順のある承認済み Playbook が一致したとき（このとき `checklist` は使いません）は、入力欄と画面の手がかりを付けて `needs_plan` を返します。
+2. **`needs_plan` の後**: `checklist` と `values`。全項目が済むか、何かで止まるまで Jev が進めます。
 3. **止まったら**: 変えるものだけを渡して呼び直します（`checklist_edits`、`values`、`note`、`human_done`、`completed_items`、`restart`）。
 4. **終わり**: `close: true` なら `done` になった時点で閉じます。それ以外は `browser_session` で閉じます。
 
