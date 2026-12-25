@@ -216,6 +216,89 @@ test("editing the items keeps an event item done and drops a state item's mark",
   expect(state.plan.items?.map((entry: Item) => entry.id)).toEqual(["event", "state", "new"]);
 });
 
+const scanItem = (over: Partial<Item> = {}): Item =>
+  item({
+    id: "scan",
+    kind: "collect",
+    what: "Collect every row",
+    done_when: "all pages",
+    kind_args: { criterion: "every row" },
+    ...over,
+  });
+
+test("a finished scan stays done on the next call, whatever its type", () => {
+  const carried = plan({ items: [scanItem()] });
+  new Checklist(carried).completeScan("scan");
+  expect(new Checklist(carried).isDone("scan")).toBe(true);
+});
+
+test("a finished scan is read again only when what it reads could differ", () => {
+  const done = (items: Item[], edit: Record<string, unknown>) => {
+    const state = {
+      plan: plan({ items, checklist: { done: items.map((entry) => entry.id) } }),
+      page: { url: "u" },
+    } as unknown as Parameters<typeof applySessionUpdates>[0];
+    applySessionUpdates(state, edit as Parameters<typeof applySessionUpdates>[1]);
+    return state.plan.checklist?.done;
+  };
+  const best = scanItem({ id: "best", kind: "compare", requires: ["scan"] });
+  const items = [scanItem(), best];
+  const filter = item({ id: "filter" });
+
+  expect(done(items, { checklist: [scanItem({ what: "Reworded" }), best, item({ id: "new" })] })).toEqual([
+    "scan",
+    "best",
+  ]);
+  expect(done(items, { checklist: [scanItem({ kind_args: { criterion: "other rows" } }), best] })).toEqual([]);
+  expect(done(items, { checklist: [filter, scanItem({ requires: ["filter"] }), best] })).toEqual([]);
+  expect(done(items, { restart: true })).toEqual([]);
+  expect(done(items, { url: "another" })).toEqual([]);
+  expect(done(items, { url: "u" })).toEqual(["scan", "best"]);
+});
+
+test("scan_resume is cleared when a scan must re-run and kept when its inputs still hold", () => {
+  const resumeAfter = (items: Item[], scanResume: Record<string, unknown>, edit: Record<string, unknown>) => {
+    const state = {
+      plan: plan({ items, checklist: { done: [] }, scan_resume: { ...scanResume } }),
+      page: { url: "u" },
+    } as unknown as Parameters<typeof applySessionUpdates>[0];
+    applySessionUpdates(state, edit as Parameters<typeof applySessionUpdates>[1]);
+    return state.plan.scan_resume;
+  };
+  const best = scanItem({ id: "best", kind: "compare", requires: ["scan"] });
+  const other = scanItem({ id: "other" });
+  const items = [scanItem(), best, other];
+  const filter = item({ id: "filter" });
+  const saved = { scan: { url: "u", y: 200 }, best: { url: "u", y: 100 }, other: { url: "u", y: 50 } };
+
+  expect(
+    resumeAfter(items, saved, { checklist: [scanItem({ what: "Reworded" }), best, other, item({ id: "new" })] }),
+  ).toEqual(saved);
+  expect(resumeAfter(items, saved, { url: "u" })).toEqual(saved);
+  expect(
+    resumeAfter(items, saved, { checklist: [scanItem({ kind_args: { criterion: "other rows" } }), best, other] }),
+  ).toEqual({ other: saved.other });
+  expect(resumeAfter(items, saved, { checklist: [filter, scanItem({ requires: ["filter"] }), best, other] })).toEqual({
+    other: saved.other,
+  });
+  expect(
+    resumeAfter(
+      [filter, scanItem({ requires: ["filter"] })],
+      { scan: saved.scan },
+      { checklist: [item({ id: "filter", done_when: "text:Filtered" }), scanItem({ requires: ["filter"] })] },
+    ),
+  ).toBeUndefined();
+  expect(
+    resumeAfter(
+      [scanItem(), best],
+      { scan: saved.scan, best: saved.best },
+      { checklist: [scanItem({ kind_args: { criterion: "other rows" } }), best] },
+    ),
+  ).toBeUndefined();
+  expect(resumeAfter(items, saved, { restart: true })).toBeUndefined();
+  expect(resumeAfter(items, saved, { url: "another" })).toBeUndefined();
+});
+
 test("every item already true reports the goal without asking Jev", async () => {
   const { browser, acts } = world();
   let chooses = 0;

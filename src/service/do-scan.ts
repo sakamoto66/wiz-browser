@@ -75,14 +75,28 @@ export function compareCrossCheck(
   };
 }
 
+/**
+ * A compare item that names no control for more items, after a collect item that names one, reads the same pages as
+ * that collect: without it, it would compare only the page in view.
+ */
+export function withPagesOf(item: Item, items: Item[] = []): Item {
+  if (item.kind !== "compare" || item.kind_args?.more) return item;
+  const after = new Set((item.requires ?? []).flat());
+  const collect = items.find((one) => after.has(one.id) && one.kind === "collect" && one.kind_args?.more);
+  if (!collect) return item;
+  const { more, max_pages } = collect.kind_args as NonNullable<Item["kind_args"]>;
+  return { ...item, kind_args: { max_pages, ...item.kind_args, more } };
+}
+
 export async function runChecklistScan(
   state: session.State,
   driver: Driver,
   policy: Policy,
   recorder: Recorder,
-  item: Item,
+  asked: Item,
 ): Promise<{ page: Page; completed: boolean; stopped?: string }> {
   const plan: Plan = state.plan;
+  const item = withPagesOf(asked, plan.items);
   const ro = readonly.inForce(state);
   const refuse = ro ? (act: Parameters<typeof readonly.refusal>[0]) => readonly.refusal(act, ro) : null;
   const criterion = item.kind_args?.criterion?.trim();

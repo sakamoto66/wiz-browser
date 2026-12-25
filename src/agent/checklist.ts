@@ -3,7 +3,7 @@
  *
  * Code judges the items whose `done_when` is a `check` expectation; the rest are put to Jev as `done_<id>`
  * questions alongside the next choice. State items are judged again on every page, event items stay done once
- * seen done (and are the only ones carried into the next attempt). A checklist that cannot advance stops the
+ * seen done; they and finished scans are what the next call carries over. A checklist that cannot advance stops the
  * attempt, so the host agent can edit or excuse items.
  */
 
@@ -19,6 +19,7 @@ import type {
   Page,
   Plan,
 } from "../core/types.ts";
+import { isScan } from "./scan-carry.ts";
 
 /** A longer checklist does not fit a request, and is a sign the host agent should split the work. */
 export const MAX_ITEMS = 30;
@@ -146,7 +147,7 @@ function isPredicate(item: Item): boolean {
 export class Checklist {
   readonly items: Item[];
   private readonly plan: Plan;
-  /** Event items seen done: the only "done" carried into the next attempt. */
+  /** Event items and finished scans: the only "done" carried into the next attempt. */
   private readonly events = new Set<string>();
   /** State items seen done on the current page, or by Jev for the current page. */
   private readonly states = new Set<string>();
@@ -171,7 +172,8 @@ export class Checklist {
     this.items = plan.items ?? [];
     const carried = new Set(plan.checklist?.done ?? []);
     for (const item of this.items) {
-      if ((item.type === "event" || item.actor === "human" || item.actor === "host") && carried.has(item.id)) {
+      const lasting = item.type === "event" || item.actor === "human" || item.actor === "host" || isScan(item);
+      if (lasting && carried.has(item.id)) {
         this.events.add(item.id);
       }
       if (!isPredicate(item)) this.natural.add(item.id);
@@ -192,7 +194,7 @@ export class Checklist {
     return this.events.has(id) || this.states.has(id);
   }
 
-  /** Keeps `plan.checklist` equal to the event items seen done, so the session carries them into the next attempt. */
+  /** Keeps `plan.checklist` equal to the items in `events`, so the session carries them into the next attempt. */
   private sync(): void {
     const done = this.items.filter((item) => this.events.has(item.id)).map((item) => item.id);
     this.plan.checklist = { done };
@@ -272,7 +274,7 @@ export class Checklist {
   /** A checklist-owned compare/collect scan is a completed event once it returns successfully. */
   completeScan(id: string): void {
     const item = this.item(id);
-    if (!item || (item.kind !== "compare" && item.kind !== "collect")) return;
+    if (!item || !isScan(item)) return;
     this.events.add(id);
     this.focused.delete(id);
     this.sync();
