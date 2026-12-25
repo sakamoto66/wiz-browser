@@ -256,6 +256,49 @@ test("a finished scan is read again only when what it reads could differ", () =>
   expect(done(items, { url: "u" })).toEqual(["scan", "best"]);
 });
 
+test("scan_resume is cleared when a scan must re-run and kept when its inputs still hold", () => {
+  const resumeAfter = (items: Item[], scanResume: Record<string, unknown>, edit: Record<string, unknown>) => {
+    const state = {
+      plan: plan({ items, checklist: { done: [] }, scan_resume: { ...scanResume } }),
+      page: { url: "u" },
+    } as unknown as Parameters<typeof applySessionUpdates>[0];
+    applySessionUpdates(state, edit as Parameters<typeof applySessionUpdates>[1]);
+    return state.plan.scan_resume;
+  };
+  const best = scanItem({ id: "best", kind: "compare", requires: ["scan"] });
+  const other = scanItem({ id: "other" });
+  const items = [scanItem(), best, other];
+  const filter = item({ id: "filter" });
+  const saved = { scan: { url: "u", y: 200 }, best: { url: "u", y: 100 }, other: { url: "u", y: 50 } };
+
+  expect(
+    resumeAfter(items, saved, { checklist: [scanItem({ what: "Reworded" }), best, other, item({ id: "new" })] }),
+  ).toEqual(saved);
+  expect(resumeAfter(items, saved, { url: "u" })).toEqual(saved);
+  expect(
+    resumeAfter(items, saved, { checklist: [scanItem({ kind_args: { criterion: "other rows" } }), best, other] }),
+  ).toEqual({ other: saved.other });
+  expect(resumeAfter(items, saved, { checklist: [filter, scanItem({ requires: ["filter"] }), best, other] })).toEqual({
+    other: saved.other,
+  });
+  expect(
+    resumeAfter(
+      [filter, scanItem({ requires: ["filter"] })],
+      { scan: saved.scan },
+      { checklist: [item({ id: "filter", done_when: "text:Filtered" }), scanItem({ requires: ["filter"] })] },
+    ),
+  ).toBeUndefined();
+  expect(
+    resumeAfter(
+      [scanItem(), best],
+      { scan: saved.scan, best: saved.best },
+      { checklist: [scanItem({ kind_args: { criterion: "other rows" } }), best] },
+    ),
+  ).toBeUndefined();
+  expect(resumeAfter(items, saved, { restart: true })).toBeUndefined();
+  expect(resumeAfter(items, saved, { url: "another" })).toBeUndefined();
+});
+
 test("every item already true reports the goal without asking Jev", async () => {
   const { browser, acts } = world();
   let chooses = 0;

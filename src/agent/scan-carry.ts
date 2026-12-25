@@ -1,4 +1,4 @@
-/** Which done marks of a checklist the next call keeps: event items, and scans whose result still holds. */
+/** Which done marks and scan resume cursors of a checklist the next call keeps. */
 
 import { isDeepStrictEqual } from "node:util";
 import type { Item } from "../core/types.ts";
@@ -7,8 +7,8 @@ import type { Item } from "../core/types.ts";
 export const isScan = (item: Item): boolean => item.kind === "compare" || item.kind === "collect";
 
 /**
- * The finished scans whose result still holds under the new items: the scan asks the same thing, and nothing it comes
- * after was added or changed (a filter to set first, say, means reading the list again).
+ * The scans whose saved progress or result still holds under the new items: the scan asks the same thing, and nothing
+ * it comes after was added or changed (a filter to set first, say, means reading the list again).
  */
 function sameScans(previous: Item[], next: Item[]): Set<string> {
   const before = new Map(previous.map((item) => [item.id, item]));
@@ -41,6 +41,18 @@ export function carriedDone(done: string[], previous: Item[], next: Item[]): str
         (isScan(item) ? scans.has(id) : item.type === "event" || item.actor === "human" || item.actor === "host"),
     ),
   );
+}
+
+/** The scan resume cursors that stay under a replaced checklist, or undefined when none remain. */
+export function carriedScanResume(
+  resume: Record<string, unknown> | undefined,
+  previous: Item[],
+  next: Item[],
+): Record<string, unknown> | undefined {
+  if (!resume) return undefined;
+  const scans = sameScans(previous, next);
+  const kept = Object.fromEntries(Object.entries(resume).filter(([id]) => scans.has(id)));
+  return Object.keys(kept).length ? kept : undefined;
 }
 
 /** The done ids without the scans', which have to be read again. */
