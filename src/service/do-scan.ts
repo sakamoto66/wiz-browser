@@ -1,6 +1,7 @@
 /** The checklist's compare/collect items: the scan `browser_do` runs for them, its budgets, and its cross-check. */
 
 import * as readonly from "../agent/readonly.ts";
+import { criterionOf } from "../agent/scan-carry.ts";
 import type { Driver } from "../browser/driver.ts";
 import type { Recorder } from "../core/metrics.ts";
 import type { Item, Page, Plan, Policy } from "../core/types.ts";
@@ -99,8 +100,7 @@ export async function runChecklistScan(
   const item = withPagesOf(asked, plan.items);
   const ro = readonly.inForce(state);
   const refuse = ro ? (act: Parameters<typeof readonly.refusal>[0]) => readonly.refusal(act, ro) : null;
-  const criterion = item.kind_args?.criterion?.trim();
-  if (!criterion) throw new Error(`Checklist ${item.kind} item ${item.id} has no criterion`);
+  const criterion = criterionOf(item);
   const more = item.kind_args?.more
     ? loadMore(
         driver,

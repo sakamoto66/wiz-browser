@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { expect, test } from "vitest";
 import { Checklist, validateItems } from "../src/agent/checklist.ts";
 import { type Actor, runAgent } from "../src/agent/index.ts";
+import { carriedDone, criterionOf } from "../src/agent/scan-carry.ts";
 import { Recorder } from "../src/core/metrics.ts";
 import { type ClaimVerdict, Decision, type Item, type Page, type Plan } from "../src/core/types.ts";
 import { collectScan } from "../src/scans/collect.ts";
@@ -983,4 +984,14 @@ test("scrolls that change only the marker without new elements or text still sto
   expect(result.outcome).toBe("STUCK");
   expect(result.detail).toContain('item "core" was chosen 3 times without becoming done');
   expect(scrolls).toBe(3);
+});
+
+test("a scan item without a criterion is accepted and looks for what it says", () => {
+  const scanOf = (what: string): Item => ({ id: "s", what, done_when: "all seen", kind: "collect" });
+  expect(validateItems([scanOf("every plan")])).toEqual([]);
+  expect(criterionOf(scanOf("every plan"))).toBe("every plan");
+  expect(criterionOf({ ...scanOf("every plan"), kind_args: { criterion: "cheap plans" } })).toBe("cheap plans");
+  // Another thing to look for means reading the list again.
+  expect(carriedDone(["s"], [scanOf("every plan")], [scanOf("every plan")])).toEqual(["s"]);
+  expect(carriedDone(["s"], [scanOf("every plan")], [scanOf("cheap plans")])).toEqual([]);
 });

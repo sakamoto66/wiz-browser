@@ -30,9 +30,6 @@ function fieldProblems(item: Item, i: number, ids: Set<string>): string[] {
   if (item.kind_args !== undefined && (!item.kind_args || typeof item.kind_args !== "object")) {
     problems.push(`item "${label}" has kind_args that is not an object`);
   }
-  if ((item.kind === "compare" || item.kind === "collect") && !item.kind_args?.criterion?.trim()) {
-    problems.push(`item "${label}" of kind ${item.kind} requires kind_args.criterion`);
-  }
   if (item.actor !== undefined && !ACTORS.has(item.actor)) problems.push(`item "${label}" has an unknown actor`);
   if (item.kind === "read" && item.actor !== "host") problems.push(`item "${label}" of kind read must use actor: host`);
   if (item.type !== undefined && !TYPES.has(item.type)) problems.push(`item "${label}" has an unknown type`);

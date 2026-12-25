@@ -81,7 +81,7 @@ browser_do(
 | `done_when` | はい | コードが判定する[期待の書式](#期待の書式)、または Jev が判定する文 |
 | `requires` | いいえ | 先に済んでいるべき ID（AND）。配列の要素は OR。例: `["login", ["card", "bank"]]` |
 | `kind` | いいえ | `act`（既定）、`condition`、`compare`、`collect`、`read`（ホストがページを読む。`actor: "host"` が必要） |
-| `kind_args` | `compare`・`collect` では必須 | `criterion`（必須）、`more`、`max_pages`、`max_scrolls`。[長い一覧](#長い一覧)を参照 |
+| `kind_args` | いいえ | `criterion`（`compare`・`collect` が探す条件。省くと `what`）、`more`、`max_pages`、`max_scrolls`。[長い一覧](#長い一覧)を参照 |
 | `actor` | いいえ | `agent`（既定）、`human`（人が窓で操作する）、`host`（ブラウザの外の作業） |
 | `type` | いいえ | `state`（既定）はページごとに判定し直す。`event` は一度済んだら済みのまま |
 

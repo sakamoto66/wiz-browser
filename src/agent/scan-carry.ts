@@ -6,13 +6,17 @@ import type { Item } from "../core/types.ts";
 /** A compare or collect item: done once its scan reaches the end of the list. */
 export const isScan = (item: Item): boolean => item.kind === "compare" || item.kind === "collect";
 
+/** What a scan looks for. An item that names no criterion is looked for by what it says must become true. */
+export const criterionOf = (item: Item): string => item.kind_args?.criterion?.trim() || item.what.trim();
+
 /**
  * The scans whose saved progress or result still holds under the new items: the scan asks the same thing, and nothing
  * it comes after was added or changed (a filter to set first, say, means reading the list again).
  */
 function sameScans(previous: Item[], next: Item[]): Set<string> {
   const before = new Map(previous.map((item) => [item.id, item]));
-  const asks = (item: Item | undefined) => item && [item.kind, item.kind_args, item.requires];
+  const asks = (item: Item | undefined) =>
+    item && [item.kind, item.kind_args, isScan(item) && criterionOf(item), item.requires];
   const same = new Set(
     next.filter((item) => isScan(item) && isDeepStrictEqual(asks(item), asks(before.get(item.id)))).map((i) => i.id),
   );

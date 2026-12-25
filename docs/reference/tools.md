@@ -81,7 +81,7 @@ browser_do(
 | `done_when` | yes | An [expectation](#expectations) that code judges, or a sentence that Jev judges |
 | `requires` | no | Ids that must be done first (AND). An entry that is an array is an OR: `["login", ["card", "bank"]]` |
 | `kind` | no | `act` (default), `condition`, `compare`, `collect`, or `read` (the host reads the page; needs `actor: "host"`) |
-| `kind_args` | for `compare` and `collect` | `criterion` (required), `more`, `max_pages`, `max_scrolls`; see [Long lists](#long-lists) |
+| `kind_args` | no | `criterion` (what `compare` and `collect` look for; defaults to `what`), `more`, `max_pages`, `max_scrolls`; see [Long lists](#long-lists) |
 | `actor` | no | `agent` (default), `human` (a person acts in the window), or `host` (work outside the browser) |
 | `type` | no | `state` (default): judged again on every page. `event`: stays done once seen done |
 
