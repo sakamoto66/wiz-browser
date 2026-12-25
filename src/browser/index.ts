@@ -43,9 +43,9 @@ import { type ConsoleEntry, type NetworkEntry, TelemetryTracker } from "./teleme
 import type { OpenOptions, PageCheck, PageClosedInfo } from "./types.ts";
 import { DEFAULT_VIEWPORT, resolveViewport, type Viewport } from "./viewport.ts";
 
-/** What Chrome and the Playwright protocol say when a navigation replaced the context under an evaluation. */
-const NAVIGATED =
-  /Execution context was destroyed|Cannot find context with specified id|Inspected target navigated(?! or closed)/i;
+// Chrome emits "Inspected target navigated or closed" on normal navigation; "Browser has been closed" and dropped
+// connections stay unmatched so they surface untouched.
+const NAVIGATED = /Execution context was destroyed|Cannot find context with specified id|Inspected target navigated/i;
 
 export {
   asset,
