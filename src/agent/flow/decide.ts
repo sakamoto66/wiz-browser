@@ -25,11 +25,14 @@ export function decideChoice(decision: Decision): ChoiceEvent {
   return { next: "chose_operate", decision };
 }
 
-/** VZ: the element was not listed. Vision looks for it; failing that, the miss is noted and the page observed again. */
+/**
+ * VZ: the element was not listed. Vision looks for it; failing that, the miss is noted and the page observed again.
+ * Not while a number differs from the plan: a Vision press is not asked whether it finalizes, so it could confirm.
+ */
 export async function locateByVision(loop: Loop, decision: Decision): Promise<AgentResult | null> {
   const { run, options } = loop;
   const { browser, recorder, history, number: attempt } = run;
-  if (loop.vision.canTry(run)) {
+  if (loop.vision.canTry(run) && !loop.values.currentMismatch(run.page)) {
     const visual = await loop.vision.tryLocateAndAct(run, {
       readOnly: options.readOnly,
       memory: options.memory,
