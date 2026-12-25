@@ -28,16 +28,14 @@ test("evaluate surfaces a closed browser or dropped connection as it is, not as 
   expect((error as Error).message).toBe("Browser has been closed");
 });
 
-test("evaluate surfaces 'Inspected target navigated or closed' as the original error, not StalePage", async () => {
+test("evaluate reports 'Inspected target navigated or closed' as StalePage", async () => {
   const browser = browserWithSend(async () => {
     throw new Error("Protocol error (Runtime.evaluate): Inspected target navigated or closed");
   });
-  const error = await browser.evaluate("scrollY").catch((e: unknown) => e);
-  expect(error).not.toBeInstanceOf(StalePage);
-  expect((error as Error).message).toBe("Protocol error (Runtime.evaluate): Inspected target navigated or closed");
+  await expect(browser.evaluate("scrollY")).rejects.toThrow(StalePage);
 });
 
-test("evaluate still reports 'Inspected target navigated' without closure as StalePage", async () => {
+test("evaluate reports 'Inspected target navigated' as StalePage", async () => {
   const browser = browserWithSend(async () => {
     throw new Error("Protocol error (Runtime.evaluate): Inspected target navigated");
   });
