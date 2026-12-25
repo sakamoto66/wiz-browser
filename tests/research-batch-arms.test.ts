@@ -33,6 +33,7 @@ function fake({ others = 0, passes = true } = {}) {
   };
   const deps: Deps = {
     armBrowser,
+    env: process.env,
     registry: () => registry,
     async acpx(args, run) {
       calls.push({ args, env: run.env, files: files.map((file) => file.text) });
