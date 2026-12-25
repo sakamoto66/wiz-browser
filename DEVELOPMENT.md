@@ -147,6 +147,7 @@ npm run test:unit        # vitest `unit` project (`tests/*.test.ts`, no Chrome)
 npm run test:browser     # vitest `browser` project (`tests/browser/**/*.test.ts`, real Chrome)
 npm test                 # vitest (`unit` + `browser`; uses Linux Chrome, no paid APIs)
 npm run test:coverage    # coverage/index.html (combined `unit` + `browser`; thresholds below)
+npm run test:coverage:research   # coverage/research/ (`research/` files, report only, no threshold)
 npm run build && npm run check:package   # verify exact npm tarball contents
 npm run smoke -- --task hotel_filter     # model-free run of a task's SCRIPT
 npm run verify:tasks                     # the same for every task (`research/smoke.ts --all`)
@@ -154,6 +155,7 @@ npm run verify:tasks                     # the same for every task (`research/sm
 
 - The husky pre-commit hook runs `npm run check` and `npm run test:unit`; GitHub Actions (`check.yml`) and `release.yml` run both `unit` and `browser` projects (`npm test` / `npm run test:coverage`). Never bypass them with `--no-verify`.
 - Coverage thresholds are 70% combined across `unit` and `browser` for lines, statements, functions, and branches (`vitest.config.ts`). Below that, CI fails.
+- `research/` coverage is a supplementary report only: `npm run test:coverage:research` runs the tests again, and CI puts its table in the job summary without a threshold. It does not count toward the 70% above.
 
 When CI skips tests (the `test` job of `check.yml`):
 

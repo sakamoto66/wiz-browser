@@ -45,6 +45,7 @@
     "test:unit": "vitest run --project unit",
     "test:browser": "vitest run --project browser",
     "test:coverage": "vitest run --coverage",
+    "test:coverage:research": "vitest run --coverage --coverage.include='research/**/*.ts' --coverage.reportsDirectory=coverage/research --coverage.thresholds.lines=0 --coverage.thresholds.functions=0 --coverage.thresholds.branches=0 --coverage.thresholds.statements=0 --coverage.reporter=text --coverage.reporter=json-summary --coverage.reporter=html",
     "test:golden:update": "UPDATE_GOLDEN=1 vitest run tests/golden.test.ts",
     "batch": "node research/batch.ts",
     "batches": "node research/batches.ts",

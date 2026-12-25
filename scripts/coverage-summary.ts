@@ -1,4 +1,7 @@
-/** Writes coverage/coverage-summary.json as a Markdown table to the GitHub job summary (or stdout). */
+/**
+ * Writes a coverage summary as a Markdown table to the GitHub job summary (or stdout).
+ * Usage: coverage-summary.ts [summary.json] [heading]; defaults to coverage/coverage-summary.json and "Coverage".
+ */
 
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
@@ -11,7 +14,8 @@ interface Metric {
 
 type Entry = Record<"lines" | "statements" | "functions" | "branches", Metric>;
 
-const SOURCE = resolve("coverage/coverage-summary.json");
+const SOURCE = resolve(process.argv[2] ?? "coverage/coverage-summary.json");
+const TITLE = process.argv[3] ?? "Coverage";
 const COLUMNS = ["lines", "statements", "functions", "branches"] as const;
 
 function cell(metric: Metric): string {
@@ -24,7 +28,7 @@ function row(name: string, entry: Entry): string {
 }
 
 function render(): string {
-  if (!existsSync(SOURCE)) return "## Coverage\n\nNo coverage report was produced.\n";
+  if (!existsSync(SOURCE)) return `## ${TITLE}\n\nNo coverage report was produced.\n`;
   const summary: Record<string, Entry> = JSON.parse(readFileSync(SOURCE, "utf8"));
   const { total, ...files } = summary;
   const header = "| File | Lines | Statements | Functions | Branches |\n| --- | ---: | ---: | ---: | ---: |";
@@ -33,7 +37,7 @@ function render(): string {
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([path, entry]) => row(`\`${path}\``, entry));
   return [
-    "## Coverage",
+    `## ${TITLE}`,
     "",
     header,
     row("**Total**", total),

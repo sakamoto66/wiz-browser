@@ -84,6 +84,12 @@ jobs:
         run: npx vitest run --coverage --reporter=default --reporter=github-actions
       - if: always() && steps.mode.outputs.mode == 'full'
         run: node scripts/coverage-summary.ts
+      # Supplementary research/ coverage: a second run of both projects, reported to coverage/research/ with no threshold
+      # (it never fails the job). It repeats the test run, so it costs CI time.
+      - if: steps.mode.outputs.mode == 'full'
+        run: npm run test:coverage:research
+      - if: always() && steps.mode.outputs.mode == 'full'
+        run: node scripts/coverage-summary.ts coverage/research/coverage-summary.json "Research coverage (supplementary, not gated)"
       - if: always() && steps.mode.outputs.mode == 'full'
         uses: actions/upload-artifact@v7
         with:
