@@ -169,7 +169,8 @@ async function executeAction(loop: Loop, chosenDecision: Decision): Promise<void
 export async function perform(loop: Loop, decision: Decision): Promise<AgentResult | null> {
   const guarded = await guardAction(loop, decision);
   if (guarded === "pass") {
-    if (await fieldReverted(loop, decision)) return null;
+    const reverted = await fieldReverted(loop, decision);
+    if (reverted) return reverted === "refused" ? null : reverted;
     await executeAction(loop, decision);
     return null;
   }
