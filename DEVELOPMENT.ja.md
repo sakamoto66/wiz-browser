@@ -146,6 +146,7 @@ npm run test:unit        # vitest `unit` プロジェクト（`tests/*.test.ts`�
 npm run test:browser     # vitest `browser` プロジェクト（`tests/browser/**/*.test.ts`、実 Chrome 使用）
 npm test                 # vitest（`unit` + `browser`、Linux Chrome 使用、有料 API 呼び出しなし）
 npm run test:coverage    # coverage/index.html（`unit` と `browser` の合算。しきい値は下）
+npm run test:coverage:research   # coverage/research/（`research/` のファイル。報告のみでしきい値なし）
 npm run build && npm run check:package   # npm 配布物の内容検証
 npm run smoke -- --task hotel_filter     # モデルなしの SCRIPT スモーク実行
 npm run verify:tasks     # 全タスクのモデルなしスモーク実行（`research/smoke.ts --all`）
@@ -153,6 +154,7 @@ npm run verify:tasks     # 全タスクのモデルなしスモーク実行（`r
 
 - husky の pre-commit フックでは `npm run check` と `npm run test:unit` が走り、GitHub Actions（`check.yml`）と `release.yml` では `unit` と `browser` の両プロジェクト（`npm test` / `npm run test:coverage`）が必ず走ります。`--no-verify` で回避しないでください。
 - カバレッジの合格ラインは `unit` と `browser` の合算で lines・statements・functions・branches とも 70%（`vitest.config.ts`）で、下回ると CI が失敗します。
+- `research/` のカバレッジは補助レポートだけです。`npm run test:coverage:research` はテストをもう一度走らせ、CI はしきい値なしで表をジョブサマリーに書きます。上の 70% には含めません。
 
 CI がテストを省くとき（`check.yml` の `test` ジョブ）：
 

@@ -22,15 +22,52 @@
   "linter": {
     "enabled": true,
     "rules": {
+      "preset": "recommended",
       "correctness": {
         "noUnusedImports": "error",
-        "noUnusedVariables": "error"
+        "noUnusedVariables": "error",
+        "noUnusedFunctionParameters": "error",
+        "noUnusedPrivateClassMembers": "error",
+        "useIsNan": "error",
+        "useParseIntRadix": "error"
+      },
+      "complexity": {
+        "noStaticOnlyClass": "error",
+        "noUselessCatch": "error",
+        "noUselessSwitchCase": "error",
+        "noUselessTernary": "error",
+        "useArrayFind": "error",
+        "useArraySome": "error",
+        "useDateNow": "error",
+        "useFlatMap": "error",
+        "useMathMinMax": "error",
+        "useOptionalChain": "error"
+      },
+      "security": {
+        "noGlobalEval": "error"
       },
       "style": {
-        "useNodejsImportProtocol": "error"
+        "noEnum": "error",
+        "noNonNullAssertion": "error",
+        "noParameterAssign": "error",
+        "noUselessElse": "error",
+        "useExportType": "error",
+        "useImportType": "error",
+        "useNodejsImportProtocol": "error",
+        "useSingleVarDeclarator": "error",
+        "useThrowNewError": "error",
+        "useThrowOnlyError": "error"
       },
       "suspicious": {
-        "noDebugger": "error"
+        "noAsyncPromiseExecutor": "error",
+        "noCompareNegZero": "error",
+        "noDebugger": "error",
+        "noFocusedTests": "error",
+        "noForIn": "error",
+        "noImportCycles": "error",
+        "noSelfCompare": "error",
+        "noThenProperty": "error",
+        "noVar": "error"
       }
     }
   },
