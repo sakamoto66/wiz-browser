@@ -128,7 +128,7 @@ npm run batch -- --tasks A,B --arms wiz,chrome --model MODEL --out DIR [--repeat
 並列と出力:
 
 - 並列実行は子プロセスで、各実行の `acpx exec` の出力は `--out` 配下の実行ごとのログファイルに保存します。
-- 並列数は既定では `AutoParallelController`（`research/batch/auto-parallel.ts`）が決めます。`MAX_RUNNING`（`min(物理コア数, 空きメモリ / 2GB)`、`research/batch/registry.ts`）から始め、Linux の `MemAvailable` と memory PSI に応じて1件ずつ増減します（実行中の実行は止めません）。増やす上限は `max(MAX_RUNNING, 物理コア数)` で、`--max-parallel N` で変えられます。`--parallel N` を指定すると N に固定し、上限はありません。`--memory warmup` は1件ずつです。
+- 並列数は既定では `AutoParallelController`（`research/batch/auto-parallel.ts`）が決めます。`MAX_RUNNING`（`min(物理コア数, 総メモリ / 2GB)`、`research/batch/registry.ts`）から始め、Linux の `MemAvailable` と memory PSI に応じて1件ずつ増減します（実行中の実行は止めません）。増やす上限は `max(MAX_RUNNING, 物理コア数)` で、`--max-parallel N` で変えられます。`--parallel N` を指定すると N に固定し、上限はありません。`--memory warmup` は1件ずつです。
 - 実行が終わるたびに、batch は自分の端末にダッシュボードの表（`research/progress.ts`、[進捗と結果を見る](#進捗と結果を見る)）を出します。ダッシュボードは自動で開かないので、常時表示したい場合は別の端末で `npm run progress` を実行します。
 
 作業コピー:

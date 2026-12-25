@@ -108,7 +108,7 @@ npm run webarena -- session close \
   --eval
 ```
 
-複数タスクの実行は、1 件ごとの新しいセッションを acpx 経由のホストエージェント（`acpx --approve-all exec`、ホストの認証方式は AI ツール側に一任）で並列に実行します（端末に進捗の表、既定 3 並列）。claude 以外は実機での確認が限られ、データセット・設定の読み取り拒否（guard）は claude・codex・agy・opencode・pi が強制します（codex は `CODEX_CONFIG` の PreToolUse フックによる拒否のため既知の穴があり、pi は実モデルの実セッションでは未確認）。質問には答えず、質問で止まった実行は `needs_input` として成功に数えません。前提と未確認項目は [一括検証の前提](batch-verification.md) を参照してください。研究用スキルに複数の ID やサイトを指定すると、これが使われます。サイトのデータを変えるタスクは `--serial` に指定し、他がすべて終わってから 1 件ずつ実行します。`--model` はユーザーがモデルを指定したときだけ付けます（省くと呼び出し元のエージェントに応じた既定を使い、OpenCode ではそのセッションで最後に選んだモデルを使います）。
+複数タスクの実行は、1 件ごとの新しいセッションを acpx 経由のホストエージェント（`acpx --approve-all exec`、ホストの認証方式は AI ツール側に一任）で並列に実行します（端末に進捗の表。並列数は [tools.md](tools.md) の「並列と出力」）。claude 以外は実機での確認が限られ、データセット・設定の読み取り拒否（guard）は claude・codex・agy・opencode・pi が強制します（codex は `CODEX_CONFIG` の PreToolUse フックによる拒否のため既知の穴があり、pi は実モデルの実セッションでは未確認）。質問には答えず、質問で止まった実行は `needs_input` として成功に数えません。前提と未確認項目は [一括検証の前提](batch-verification.md) を参照してください。研究用スキルに複数の ID やサイトを指定すると、これが使われます。サイトのデータを変えるタスクは `--serial` に指定し、他がすべて終わってから 1 件ずつ実行します。`--model` はユーザーがモデルを指定したときだけ付けます（省くと呼び出し元のエージェントに応じた既定を使い、OpenCode ではそのセッションで最後に選んだモデルを使います）。
 
 ```bash
 npm run batch -- --tasks webarena/0,webarena/11,webarena/423 --serial webarena/423 --out runs/webarena/round1
