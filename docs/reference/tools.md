@@ -238,6 +238,7 @@ One observation holds up to 6,000 characters of visible text, 250 operations (of
 
 - `kind_args.more` names the control that shows more (a load-more button, a next-page link). A `compare` item without `more` inherits `more` (and `max_pages`) from a `collect` item in its `requires`; otherwise, without `more`, only the page in view is scanned.
 - A scan makes up to 100 scrolls and presses `more` up to 10 times. `max_scrolls` (at most 300) and `max_pages` (at most 50) change that.
+- `collect` also reads the rows already loaded after the screen and scrolls past them at once. A later `collect` that differs only in its condition judges the rows already read, without scrolling, if the address, height and rows in view are unchanged, nothing was done since, and no further page was opened.
 - The item is done only when the scan reached the end (`stopped: "bottom"`). Otherwise the run stops, and the next call resumes where it stopped. A finished `collect` or `compare` stays done across `browser_do` calls and runs again only when its `kind`, `kind_args`, or `requires` changes, a prerequisite is added or changed, or on `restart` or a `url` change.
 - For a lowest or highest price, code compares the winner with the prices of a finished `collect`. A mismatch leaves the item open.
 
