@@ -1,0 +1,62 @@
+/** Subcommands that look at or change a WebArena site's container: its reachability and its resets. */
+
+import { UsageError } from "../../src/args.ts";
+import type { IO } from "../../src/cli.ts";
+import { OK } from "../../src/commands/context.ts";
+import { inspectSiteConfigs, loadConfig } from "./config.ts";
+import { resetShoppingAdminBookmarks, resetSiteContainer, startSiteContainer } from "./docker.ts";
+import { parsePositiveInt, takeOptions } from "./options.ts";
+
+export async function probeUrl(url: string, timeoutMs: number): Promise<{ reachable: boolean; detail: string }> {
+  try {
+    const res = await fetch(url, { method: "GET", redirect: "manual", signal: AbortSignal.timeout(timeoutMs) });
+    return { reachable: true, detail: `HTTP ${res.status}` };
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    return { reachable: false, detail: msg.split("\n")[0] };
+  }
+}
+
+export async function commandResetBookmarks(args: string[], io: IO): Promise<number> {
+  const { values, rest } = takeOptions(args, ["container"]);
+  if (rest.length) throw new UsageError(`unrecognized arguments: ${rest.join(" ")}`);
+  const result = resetShoppingAdminBookmarks({ container: values.container, allowMissing: false });
+  if (result) io.out(`RESET_BOOKMARKS container=${result.container} deleted=${result.deleted}\n`);
+  return OK;
+}
+
+export async function commandResetSite(args: string[], io: IO): Promise<number> {
+  const { values, rest } = takeOptions(args, ["site", "config"]);
+  if (rest.length) throw new UsageError(`unrecognized arguments: ${rest.join(" ")}`);
+  const site = values.site?.trim();
+  if (!site) throw new UsageError("--site is required");
+  const { config } = loadConfig(values.config);
+  const res = resetSiteContainer(site, { config });
+  const portPart = res.port !== undefined ? ` port=${res.port}` : "";
+  const ctrlPart = res.envCtrlPort !== undefined ? ` env_ctrl_port=${res.envCtrlPort}` : "";
+  io.out(`RESET_SITE site=${res.site} container=${res.container}${portPart}${ctrlPart}\n`);
+  return OK;
+}
+
+/** Starts a site's container when it is not reachable yet; a reachable site is left as it is. */
+export async function commandStartSite(args: string[], io: IO): Promise<number> {
+  const { values, rest } = takeOptions(args, ["site", "config", "timeout-ms"]);
+  if (rest.length) throw new UsageError(`unrecognized arguments: ${rest.join(" ")}`);
+  const site = values.site?.trim();
+  if (!site) throw new UsageError("--site is required");
+  const timeoutMs = values["timeout-ms"] !== null ? parsePositiveInt(values["timeout-ms"], "--timeout-ms") : 2500;
+  const { config } = loadConfig(values.config);
+  const [summary] = inspectSiteConfigs(config, [site]);
+  if (summary) {
+    const probe = await probeUrl(summary.url, timeoutMs);
+    if (probe.reachable) {
+      io.out(`SITE_RUNNING site=${summary.site} url=${summary.url}\n`);
+      return OK;
+    }
+  }
+  const res = startSiteContainer(site, { config });
+  const portPart = res.port !== undefined ? ` port=${res.port}` : "";
+  const ctrlPart = res.envCtrlPort !== undefined ? ` env_ctrl_port=${res.envCtrlPort}` : "";
+  io.out(`START_SITE site=${res.site} container=${res.container}${portPart}${ctrlPart}\n`);
+  return OK;
+}
