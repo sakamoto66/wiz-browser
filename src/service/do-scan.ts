@@ -164,7 +164,8 @@ export async function runChecklistScan(
       from &&
       plan.collected_rows?.length &&
       from.criterion !== criterion &&
-      from.more === (item.kind_args?.more ?? null) &&
+      // A scan that named no control for more saw one page only. The wording of the control does not matter.
+      (from.more || !item.kind_args?.more) &&
       from.actions === state.history.length;
     const again = reusable
       ? await collectAgain(driver as RowReader, policy as unknown as Collector, plan, criterion, recorder, {
@@ -207,7 +208,7 @@ export async function runChecklistScan(
         if (collected.pages) delete plan.collected_from;
         else {
           const at = { url: page.url, height: page.scroll.height, actions: state.history.length };
-          plan.collected_from = { ...at, criterion, more: item.kind_args?.more ?? null };
+          plan.collected_from = { ...at, criterion, more: Boolean(item.kind_args?.more) };
         }
       } else delete plan.collected_from;
     } else {
