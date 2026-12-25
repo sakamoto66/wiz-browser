@@ -142,7 +142,7 @@ export interface Plan {
   /** Row texts from the last completed collect scan in this attempt, for cross-checking compare results. */
   collected_rows?: string[];
   /** The page and condition \`collected_rows\` were read for, so another condition can be judged without a rescan. */
-  collected_from?: { url: string; height: number; actions: number; criterion: string; more: boolean };
+  collected_from?: { url: string; height: number; actions: number; criterion: string; more: string | null };
   /** The host agent's checklist. With items, the attempt works toward them; without, toward the goal and steps. */
   items?: Item[];
   checklist?: ChecklistState;

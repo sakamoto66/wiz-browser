@@ -97,6 +97,24 @@ test("rowsAhead() stops at the end of what a virtual list has rendered", async (
   expect(reach).toBeLessThan(2100);
 });
 
+test("rowsAhead() does not count rows a scrolling box hides, or the first of repeated placeholders", async () => {
+  const row = (text: string) => `<li style="height:100px">${text}</li>`;
+  const many = Array.from({ length: 30 }, (_, i) => row(`Item ${i + 1}`)).join("");
+  const boxed = `<ul style="height:400px;overflow:auto">${many}</ul>`;
+  browser = await Browser.open(`data:text/html;charset=utf-8,${encodeURIComponent(boxed)}`);
+  await browser.evaluate("document.querySelector('ul').style.height = innerHeight + 'px'");
+  const inBox = await browser.rowsAhead();
+  expect(inBox.rows).not.toContain("Item 30");
+  expect(inBox.reach).toBeLessThan((await browser.observe()).h + 200);
+
+  const items = Array.from({ length: 20 }, (_, i) => row(`Item ${i + 1}`)).join("");
+  const waiting = items + row("Loading") + row("Loading") + row("Loading");
+  await browser.goto(`data:text/html;charset=utf-8,${encodeURIComponent(`<ul>${waiting}</ul>`)}`);
+  const ahead = await browser.rowsAhead();
+  expect(ahead.rows.at(-1)).toBe("Item 20");
+  expect(ahead.rows).not.toContain("Loading");
+});
+
 test("the page is scrolled back to where it was before the scan", async () => {
   const task = await loadTask("collect_more");
   browser = await Browser.open(task.startUrl(ROOT));

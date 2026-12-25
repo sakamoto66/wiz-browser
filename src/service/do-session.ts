@@ -360,6 +360,8 @@ export function applySessionUpdates(state: session.State, input: DoInput): void 
     if (input.note) plan.notes = [...(plan.notes ?? []), input.note];
     state.decisions = 0;
   }
+  // Work done outside the run may have changed the page without adding to its history.
+  if (input.human_done || input.completed_items?.length) delete plan.collected_from;
   if (input.human_done) {
     plan.instructions = [
       ...(plan.instructions ?? []),

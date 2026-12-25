@@ -80,6 +80,12 @@ export function rowsScript(knownSigs: string[] = [], ahead = false): string {
   ${GROUP_SIG}
   const lists=new Map(), read=new Set(), ends=[];
   const textOf=e=>String(e.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 300);
+  // Inside a box that scrolls or clips its content, being in the document does not mean the page scrolls to it.
+  const boxed=e=>{
+    for (let a=e.parentElement; a && a!==document.body && a!==document.documentElement; a=a.parentElement)
+      if (a.scrollHeight>a.clientHeight+1 && getComputedStyle(a).overflowY!=='visible') return true;
+    return false;
+  };
   const all=${itemsScript(knownSigs)}();
   for (const e of all) {
     const r=e.getBoundingClientRect();
@@ -93,11 +99,13 @@ export function rowsScript(knownSigs: string[] = [], ahead = false): string {
     for (const row of view) read.add(row.e);
     if (!${ahead} || !view.length) continue;
     let end=Math.max(...view.map(row=>row.bottom));
-    const texts=new Set(view.map(row=>textOf(row.e)));
-    for (const row of list.filter(row=>row.top>=innerHeight).sort((a,b)=>a.top-b.top)) {
+    const below=list.filter(row=>row.top>=innerHeight).sort((a,b)=>a.top-b.top);
+    // Counted before reading, so that the first of several placeholders is left out too.
+    const times=new Map();
+    for (const row of [...view, ...below]) times.set(textOf(row.e), (times.get(textOf(row.e)) || 0) + 1);
+    for (const row of below) {
       const text=textOf(row.e);
-      if (row.top>end+${ROW_GAP_PX} || !text || texts.has(text)) break;
-      texts.add(text);
+      if (row.top>end+${ROW_GAP_PX} || !text || times.get(text)>1 || boxed(row.e)) break;
       read.add(row.e);
       end=Math.max(end, row.bottom);
     }

@@ -42,7 +42,7 @@ export interface McpToolHooks {
 
 const MCP_DISPATCH: Record<string, (args: Record<string, unknown>, hooks?: Hooks) => Promise<unknown>> = {
   // via_mcp is server-set (never taken from client args) so a new session's first MCP call
-  // without a checklist pauses at needs_plan; see DoInput.via_mcp.
+  // always pauses at needs_plan; see DoInput.via_mcp.
   browser_do: (args, hooks) => executeDo({ ...(args as unknown as DoInput), via_mcp: true }, hooks),
   browser_read: (args) => executeRead(args as unknown as ReadInput),
   browser_verify: (args) => executeVerify(args as unknown as VerifyInput),

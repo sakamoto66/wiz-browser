@@ -122,6 +122,7 @@ export async function runChecklistScan(
     best?: unknown;
   } | null;
   if (item.kind === "compare") {
+    if (more) delete plan.collected_from; // It may press on to another page, or fail after pressing.
     const { compared, page } = await compareScan(driver, policy as unknown as Comparer, plan, criterion, recorder, {
       attempt: plan.attempt ?? 1,
       loadMore: more,
@@ -164,9 +165,10 @@ export async function runChecklistScan(
       from &&
       plan.collected_rows?.length &&
       from.criterion !== criterion &&
-      // A scan that named no control for more saw one page only. The wording of the control does not matter.
-      (from.more || !item.kind_args?.more) &&
+      // A control worded otherwise may find a page the earlier scan did not.
+      (!item.kind_args?.more || item.kind_args.more === from.more) &&
       from.actions === state.history.length;
+    delete plan.collected_from; // Kept again only by a scan that finishes.
     const again = reusable
       ? await collectAgain(driver as RowReader, policy as unknown as Collector, plan, criterion, recorder, {
           url: from.url,
@@ -208,7 +210,7 @@ export async function runChecklistScan(
         if (collected.pages) delete plan.collected_from;
         else {
           const at = { url: page.url, height: page.scroll.height, actions: state.history.length };
-          plan.collected_from = { ...at, criterion, more: Boolean(item.kind_args?.more) };
+          plan.collected_from = { ...at, criterion, more: item.kind_args?.more ?? null };
         }
       } else delete plan.collected_from;
     } else {

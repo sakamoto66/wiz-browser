@@ -39,10 +39,10 @@ function world() {
   return { state, collect, scans: () => scans };
 }
 
-test("another condition is judged on the kept rows, however the control for more is worded", async () => {
+test("another condition is judged on the kept rows", async () => {
   const { state, collect, scans } = world();
   await collect("a", "press more");
-  await collect("b", "press the next button");
+  await collect("b", "press more");
   expect(scans()).toBe(1);
   expect(state.plan.collected).toMatchObject({ criterion: "b", items: ["b 2"], seen: 3, rounds: 0 });
 });
@@ -50,10 +50,11 @@ test("another condition is judged on the kept rows, however the control for more
 test.each([
   ["the same condition", "a", undefined, false],
   ["a control for more that the first scan did not name", "b", "press more", false],
+  ["a control for more worded otherwise", "b", "press next", false, "press more"],
   ["an action since the scan", "b", undefined, true],
-])("%s reads the list again", async (_name, criterion, more, acted) => {
+])("%s reads the list again", async (_name, criterion, more, acted, first?: string) => {
   const { state, collect, scans } = world();
-  await collect("a");
+  await collect("a", first);
   if (acted) state.history.push({} as never);
   await collect(criterion, more);
   expect(scans()).toBe(2);

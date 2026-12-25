@@ -29,8 +29,8 @@ Omitting `session` on `browser_do` with `url` or `playbook` opens a new session 
 
 ### The calls
 
-1. **First call**: `goal` and `url` (or `playbook`), and `checklist` with `values` when you can write them. It opens a session and the page, and Jev works on the checklist at once. Without a `checklist`, or when an approved playbook with steps matches (the `checklist` is then not used), it returns `needs_plan` with the page's fields and evidence.
-2. **After `needs_plan`**: `checklist` and `values`. Jev works until every item is done or something stops it.
+1. **First call**: `goal` and `url` (or `playbook`). It opens a session and the page, and always returns `needs_plan` with the page's fields and evidence. A `checklist` sent on this call is dropped.
+2. **Second call**: `checklist` and `values`. Jev works until every item is done or something stops it.
 3. **After a stop**: call again with what changes (`checklist_edits`, `values`, `note`, `human_done`, `completed_items`, `restart`).
 4. **End**: `close: true` closes as soon as the status is `done`. Otherwise close with `browser_session`.
 
@@ -81,7 +81,7 @@ browser_do(
 | `done_when` | yes | An [expectation](#expectations) that code judges (several joined by `;` or `and` must all hold), or a sentence that Jev judges |
 | `requires` | no | Ids that must be done first (AND). An entry that is an array is an OR: `["login", ["card", "bank"]]` |
 | `kind` | no | `act` (default), `condition`, `compare`, `collect`, or `read` (the host reads the page; needs `actor: "host"`) |
-| `kind_args` | no | `criterion` (what `compare` and `collect` look for; defaults to `what`), `more`, `max_pages`, `max_scrolls`; see [Long lists](#long-lists) |
+| `kind_args` | for `compare` and `collect` | `criterion` (required), `more`, `max_pages`, `max_scrolls`; see [Long lists](#long-lists) |
 | `actor` | no | `agent` (default), `human` (a person acts in the window), or `host` (work outside the browser) |
 | `type` | no | `state` (default): judged again on every page. `event`: stays done once seen done |
 

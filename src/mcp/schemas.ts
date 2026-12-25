@@ -32,7 +32,7 @@ export const MCP_TOOLS: Tool[] = [
   {
     name: "browser_do",
     description:
-      "Run Jev toward a host-written checklist (auto-opens session, matches approved playbooks & site memory, falls back to Vision box). A first call that carries a checklist runs at once; without one, or with a matched playbook, it returns needs_plan.",
+      "Run Jev toward a host-written checklist (auto-opens session, matches approved playbooks & site memory, falls back to Vision box). First call on a new session returns needs_plan; send checklist on the next call.",
     inputSchema: {
       type: "object",
       properties: {
@@ -298,7 +298,7 @@ export const MCP_TOOLS: Tool[] = [
 export const SERVER_INSTRUCTIONS = [
   "wiz-browser delegates browser actions to Jev (DOM + Vision fallback); you plan and verify, saving tokens.",
   "Workflow: browser_do(url/playbook) opens a session and returns `session` (pass it to continue/read/act/verify/inspect/close; `values` for text; `close: true` for one-shot); browser_read (extract/drilldown/elements/visual); browser_verify (DOM/`visual:`); browser_inspect (tabs/console/network); browser_playbook; browser_session.",
-  "Checklist: send `checklist` with the first call, or add it after `needs_plan`; replan via `checklist_edits`; human/host done via `completed_items`.",
+  "Checklist: first call returns `needs_plan`; then add `checklist`; replan via `checklist_edits`; human/host done via `completed_items`.",
   'Recovery & close: when `browser_do` stops (stuck, needs_human, blocked, budget), replan via `checklist_edits`/`values` and call it again. Without `close: true`, always close with `browser_session(action: "close", status: "done"|"blocked"|"abandoned")`; finish independent parts before closing `blocked`.',
   "Safety:",
   "1. Confirm real-service mutations (booking, buying, sending, deleting) with the user.",
