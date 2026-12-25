@@ -216,6 +216,46 @@ test("editing the items keeps an event item done and drops a state item's mark",
   expect(state.plan.items?.map((entry: Item) => entry.id)).toEqual(["event", "state", "new"]);
 });
 
+const scanItem = (over: Partial<Item> = {}): Item =>
+  item({
+    id: "scan",
+    kind: "collect",
+    what: "Collect every row",
+    done_when: "all pages",
+    kind_args: { criterion: "every row" },
+    ...over,
+  });
+
+test("a finished scan stays done on the next call, whatever its type", () => {
+  const carried = plan({ items: [scanItem()] });
+  new Checklist(carried).completeScan("scan");
+  expect(new Checklist(carried).isDone("scan")).toBe(true);
+});
+
+test("a finished scan is read again only when what it reads could differ", () => {
+  const done = (items: Item[], edit: Record<string, unknown>) => {
+    const state = {
+      plan: plan({ items, checklist: { done: items.map((entry) => entry.id) } }),
+      page: { url: "u" },
+    } as unknown as Parameters<typeof applySessionUpdates>[0];
+    applySessionUpdates(state, edit as Parameters<typeof applySessionUpdates>[1]);
+    return state.plan.checklist?.done;
+  };
+  const best = scanItem({ id: "best", kind: "compare", requires: ["scan"] });
+  const items = [scanItem(), best];
+  const filter = item({ id: "filter" });
+
+  expect(done(items, { checklist: [scanItem({ what: "Reworded" }), best, item({ id: "new" })] })).toEqual([
+    "scan",
+    "best",
+  ]);
+  expect(done(items, { checklist: [scanItem({ kind_args: { criterion: "other rows" } }), best] })).toEqual([]);
+  expect(done(items, { checklist: [filter, scanItem({ requires: ["filter"] }), best] })).toEqual([]);
+  expect(done(items, { restart: true })).toEqual([]);
+  expect(done(items, { url: "another" })).toEqual([]);
+  expect(done(items, { url: "u" })).toEqual(["scan", "best"]);
+});
+
 test("every item already true reports the goal without asking Jev", async () => {
   const { browser, acts } = world();
   let chooses = 0;

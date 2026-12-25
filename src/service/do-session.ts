@@ -4,6 +4,7 @@ import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { Checklist, validateItems } from "../agent/checklist.ts";
 import * as agent from "../agent/index.ts";
+import { carriedDone, withoutScans } from "../agent/scan-carry.ts";
 import { resolveViewport, type ViewChoice } from "../browser/index.ts";
 import { parseViewport } from "../browser/viewport.ts";
 import { CliExit, deps, type Hooks } from "../commands/context.ts";
@@ -318,11 +319,7 @@ export function applySessionUpdates(state: session.State, input: DoInput): void 
     const problems = validateItems(input.checklist);
     if (problems.length) throw new CliExit(`Checklist items are invalid: ${problems.join("; ")}`);
     // An event item that stayed in the checklist keeps its done mark: editing the plan must not repeat a mutation.
-    const carried = (plan.checklist?.done ?? []).filter((id) =>
-      input.checklist?.some(
-        (item) => item.id === id && (item.type === "event" || item.actor === "human" || item.actor === "host"),
-      ),
-    );
+    const carried = carriedDone(plan.checklist?.done ?? [], plan.items ?? [], input.checklist);
     plan.items = input.checklist;
     plan.checklist = { done: carried };
     state.checklist_plan_rejections = 0;
@@ -342,6 +339,10 @@ export function applySessionUpdates(state: session.State, input: DoInput): void 
     if (!input.restart && (!input.url || input.url === state.page?.url) && state.page?.url) {
       plan.whole_urls = [...new Set([...(plan.whole_urls ?? []), String(state.page.url)])];
     }
+  }
+  // Another attempt or another page: what the scans read may no longer be there.
+  if (plan.checklist && (input.restart || (input.url && input.url !== state.page?.url))) {
+    plan.checklist = { done: withoutScans(plan.checklist.done, plan.items ?? []) };
   }
   recordHostLesson(state, input);
   if (input.restart) {
