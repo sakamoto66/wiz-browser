@@ -16,7 +16,7 @@ import * as engines from "../src/engines/index.ts";
 import { JevPolicy } from "../src/policies/jev.ts";
 import { textBlocks } from "../src/scans/text-blocks.ts";
 import { executeDo } from "../src/service/do.ts";
-import { compareCrossCheck, scanCaps } from "../src/service/do-scan.ts";
+import { compareCrossCheck, scanCaps, withPagesOf } from "../src/service/do-scan.ts";
 import { closeAllPersistentSessions, enablePersistentMode, stopAllActiveRecordings } from "../src/service/index.ts";
 import { executeInspect } from "../src/service/inspect.ts";
 import { executePlaybook } from "../src/service/playbook.ts";
@@ -1041,6 +1041,32 @@ test("restricted research hooks refuse close(done) with open items; exempted clo
   });
   const blocked = await executeSession({ action: "close", session: "blocked-guard", status: "blocked" });
   expect(blocked.status).toBe("blocked");
+});
+
+test("a compare item without more reads the pages of the collect item it comes after", () => {
+  const base = { what: "w", done_when: "d" };
+  const collect = {
+    ...base,
+    id: "scan",
+    kind: "collect" as const,
+    kind_args: { criterion: "rows", more: "press Next", max_pages: 7 },
+  };
+  const compare = {
+    ...base,
+    id: "best",
+    kind: "compare" as const,
+    requires: ["scan"],
+    kind_args: { criterion: "lowest" },
+  };
+  expect(withPagesOf(compare, [collect, compare]).kind_args).toEqual({
+    criterion: "lowest",
+    more: "press Next",
+    max_pages: 7,
+  });
+  const own = { ...compare, kind_args: { criterion: "lowest", more: "show more" } };
+  expect(withPagesOf(own, [collect, own])).toBe(own);
+  const apart = { ...compare, requires: [] };
+  expect(withPagesOf(apart, [collect, apart])).toBe(apart);
 });
 
 test("compareCrossCheck tells the host that a compare item without more saw only the page in view", () => {
