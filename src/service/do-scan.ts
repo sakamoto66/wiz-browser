@@ -4,7 +4,7 @@ import * as readonly from "../agent/readonly.ts";
 import type { Driver } from "../browser/driver.ts";
 import type { Recorder } from "../core/metrics.ts";
 import type { Item, Page, Plan, Policy } from "../core/types.ts";
-import { type Collector, collectScan } from "../scans/collect.ts";
+import { type Collector, collectAgain, collectScan, type RowReader } from "../scans/collect.ts";
 import { type Comparer, compareScan } from "../scans/compare.ts";
 import { loadMore } from "../scans/more.ts";
 import type * as session from "../storage/session.ts";
@@ -157,21 +157,40 @@ export async function runChecklistScan(
     };
   }
   if (item.kind === "collect") {
-    const { collected, page } = await collectScan(driver, policy as unknown as Collector, plan, criterion, recorder, {
-      attempt: plan.attempt ?? 1,
-      loadMore: more,
-      maxPages: caps.maxPages,
-      maxScrolls: caps.maxScrolls,
-      resume: savedResume
-        ? {
-            url: savedResume.url ?? null,
-            y: savedResume.y ?? 0,
-            seen: savedResume.seen ?? [],
-            items: savedResume.items ?? [],
-            matched: savedResume.matched ?? 0,
-          }
-        : null,
-    });
+    // Only a different condition over an untouched page: asking the same thing again means the list should be read.
+    const from = plan.collected_from;
+    const reusable =
+      !savedResume &&
+      from &&
+      plan.collected_rows?.length &&
+      from.criterion !== criterion &&
+      // A scan that named no control for more saw one page only. The wording of the control does not matter.
+      (from.more || !item.kind_args?.more) &&
+      from.actions === state.history.length;
+    const again = reusable
+      ? await collectAgain(driver as RowReader, policy as unknown as Collector, plan, criterion, recorder, {
+          url: from.url,
+          height: from.height,
+          rows: plan.collected_rows ?? [],
+        })
+      : null;
+    const { collected, page } =
+      again ??
+      (await collectScan(driver, policy as unknown as Collector, plan, criterion, recorder, {
+        attempt: plan.attempt ?? 1,
+        loadMore: more,
+        maxPages: caps.maxPages,
+        maxScrolls: caps.maxScrolls,
+        resume: savedResume
+          ? {
+              url: savedResume.url ?? null,
+              y: savedResume.y ?? 0,
+              seen: savedResume.seen ?? [],
+              items: savedResume.items ?? [],
+              matched: savedResume.matched ?? 0,
+            }
+          : null,
+      }));
     plan.collected = {
       criterion,
       items: collected.items,
@@ -183,7 +202,15 @@ export async function runChecklistScan(
     };
     if (collected.stopped === "bottom") {
       if (plan.scan_resume) delete plan.scan_resume[item.id];
-      if (collected.seenRows && collected.seenRows.length <= 1000) plan.collected_rows = collected.seenRows;
+      if (collected.seenRows && collected.seenRows.length <= 1000) {
+        plan.collected_rows = collected.seenRows;
+        // Rows of later pages cannot be checked from the first one, so a paged scan is always read again.
+        if (collected.pages) delete plan.collected_from;
+        else {
+          const at = { url: page.url, height: page.scroll.height, actions: state.history.length };
+          plan.collected_from = { ...at, criterion, more: Boolean(item.kind_args?.more) };
+        }
+      } else delete plan.collected_from;
     } else {
       plan.scan_resume = { ...(plan.scan_resume ?? {}), [item.id]: collected.resume ?? null };
     }

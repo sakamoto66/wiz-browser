@@ -6,7 +6,7 @@ import { Recorder } from "../../src/core/metrics.ts";
 import { type Action, type ModelCall, type Plan, PolicyError } from "../../src/core/types.ts";
 import { JevPolicy } from "../../src/policies/jev.ts";
 import { buildCollect } from "../../src/policies/jev-questions.ts";
-import { type Collector, collectScan, MATCH, NO, type Row } from "../../src/scans/collect.ts";
+import { type Collector, collectAgain, collectScan, MATCH, NO, type Row } from "../../src/scans/collect.ts";
 import { ROOT, tmpPath } from "../helpers.ts";
 
 let browser: Browser | null = null;
@@ -68,6 +68,33 @@ test.each(Object.keys(LIMITS))(
 test("collect_virtual: no screen holds the whole list, so items are kept as text", async () => {
   const { collector } = await scan("collect_virtual");
   expect(Math.max(...collector.asked)).toBeLessThan(200);
+});
+
+test("collect_long: a list already in the document is read in a few screens, and judged again without a scan", async () => {
+  const { task, result, collector } = await scan("collect_long");
+  expect(result.collected.rounds).toBeLessThan(5);
+  collector.asked.length = 0;
+  const read = { url: result.page.url, height: result.page.scroll.height, rows: result.collected.seenRows ?? [] };
+  const recorder = new Recorder(join(tmpPath(), "run.jsonl"));
+  const again = await collectAgain(browser as Browser, collector, plan(task.GOAL), "other", recorder, read);
+  expect(again?.collected).toMatchObject({ rounds: 0, seen: 200, matched: result.collected.matched });
+  // The page shows an item the scan did not see: it has to be read again.
+  await (browser as Browser).evaluate("document.querySelector('.card-name').textContent = 'Newalt'");
+  await (browser as Browser).evaluate("document.querySelector('.card').scrollIntoView()");
+  expect(await collectAgain(browser as Browser, collector, plan(task.GOAL), "third", recorder, read)).toBeNull();
+  recorder.close();
+});
+
+test("rowsAhead() stops at the end of what a virtual list has rendered", async () => {
+  const card = (i: number) => `<li style="height:100px">Item ${i}</li>`;
+  const rendered = Array.from({ length: 20 }, (_, i) => card(i + 1)).join("");
+  const later = Array.from({ length: 3 }, (_, i) => card(i + 500)).join("");
+  const html = `<ul>${rendered}</ul><div style="height:5000px"></div><ul>${later}</ul>`;
+  browser = await Browser.open(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+  const { rows, reach } = await browser.rowsAhead();
+  expect(rows).toEqual(Array.from({ length: 20 }, (_, i) => `Item ${i + 1}`));
+  expect(reach).toBeGreaterThan(1900);
+  expect(reach).toBeLessThan(2100);
 });
 
 test("the page is scrolled back to where it was before the scan", async () => {

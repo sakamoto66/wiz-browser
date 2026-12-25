@@ -348,6 +348,7 @@ export function applySessionUpdates(state: session.State, input: DoInput): void 
   if (input.restart || (input.url && input.url !== state.page?.url)) {
     if (plan.checklist) plan.checklist = { done: withoutScans(plan.checklist.done, plan.items ?? []) };
     delete plan.scan_resume;
+    delete plan.collected_from;
   }
   recordHostLesson(state, input);
   if (input.restart) {

@@ -64,7 +64,8 @@ async function pageSignature(browser: { pageContent?(): Promise<string | null> }
 export async function scanList(
   browser: Actor & { listEnd?(): Promise<number | null>; pageContent?(): Promise<string | null> },
   maxScrolls: number,
-  onScreen: (page: Page, round: number, pageNo: number) => Promise<boolean | undefined>,
+  /** false stops the scan; a number is how far down the screen has been read, when further than one screen. */
+  onScreen: (page: Page, round: number, pageNo: number) => Promise<boolean | number | undefined>,
   loadMore: LoadMore | null = null,
   maxPages: number = MAX_PAGES,
   resume?: ScanResume | null,
@@ -91,7 +92,8 @@ export async function scanList(
   let rounds = 0;
   let asked = "";
   while (true) {
-    if ((await onScreen(page, rounds, pages)) === false)
+    const read = await onScreen(page, rounds, pages);
+    if (read === false)
       return { rounds, stopped: "text_limit", page, startY, startUrl, pages, endY: page.scroll.y, endUrl: page.url };
     const end = (stopped: ScanStop) => ({
       rounds,
@@ -138,7 +140,8 @@ export async function scanList(
         page = next;
       }
     }
-    await browser.act(scroll(Math.max(100, page.h - OVERLAP_PX)), page);
+    const reach = typeof read === "number" ? read : page.h;
+    await browser.act(scroll(Math.max(100, page.h - OVERLAP_PX, reach - OVERLAP_PX)), page);
     rounds += 1;
     page = await browser.observe();
   }

@@ -67,16 +67,44 @@ function itemsScript(knownSigs: string[] = []): string {
 
 export const ITEMS = itemsScript();
 
-export function rowsScript(knownSigs: string[] = []): string {
+// The widest space between two rows of one list that still counts as unbroken. A virtual list's spacer is wider.
+const ROW_GAP_PX = 64;
+
+/**
+ * The items in view. With \`ahead\`, also the items already in the document that follow them without a break, and
+ * \`reach\`: how far down (in viewport pixels) every list in view has been read, so a scan can scroll there at once.
+ * A list breaks at a wide gap, an item with no text yet, or a repeated text (a placeholder).
+ */
+export function rowsScript(knownSigs: string[] = [], ahead = false): string {
   return `(() => {
-  const out=[];
-  for (const e of ${itemsScript(knownSigs)}()) {
+  ${GROUP_SIG}
+  const lists=new Map(), read=new Set(), ends=[];
+  const textOf=e=>String(e.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 300);
+  const all=${itemsScript(knownSigs)}();
+  for (const e of all) {
     const r=e.getBoundingClientRect();
-    if (r.height<=0 || r.width<=0 || r.bottom<=0 || r.top>=innerHeight) continue;
-    const text=String(e.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 300);
-    if (text) out.push(text);
+    if (r.height<=0 || r.width<=0) continue;
+    const key=groupSig(e)+'<'+(e.parentElement ? groupSig(e.parentElement) : '');
+    if (!lists.has(key)) lists.set(key, []);
+    lists.get(key).push({e, top: r.top, bottom: r.bottom, seen: r.bottom>0 && r.top<innerHeight});
   }
-  return out;
+  for (const list of lists.values()) {
+    const view=list.filter(row=>row.seen);
+    for (const row of view) read.add(row.e);
+    if (!${ahead} || !view.length) continue;
+    let end=Math.max(...view.map(row=>row.bottom));
+    const texts=new Set(view.map(row=>textOf(row.e)));
+    for (const row of list.filter(row=>row.top>=innerHeight).sort((a,b)=>a.top-b.top)) {
+      const text=textOf(row.e);
+      if (row.top>end+${ROW_GAP_PX} || !text || texts.has(text)) break;
+      texts.add(text);
+      read.add(row.e);
+      end=Math.max(end, row.bottom);
+    }
+    ends.push(end);
+  }
+  const rows=all.filter(e=>read.has(e)).map(textOf).filter(Boolean);
+  return ${ahead} ? {rows, reach: ends.length ? Math.floor(Math.min(...ends)) : 0} : rows;
 })()`;
 }
 
