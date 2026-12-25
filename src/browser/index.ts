@@ -17,10 +17,10 @@ import { FrameRegistry, frameOf } from "./frames.ts";
 import { staleParts } from "./freshness.ts";
 import { type HarResult, stopHar } from "./har.ts";
 import { openAttachedBrowser, openThrowawayBrowser } from "./open.ts";
+import { PageCloseMonitor } from "./page-close.ts";
 import { PendingTracker } from "./pending.ts";
 import { inspectPoint, type PointInfo } from "./point.ts";
 import { type ContextGuard, guardContextDocuments, guardDocuments } from "./request-guard.ts";
-import { isBrowserResponsive } from "./responsive.ts";
 import {
   COMPAT,
   CONTEXTS,
@@ -73,14 +73,9 @@ export class Browser {
   private endpoint: NonNullable<OpenOptions["endpoint"]> | null = null;
   private contextGuard: ContextGuard | null = null;
   private browserCdp: CDPSession | null = null;
-  private onPageClosed: ((info: PageClosedInfo) => void) | null = null;
   private closing = false;
   private browserDisconnected = false;
-  private readonly watchedPages = new WeakSet<object>();
-  private readonly intentionallyClosingPages = new WeakSet<PlaywrightPage>();
-  private readonly pendingPageCloses = new Set<Promise<void>>();
-  private readonly pendingPageCloseTimers = new Set<ReturnType<typeof setTimeout>>();
-  private readonly pendingPageCloseResolvers = new Set<() => void>();
+  private readonly pageCloses: PageCloseMonitor;
   private guarded: string[] | null = null;
   private viewport: { width: number; height: number } | null = null;
   private readonly downloads: DownloadTracker;
@@ -100,13 +95,18 @@ export class Browser {
     this.view = options.view ?? null;
     this.downloads = new DownloadTracker(options.downloadDir ?? null, options.downloadStaging);
     this.tabs = new TabManager(options.sessionId);
+    this.pageCloses = new PageCloseMonitor({
+      report: options.onPageClosed ?? null,
+      stopped: () => this.closing || this.browserDisconnected,
+      browser: () => this.browser,
+      tabs: this.tabs,
+    });
   }
 
   /** Launch a throwaway Chrome for url, or attach to the session Chrome on port. */
   static async open(url: string | null = null, options: OpenOptions = {}): Promise<Browser> {
     const attached = (options.port ?? null) !== null || (options.endpoint ?? null) !== null;
     const instance = new Browser(attached, options);
-    instance.onPageClosed = options.onPageClosed ?? null;
     instance.keepsTab = options.rememberTab ?? true;
     instance.tracksWindows = options.trackWindows ?? false;
     instance.compat = options.compat ?? false;
@@ -142,9 +142,9 @@ export class Browser {
         options.endpoint ?? (options.port != null ? { url: `http://127.0.0.1:${options.port}`, headers: {} } : null);
       opened.browser.on("disconnected", () => {
         if (!instance.closing) instance.browserDisconnected = true;
-        instance.cancelPendingPageCloses();
+        instance.pageCloses.cancel();
       });
-      instance.watchPageCloses();
+      instance.pageCloses.watch(instance.context);
       if (options.downloadStaging) {
         // A shared browser's session has a context of its own, which the download folder has to name.
         const contextId = opened.ownContext
@@ -166,61 +166,9 @@ export class Browser {
     this.telemetry.watch(context);
   }
 
-  private watchPageCloses(): void {
-    if (!this.onPageClosed) return;
-    const context = this.context;
-    context.on("page", (page) => this.watchPageClose(context, page));
-    for (const page of context.pages()) this.watchPageClose(context, page);
-  }
-
-  private cancelPendingPageCloses(): void {
-    for (const handle of this.pendingPageCloseTimers) clearTimeout(handle);
-    this.pendingPageCloseTimers.clear();
-    for (const resolve of [...this.pendingPageCloseResolvers]) resolve();
-  }
-
-  /** Reports a page closing itself (e.g. `window.close()`), unless this Browser is closing on purpose. */
-  private watchPageClose(context: BrowserContext, page: PlaywrightPage): void {
-    if (this.watchedPages.has(page)) return;
-    this.watchedPages.add(page);
-    page.on("close", () => {
-      if (this.closing || this.browserDisconnected || this.intentionallyClosingPages.has(page)) return;
-      const closedUrl = page.url();
-      let resolveDone!: () => void;
-      const done = new Promise<void>((resolve) => {
-        resolveDone = resolve;
-      });
-      const finish = () => {
-        this.pendingPageCloses.delete(done);
-        this.pendingPageCloseResolvers.delete(finish);
-        resolveDone();
-      };
-      this.pendingPageCloses.add(done);
-      this.pendingPageCloseResolvers.add(finish);
-      // Defer past the SIGTERM/Browser.close target-detach window (~10-20ms in headless-shell)
-      // and confirm via CDP roundtrip that the browser itself is still alive before emitting.
-      const handle = setTimeout(() => {
-        this.pendingPageCloseTimers.delete(handle);
-        void (async () => {
-          try {
-            if (!(await isBrowserResponsive(this.browser, () => this.closing || this.browserDisconnected))) return;
-            const remainingTabs = this.tabs.openTabs(context).length;
-            this.onPageClosed?.({ url: closedUrl, remainingTabs });
-          } finally {
-            finish();
-          }
-        })();
-      }, 25);
-      this.pendingPageCloseTimers.add(handle);
-      handle.unref();
-    });
-  }
-
   /** Waits for any deferred page-close notifications queued in the current event-loop turn. */
-  async flushPendingPageCloses(): Promise<void> {
-    while (this.pendingPageCloses.size > 0) {
-      await Promise.all([...this.pendingPageCloses]);
-    }
+  flushPendingPageCloses(): Promise<void> {
+    return this.pageCloses.flush();
   }
 
   /** True when the browser is still connected and at least one non-placeholder tab is open. */
@@ -261,10 +209,10 @@ export class Browser {
       this.keepsTab,
       index,
       (page) => {
-        this.intentionallyClosingPages.add(page);
+        this.pageCloses.beginIntentionalClose(page);
       },
       (page) => {
-        this.intentionallyClosingPages.delete(page);
+        this.pageCloses.endIntentionalClose(page);
       },
     );
     if (res.next) await this.moveTo(res.next);
@@ -538,7 +486,7 @@ export class Browser {
       await this.stopHar();
     } finally {
       this.closing = true;
-      this.cancelPendingPageCloses();
+      this.pageCloses.cancel();
       if (this.browser) {
         // Closing the connection ends its sessions. Detaching an intercepting tab session first makes Lightpanda 1.1.0
         // nightly answer out of turn. An ownContext is closed as a context without ending the shared endpoint.
