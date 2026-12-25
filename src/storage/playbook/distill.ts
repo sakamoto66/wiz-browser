@@ -64,6 +64,28 @@ function pushUnique(list: string[], value: unknown, skipIf?: (s: string) => bool
   list.push(clean);
 }
 
+/** Builds the draft spec shared by every distiller; the start URL is stripped of query values here. */
+function buildDraftSpec(
+  id: string,
+  source: { title?: string; startUrl: string; mode?: PlaybookMode; facts?: string[]; checks?: string[] },
+  body: { params: Record<string, string>; steps: string[] },
+): PlaybookSpec {
+  const { cleanUrl, domains } = stripUrlSecrets(source.startUrl);
+  return {
+    id,
+    title: source.title?.trim() || id,
+    status: "draft",
+    domains,
+    allowed_domains: [],
+    start_url: cleanUrl,
+    mode: source.mode ?? "normal",
+    facts: source.facts ?? [],
+    params: body.params,
+    steps: body.steps,
+    checks: source.checks ?? [],
+  };
+}
+
 /** Distills a session's executed history into a safe, secret-redacted draft playbook. */
 export function distillFromHistory(options: {
   id: string;
@@ -76,7 +98,6 @@ export function distillFromHistory(options: {
   mode?: PlaybookMode;
 }): PlaybookSpec {
   const id = validatePlaybookId(options.id);
-  const { cleanUrl, domains } = stripUrlSecrets(options.startUrl);
   const attempts = options.history.map((h) => h.attempt).filter((a): a is number => typeof a === "number");
   const maxAttempt = attempts.length ? Math.max(...attempts) : null;
 
@@ -127,19 +148,7 @@ export function distillFromHistory(options: {
     const key = slugParamKey(label);
     if (key && !(key in params)) params[key] = `Value for ${label}`;
   }
-  return {
-    id,
-    title: options.title?.trim() || id,
-    status: "draft",
-    domains,
-    allowed_domains: [],
-    start_url: cleanUrl,
-    mode: options.mode ?? "normal",
-    facts: options.facts ?? [],
-    params,
-    steps,
-    checks: options.checks ?? [],
-  };
+  return buildDraftSpec(id, options, { params, steps });
 }
 
 // biome-ignore lint/suspicious/noExplicitAny: log lines are untyped JSON events.
@@ -173,7 +182,6 @@ function distillRecordEvents(
   const recordStart = events.find((e) => e.type === "record_start");
   const firstWithUrl = events.find((e) => typeof e.url === "string" && e.url.trim());
   const rawStartUrl = String(recordStart?.url ?? firstWithUrl?.url ?? "");
-  const { cleanUrl, domains } = stripUrlSecrets(rawStartUrl);
 
   const params: Record<string, string> = {};
   const steps: string[] = [];
@@ -267,19 +275,7 @@ function distillRecordEvents(
   }
 
   return {
-    spec: {
-      id,
-      title: options.title?.trim() || id,
-      status: "draft",
-      domains,
-      allowed_domains: [],
-      start_url: cleanUrl,
-      mode: options.mode ?? "normal",
-      facts: options.facts ?? [],
-      params,
-      steps,
-      checks: options.checks ?? [],
-    },
+    spec: buildDraftSpec(id, { ...options, startUrl: rawStartUrl }, { params, steps }),
     summary: {
       source: "record",
       events_count: events.length,
