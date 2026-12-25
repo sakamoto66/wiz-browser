@@ -8,6 +8,7 @@ import { refusal } from "../readonly.ts";
 import { credentialRefusal } from "../value-guard.ts";
 import { type Loop, throwIfAborted } from "./context.ts";
 import { findInstead } from "./find.ts";
+import { fieldReverted } from "./leave.ts";
 
 /** Applies Jev's `done_<id>` answers and records them, so a run log shows how each item was judged. */
 export function applyItemVerdicts(loop: Loop, verdicts: Decision["itemVerdicts"]): void {
@@ -134,6 +135,8 @@ async function executeAction(loop: Loop, chosenDecision: Decision): Promise<void
 export async function perform(loop: Loop, decision: Decision): Promise<AgentResult | null> {
   const guarded = await guardAction(loop, decision);
   if (guarded === "pass") {
+    const reverted = await fieldReverted(loop, decision);
+    if (reverted) return reverted === "refused" ? null : reverted;
     if (await findInstead(loop, decision)) {
       applyItemVerdicts(loop, decision.itemVerdicts);
       return null;
