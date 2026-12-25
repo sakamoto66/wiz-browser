@@ -20,6 +20,7 @@ import { openAttachedBrowser, openThrowawayBrowser } from "./open.ts";
 import { PendingTracker } from "./pending.ts";
 import { inspectPoint, type PointInfo } from "./point.ts";
 import { type ContextGuard, guardContextDocuments, guardDocuments } from "./request-guard.ts";
+import { isBrowserResponsive } from "./responsive.ts";
 import {
   COMPAT,
   CONTEXTS,
@@ -178,40 +179,6 @@ export class Browser {
     for (const resolve of [...this.pendingPageCloseResolvers]) resolve();
   }
 
-  private async isBrowserResponsive(): Promise<boolean> {
-    if (this.closing || this.browserDisconnected || !this.browser?.isConnected()) return false;
-    if (typeof this.browser.newBrowserCDPSession !== "function") return true;
-    let cdp: CDPSession | undefined;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let timedOut = false;
-    try {
-      const probe = (async () => {
-        const session = await this.browser.newBrowserCDPSession();
-        if (timedOut) {
-          await session.detach().catch(() => {});
-          return;
-        }
-        cdp = session;
-        await session.send("Browser.getVersion");
-      })();
-      probe.catch(() => {});
-      const timeout = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => {
-          timedOut = true;
-          reject(new Error("CDP probe timed out"));
-        }, 200);
-        timer.unref();
-      });
-      await Promise.race([probe, timeout]);
-      return !this.closing && !this.browserDisconnected && Boolean(this.browser?.isConnected());
-    } catch {
-      return false;
-    } finally {
-      if (timer) clearTimeout(timer);
-      await cdp?.detach().catch(() => {});
-    }
-  }
-
   /** Reports a page closing itself (e.g. `window.close()`), unless this Browser is closing on purpose. */
   private watchPageClose(context: BrowserContext, page: PlaywrightPage): void {
     if (this.watchedPages.has(page)) return;
@@ -236,7 +203,7 @@ export class Browser {
         this.pendingPageCloseTimers.delete(handle);
         void (async () => {
           try {
-            if (!(await this.isBrowserResponsive())) return;
+            if (!(await isBrowserResponsive(this.browser, () => this.closing || this.browserDisconnected))) return;
             const remainingTabs = this.tabs.openTabs(context).length;
             this.onPageClosed?.({ url: closedUrl, remainingTabs });
           } finally {

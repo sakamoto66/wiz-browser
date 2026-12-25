@@ -3,8 +3,8 @@
  */
 
 import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, realpathSync } from "node:fs";
-import { basename, dirname, join, relative, resolve } from "node:path";
+import { chmodSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import type { Driver } from "../browser/driver.ts";
 import { Browser, type PageClosedInfo, type ViewChoice } from "../browser/index.ts";
 import { CliExit, deps, getContext, type Hooks, initDefaultPolicy } from "../commands/context.ts";
@@ -12,15 +12,17 @@ import { SessionError } from "../core/errors.ts";
 import { sleep, stamp } from "../core/format.ts";
 import { isDir } from "../core/fs.ts";
 import { logOnce, Recorder, safeUrl } from "../core/metrics.ts";
-import { type Page, type Policy, PolicyError } from "../core/types.ts";
+import { type Policy, PolicyError } from "../core/types.ts";
 import * as workspace from "../core/workspace.ts";
 import { loadBrowsers } from "../engines/config.ts";
 import { chooseEngine, engineFor } from "../engines/index.ts";
 import { alive } from "../engines/process.ts";
-import { actionSpace } from "../policies/base.ts";
 import { JevPolicy } from "../policies/jev.ts";
 import { loadPlaybook, notFoundMessage, type Playbook } from "../storage/playbook.ts";
 import * as session from "../storage/session.ts";
+
+export { compactElements, compactPageText } from "./observe-format.ts";
+export { validateUploadPath } from "./upload-path.ts";
 
 initDefaultPolicy((options) => new JevPolicy(options));
 
@@ -516,81 +518,6 @@ export async function closeAllPersistentSessions(): Promise<void> {
   for (const id of [...heldSessionLocks.keys()]) {
     releasePersistentLockIfUnused(id);
   }
-}
-
-/** Compact visible elements formatter for host LLM (omits offscreen unless requested, supports query filter). */
-export function compactElements(
-  page: Page,
-  options: { all?: boolean; query?: string; maxOptions?: number } = {},
-): { items: string[]; total: number } {
-  const [elements, , controls] = actionSpace(page.actions ?? []);
-  const all = options.all ?? false;
-  const maxOptions = options.maxOptions ?? 8;
-  const needle = options.query?.trim().toLowerCase() ?? "";
-  const matched = elements.filter((el) => {
-    if (!all && el.at && el.at !== "in view") return false;
-    if (!needle) return true;
-    const hay =
-      `${el.role ?? ""} ${el.label ?? ""} ${el.value ?? ""} ${el.placeholder ?? ""} ${el.context ?? ""}`.toLowerCase();
-    return needle.split(/\s+/).every((tok) => hay.includes(tok));
-  });
-  const items = matched.map((el) => {
-    const parts = [`[${el.index}]`];
-    if (el.role) parts.push(String(el.role));
-    parts.push(JSON.stringify(String(el.label ?? "")));
-    if (el.value !== undefined && el.value !== "") parts.push(`val=${JSON.stringify(String(el.value))}`);
-    // Format hints and disambiguating context: the same non-empty attributes Jev and the CLI output show.
-    for (const key of ["placeholder", "pattern", "context"] as const) {
-      if (el[key]) parts.push(`${key}=${JSON.stringify(String(el[key]))}`);
-    }
-    if (el.checked !== undefined) parts.push(`checked=${String(el.checked)}`);
-    if (el.selected !== undefined) parts.push(`selected=${String(el.selected)}`);
-    if (el.expanded !== undefined) parts.push(`expanded=${String(el.expanded)}`);
-    if (el.at && el.at !== "in view") parts.push(`(${el.at})`);
-    if (Array.isArray(el.options) && el.options.length) {
-      const shown = el.options
-        .slice(0, maxOptions)
-        .map((o: { index: string; label: string }) => `${o.index}:${o.label}`);
-      const more = el.options.length > maxOptions ? `, +${el.options.length - maxOptions}` : "";
-      parts.push(`opts=[${shown.join(", ")}${more}]`);
-    }
-    if (Array.isArray(el.operations) && el.operations.length) parts.push(`(${el.operations.join("/")})`);
-    return parts.join(" ");
-  });
-  for (const [op, ctrl] of controls) {
-    if (!/^SCROLL_AREA_\d+_(UP|DOWN)$/.test(op)) continue;
-    const label = String(ctrl.label ?? op);
-    if (needle && !needle.split(/\s+/).every((tok) => `${op} ${label}`.toLowerCase().includes(tok))) continue;
-    items.push(`[scroll] ${op} ${JSON.stringify(label)}`);
-  }
-  return { items, total: elements.length };
-}
-
-/** Compact visible page text, optionally capped to avoid blowing host context. */
-export function compactPageText(page: Page, maxChars = 4000): string {
-  const raw = typeof page?.text === "string" ? page.text.trim() : "";
-  const readText = typeof page?.read?.text === "string" ? page.read.text.trim() : "";
-  const combined = readText && !raw.includes(readText.slice(0, 80)) ? `${raw}\n\n[READ]\n${readText}`.trim() : raw;
-  if (combined.length <= maxChars) return combined;
-  return `${combined.slice(0, maxChars)}\n...(${combined.length - maxChars} chars truncated; use browser_read extract)`;
-}
-
-const SECRET_FILE = /(^\.env(\.|$)|id_rsa|id_ed25519|\.pem$|\.key$|credentials|secrets?\.json$)/i;
-
-/** Ensures an upload path exists, is inside the current workspace, and is not a common secret file. */
-export function validateUploadPath(rawPath: string, cwd = process.cwd()): string {
-  const abs = resolve(cwd, rawPath);
-  if (!existsSync(abs)) throw new CliExit(`Upload file not found: ${rawPath}`);
-  const root = realpathSync(cwd);
-  const real = realpathSync(abs);
-  const rel = relative(root, real);
-  if (rel.startsWith("..") || rel.startsWith("/") || /^[A-Za-z]:/.test(rel)) {
-    throw new CliExit(`Upload file must be inside the current working directory: ${rawPath}`);
-  }
-  if (SECRET_FILE.test(basename(real))) {
-    throw new CliExit(`Refusing to upload potential secret file: ${basename(real)}`);
-  }
-  return real;
 }
 
 function createPolicy(signal?: AbortSignal): Policy {
