@@ -45,3 +45,20 @@ export function evaluate(page: Page, item: Expectation): Outcome {
   const [elements] = actionSpace(page.actions ?? []);
   return handler.evaluate({ page, whole: seenWhole(page), elements }, item);
 }
+
+// Where one expectation ends and the next begins: a separator that a KIND: follows, so that "and" or ";" in a text stays.
+const JOIN = new RegExp(String.raw`\s*(?:;|；|&&|\b(?:and|AND)\b)\s*(?=(?:${KINDS.join("|")})\s*:)`);
+
+/** A checklist item's \`done_when\`: one expectation, or several that must all hold. Throws when any part is not one. */
+export function parseConditions(raw: string): Expectation[] {
+  return raw.split(JOIN).map(parseExpectation);
+}
+
+/** PASS when every one passes, FAIL when any fails, else INCONCLUSIVE. */
+export function evaluateAll(page: Page, items: Expectation[]): Outcome {
+  const outcomes = items.map((item) => evaluate(page, item));
+  const failed = outcomes.find((outcome) => outcome.verdict === "FAIL");
+  const unsure = outcomes.find((outcome) => outcome.verdict !== "PASS");
+  const evidence = outcomes.map((outcome) => outcome.evidence).join("; ");
+  return { ...(failed ?? unsure ?? outcomes[0]), evidence };
+}

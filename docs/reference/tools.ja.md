@@ -78,7 +78,7 @@ browser_do(
 | --- | --- | --- |
 | `id` | はい | 英数字・`_`・`-` の1〜32文字。ほかの項目から参照する |
 | `what` | はい | 何が成り立てばよいか。操作の仕方は書かない |
-| `done_when` | はい | コードが判定する[期待の書式](#期待の書式)、または Jev が判定する文 |
+| `done_when` | はい | コードが判定する[期待の書式](#期待の書式)、または Jev が判定する文。期待値は `;` か `and` で並べると、すべて満たす必要があります |
 | `requires` | いいえ | 先に済んでいるべき ID（AND）。配列の要素は OR。例: `["login", ["card", "bank"]]` |
 | `kind` | いいえ | `act`（既定）、`condition`、`compare`、`collect`、`read`（ホストがページを読む。`actor: "host"` が必要） |
 | `kind_args` | `compare`・`collect` では必須 | `criterion`（必須）、`more`、`max_pages`、`max_scrolls`。[長い一覧](#長い一覧)を参照 |
