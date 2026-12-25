@@ -5,24 +5,25 @@
  */
 
 import { spawn } from "node:child_process";
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  renameSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import {
+  HEALTH_PATH,
+  type ResearchWebState,
+  readState,
+  removeState,
+  running,
+  statePath,
+  withStateLock,
+  writeState,
+} from "./web-state.ts";
 
-const HEALTH_PATH = "/__wiz-browser/health";
+export type { ResearchWebState } from "./web-state.ts";
+
 // Longer than a batch run's time limit. WIZ_BROWSER_RESEARCH_WEB_IDLE_MS shortens it for tests.
 const IDLE_MS = 30 * 60_000;
 const INDEX_ROOTS = ["tasks/fixtures", "research/sites"];
@@ -47,102 +48,10 @@ const CONTENT_TYPES: Record<string, string> = {
   ".woff2": "font/woff2",
 };
 
-export interface ResearchWebState {
-  pid: number;
-  port: number;
-  base: string;
-  root: string;
-  manual: boolean;
-  leases: number;
-}
-
 export interface ResearchWebLease {
   base: string;
   pid: number;
   release(): Promise<void>;
-}
-
-function statePath(root: string): string {
-  return join(root, "runs", "research-web", "server.json");
-}
-
-function readState(root: string): ResearchWebState | null {
-  const file = statePath(root);
-  if (!existsSync(file)) return null;
-  try {
-    return JSON.parse(readFileSync(file, "utf8")) as ResearchWebState;
-  } catch {
-    return null;
-  }
-}
-
-function writeState(root: string, state: ResearchWebState): void {
-  const file = statePath(root);
-  mkdirSync(dirname(file), { recursive: true });
-  const temporary = `${file}.${process.pid}.tmp`;
-  writeFileSync(temporary, `${JSON.stringify(state)}\n`);
-  renameSync(temporary, file);
-}
-
-function removeState(root: string, pid: number): void {
-  const file = statePath(root);
-  try {
-    if ((JSON.parse(readFileSync(file, "utf8")) as ResearchWebState).pid === pid) rmSync(file);
-  } catch {
-    // Already gone or being replaced.
-  }
-}
-
-async function running(state: ResearchWebState | null, root: string): Promise<boolean> {
-  if (!state || state.root !== resolve(root) || !Number.isInteger(state.pid) || !Number.isInteger(state.port))
-    return false;
-  try {
-    const response = await fetch(`${state.base}${HEALTH_PATH}`, { signal: AbortSignal.timeout(500) });
-    if (!response.ok) return false;
-    const health = (await response.json()) as { ok?: boolean; pid?: number; root?: string };
-    return health.ok === true && health.pid === state.pid && health.root === resolve(root);
-  } catch {
-    return false;
-  }
-}
-
-/** Serializes state changes from separate CLI processes. A lock left by a dead process is replaceable. */
-async function withStateLock<T>(root: string, action: () => Promise<T>): Promise<T> {
-  const directory = join(root, "runs", "research-web");
-  mkdirSync(directory, { recursive: true });
-  const lock = join(directory, "lock");
-  const deadline = Date.now() + 5_000;
-  for (;;) {
-    try {
-      writeFileSync(lock, String(process.pid), { flag: "wx" });
-      break;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      let holder: number | null = null;
-      try {
-        holder = Number(readFileSync(lock, "utf8"));
-      } catch {
-        // The holder removed the lock between the failed create and this read.
-      }
-      let holderAlive = false;
-      if (holder !== null && Number.isInteger(holder) && holder > 0) {
-        try {
-          process.kill(holder, 0);
-          holderAlive = true;
-        } catch (error) {
-          holderAlive = (error as NodeJS.ErrnoException).code !== "ESRCH";
-        }
-      }
-      if (!holderAlive) rmSync(lock, { force: true });
-      if (Date.now() > deadline) throw new Error("Timed out waiting for the research web server lock");
-      await delay(25);
-    }
-  }
-  try {
-    return await action();
-  } finally {
-    rmSync(lock, { force: true });
-  }
 }
 
 function denied(relativePath: string): boolean {
