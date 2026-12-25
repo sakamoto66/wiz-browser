@@ -95,7 +95,7 @@ export function bestRow(wanted: string, rows: FindRow[], screen: number): number
   );
   const top = Math.max(0, ...scores);
   if (top === 0) return null;
-  const first = scores.findIndex((score) => score === top);
+  const first = scores.indexOf(top);
   const spread = rows.some((row, i) => scores[i] === top && Math.abs(row.y - rows[first].y) > screen);
   return spread ? null : first;
 }
