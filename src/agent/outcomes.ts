@@ -41,7 +41,7 @@ export class Budget {
 /** What the loop needs from a browser. */
 export interface Actor {
   observe(): Promise<Page>;
-  /** Evaluation in the page; a browser without it cannot leave a field before a press. */
+  /** Evaluation in the page; a browser without it has no search of a long page and cannot leave a field before a press. */
   evaluate?(expression: string): Promise<unknown>;
   /** Opens an address: a read, never an input. */
   goto?(url: string): Promise<void>;
