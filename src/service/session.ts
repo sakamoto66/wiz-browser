@@ -7,7 +7,7 @@ import { join } from "node:path";
 import * as agent from "../agent/index.ts";
 import { recordedEntries } from "../browser/har.ts";
 import { Browser } from "../browser/index.ts";
-import { parseExpectation } from "../check/index.ts";
+import { parseConditions } from "../check/index.ts";
 import { CliExit, deps, type Hooks } from "../commands/context.ts";
 import { quote } from "../core/format.ts";
 import { Recorder, safeUrl } from "../core/metrics.ts";
@@ -88,7 +88,7 @@ async function runVerifyHook(
 /** True when `done_when` is a check expectation (field:, text:, url:, ...), which code judges, not a sentence. */
 function judgedByCode(doneWhen: string): boolean {
   try {
-    parseExpectation(doneWhen);
+    parseConditions(doneWhen);
     return true;
   } catch {
     return false;

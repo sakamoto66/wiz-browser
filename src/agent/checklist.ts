@@ -7,7 +7,7 @@
  * attempt, so the host agent can edit or excuse items.
  */
 
-import { evaluate, parseExpectation } from "../check/index.ts";
+import { evaluateAll, parseConditions } from "../check/index.ts";
 import { unmetRequires } from "../core/checklist.ts";
 import type { ChecklistReport, ClaimVerdict, ExemptionSuggestion, Item, Page, Plan } from "../core/types.ts";
 import { isScan } from "./scan-carry.ts";
@@ -27,7 +27,7 @@ type Mark = "done" | "ready" | "waiting";
 
 function isPredicate(item: Item): boolean {
   try {
-    parseExpectation(item.done_when);
+    parseConditions(item.done_when);
     return true;
   } catch {
     return false;
@@ -108,8 +108,7 @@ export class Checklist {
     for (const item of this.items) {
       if (this.events.has(item.id)) continue;
       if (!isPredicate(item)) continue;
-      const parsed = parseExpectation(item.done_when);
-      const outcome = evaluate(page, parsed);
+      const outcome = evaluateAll(page, parseConditions(item.done_when));
       if (outcome.verdict === "PASS") {
         if (item.type === "event") this.events.add(item.id);
         else this.states.add(item.id);

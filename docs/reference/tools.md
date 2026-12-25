@@ -78,7 +78,7 @@ browser_do(
 | --- | --- | --- |
 | `id` | yes | 1–32 letters, digits, `_` or `-`; other items refer to it |
 | `what` | yes | What must become true, in words. Not how to do it |
-| `done_when` | yes | An [expectation](#expectations) that code judges, or a sentence that Jev judges |
+| `done_when` | yes | An [expectation](#expectations) that code judges (several joined by `;` or `and` must all hold), or a sentence that Jev judges |
 | `requires` | no | Ids that must be done first (AND). An entry that is an array is an OR: `["login", ["card", "bank"]]` |
 | `kind` | no | `act` (default), `condition`, `compare`, `collect`, or `read` (the host reads the page; needs `actor: "host"`) |
 | `kind_args` | no | `criterion` (what `compare` and `collect` look for; defaults to `what`), `more`, `max_pages`, `max_scrolls`; see [Long lists](#long-lists) |
