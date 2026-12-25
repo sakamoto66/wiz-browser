@@ -6,7 +6,18 @@ import { chromium } from "playwright-core";
 import { expect, test, vi } from "vitest";
 import { Browser } from "../src/browser/index.ts";
 import { openAttachedBrowser } from "../src/browser/open.ts";
+import { PageCloseMonitor } from "../src/browser/page-close.ts";
 import { tmpPath } from "./helpers.ts";
+
+/** A page-close monitor with no page watched and nothing deferred, as a Browser that never opened pages has. */
+function idlePageCloses(): PageCloseMonitor {
+  return new PageCloseMonitor({
+    report: null,
+    stopped: () => false,
+    browser: () => null as never,
+    tabs: null as never,
+  });
+}
 
 test("Browser.close still sets closing and closes browser when stopHar throws", async () => {
   const browserClose = vi.fn(async () => {});
@@ -18,8 +29,7 @@ test("Browser.close still sets closing and closes browser when stopHar throws", 
   instance.attached = true;
   instance.guarded = false;
   instance.contextGuard = { close: vi.fn() };
-  instance.pendingPageCloseTimers = new Set();
-  instance.pendingPageCloseResolvers = new Set();
+  instance.pageCloses = idlePageCloses();
   instance.context = { close: contextClose };
   instance.browser = { close: browserClose };
   instance.stopHar = vi.fn(async () => {
@@ -49,8 +59,7 @@ test("Browser.close detaches browserCdp before closing the browser connection", 
   instance.guarded = ["example.test"];
   instance.contextGuard = null;
   instance.browserCdp = { detach };
-  instance.pendingPageCloseTimers = new Set();
-  instance.pendingPageCloseResolvers = new Set();
+  instance.pageCloses = idlePageCloses();
   instance.browser = { close: browserClose };
   instance.stopHar = vi.fn(async () => null);
 

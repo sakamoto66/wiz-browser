@@ -8,22 +8,30 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, normalize } from "node:path";
 import { describe, expect, test } from "vitest";
 
-const DEFAULT_MAX_SRC_LINES = 350;
+const DEFAULT_MAX_LINES = 350;
 
 /**
- * Ratchet caps for existing src/ files that exceed DEFAULT_MAX_SRC_LINES.
+ * Ratchet caps for existing src/ files that exceed DEFAULT_MAX_LINES.
  * Existing large files may shrink (and should have their cap lowered), but must not silently bloat further.
  */
 const LEGACY_LINE_CAPS: Readonly<Record<string, number>> = {
-  "src/browser/index.ts": 560,
+  "src/browser/index.ts": 505,
   "src/engines/local.ts": 380,
   "src/service/do-session.ts": 410,
   "src/service/playbook.ts": 365,
-  "src/service/runtime.ts": 565,
   "src/service/session.ts": 490,
   "src/storage/playbook.ts": 470,
   "src/storage/playbook/distill.ts": 400,
   "src/storage/playbook/format.ts": 400,
+};
+
+/** Ratchet caps for existing research/ files that exceed DEFAULT_MAX_LINES, under the same rule as LEGACY_LINE_CAPS. */
+const RESEARCH_LEGACY_LINE_CAPS: Readonly<Record<string, number>> = {
+  "research/batch/registry.ts": 404,
+  "research/drilldown-probe.ts": 377,
+  "research/progress/records.ts": 368,
+  "research/web.ts": 394,
+  "research/webarena/html.ts": 417,
 };
 
 function walkTsFiles(dir: string): string[] {
@@ -52,8 +60,22 @@ function topLayer(filePath: string): string {
   return parts[0] === "src" && parts.length > 2 ? parts[1] : "(root)";
 }
 
+/** Files over their cap: the legacy cap when the file has one, else DEFAULT_MAX_LINES. */
+function lineCapViolations(files: string[], legacyCaps: Readonly<Record<string, number>>): string[] {
+  const violations: string[] = [];
+  for (const file of files) {
+    const lines = readFileSync(file, "utf8").split("\n").length;
+    const cap = legacyCaps[file] ?? DEFAULT_MAX_LINES;
+    if (lines > cap) {
+      violations.push(`${file}: ${lines} lines exceeds cap ${cap} (split module instead of growing)`);
+    }
+  }
+  return violations;
+}
+
 describe("architecture and AGENTS.md invariants", () => {
   const srcFiles = walkTsFiles("src");
+  const researchFiles = walkTsFiles("research");
 
   test("src/ has zero circular imports", () => {
     const adj = new Map<string, string[]>();
@@ -194,14 +216,10 @@ describe("architecture and AGENTS.md invariants", () => {
   });
 
   test("src/ file lengths obey the size ratchet", () => {
-    const violations: string[] = [];
-    for (const file of srcFiles) {
-      const lines = readFileSync(file, "utf8").split("\n").length;
-      const cap = LEGACY_LINE_CAPS[file] ?? DEFAULT_MAX_SRC_LINES;
-      if (lines > cap) {
-        violations.push(`${file}: ${lines} lines exceeds cap ${cap} (split module instead of growing)`);
-      }
-    }
-    expect(violations).toEqual([]);
+    expect(lineCapViolations(srcFiles, LEGACY_LINE_CAPS)).toEqual([]);
+  });
+
+  test("research/ file lengths obey the size ratchet", () => {
+    expect(lineCapViolations(researchFiles, RESEARCH_LEGACY_LINE_CAPS)).toEqual([]);
   });
 });

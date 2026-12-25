@@ -54,7 +54,7 @@ src/                 MCP サーバー本体（`npm run build` で dist/ とし�
   output.ts          エージェント向けの画面・計画・操作履歴の整形
   record.ts          人の実演操作の録画
   agent/             Jev ループ（観測→選択→実行、Vision フォールバック `vision-fallback.ts`。フロー図の枠は `flow/`）。結果コードのみ返し、成功を主張しない
-  browser/           Playwright + CDP セッション（観測、操作、鮮度確認、DL、タブ `tabs.ts`、テレメトリ `telemetry.ts`、座標検査 `point.ts`、待機 `settle.ts`、起動接続 `open.ts`）
+  browser/           Playwright + CDP セッション（観測、操作、鮮度確認、DL、タブ `tabs.ts`、テレメトリ `telemetry.ts`、座標検査 `point.ts`、待機 `settle.ts`、起動接続 `open.ts`、ページの自己終了の通知 `page-close.ts`）
   check/             決定的な受け入れ照合（`browser_verify`）
   commands/          CLI の2つのコマンド（`mcp`・`doctor`）。`commands/index.ts` に登録
   core/              共通エラー、型、整形、原子的ファイル書込、JSONL メトリクス、ワークスペース解決
@@ -64,7 +64,7 @@ src/                 MCP サーバー本体（`npm run build` で dist/ とし�
   mcp/               stdio MCP サーバー（`server.ts`）、7 ツールのスキーマ（`schemas.ts`）、オンデマンドプロンプト（`prompts.ts`）、ディスパッチ・instructions（`tools.ts`）、ブラウザ接続を持つ子プロセス（`worker.ts`）、出力整形（`format.ts`）
   policies/          行動空間・モデル state（`base.ts`）、Jev クライアント（`jev*.ts`）、用途ごとの質問と回答の読み取り（`tasks/`、`vision.ts` 含む）、テスト用ダブル
   scans/             一覧全体のスキャン（`compare`, `collect`, `more`）、ドリルダウン（`drilldown.ts`、部品は `drilldown/`）
-  service/           MCP ツールと研究用ランナーが呼ぶコア処理（`do.ts`, `do-entry.ts`, `do-next-action.ts`, `do-session.ts`, `do-plan-request.ts`, `do-result.ts`, `do-scan.ts`, `read.ts`, `act.ts`, `verify.ts`, `inspect.ts`, `playbook.ts`, `session.ts`, `runtime.ts`, `types.ts`, `types-ops.ts`）
+  service/           MCP ツールと研究用ランナーが呼ぶコア処理（`do.ts`, `do-entry.ts`, `do-next-action.ts`, `do-session.ts`, `do-plan-request.ts`, `do-result.ts`, `do-scan.ts`, `read.ts`, `act.ts`, `verify.ts`, `inspect.ts`, `playbook.ts`, `session.ts`, `runtime.ts`, `types.ts`, `types-ops.ts`）。`runtime.ts` は、セッション状態のモジュール `session-registry.ts`, `session-locks.ts`, `session-drivers.ts`, `session-ops.ts`, `session-artifacts.ts`, `session-use.ts` を再エクスポートする
   storage/           TOML Playbook とサイトプロファイル（`playbook.ts`、部品は `playbook/`: `format.ts`, `distill.ts`）、保存ログイン（`auth.ts`）、サイト記憶（`memory.ts`、正規化は `memory-shape.ts`）、セッション状態（`session.ts`, パスは `session-paths.ts`, 型は `state.ts`）
 assets/              Chrome に注入するスクリプト（`snapshot/`, `extract.js`, `recorder.js`）と内蔵ブラウザの定義（`browsers.json`）
 examples/playbooks/  コピーしてすぐ使えるスターター `draft` Playbook
