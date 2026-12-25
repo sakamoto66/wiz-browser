@@ -41,6 +41,8 @@ export class Budget {
 /** What the loop needs from a browser. */
 export interface Actor {
   observe(): Promise<Page>;
+  /** Read-only evaluation in the page; a browser without it has no search of a long page. */
+  evaluate?(expression: string): Promise<unknown>;
   /** Opens an address: a read, never an input. */
   goto?(url: string): Promise<void>;
   fresh(page: Page, action?: Page | null): Promise<boolean>;
