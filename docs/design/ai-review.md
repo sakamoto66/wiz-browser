@@ -16,7 +16,7 @@
   - `src/**/*.ts` の循環参照 0 件を強制する。
   - モジュール層境界（`src/` から `research/`・`tasks/` への参照禁止、`src/core/`・`src/ipc/` の独立、`src/mcp/server.ts` のブラウザ層隔離）を検証する。
   - `src/` 内の直接 AI SDK・ホスト CLI・`.env` ローダー呼び出し禁止、全 `biome-ignore` の理由記載、`examples/playbooks/` の `draft` 維持、秘密情報パターン非混入を検査する。
-  - `src/` の新規ファイル 350 行上限および既存大型ファイルの上限ラチェットを維持する。
+  - `src/`・`research/` の新規ファイル 350 行上限および既存大型ファイルの上限ラチェットを維持する。
 - **`.github/workflows/pr-gates.yml`（必須チェック `pr-gates`）**:
   - `actionlint`（ワークフロー変更時）、`actions/dependency-review-action`（High 以上脆弱性・禁止ライセンス遮断）、および `scripts/review/pr-triage.ts`（決定論リスク判定と `risk:*` ラベル同期）を全 PR で実行する。
 
