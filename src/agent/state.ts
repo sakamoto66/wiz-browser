@@ -111,4 +111,11 @@ export class AgentState {
     this.collectedEvidence.push({ ...entry, key });
     return true;
   }
+
+  /** Puts `entry` in place of everything captured from its page. */
+  replaceEvidence(entry: CollectedEvidence): void {
+    const page = (url: string) => url.split("#")[0];
+    const others = this.collectedEvidence.filter((item) => page(item.url) !== page(entry.url));
+    this.collectedEvidence.splice(0, this.collectedEvidence.length, ...others, entry);
+  }
 }

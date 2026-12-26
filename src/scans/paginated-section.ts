@@ -9,12 +9,20 @@ import { type Action, type Page, StalePage } from "../core/types.ts";
 
 export type SectionKind = "reviews" | "orders";
 
+export interface ScannedRow {
+  line: string;
+  author?: string;
+  title?: string;
+}
+
 export interface PaginatedSectionResult {
   scanned: boolean;
   kind: SectionKind;
   rows: number;
   pages: number;
   evidenceText: string;
+  /** The scanned rows, one per review or order. */
+  items?: ScannedRow[];
   readOnlyDetail?: string;
 }
 
@@ -32,6 +40,8 @@ const EXTRACT_REVIEWS_JS = `(() => {
     const stars = pctM ? (Number(pctM[1]) / 20).toFixed(1) + '/5 stars' : (pctStr || 'unknown');
     return {
       key: title + '|' + author + '|' + date,
+      author,
+      title,
       line: 'stars=' + stars + ' | author=' + author + ' | title=' + JSON.stringify(title) + ' | date=' + date + ' | body=' + content,
     };
   });
@@ -170,18 +180,19 @@ export async function scanPaginatedSectionIfPresent(
   const startUrl = String(startPage.url ?? "");
   const maxPages = kind === "reviews" ? 6 : 5;
   const extractJs = kind === "reviews" ? EXTRACT_REVIEWS_JS : EXTRACT_ORDERS_JS;
-  const items: string[] = [];
+  const items: ScannedRow[] = [];
   const seen = new Set<string>();
   let pages = 0;
 
   for (let p = 0; p < maxPages; p++) {
     pages += 1;
-    const extracted = (await browser.evaluate(extractJs)) as { key: string; line: string }[] | null;
+    const extracted = (await browser.evaluate(extractJs)) as (ScannedRow & { key: string })[] | null;
     let added = 0;
     for (const r of extracted ?? []) {
       if (r.key && !seen.has(r.key)) {
         seen.add(r.key);
-        items.push(kind === "reviews" ? `Review #${items.length + 1} | ${r.line}` : r.line);
+        const line = kind === "reviews" ? `Review #${items.length + 1} | ${r.line}` : r.line;
+        items.push({ line, author: r.author, title: r.title });
         added += 1;
       }
     }
@@ -225,6 +236,7 @@ export async function scanPaginatedSectionIfPresent(
     kind,
     rows: items.length,
     pages,
-    evidenceText: `${header}\n${items.join("\n")}`,
+    items,
+    evidenceText: `${header}\n${items.map((i) => i.line).join("\n")}`,
   };
 }

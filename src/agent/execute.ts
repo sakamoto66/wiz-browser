@@ -11,8 +11,9 @@ import { blurVerifyAfterFill } from "./blur-verify.ts";
 import { computeLastActionDiff } from "./facts/diff.ts";
 import { readsReviews, scanMode } from "./goal-intent.ts";
 import { actionsIn, samePage } from "./guards.ts";
-import { type Actor, type AgentOptions, type AgentResult, STALE } from "./outcomes.ts";
+import { type Actor, type AgentOptions, type AgentResult, GOAL_REPORTED, STALE } from "./outcomes.ts";
 import { refusal } from "./readonly.ts";
+import { addScanEvidence } from "./review-match.ts";
 import type { AgentState } from "./state.ts";
 
 export type OnChange = (page: Page) => void;
@@ -320,7 +321,7 @@ export async function runDeterministicScans(
     if (!sec.scanned) continue;
     if (kind === "reviews") state.reviewsScanned = true;
     else state.ordersScanned = true;
-    state.addEvidence({ key: `${kind}|${pageUrl}`, url: pageUrl, title: pageTitle, text: sec.evidenceText });
+    const copied = await addScanEvidence(run, state, helper, sec, { url: pageUrl, title: pageTitle });
     recorder.metric({
       type: "auto_scan",
       attempt: run.number,
@@ -335,6 +336,7 @@ export async function runDeterministicScans(
       `AUTO_SCAN_${kind.toUpperCase()}`,
       `Scanned ${sec.rows} ${kind} across ${sec.pages} pages`,
     );
+    if (copied) return { done: run.finish(GOAL_REPORTED, `scanned ${sec.rows} ${kind}`, { extracted: copied }) };
     return doneAfter
       ? { done: await finalizeDone(run, state, helper, step, `scanned ${sec.rows} ${kind}`, true) }
       : { reobserve: true };

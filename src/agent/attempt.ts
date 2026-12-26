@@ -31,7 +31,7 @@ import {
 import type { AgentState } from "./state.ts";
 
 const PASSWORD_RE = /password|passwd|パスワード/i;
-const OBJECT_KEYS_RE = /\bwith keys\b|\bobject with\b/i;
+export const OBJECT_KEYS_RE = /\bwith keys\b|\bobject with\b/i;
 const RETRIEVE_RE =
   /\b(what|which|who|when|where|how many|how much|find|get|list|tell me|extract|retrieve|check|show)\b|\?/i;
 export function throwIfAborted(signal?: AbortSignal): void {
