@@ -19,6 +19,7 @@ import {
   PolicyError,
   type ZoneKind,
 } from "../core/types.ts";
+import { groundedValues } from "./grounded.ts";
 
 const DEFAULT_BASE_URL = "https://api.openai.com/v1";
 const DEFAULT_MODEL = "gpt-4o-mini";
@@ -154,7 +155,7 @@ Rules:
       if (typeof val === "string" && val.length > 0) out[label] = val;
       else if (typeof val === "number" && Number.isFinite(val)) out[label] = String(val);
     }
-    return out;
+    return groundedValues(out, input);
   }
 
   async diagnoseStall(input: HelperStallInput): Promise<string | null> {
@@ -219,7 +220,9 @@ STRICT SCHEMA RULES:
 2. retrieved_data MUST ALWAYS be a JSON array.
 3. ${schemaRule}
 4. If the requested information genuinely does NOT exist in the visited pages, return {"status": "NOT_FOUND_ERROR", "retrieved_data": []}.
-5. Rely ONLY on the provided page captures. Never hallucinate.`,
+5. Rely ONLY on the provided page captures. Never hallucinate.
+6. If the user asks for ONE item (e.g. 'my latest order'), return an array of length 1.
+7. For star ratings, check 'stars=X.X/5 stars' carefully (2 stars or below means <= 2.0/5 stars).`,
       toJson({
         goal: input.goal,
         asks_for_object_keys: input.asksForObjectKeys,

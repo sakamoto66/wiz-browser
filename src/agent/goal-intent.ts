@@ -33,6 +33,16 @@ export function asksForAnswerOnly(goal: string): boolean {
   return !ACTS_RE.test(goal);
 }
 
+const LOOKS_UP_RE =
+  /^\s*(get|find|look up|what|which|how|where|when|who|show|list|check|tell me)\b|(教えて|調べて|確認して)(ください)?[。.\s]*$/i;
+const MESSAGE_FIELD_RE = /\b(message|comment|enquiry|inquiry)\b|on your mind|お問い合わせ内容|ご質問|本文|メッセージ/i;
+
+/** A question that has led to a write-to-us form: answering it never takes composing or sending a message. */
+export function messagesToLookUp(goal: string, actions: readonly { kind?: string; label?: unknown }[]): boolean {
+  if (!LOOKS_UP_RE.test(goal) || !asksForAnswerOnly(goal)) return false;
+  return actions.some((a) => a.kind === "fill" && MESSAGE_FIELD_RE.test(String(a.label ?? "")));
+}
+
 // Presses that put something into the user's account or cart, each with the words by which a goal asks for it.
 const CHANGES: readonly (readonly [RegExp, RegExp])[] = [
   [/\b(wish ?list|favou?rites?)\b|お気に入り/i, /wish ?list|favou?rite|お気に入り/i],

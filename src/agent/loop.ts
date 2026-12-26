@@ -19,7 +19,7 @@ import { actionSig, computeLastActionDiff } from "./facts/diff.ts";
 import { extractDomFacts } from "./facts/dom-facts.ts";
 import { evaluateFastPath } from "./fast-path.ts";
 import { findOnLongPage } from "./find.ts";
-import { DO_NOT_SUBMIT_RE } from "./goal-intent.ts";
+import { DO_NOT_SUBMIT_RE, messagesToLookUp } from "./goal-intent.ts";
 import { executed, stopReason } from "./guards.ts";
 import {
   type Actor,
@@ -285,6 +285,8 @@ export async function runAgent(
           return run.finish(facts.activeDialog || perception.hasBlocker >= 0.6 ? BLOCKED : STUCK, decision.reason);
         attemptedChoice = declined;
       } else if (decision.kind === "needs_value" && chosenCandidate?.raw) {
+        if (helper && messagesToLookUp(run.plan.goal, allActions))
+          return await finalizeDone(run, state, helper, step, "a question needs no message sent", true);
         const resolved = await resolveOrMissingValue(
           run,
           state,

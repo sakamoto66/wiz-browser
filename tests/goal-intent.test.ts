@@ -1,7 +1,7 @@
 import { readdirSync } from "node:fs";
 import { expect, test } from "vitest";
 import { shownDiff } from "../src/agent/facts/diff.ts";
-import { askedPresses, asksForAnswerOnly, readsReviews, scanMode } from "../src/agent/goal-intent.ts";
+import { askedPresses, asksForAnswerOnly, messagesToLookUp, readsReviews, scanMode } from "../src/agent/goal-intent.ts";
 import type { HistoryEntry } from "../src/core/types.ts";
 import { shownHistory } from "../src/policies/base.ts";
 
@@ -59,4 +59,13 @@ test("a count in the goal says how often a control is to be pressed", () => {
   expect(askedPresses("Confirm RSVP", "Add 3 guests and press Confirm RSVP.")).toBe(0);
   expect(askedPresses("Add Sage Cushion 420 to cart", "Add one Sage Cushion 420 to the cart.")).toBe(0);
   expect(askedPresses("Add to cart", "Add 420 to the cart.")).toBe(0);
+});
+
+test("a question that reaches a write-to-us form composes no message", () => {
+  const contact = [{ kind: "fill", label: "What’s on your mind?" }];
+  expect(messagesToLookUp("Get the customer service phone number", contact)).toBe(true);
+  expect(messagesToLookUp("営業時間を教えてください。", [{ kind: "fill", label: "お問い合わせ内容" }])).toBe(true);
+  expect(messagesToLookUp("Get my order status", [{ kind: "fill", label: "Email" }])).toBe(false);
+  expect(messagesToLookUp("Send the shop a question about shipping", contact)).toBe(false);
+  expect(messagesToLookUp("Ask the shop for a coupon", contact)).toBe(false);
 });

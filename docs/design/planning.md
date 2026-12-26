@@ -135,10 +135,10 @@ flowchart TD
 
 | メソッド | 呼び出し条件 | 役割 |
 | --- | --- | --- |
-| `synthesizeValues` | `Arbiter` が `needs_value` を返したとき（`password` 欄は除外） | 画面文脈・`placeholder`・`pattern`・`dateFacts` から正確な入力値を合成。合成できなければ MCP ホストへ `NEEDS_VALUE` を返す |
+| `synthesizeValues` | `Arbiter` が `needs_value` を返したとき（`password` 欄は除外） | 画面文脈・`placeholder`・`pattern`・`dateFacts` から正確な入力値を合成。メール形式の値と、氏名・電話・住所などの欄の値は、goal・画面の本文・指定値・欄の現在値にあるものだけを使う（`policies/grounded.ts`）。合成できなければ MCP ホストへ `NEEDS_VALUE` を返す |
 | `diagnoseStall` | `consecutiveNoChange === 2` または `STUCK` 回復時 | 停滞理由を 1 文で診断し、`recoveryHint` / `STALL_DIAGNOSIS` として次ステップへ渡す |
 | `replanMidRun` | ステップ 5 / 10、連続無変化 >= 2、同一 URL 3 回訪問（`step >= 4`）、または `STUCK` 時（1 試行最大 2 回） | 軌道修正戦略と推奨ゾーン（`recommended_zone`）を返す。`already_has_answer: true` で、ゴールが情報を尋ねるだけなら即 `finalizeDone` へ移行 |
-| `extractStructured` | 取得系ゴール・レビュー/注文走査・`already_has_answer` の完了時（収集証拠がある場合） | 訪問済みページと走査証拠だけに基づき、`DoResult.extracted`（スカラー配列、またはキー指定時のみオブジェクト配列）を生成する |
+| `extractStructured` | 取得系ゴール・レビュー/注文走査・`already_has_answer` の完了時（収集証拠がある場合） | 訪問済みページと走査証拠だけに基づき、`DoResult.extracted`（スカラー配列、またはキー指定時のみオブジェクト配列）を生成する。調べるだけのゴールが問い合わせの本文欄のあるページで値を求められた場合も、文面を作らず送信もせず、ここで回答する |
 
 ### 実行前ガード・`verifyChecks`・安全原則
 
