@@ -109,6 +109,7 @@ CLI のコマンドは2つです。ブラウザの操作はすべて MCP ツー�
 | `auto_scan` | Layer 3a 0-Jev 一覧・セクション走査（`mode`: `lowest_price`・`collect`・`reviews`・`orders`、`rows`・`pages`・`scrolls`・`matched`） |
 | `find` | 長いページの検索スクロール（`rows`、`by`: `words` か `jev`、`target`） |
 | `review_match` | 走査したレビューの該当判定（`reviews`、`matched`、`copied`: `author`・`title`・`null`） |
+| `latest_order` | 走査した注文履歴が最新の注文への質問かの判定（`orders`、`used`） |
 | `blur_revert` | Layer 1 の `fill` 後 `blur` 検証で入力値が戻ったことを検知（`label`・`reverted_to`） |
 | `helper` | Layer 4 Helper LLM の操作（`op`: `synthesize_values`・`diagnose_stall`・`replan_mid_run`・`extract_structured`、`model`・`latency_ms`・`ok`） |
 | `vision_fallback` | Jev Vision フォールバックの `attempt`・`visible`・`confidence`・`found` |

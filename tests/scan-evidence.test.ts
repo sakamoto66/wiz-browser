@@ -1,7 +1,7 @@
 /** Scanned reviews are judged one by one; only the matching ones are left to extract from. Zero Jev calls. */
 
 import { expect, test } from "vitest";
-import { askedField, copyField, matchingReviews } from "../src/agent/review-match.ts";
+import { askedField, asksAboutLatestOrder, copyField, matchingReviews } from "../src/agent/scan-evidence.ts";
 import { AgentState } from "../src/agent/state.ts";
 import type { Policy } from "../src/core/types.ts";
 
@@ -49,4 +49,10 @@ test("copies each value once, without the label, and gives up on a row that lack
   ];
   expect(copyField(rows, "author")).toEqual(["Ada", "Grace"]);
   expect(copyField(rows, "title")).toBeNull();
+});
+
+test("answers from the newest order only when the goal is about it and asks nothing off the list", async () => {
+  expect(await asksAboutLatestOrder(asking({ latest: 0.97, report: 0.98 }), "Status of my latest order?")).toBe(true);
+  expect(await asksAboutLatestOrder(asking({ latest: 0.99, report: 0.02 }), "Cancel my latest order")).toBe(false);
+  expect(await asksAboutLatestOrder(asking({ latest: 0.06, report: 0.91 }), "Latest cancelled order?")).toBe(false);
 });
