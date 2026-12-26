@@ -62,16 +62,19 @@ function makeInput(opts: {
 
 function loadSecretHarness(elements: FakeInput[]) {
   const constantsSrc = readFileSync(join(ROOT, "assets/snapshot/constants.js"), "utf8");
+  const nodesSrc = readFileSync(join(ROOT, "assets/snapshot/nodes.js"), "utf8");
   const secretSrc = readFileSync(join(ROOT, "assets/snapshot/secret.js"), "utf8");
   const actionsSrc = readFileSync(join(ROOT, "assets/snapshot/actions.js"), "utf8");
   const freshnessSrc = readFileSync(join(ROOT, "assets/snapshot/freshness.js"), "utf8");
 
   const context = {
+    window: {},
     Node: { TEXT_NODE: 3, ELEMENT_NODE: 1 },
     NodeFilter: { SHOW_ELEMENT: 1, SHOW_TEXT: 4 },
     Element: class {},
     Set,
     WeakSet,
+    WeakMap,
     Map,
     String,
     Number,
@@ -95,28 +98,6 @@ function loadSecretHarness(elements: FakeInput[]) {
     }),
   };
 
-  const C = (runInNewContext(constantsSrc, context) as () => Record<string, unknown>)();
-  const makeSecret = runInNewContext(secretSrc, context) as (everPassword: WeakSet<object>) => {
-    secretName: (text: string) => boolean;
-    isSecret: (el: FakeInput, label: string) => boolean;
-    maskValue: (value: string) => string;
-  };
-  const everPassword = new WeakSet<object>();
-  const sec = makeSecret(everPassword);
-
-  const ids = new Map<FakeInput, number>();
-  let next = 1;
-  const state: Record<string, unknown> = { nodes: new Map<number, FakeInput>(), everPassword };
-  const nodes = {
-    state,
-    nodeId: (el: FakeInput) => {
-      const existing = ids.get(el);
-      if (existing !== undefined) return existing;
-      const id = next++;
-      ids.set(el, id);
-      return id;
-    },
-  };
   const dom = {
     walkDeep: () => elements,
     queryAllDeep: () => elements,
@@ -124,44 +105,64 @@ function loadSecretHarness(elements: FakeInput[]) {
     flatParent: () => null,
     deepElementFromPoint: () => null,
   };
-  const el = {
-    isFileInput: () => false,
-    isToggleInput: () => false,
-    isToggleWithVisibleLabel: () => false,
-    isCodeEditorInput: () => false,
-    isObservableInput: (item: FakeInput) => item.type !== "password" && item.type !== "file" && item.type !== "hidden",
-    isVisible: () => true,
-    isDisabled: () => false,
-    isEditable: () => true,
-    targetRole: () => "textbox",
-    accessibleName: (item: FakeInput) => item.label || item.name || "",
-    squash: (text: string) => text,
-    where: () => "in view",
+
+  const snapshot = () => {
+    const C = (runInNewContext(constantsSrc, context) as () => Record<string, unknown>)();
+    const nodes = (
+      runInNewContext(nodesSrc, context) as () => {
+        state: Record<string, unknown>;
+        nodeId: (el: FakeInput) => number;
+      }
+    )();
+    const makeSecret = runInNewContext(secretSrc, context) as (everPassword: WeakSet<object>) => {
+      secretName: (text: string) => boolean;
+      isSecret: (el: FakeInput, label: string) => boolean;
+      maskValue: (value: string) => string;
+    };
+    const sec = makeSecret(nodes.state.everPassword as WeakSet<object>);
+    const inputRoles = C.INPUT_ROLES as Record<string, string>;
+    const unobservedTypes = C.UNOBSERVED_INPUT_TYPES as string[];
+    const el = {
+      isFileInput: () => false,
+      isToggleInput: () => false,
+      isToggleWithVisibleLabel: () => false,
+      isCodeEditorInput: () => false,
+      isObservableInput: (item: FakeInput) => !unobservedTypes.includes(item.type),
+      isVisible: () => true,
+      isDisabled: () => false,
+      isEditable: () => true,
+      targetRole: (item: FakeInput) => inputRoles[item.type] ?? null,
+      accessibleName: (item: FakeInput) => item.label || item.name || "",
+      squash: (text: string) => text,
+      where: () => "in view",
+    };
+    const region = { key: "main", actions: 0, offscreen_actions: 0 };
+    const reg = { regionOf: () => region, actionRegions: new Map() };
+
+    const freshness = (
+      runInNewContext(freshnessSrc, context) as (
+        c: unknown,
+        n: unknown,
+        d: unknown,
+        e: unknown,
+        s: unknown,
+      ) => { formFieldsKey: () => unknown[][] }
+    )(C, nodes, dom, el, sec);
+    const actions = (
+      runInNewContext(actionsSrc, context) as (
+        c: unknown,
+        n: unknown,
+        d: unknown,
+        e: unknown,
+        r: unknown,
+        s: unknown,
+      ) => { collectActions: () => Array<{ kind: string; label: string; value?: string }> }
+    )(C, nodes, dom, el, reg, sec);
+
+    return { sec, state: nodes.state, actions, freshness };
   };
-  const region = { key: "main", actions: 0, offscreen_actions: 0 };
-  const reg = { regionOf: () => region, actionRegions: new Map() };
 
-  const freshness = (
-    runInNewContext(freshnessSrc, context) as (
-      c: unknown,
-      n: unknown,
-      d: unknown,
-      e: unknown,
-      s: unknown,
-    ) => { formFieldsKey: () => unknown[][] }
-  )(C, nodes, dom, el, sec);
-  const actions = (
-    runInNewContext(actionsSrc, context) as (
-      c: unknown,
-      n: unknown,
-      d: unknown,
-      e: unknown,
-      r: unknown,
-      s: unknown,
-    ) => { collectActions: () => Array<{ kind: string; label: string; value?: string }> }
-  )(C, nodes, dom, el, reg, sec);
-
-  return { sec, state, actions, freshness };
+  return { ...snapshot(), snapshot };
 }
 
 describe("snapshot secret masking", () => {
@@ -198,15 +199,37 @@ describe("snapshot secret masking", () => {
     expect(guardFn(normal)[3]).toBe("Tokyo");
   });
 
-  test("remembers password inputs toggled to type=text", () => {
-    const pw = makeInput({ type: "password", name: "field_a", label: "Field A", value: "s3cr3t" });
-    const { sec, actions, freshness } = loadSecretHarness([pw]);
+  test("remembers password inputs observed during collectActions when later toggled to type=text", () => {
+    const pw = makeInput({ type: "password", name: "field_a", label: "Enter", value: "" });
+    const harness = loadSecretHarness([pw]);
 
-    expect(sec.isSecret(pw, "Field A")).toBe(true);
+    // Password inputs are omitted from actions, yet recorded in state.everPassword without manual seeding.
+    expect(harness.actions.collectActions()).toEqual([]);
+
     pw.type = "text";
+    pw.value = "s3cr3t";
 
-    const collected = actions.collectActions();
-    expect(collected.map((a) => a.value)).toEqual(["<redacted>", "<redacted>"]);
-    expect(freshness.formFieldsKey().map((row) => row[1])).toEqual(["<redacted>"]);
+    const next = harness.snapshot();
+    expect(next.actions.collectActions().map((a) => a.value)).toEqual(["<redacted>", "<redacted>"]);
+    expect(next.freshness.formFieldsKey().map((row) => row[1])).toEqual(["<redacted>"]);
+    const guardFn = next.state.guard as (el: FakeInput) => unknown[];
+    expect(guardFn(pw)[3]).toBe("<redacted>");
+  });
+
+  test("remembers password inputs observed during formFieldsKey when later toggled to type=text", () => {
+    const pw = makeInput({ type: "password", name: "field_b", label: "Enter", value: "" });
+    const harness = loadSecretHarness([pw]);
+
+    // Password inputs are omitted from formFieldsKey, yet recorded in state.everPassword without manual seeding.
+    expect(harness.freshness.formFieldsKey()).toEqual([]);
+
+    pw.type = "text";
+    pw.value = "s3cr3t";
+
+    const next = harness.snapshot();
+    expect(next.actions.collectActions().map((a) => a.value)).toEqual(["<redacted>", "<redacted>"]);
+    expect(next.freshness.formFieldsKey().map((row) => row[1])).toEqual(["<redacted>"]);
+    const guardFn = next.state.guard as (el: FakeInput) => unknown[];
+    expect(guardFn(pw)[3]).toBe("<redacted>");
   });
 });

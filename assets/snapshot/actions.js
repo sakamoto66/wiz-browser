@@ -136,6 +136,7 @@
   const collectActions = () => {
     const actions = [];
     for (const element of walkDeep(document, NodeFilter.SHOW_ELEMENT)) {
+      if (element.type === "password") state.everPassword?.add(element);
       const role = el.targetRole(element);
       const file = el.isFileInput(element);
       if (!role || !(el.isObservableInput(element) || file) || el.isDisabled(element)) continue;
