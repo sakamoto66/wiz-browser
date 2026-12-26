@@ -120,12 +120,13 @@ flowchart TD
   4. **無効送信ボタン用スクロール**: `disabledSubmitWithScroll` かつ残りスクロール可能な単一領域がある場合、その `scroll_element` を実行する。
 - **長いページの検索（`src/agent/find.ts`）**: 観測に入る画面外の操作には上限があるので、画面より下の操作対象（名前と周囲の文字で 1 件、最大 5,000 件）が 200 件を超えるときは、ゴールと共通する語で順位を付ける（少数の行にしかない語ほど重い）。1 位が 1 画面の中に決まれば、そこへスクロールする。共通する語がないときは全行、同点が離れているときは同点の行（最大 80 件）を、40 行ずつ最大 8 並列で Jev の `noul` に聞く。確率が 0.5 未満か、近い確率（差 0.1 以内）の行が 1 画面より離れていれば移動しない。行うのはスクロールだけで、押すかどうかは通常の判断に任せる。同じ URL とゴールでは 1 試行に 1 回だけで、`find` イベントを記録する。
 - **0-Jev 決定論スキャナ（`src/scans/auto-scan.ts`、`paginated-section.ts`）**:
-  - `auto-scan.ts`: 最安の項目を選ぶよう頼むゴール、または条件に合う項目を集めて送信するゴール（`src/agent/goal-intent.ts`。送信を禁じるゴールは除く）でリスト/テーブルを検知した際、Jev を呼ばずに `observe → refuse → fresh → act` 経路でスクロール・`Show more`・ページ送りを走査し、対象選択または収集結果入力まで完了させる。末尾まで読み切れなかったときは何も押さない。`read_only` 拒否があれば即 `READ_ONLY` で停止する。
+  - `auto-scan.ts`: 最安の項目を選ぶよう頼むゴール、または条件に合う項目を集めて送信するゴール（`src/agent/goal-intent.ts`。送信を禁じるゴールは除く）でリスト/テーブルを検知した際、Jev を呼ばずに `observe → refuse → fresh → act` 経路でスクロール・`Show more`・ページ送りを走査し、対象選択または収集結果入力まで完了させる。末尾まで読み切れなかったときは何も押さない。押すか送る走査は実行の前に `plan.scanned` へ記録し、同じ goal の続きの呼び出しでは走らせない（何も押さなかったと分かれば記録を消す。`restart` か別の URL の指定でも消す）。`read_only` 拒否があれば即 `READ_ONLY` で停止する。
   - `paginated-section.ts`: レビュー一覧（`.review-item` と星評価 CSS `%` の数値化）または注文履歴（`.table-wrapper.orders-history`）をページ送りしながら全件収集し、注文履歴では複数ページ走査後に必ず 1 ページ目へ戻す。すべてのページ送り操作は `page.actions` から見つけたアクションを `observe → refuse → fresh → act` で実行する。レビューを読むだけのゴールでは走査完了時に即 `finalizeDone` へ進む。
 - **Policy Arbiter（`src/agent/arbiter.ts`）**: `decideWithArbiter` が Layer 2 の知覚と Layer 1 の `StepFacts` / `AgentState` を統合して最終判断（`done` / `act` / `vision_fallback` / `decline` / `needs_value` / `stuck`）を下す。
   - **完了ゲート**: `numericTarget.targetReached`、未送信検索なし、`needsReviewsTab` / `needsAscendingToggle` 偽の前提が揃い、`goalDone >= 0.85`（`numericTarget` ありは `0.88`）なら `done`。
   - **スコア補正**: `doNotSubmit` 違反（`-8.0`）、破壊的リスク `dest >= 0.6`（`-5.0`）、`blur` リバート済み入力（`-6.0`）、同一画面での失敗回数（`-2.5 * failCount`）、既に入力/選択済みの値（`-4.0`）、未送信検索時の検索ボタン加点（`+2.5`）/ 結果リンク減点（`-3.0`）、`needsAscendingToggle` 時の昇順ボタン加点（`+2.5`）、数値目標未達時の確定ボタン減点（`-3.5`）、同一 URL での非反復クリック重複減点（`-1.8`）。
   - **抑止（`-8.0`）**: 同じ画面から 2 回使って戻ってきた操作と、同じページを読み直すだけのリンク（`src/agent/cycles.ts`。画面は URL のクエリを除いた住所・本文・操作の状態で見分ける）。ゴールが頼んでいないカート・ウィッシュリスト・比較・購入・購読の操作。ゴールが番号付きの品名を挙げたときの、番号違いの同じ品。
+  - **回数の指定**: ゴールが回数を指定する操作（「add 3 guests」「press Warmer 4 times」「3回」）は、その回数までは往復の抑止と、失敗回数・重複クリックの減点をしない。
   - **下限と欠損値**: 最高スコア `< 0.5` の場合、`activeDialog` または `hasBlocker >= 0.6` なら `decline`、それ以外は `stuck`。最善候補が `fill` / `upload` で値が解決できない場合は `needs_value` を返す。
 
 ### Layer 4: 軽量補助 LLM（`HelperPolicy`）

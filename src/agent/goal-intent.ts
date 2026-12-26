@@ -56,3 +56,20 @@ export function otherItem(label: string, goal: string): boolean {
   if (items.some(([item]) => new RegExp(`${item}\\b`).test(label))) return false;
   return items.some(([, name]) => new RegExp(`\\b${name} \\d+\\b`).test(label));
 }
+
+const NUMBER_WORDS = ["two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+const COUNT = `(\\d{1,2}|${NUMBER_WORDS.join("|")})`;
+const ADD_COUNT_RE = new RegExp(`\\b(?:add|press|click|tap)\\s+${COUNT}\\s+(?:more\\s+)?([a-z]{3,})`, "gi");
+const TIMES_RE = new RegExp(`\\b${COUNT}\\s+times\\b|(\\d{1,2})\\s*回`, "i");
+
+const countOf = (text: string): number => Number(text) || NUMBER_WORDS.indexOf(text.toLowerCase()) + 2;
+
+/** How often the goal asks for this control to be pressed ("add 3 guests" for "Add guest"), or 0 when it does not. */
+export function askedPresses(label: string, goal: string): number {
+  const words = label.toLowerCase();
+  for (const [, count, noun] of goal.matchAll(ADD_COUNT_RE)) {
+    if (new RegExp(`\\b${noun.toLowerCase().replace(/s$/, "")}s?\\b`).test(words)) return countOf(count);
+  }
+  const times = TIMES_RE.exec(goal);
+  return times && words && goal.toLowerCase().includes(words) ? countOf(times[1] ?? times[2]) : 0;
+}

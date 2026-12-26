@@ -1,7 +1,7 @@
 import { readdirSync } from "node:fs";
 import { expect, test } from "vitest";
 import { shownDiff } from "../src/agent/facts/diff.ts";
-import { asksForAnswerOnly, readsReviews, scanMode } from "../src/agent/goal-intent.ts";
+import { askedPresses, asksForAnswerOnly, readsReviews, scanMode } from "../src/agent/goal-intent.ts";
 import type { HistoryEntry } from "../src/core/types.ts";
 import { shownHistory } from "../src/policies/base.ts";
 
@@ -50,4 +50,13 @@ test("a model sees only the first controls a long page changed", () => {
   const shown = shownDiff({ ...diff, newlyAppearedSigs: sigs, disappearedSigs: sigs });
   expect(shown.newlyAppearedSigs).toHaveLength(12);
   expect(shown.disappearedSigs).toHaveLength(12);
+});
+
+test("a count in the goal says how often a control is to be pressed", () => {
+  expect(askedPresses("Add guest", "Add 3 guests to the party and press Confirm.")).toBe(3);
+  expect(askedPresses("Add guest", "Add three more guests.")).toBe(3);
+  expect(askedPresses("Warmer", "Press Warmer 4 times.")).toBe(4);
+  expect(askedPresses("Confirm RSVP", "Add 3 guests and press Confirm RSVP.")).toBe(0);
+  expect(askedPresses("Add Sage Cushion 420 to cart", "Add one Sage Cushion 420 to the cart.")).toBe(0);
+  expect(askedPresses("Add to cart", "Add 420 to the cart.")).toBe(0);
 });

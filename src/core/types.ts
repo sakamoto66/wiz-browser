@@ -86,6 +86,8 @@ export interface Plan {
   checks?: string[];
   /** URLs where a previous attempt replanned without navigating away; never sent to Jev. */
   whole_urls?: string[];
+  /** List scans that pressed or sent for a goal, so a later call does not do it again; never sent to Jev. */
+  scanned?: string[];
   /** URLs where viewport-first already fell back to the whole page in this session; never sent to Jev. */
   missed_viewport_urls?: string[];
 }

@@ -51,6 +51,10 @@ F の失敗は、事前知識の4件のほかに次の3件。
 
 6回とも語の一致では決まらず、Jev に聞いて移動した。E（語の一致だけ）では目的の品が候補に入らない。
 
+### F のあとの修正
+
+同じ goal の続きの呼び出しで一覧走査がもう一度ボタンを押す不具合と、CI の `verify:tasks`（台本の実行）で `guest_add` が止まる不具合を直した。goal が回数を指定する操作は、その回数まで繰り返しを減点しない。直したあとの1回は 39/46 で、`guest_add` は `ok`、`menu_invoice_moved` は `ng`。WebArena は測り直していない。
+
 ## WebArena-Verified `shopping` 15件
 
 `node research/hostless-webarena.ts` のあと `uvx webarena-verified eval-tasks`。各段階の前にコンテナを作り直した。目標は10件以上、Jev 入力 1.2M トークン以下（当初の 650K から引き上げた）。

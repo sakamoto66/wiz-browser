@@ -274,12 +274,15 @@ export async function runDeterministicScans(
   const [pageUrl, pageTitle] = [String(run.page.url ?? ""), String(run.page.title ?? "")];
   const mode = state.listScanDone ? null : scanMode(plan.goal);
   const actionable = mode === "lowest_price" || (mode === "collect" && hasAnswerForm(run.page));
-  if (mode && actionable && (await hasScannableList(browser))) {
+  const key = `${mode}\n${plan.goal}`;
+  if (mode && actionable && !plan.scanned?.includes(key) && (await hasScannableList(browser))) {
     state.listScanDone = true;
+    plan.scanned = [...(plan.scanned ?? []), key]; // Before pressing: an uncertain press is never made again.
     const isLowest = mode === "lowest_price";
     const res = isLowest
       ? await solveLowestPrice(browser, refuse)
       : await solveCollectList(browser, plan.goal, helper, refuse);
+    if (!res.ok) plan.scanned = plan.scanned.filter((done) => done !== key); // Nothing was pressed or sent.
     run.throwIfAborted();
     const matched = "matches" in res ? res.matches.length : undefined;
     const m = { type: "auto_scan" as const, attempt: run.number, step, mode };

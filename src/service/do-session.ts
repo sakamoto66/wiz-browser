@@ -303,6 +303,7 @@ export function applySessionUpdates(state: session.State, input: DoInput): void 
   }
   if (input.url && input.url !== state.page?.url) {
     state.checks_passed = false;
+    delete plan.scanned;
   }
   if (input.checks !== undefined) {
     plan.checks = input.checks.length ? validateChecks(input.checks) : undefined;
@@ -325,6 +326,7 @@ export function applySessionUpdates(state: session.State, input: DoInput): void 
       throw new CliExit(`Attempt limit (${state.max_attempts}) reached. Close session as blocked.`);
     }
     plan.attempt = nextAttempt;
+    delete plan.scanned;
     if (input.note) plan.notes = [...(plan.notes ?? []), input.note];
     state.decisions = 0;
   }

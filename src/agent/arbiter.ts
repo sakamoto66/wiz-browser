@@ -5,7 +5,7 @@
  */
 
 import type { ActionCandidate, ArbiterDecision, PerceptionResult, Plan, StepFacts } from "../core/types.ts";
-import { otherItem, unrequestedChange } from "./goal-intent.ts";
+import { askedPresses, otherItem, unrequestedChange } from "./goal-intent.ts";
 
 /** Lightweight state view so arbiter.ts compiles independently of AgentState implementation. */
 export interface ArbiterStateView {
@@ -73,8 +73,12 @@ function adjustedScore(
   const label = String(raw.label ?? "");
   const pageUrl = options.pageUrl ?? "";
   let score = perception.scores.get(candidate.key) ?? 0;
+  const fails = candidate.failCount ?? state.noEffectCount.get(candidate.sig) ?? 0;
+  const presses = fails + (state.clickedOnce.get(`${pageUrl}|${candidate.sig}`) ?? 0);
+  // While the goal still asks for more presses of this control, pressing it again is not a repeat to avoid.
+  const counting = kind === "click" && presses < askedPresses(label, goal);
   // Vetoes that no boost below can outweigh.
-  if (state.cycles.vetoed.has(candidate.sig)) score -= 8.0;
+  if (state.cycles.vetoed.has(candidate.sig) && !counting) score -= 8.0;
   if (kind === "click" && (unrequestedChange(label, goal) || otherItem(label, goal))) score -= 8.0;
 
   const dest = perception.destructive.get(candidate.key) ?? 0;
@@ -85,8 +89,7 @@ function adjustedScore(
   }
 
   if (kind === "fill" && (candidate.revertedOnBlur || state.revertedFillLabels.has(label))) score -= 6.0;
-  const fails = candidate.failCount ?? state.noEffectCount.get(candidate.sig) ?? 0;
-  if (fails > 0) score -= 2.5 * fails;
+  if (fails > 0 && !counting) score -= 2.5 * fails;
 
   if (kind === "fill") {
     const desired = lookupCachedValue(state.valueCache, pageUrl, raw);
@@ -113,7 +116,7 @@ function adjustedScore(
   const isScroll = kind === "scroll" || kind === "scroll_element";
   const isRepeatable =
     isScroll || /^\s*[+−-]\s*$/.test(label) || /\+|increase|decrease|next|prev|scroll/i.test(candidate.summary);
-  if (!isRepeatable && kind === "click" && raw.role !== "checkbox") {
+  if (!isRepeatable && !counting && kind === "click" && raw.role !== "checkbox") {
     if ((state.clickedOnce.get(`${pageUrl}|${candidate.sig}`) ?? 0) >= 1 && !hasEmptyFill) score -= 1.8;
   }
   return score;
