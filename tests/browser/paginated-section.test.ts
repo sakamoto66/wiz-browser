@@ -14,6 +14,7 @@ let browser: Browser | null = null;
 const REVIEWS_HTML = `<!doctype html><html><head><title>Product</title></head><body>
   <h1>Awesome Mug</h1>
   <div id="customer-reviews">
+    <div class="review-toolbar" style="display:none"><a href="#page2" class="action next">Next</a></div>
     <ol id="rev-list">
       <li class="review-item">
         <div class="review-title">Decent</div>
@@ -23,7 +24,7 @@ const REVIEWS_HTML = `<!doctype html><html><head><title>Product</title></head><b
         <div class="rating-result" title="40%"><span>40%</span></div>
       </li>
     </ol>
-    <div class="review-toolbar">
+    <div class="review-toolbar" id="shown-pager">
       <a href="#page2" class="action next" onclick="loadPage2(); return false;">Next</a>
     </div>
   </div>
@@ -37,7 +38,7 @@ const REVIEWS_HTML = `<!doctype html><html><head><title>Product</title></head><b
           '<div class="review-date"><time>2026-01-12</time></div>' +
           '<div class="rating-result" title="100%"><span>100%</span></div>' +
         '</li>';
-      document.querySelector('.review-toolbar').innerHTML = '';
+      document.getElementById('shown-pager').innerHTML = '';
     }
   </script>
 </body></html>`;

@@ -51,10 +51,12 @@ function findNextSelectorJs(kind: SectionKind): string {
       ? "#customer-reviews a.action.next, .review-toolbar a.action.next, #product-review-container a.next"
       : ".order-products-toolbar a.action.next, .pages a.action.next";
   return `(() => {
-    const el = document.querySelector(${JSON.stringify(selector)});
+    // A theme may render a hidden pager before the shown one.
+    const el = [...document.querySelectorAll(${JSON.stringify(selector)})].find((e) => {
+      const r = e.getBoundingClientRect();
+      return r.width > 0 || r.height > 0;
+    });
     if (!el || el.matches(':disabled,[aria-disabled="true"],.disabled')) return null;
-    const r = el.getBoundingClientRect();
-    if (r.width === 0 && r.height === 0) return null;
     const label = (el.innerText || el.getAttribute('aria-label') || el.getAttribute('title') || '').replace(/\\s+/g, ' ').trim();
     return { label, title: el.getAttribute('title') || '' };
   })()`;
