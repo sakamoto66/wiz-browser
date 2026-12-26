@@ -30,6 +30,8 @@ export class AgentState {
   listScanDone = false;
   readonly collectedEvidence: CollectedEvidence[] = [];
   readonly cycles = new CycleMemory();
+  /** Address and goal pairs already searched for the control the goal names. */
+  readonly searched = new Set<string>();
 
   recordUrlVisit(url: string): number {
     const next = (this.urlVisits.get(url) ?? 0) + 1;

@@ -88,7 +88,7 @@ flowchart TD
 - **状態スコープ記憶（`src/agent/state.ts`）**: `AgentState.noteStepDiff` は、操作で画面が変わらないか新要素が出ない限り `noEffectCount[sig]` と `consecutiveNoChange` を増やす。画面変化または新要素出現があった瞬間に `noEffectCount` と `consecutiveNoChange` と `stuckHint` をリセットし、別画面の失敗を引きずらない。
 - **9 ゾーン分類と候補選定（`src/agent/facts/candidates.ts`）**: `buildAllUsableCandidates` は `wait` と `Skip to ...` リンクを除き、巨大な `<select>` の選択肢を目標語・構造語・最大 2 件の代表例に圧縮する。`classifyZone` は全操作を `HEADER_SEARCH`・`CATEGORY_MENU`・`SIDEBAR_FILTERS`・`TOOLBAR_SORT`・`ACCOUNT_ORDERS`・`FORMS_INPUTS`・`PAGINATION_TABS`・`MAIN_CONTENT`・`FOOTER` の 9 ゾーンに分類し、`selectBalancedCandidates` がフォーム欄・新出要素（`newlyRevealed`）・ソート部品・目標語一致・ゾーン重みに基づいて最大 34 候補を選ぶ。
 - **事前事実抽出（`src/agent/facts/dom-facts.ts`）**: `extractDomFacts` が以下を `StepFacts` として構築し、Layer 2（Jev）と Layer 3（Arbiter）の双方へ渡す。
-  - `numericTarget`: 温度（`°C`）・重量（`kg`）・人数（`guests`）・数量（`quantity`）・スライド番号（`Photo X of Y`）の現在値と目標値の差分・到達判定（`targetReached`）。
+  - `numericTarget`: 数量欄（`quantity` / `qty`）の現在値と、ゴールが求める数量との差分・到達判定（`targetReached`）。
   - `dateFacts`: 入力欄の `placeholder` / `pattern` から書式（`YYYY-MM-DD`・`DD/MM/YYYY`・`MM/DD/YYYY`・日本語日付）を検出し、目標日付の整形例（`formattedTarget`）と現在値との一致を提示する。
   - `scrollRegions` / `disabledSubmitWithScroll`: 無効化された送信ボタンと内側スクロール領域の残り量（`remainingBelowPx`）。
   - `unsubmittedSearch`: 検索欄への入力後、検索ボタン押下前であることを示す。
@@ -117,14 +117,15 @@ flowchart TD
   1. **明示停止条件**: ゴール内の `Stop when ... is shown` が 2 ステップ目以降で画面本文に一致したら即 `GOAL_REPORTED`。
   2. **サインイン障壁**: `facts.signInGate` が真なら、複合タスクで別 URL に逸れた場合は開始 URL へ戻し、それ以外は即 `NEEDS_HUMAN` で返す。
   3. **新規タブ自動切替**: 直前よりタブ数が増え、`tab` 操作が存在する場合は自動で最新タブへ切り替える（`read_only` 確認付き）。
-  4. **画面外の一致項目ジャンプ（`tryJumpToExactItem`）**: 特定パターンに一致する項目名が画面外にある場合、読取専用の `scrollIntoView` を 1 回だけ行って再観測する。
-  5. **無効送信ボタン用スクロール**: `disabledSubmitWithScroll` かつ残りスクロール可能な単一領域がある場合、その `scroll_element` を実行する。
+  4. **無効送信ボタン用スクロール**: `disabledSubmitWithScroll` かつ残りスクロール可能な単一領域がある場合、その `scroll_element` を実行する。
+- **長いページの検索（`src/agent/find.ts`）**: 観測に入る画面外の操作には上限があるので、画面より下の操作対象（名前と周囲の文字で 1 件、最大 5,000 件）が 200 件を超えるときは、ゴールと共通する語で順位を付ける（少数の行にしかない語ほど重い）。1 位が 1 画面の中に決まれば、そこへスクロールする。共通する語がないときは全行、同点が離れているときは同点の行（最大 80 件）を、40 行ずつ最大 8 並列で Jev の `noul` に聞く。確率が 0.5 未満か、近い確率（差 0.1 以内）の行が 1 画面より離れていれば移動しない。行うのはスクロールだけで、押すかどうかは通常の判断に任せる。同じ URL とゴールでは 1 試行に 1 回だけで、`find` イベントを記録する。
 - **0-Jev 決定論スキャナ（`src/scans/auto-scan.ts`、`paginated-section.ts`）**:
-  - `auto-scan.ts`: 最安プラン選択や条件付き一覧収集のゴールでリスト/テーブルを検知した際、Jev を呼ばずに `observe → refuse → fresh → act` 経路でスクロール・`Show more`・ページ送りを走査し、対象選択または収集結果入力まで完了させる。`read_only` 拒否があれば即 `READ_ONLY` で停止する。
-  - `paginated-section.ts`: レビュー一覧（`.review-item` と星評価 CSS `%` の数値化）または注文履歴（`.table-wrapper.orders-history`）をページ送りしながら全件収集し、注文履歴では複数ページ走査後に必ず 1 ページ目へ戻す。すべてのページ送り操作は `page.actions` から見つけたアクションを `observe → refuse → fresh → act` で実行する。レビュー目的のゴールでは走査完了時に即 `finalizeDone` へ進む。
+  - `auto-scan.ts`: 最安の項目を選ぶよう頼むゴール、または条件に合う項目を集めて送信するゴール（`src/agent/goal-intent.ts`。送信を禁じるゴールは除く）でリスト/テーブルを検知した際、Jev を呼ばずに `observe → refuse → fresh → act` 経路でスクロール・`Show more`・ページ送りを走査し、対象選択または収集結果入力まで完了させる。末尾まで読み切れなかったときは何も押さない。`read_only` 拒否があれば即 `READ_ONLY` で停止する。
+  - `paginated-section.ts`: レビュー一覧（`.review-item` と星評価 CSS `%` の数値化）または注文履歴（`.table-wrapper.orders-history`）をページ送りしながら全件収集し、注文履歴では複数ページ走査後に必ず 1 ページ目へ戻す。すべてのページ送り操作は `page.actions` から見つけたアクションを `observe → refuse → fresh → act` で実行する。レビューを読むだけのゴールでは走査完了時に即 `finalizeDone` へ進む。
 - **Policy Arbiter（`src/agent/arbiter.ts`）**: `decideWithArbiter` が Layer 2 の知覚と Layer 1 の `StepFacts` / `AgentState` を統合して最終判断（`done` / `act` / `vision_fallback` / `decline` / `needs_value` / `stuck`）を下す。
   - **完了ゲート**: `numericTarget.targetReached`、未送信検索なし、`needsReviewsTab` / `needsAscendingToggle` 偽の前提が揃い、`goalDone >= 0.85`（`numericTarget` ありは `0.88`）なら `done`。
-  - **スコア補正**: `doNotSubmit` 違反（`-8.0`）、破壊的リスク `dest >= 0.6`（`-5.0`）、`blur` リバート済み入力（`-6.0`）、同一画面での失敗回数（`-2.5 * failCount`）、既に入力/選択済みの値（`-4.0`）、未送信検索時の検索ボタン加点（`+2.5`）/ 結果リンク減点（`-3.0`）、`needsAscendingToggle` 時の昇順ボタン加点（`+2.5`）、数値目標未達時の確定ボタン減点（`-3.5`）、サインイン遮断 URL 関連リンク減点（`-5.0`）、同一 URL での非反復クリック重複減点（`-1.8`）。
+  - **スコア補正**: `doNotSubmit` 違反（`-8.0`）、破壊的リスク `dest >= 0.6`（`-5.0`）、`blur` リバート済み入力（`-6.0`）、同一画面での失敗回数（`-2.5 * failCount`）、既に入力/選択済みの値（`-4.0`）、未送信検索時の検索ボタン加点（`+2.5`）/ 結果リンク減点（`-3.0`）、`needsAscendingToggle` 時の昇順ボタン加点（`+2.5`）、数値目標未達時の確定ボタン減点（`-3.5`）、同一 URL での非反復クリック重複減点（`-1.8`）。
+  - **抑止（`-8.0`）**: 同じ画面から 2 回使って戻ってきた操作と、同じページを読み直すだけのリンク（`src/agent/cycles.ts`。画面は URL のクエリを除いた住所・本文・操作の状態で見分ける）。ゴールが頼んでいないカート・ウィッシュリスト・比較・購入・購読の操作。ゴールが番号付きの品名を挙げたときの、番号違いの同じ品。
   - **下限と欠損値**: 最高スコア `< 0.5` の場合、`activeDialog` または `hasBlocker >= 0.6` なら `decline`、それ以外は `stuck`。最善候補が `fill` / `upload` で値が解決できない場合は `needs_value` を返す。
 
 ### Layer 4: 軽量補助 LLM（`HelperPolicy`）
@@ -135,7 +136,7 @@ flowchart TD
 | --- | --- | --- |
 | `synthesizeValues` | `Arbiter` が `needs_value` を返したとき（`password` 欄は除外） | 画面文脈・`placeholder`・`pattern`・`dateFacts` から正確な入力値を合成。合成できなければ MCP ホストへ `NEEDS_VALUE` を返す |
 | `diagnoseStall` | `consecutiveNoChange === 2` または `STUCK` 回復時 | 停滞理由を 1 文で診断し、`recoveryHint` / `STALL_DIAGNOSIS` として次ステップへ渡す |
-| `replanMidRun` | ステップ 5 / 10、連続無変化 >= 2、同一 URL 3 回訪問（`step >= 4`）、または `STUCK` 時（1 試行最大 2 回） | 軌道修正戦略と推奨ゾーン（`recommended_zone`）を返す。`already_has_answer: true` なら即 `finalizeDone` へ移行 |
+| `replanMidRun` | ステップ 5 / 10、連続無変化 >= 2、同一 URL 3 回訪問（`step >= 4`）、または `STUCK` 時（1 試行最大 2 回） | 軌道修正戦略と推奨ゾーン（`recommended_zone`）を返す。`already_has_answer: true` で、ゴールが情報を尋ねるだけなら即 `finalizeDone` へ移行 |
 | `extractStructured` | 取得系ゴール・レビュー/注文走査・`already_has_answer` の完了時（収集証拠がある場合） | 訪問済みページと走査証拠だけに基づき、`DoResult.extracted`（スカラー配列、またはキー指定時のみオブジェクト配列）を生成する |
 
 ### 実行前ガード・`verifyChecks`・安全原則

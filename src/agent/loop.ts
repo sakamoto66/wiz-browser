@@ -18,6 +18,7 @@ import { buildAllUsableCandidates, selectBalancedCandidates } from "./facts/cand
 import { actionSig, computeLastActionDiff } from "./facts/diff.ts";
 import { extractDomFacts } from "./facts/dom-facts.ts";
 import { evaluateFastPath } from "./fast-path.ts";
+import { findOnLongPage } from "./find.ts";
 import { DO_NOT_SUBMIT_RE } from "./goal-intent.ts";
 import { executed, stopReason } from "./guards.ts";
 import {
@@ -190,7 +191,7 @@ export async function runAgent(
 
       const scanOut = await runDeterministicScans(run, state, helper, step, refuse);
       if (scanOut && "done" in scanOut) return scanOut.done;
-      if (scanOut?.reobserve) {
+      if (scanOut?.reobserve || (await findOnLongPage(run, state.searched))) {
         await reobserve();
         continue;
       }

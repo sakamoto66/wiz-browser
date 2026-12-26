@@ -107,6 +107,7 @@ Each session writes one JSONL file, `~/.wiz-browser/runs/<stamp>-<hex>/<name>.js
 | `perceive` | Layer 2 parallel perception summary (`goal_done`, `has_blocker`, `candidates`, `top_key`, `top_score`, `margin`) |
 | `fast_path` | Layer 3a deterministic fast-path rule hit (`rule`, optional `outcome`) |
 | `auto_scan` | Layer 3a 0-Jev list/section scan (`mode`: `lowest_price`, `collect`, `reviews`, `orders`; `rows`, `pages`, `scrolls`, `matched`) |
+| `find` | Long-page search scroll (`rows`, `by`: `words` or `jev`, `target`) |
 | `blur_revert` | Layer 1 post-`fill` blur check detected a field value reverting (`label`, `reverted_to`) |
 | `helper` | Layer 4 Helper LLM operation (`op`: `synthesize_values`, `diagnose_stall`, `replan_mid_run`, `extract_structured`; `model`, `latency_ms`, `ok`) |
 | `vision_fallback` | `attempt`, `visible`, `confidence`, `found` from Jev Vision fallback |
