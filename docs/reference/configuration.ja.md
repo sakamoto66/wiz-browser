@@ -12,7 +12,7 @@
 | プロジェクト | 作業ディレクトリから上にたどって最も近い `.wiz-browser/` | Git で共有する `browsers.json` と `playbooks/`。Git の対象外にするプロジェクト分の `memory/` と `playbooks-state/` |
 
 - 保存プロファイル、保存ログイン、実行ログは、プロジェクトには書きません。
-- TypeSafe の API キーは環境変数からだけ読みます。保存せず、`.env` も読みません。
+- API キー（`TYPESAFE_API_KEY`、`WIZ_BROWSER_HELPER_API_KEY`、`OPENAI_API_KEY`）は環境変数からだけ読みます。保存せず、`.env` も読みません。
 - 30日より古い実行フォルダは、セッションの開始時に1日1回まで消します（`WIZ_BROWSER_RUNS_KEEP_DAYS`）。対象は、名前が日時のフォルダだけです。
 
 ## セッションとログイン
@@ -33,7 +33,7 @@ browser_session(action: "auth_save", name: "work")
 browser_do(auth: "work", goal: "...", url: "https://example.com/")
 ```
 
-- ログインした状態で見たページと、Vision を使ったときの画面の画像は、Jev（TypeSafe API）に送られます。`profile` や `auth` を使う前に、ユーザーに伝えてください。
+- ログインした状態で見たページと、Vision を使ったときの画面の画像は、Jev（TypeSafe API）に送られます。`hostless: true` の呼び出しでは、パスワード以外のページ抜粋とフォームメタ情報も Helper LLM に送られます。`profile` や `auth` を使う前に、ユーザーに伝えてください。
 - 資格情報は人が窓に直接入力します。wiz-browser は受け取らず、パスワード欄の値も読みません。
 - `auth` は新しいセッションでだけ使え、`profile` とは併用できません。保存ログインはログインそのものです。表示、共有、コミットをしないでください。
 - 普段使いの Chrome のプロファイルには接続しません。
@@ -49,6 +49,10 @@ browser_do(auth: "work", goal: "...", url: "https://example.com/")
 | --- | --- | --- |
 | `TYPESAFE_API_KEY` | *(`browser_do`、`browser_read` の `visual`、`visual:` 検証、`doctor --vision` で必須)* | Jev（TypeSafe API）のキー。環境変数のみから読み、`.env` からは読まない |
 | `TYPESAFE_MODEL` | `jev-1.16.0` | TypeSafe API に送るモデル名 |
+| `WIZ_BROWSER_HELPER_API_KEY` | *(任意。未設定時は、送り先が `api.openai.com` の場合だけ `OPENAI_API_KEY` を使う)* | Layer 4 Helper LLM（`src/policies/helper.ts`、純粋 `fetch`）用 API キー。使うのは `hostless: true` の呼び出しだけで、キーがなければその呼び出しは拒否する。`.env` からは読まない |
+| `OPENAI_API_KEY` | *(任意。`WIZ_BROWSER_HELPER_API_KEY` 未設定時のフォールバック)* | `WIZ_BROWSER_HELPER_API_KEY` 未設定時に Layer 4 Helper LLM が使う API キー。`https://api.openai.com` にだけ送る。`WIZ_BROWSER_HELPER_BASE_URL` を別の送り先にする場合は `WIZ_BROWSER_HELPER_API_KEY` を設定する |
+| `WIZ_BROWSER_HELPER_BASE_URL` | `https://api.openai.com/v1` | Layer 4 の OpenAI 互換 `/chat/completions` リクエスト先ベース URL |
+| `WIZ_BROWSER_HELPER_MODEL` | `gpt-4o-mini` | Layer 4 Helper LLM に送るモデル名 |
 | `WIZ_BROWSER_HOME` | `~/.wiz-browser` | ユーザーデータ保存先（`playbooks/`, `playbooks-state/`, `memory/`, `runs/`, `state/`） |
 | `WIZ_BROWSER_LOG` | `~/.wiz-browser/runs/<stamp>/<name>.jsonl` | 実行ログ（JSONL）の出力先ファイルパスを上書き（既定は `runs/` 配下に実行ごとのフォルダを作成） |
 | `WIZ_BROWSER_RUNS_KEEP_DAYS` | `30` | 新規 `browser_do` 時にこの日数より古いログフォルダを 1 日 1 回自動削除（`0` で無期限保持） |
@@ -57,7 +61,7 @@ browser_do(auth: "work", goal: "...", url: "https://example.com/")
 | `WIZ_BROWSER_MEMORY` | `1` | `0` でサイト記憶の記録・提示を無効化 |
 | `WIZ_BROWSER_MEMORY_USE` | `1` | `0` で記録のみ続け、提示を停止（Vision の landmarks） |
 | `WIZ_BROWSER_MEMORY_SITE` | 未設定 | ローカルのアドレス（loopback、プライベート IP、`file://`）のサイト記憶を、ポートによらずこの site id のキーにする。未設定なら、承認済みの Site Profile の id、なければ host:port。指定した場合はユーザー側、未指定ならプロジェクト側に保存 |
-| `WIZ_BROWSER_PLAN_KNOWLEDGE` | `1` | `0` で `needs_plan` と停止の返答（ホストへ）から `site_knowledge` を外す。Jev の facts はそのまま |
+| `WIZ_BROWSER_PLAN_KNOWLEDGE` | `1` | `0` で停止時の返答（ホストへ）から `site_knowledge` を外す。Jev の facts はそのまま |
 | `WIZ_BROWSER_REVIEW` | `1` | `0` で close の返答の `review` を省略 |
 | `WIZ_BROWSER_SCREENSHOTS` | *(無効)* | `1`（または `screenshots: true`）で実行ログ横に PNG スクリーンショットを保存（`<log>-screenshots/`、Jev には送らない） |
 | `WIZ_BROWSER_HAR` | *(無効)* | `1`（または `har: true`）で実行ログ横に HAR を記録（`<log>.har`。共有・コミット厳禁） |
@@ -71,7 +75,7 @@ CLI のコマンドは2つです。ブラウザの操作はすべて MCP ツー�
 | コマンド | 動き |
 | --- | --- |
 | `wiz-browser mcp` | MCP サーバーを stdio で起動する |
-| `wiz-browser doctor` | Node.js、Chrome、`browsers.json`、API キー、Playbook、ワークスペースを調べる |
+| `wiz-browser doctor` | Node.js、Chrome、`browsers.json`、`TYPESAFE_API_KEY`、`helper_llm`、Playbook、ワークスペースを調べる |
 | `wiz-browser doctor --vision` | 加えて、試験用の画像を1枚 Jev Vision に送る |
 | `wiz-browser doctor --browser NAME` | そのブラウザを起動し、できることを試して停止する。Jev は呼ばない |
 
@@ -94,22 +98,26 @@ CLI のコマンドは2つです。ブラウザの操作はすべて MCP ツー�
 | `type` | 内容 |
 | --- | --- |
 | `run_start` | ゴール、マスク済み開始 URL、タスク名、Playbook、安全モード |
-| `host_input` / `host_reply` | `browser_do` の呼び出しごとにホストが渡した指示（チェックリスト、差分、ヒント、値と引数のラベル）と、呼び出しの終わり方（`outcome`、停止理由）。2文字以上の値が文中にあれば `{ラベル}` に置き換える |
+| `host_input` / `host_reply` | `browser_do` の呼び出しごとにホストが渡した指示（`playbook`、値・引数・ファイルのラベル、`checks`、`note`、`human_done`、`restart`、`hostless`）と、呼び出しの終わり方（`outcome`、`detail`、`actions`）。2文字以上の値が文中にあれば `{ラベル}` に置き換える |
 | `page` | 開始時および画面変化後の領域サマリ（件数のみ、本文なし） |
-| `call` | Jev API 呼び出しごとのトークン数とレイテンシ |
+| `call` | Jev または Helper LLM API 呼び出しごとのトークン数とレイテンシ（`provider`: `"typesafe"` / `"helper"`） |
 | `step` / `step_result` | 実行操作、領域、入力値のラベルと `text_chars`（入力本文なし）、`decided_by`、確信度、`page_changed` |
 | `into_view` / `not_visible` / `stale` / `decision_dropped` | 要素へのスクロール、見つからない選択、鮮度切れ拒否（`changed` 箇所）、再取得による破棄 |
-| `find` | 長いページの検索スクロール（`attempt`・`rows`・`target`） |
+| `zone_route` | 利用可能な操作が 34 件超のときの Layer 2 Stage-1 ゾーンルーティング（`total_usable`・`selected`・`routed`・`top_zones`） |
+| `perceive` | Layer 2 並列知覚の要約（`goal_done`・`has_blocker`・`candidates`・`top_key`・`top_score`・`margin`） |
+| `fast_path` | Layer 3a 決定論 Fast-Path の適用（`rule`・任意の `outcome`） |
+| `auto_scan` | Layer 3a 0-Jev 一覧・セクション走査（`mode`: `lowest_price`・`collect`・`reviews`・`orders`、`rows`・`pages`・`scrolls`・`matched`） |
+| `find` | 長いページの検索スクロール（`rows`、`by`: `words` か `jev`、`target`） |
+| `review_match` | 走査したレビューの該当判定（`reviews`、`matched`、`copied`: `author`・`title`・`null`） |
+| `latest_order` | 走査した注文履歴が最新の注文への質問かの判定（`orders`、`used`） |
+| `blur_revert` | Layer 1 の `fill` 後 `blur` 検証で入力値が戻ったことを検知（`label`・`reverted_to`） |
+| `helper` | Layer 4 Helper LLM の操作（`op`: `synthesize_values`・`diagnose_stall`・`replan_mid_run`・`extract_structured`、`model`・`latency_ms`・`ok`） |
 | `vision_fallback` | Jev Vision フォールバックの `attempt`・`visible`・`confidence`・`found` |
-| `self_verify` | 自己検証の結果 |
-| `needs_plan` / `needs_value` / `checklist_scan` / `item_verdicts` / `pick_item` | 計画待ち、値の不足、チェックリスト項目の判定と選択 |
-| `value_guard` / `scan_guard` / `decline` / `dead_end` | 入力値や走査結果による拒否、辞退、行き止まりからの復帰 |
-| `exemption_suggestion_failed` | 停止後に、免除できそうな項目を Jev に聞けなかった |
+| `vision_barred` | `attempt`・`target`: Vision フォールバックが、もう押さない操作（サインインの壁へ進んだもの、または goal の回数だけ押したもの）を指したので、何も押さなかった |
+| `needs_value` / `decline` / `dead_end` | 値不足の返却、妨害ダイアログの辞退、行き止まりからの復帰 |
 | `record_start` / `record_end` | 録画の開始と終了 |
 | `stuck_tabs_closed` / `page_closed` | 読み込まれないタブの終了、ページが自分で閉じた記録 |
-| `read_only_refused` / `repeat_refused` | `read_only` または副作用クリック重複ガードによる拒否 |
-| `window_ignored` | 新しいウィンドウを開けないブラウザで無視されたポップアップ URL |
-| `compare_round` / `compare_end` / `collect_round` / `collect_end` / `more` | 一覧走査の経過とページ送り操作 |
+| `read_only_refused` | `read_only` による拒否 |
 | `drilldown_link` / `drilldown_link_limit` / `drilldown_fields` / `drilldown_end` | 一覧→詳細巡回の判定とサマリ |
 | `screenshot` / `screenshot_failed` | `WIZ_BROWSER_SCREENSHOTS=1`・`screenshots: true` 時のみ `<log>-screenshots/` への PNG 保存とマスク済み URL |
 | `page_check` / `page_check_failed` | HTTP ステータス、タイトル（先頭 120 文字）、ボット検知マーカー（`cloudflare` 等）、可視テキスト長 |

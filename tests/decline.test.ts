@@ -1,10 +1,10 @@
-/** The way out taken before an ESCALATE reaches the host. No model or Chrome. */
+/** The way out taken before BLOCKED reaches the host when a blocker is present. No model or Chrome. */
 
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { type Actor, runAgent } from "../src/agent/index.ts";
 import { Recorder } from "../src/core/metrics.ts";
-import { Decision, type ModelCall, type Page } from "../src/core/types.ts";
+import type { Page, PerceptionRequest, Policy } from "../src/core/types.ts";
 import { buildDecline, parseDecline } from "../src/policies/tasks/decline.ts";
 import { tmpPath } from "./helpers.ts";
 
@@ -21,11 +21,18 @@ async function run(noul: number) {
       acts.push(action.label);
     },
   };
-  const policy = {
+  const policy: Policy = {
     name: "jev",
-    calls: [] as ModelCall[],
+    calls: [],
     config: () => ({}),
-    choose: async () => new Decision("ESCALATE"),
+    perceive: async (req: PerceptionRequest) => ({
+      goalDone: 0,
+      hasBlocker: 0.9,
+      scores: new Map(req.candidates.map((c) => [c.key, 0])),
+      destructive: new Map(),
+      fillValue: null,
+      confidence: 0.9,
+    }),
     decline: async () => ({ key: "2", noul }),
   };
   const recorder = new Recorder(join(tmpPath(), "run.jsonl"));
@@ -34,16 +41,16 @@ async function run(noul: number) {
   return { result, acts };
 }
 
-test("a clear way out is pressed, at most twice, before the host is asked", async () => {
+test("a clear way out is pressed, at most twice, before stopping as BLOCKED", async () => {
   const { result, acts } = await run(0.9);
   expect(acts).toEqual(["Not now", "Not now"]);
-  expect(result.outcome).toBe("ESCALATE");
+  expect(result.outcome).toBe("BLOCKED");
 });
 
-test("without a clear way out the host is asked at once", async () => {
+test("without a clear way out the run stops as BLOCKED at once", async () => {
   const { result, acts } = await run(0.4);
   expect(acts).toEqual([]);
-  expect(result.outcome).toBe("ESCALATE");
+  expect(result.outcome).toBe("BLOCKED");
 });
 
 test("the question lists the controls, and its answers name one of them", () => {

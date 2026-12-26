@@ -5,7 +5,7 @@ import { expect, test } from "vitest";
 import { otherWaysIn } from "../src/agent/dead-end.ts";
 import { type Actor, runAgent } from "../src/agent/index.ts";
 import { Recorder } from "../src/core/metrics.ts";
-import { Decision, type ModelCall, type Page } from "../src/core/types.ts";
+import type { Page, PerceptionRequest, Policy } from "../src/core/types.ts";
 import { tmpPath } from "./helpers.ts";
 
 test("the home comes before the folder above, and only web addresses have them", () => {
@@ -15,7 +15,7 @@ test("the home comes before the folder above, and only web addresses have them",
   expect(otherWaysIn("file:///home/x/page.html")).toEqual([]);
 });
 
-/** Jev says BLOCKED wherever it is; `kind` is what the page says it is. */
+/** Jev reports hasBlocker=1 wherever it is; `kind` is what the page says it is. */
 async function run(actions: Page["actions"], kind = "ready") {
   const opened: string[] = [];
   const browser: Actor = {
@@ -26,11 +26,18 @@ async function run(actions: Page["actions"], kind = "ready") {
       opened.push(url);
     },
   };
-  const policy = {
+  const policy: Policy = {
     name: "jev",
-    calls: [] as ModelCall[],
+    calls: [],
     config: () => ({}),
-    choose: async () => new Decision("BLOCKED"),
+    perceive: async (req: PerceptionRequest) => ({
+      goalDone: 0,
+      hasBlocker: 1,
+      scores: new Map(req.candidates.map((c) => [c.key, 0])),
+      destructive: new Map(),
+      fillValue: null,
+      confidence: 1,
+    }),
   };
   const recorder = new Recorder(join(tmpPath(), "run.jsonl"));
   const result = await runAgent(browser, policy, { goal: "g", values: [] }, recorder);

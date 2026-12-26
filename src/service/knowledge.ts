@@ -1,7 +1,6 @@
 /**
- * What the host agent is told about the page whenever it writes or corrects a checklist: the approved facts for the
- * page it is on now. Jev gets the same facts through the session's plan. The record of earlier runs (Site Memory) is
- * offered to neither: showing the host what had worked after a stop did not change how often runs recovered.
+ * Approved site facts for the page the session is on now. Jev gets the same facts through the session's plan
+ * (`service.facts`), and the host agent receives them when a run stops. Earlier run memory is not injected here.
  * `WIZ_BROWSER_PLAN_KNOWLEDGE=0` leaves it out of the replies.
  */
 

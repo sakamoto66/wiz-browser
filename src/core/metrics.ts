@@ -4,7 +4,9 @@ import { execFileSync } from "node:child_process";
 import { closeSync, mkdirSync, openSync, writeFileSync, writeSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { toJson } from "./format.ts";
-import type { ModelCall } from "./types.ts";
+import type { ModelCall, RunLogEntry } from "./types.ts";
+
+export type { RunLogEntry };
 
 interface Totals {
   calls: number;
@@ -60,6 +62,11 @@ export class Recorder {
     if (this.fd === null) throw new Error(`Recorder for ${this.path} is closed`);
     if (this.canWrite && !this.canWrite()) return;
     writeSync(this.fd, `${toJson({ type, ...fields })}\n`);
+  }
+
+  metric(entry: RunLogEntry): void {
+    const { type, ...fields } = entry;
+    this.event(type, fields);
   }
 
   /**

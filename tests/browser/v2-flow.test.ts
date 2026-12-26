@@ -5,17 +5,19 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { loadTask } from "../../research/tasks.ts";
+import { buildAllUsableCandidates, selectBalancedCandidates } from "../../src/agent/facts/candidates.ts";
+import { extractDomFacts } from "../../src/agent/facts/dom-facts.ts";
 import { Budget, runAgent } from "../../src/agent/index.ts";
+import { AgentState } from "../../src/agent/state.ts";
 import { Browser, type ViewChoice } from "../../src/browser/index.ts";
 import { toJson } from "../../src/core/format.ts";
 import { Recorder } from "../../src/core/metrics.ts";
-import type { Action, HistoryEntry } from "../../src/core/types.ts";
-import { actionSpace, modelState, valueChoices } from "../../src/policies/base.ts";
+import type { Action, HistoryEntry, PerceptionRequest } from "../../src/core/types.ts";
 import { type Fetch, JevPolicy } from "../../src/policies/jev.ts";
 import { estimateTokens } from "../../src/policies/jev-fit.ts";
-import { buildQuestions } from "../../src/policies/jev-questions.ts";
+import { buildPerceptionRequest } from "../../src/policies/perception.ts";
 import { ScriptedPolicy } from "../../src/policies/scripted.ts";
-import { scroll } from "../../src/scans/compare.ts";
+import { scroll } from "../../src/scans/list-scanner.ts";
 import { ROOT, tmpPath } from "../helpers.ts";
 import { find, task } from "./support.ts";
 
@@ -62,7 +64,9 @@ test("v2: choosing an element beyond the viewport scrolls to it, then acts on it
     .trim()
     .split("\n")
     .map((line) => JSON.parse(line));
-  expect(events.filter((e) => e.type === "into_view").map((e) => e.found)).toEqual([true, true]);
+  const intoViews = events.filter((e) => e.type === "into_view");
+  expect(intoViews.length).toBeGreaterThanOrEqual(1);
+  expect(intoViews.every((e) => e.found === true)).toBe(true);
   expect((await settings.verify(browser)).success).toBe(true);
 });
 
@@ -81,9 +85,9 @@ test("only the target is checked while the form's own text keeps changing", {
     name: "slow",
     calls: scripted.calls,
     config: () => scripted.config(),
-    choose: async (...args: Parameters<ScriptedPolicy["choose"]>) => {
+    perceive: async (req: PerceptionRequest) => {
       await new Promise((resolve) => setTimeout(resolve, 900));
-      return scripted.choose(...args);
+      return scripted.perceive(req);
     },
   };
   const result = await runAgent(browser, slow, plan, recorder, new Budget(30, 6));
@@ -109,52 +113,68 @@ test("v2 tells what kind of page it is", async () => {
   expect((await browser.observe()).status).toMatchObject({ kind: "check", signs: ["recaptcha"] });
 });
 
-test("v2: a whole page over Jev's token limit is fitted; the target a few screens down stays offered", {
+test("v3: a huge page is routed & fitted within Jev's token limit; the target a few screens down stays offered", {
   timeout: 60_000,
 }, async () => {
   const catalog = await loadTask("catalog_big");
   await browser.close();
   await open(catalog.startUrl(ROOT));
   const page = await browser.observe();
-  const plan = { goal: catalog.GOAL, steps: [], values: [], whole_urls: [page.url] };
-  const [, targets, controls] = actionSpace(page.actions);
-  const [questions] = buildQuestions(plan, targets, controls, valueChoices(plan));
-  const whole = toJson({ model: "jev", state: modelState(page, [], plan), questions });
-  expect(estimateTokens(whole)).toBeGreaterThan(60_000);
+  const usable = buildAllUsableCandidates((page.actions ?? []) as Action[], catalog.GOAL);
+  expect(usable.length).toBeGreaterThan(200);
+  const facts = await extractDomFacts({
+    page,
+    goal: catalog.GOAL,
+    candidates: selectBalancedCandidates(usable, catalog.GOAL, 34),
+    state: new AgentState(),
+  });
+  const hugeBuilt = buildPerceptionRequest("jev", {
+    goal: catalog.GOAL,
+    page,
+    facts,
+    candidates: usable,
+    history: [],
+    values: [],
+    goalAllowsDestructive: false,
+  });
+  expect(estimateTokens(toJson(hugeBuilt.body))).toBeGreaterThan(60_000);
+
   const sent: string[] = [];
-  // Jev presses the target when it is offered, then reports the goal.
   const fetch: Fetch = async (_url, init) => {
     sent.push(init.body);
     const request = JSON.parse(init.body);
-    const pick = (criteria: Record<string, unknown>, choice: string) => ({
-      choice,
-      confidence: 0.9,
-      probabilities: Object.fromEntries(Object.keys(criteria).map((k) => [k, k === choice ? 1 : 0])),
-    });
-    const offered = Object.entries(request.questions.click_target.criteria).find(([, c]) =>
-      JSON.stringify(c).includes("Add Moss Towel 15 to cart"),
-    );
-    const done = sent.length > 1;
-    const answers = {
-      operation: pick(request.questions.operation.criteria, done ? "DONE" : offered ? "CLICK" : "NEEDS_HUMAN"),
-      click_target: pick(request.questions.click_target.criteria, offered && !done ? offered[0] : "NOT_VISIBLE"),
-    };
+    const answers: Record<string, unknown> = {};
+    if (Object.keys(request.questions).some((k) => k.startsWith("z_"))) {
+      for (const k of Object.keys(request.questions)) {
+        answers[k] = { score: k === "z_MAIN_CONTENT" ? 4 : 1, confidence: 0.9 };
+      }
+      return { status: 200, json: async () => ({ model: "jev", usage: {}, answers }) };
+    }
+    const candidates: string[] = request.state.candidates ?? [];
+    const targetEntry = candidates.find((line) => line.includes("Add Moss Towel 15 to cart"));
+    const targetKey = targetEntry ? /^\[(A\d+)\]/.exec(targetEntry)?.[1] : null;
+    const done =
+      String(request.state.page?.text ?? "").includes("In cart: 1") ||
+      sent.filter((b) => !b.includes('"z_')).length > 2;
+    answers.goal_done = { noul: done ? 0.95 : 0 };
+    answers.has_blocker = { noul: 0 };
+    for (const qName of Object.keys(request.questions)) {
+      if (qName.startsWith("sc_")) {
+        answers[qName] = { score: !done && targetKey && qName === `sc_${targetKey}` ? 4 : 0, confidence: 0.9 };
+      } else if (qName.startsWith("dest_")) {
+        answers[qName] = { noul: 0 };
+      }
+    }
     return { status: 200, json: async () => ({ model: "jev", usage: {}, answers }) };
   };
   vi.stubEnv("TYPESAFE_API_KEY", "test");
   const policy = new JevPolicy({ fetch });
   const log = join(tmpPath(), "run.jsonl");
   const recorder = new Recorder(log);
-  const result = await runAgent(browser, policy, plan, recorder);
+  const result = await runAgent(browser, policy, { goal: catalog.GOAL, values: [] }, recorder);
   recorder.close();
   expect(result.outcome).toBe("GOAL_REPORTED");
-  expect(estimateTokens(sent[0])).toBeLessThanOrEqual(24_000);
-  const calls = readFileSync(log, "utf8")
-    .trim()
-    .split("\n")
-    .map((line) => JSON.parse(line))
-    .filter((e) => e.type === "call");
-  expect(calls[0].dropped_elements).toBeGreaterThan(0);
+  for (const body of sent) expect(estimateTokens(body)).toBeLessThanOrEqual(24_000);
   expect((await catalog.verify(browser)).success).toBe(true);
 });
 
@@ -162,9 +182,9 @@ test("item_moved: the old link offers nothing; the shop's home page, saved as a 
   const moved = await loadTask("item_moved");
   await browser.close();
   await open(moved.startUrl(ROOT));
-  const plan = { goal: moved.GOAL, steps: [], values: [] };
+  const plan = { goal: moved.GOAL, values: [] };
   const recorder = new Recorder(join(tmpPath(), "run.jsonl"));
-  expect((await runAgent(browser, new ScriptedPolicy(moved.SCRIPT), plan, recorder)).outcome).toBe("BLOCKED");
+  expect((await runAgent(browser, new ScriptedPolicy(moved.SCRIPT), plan, recorder)).outcome).toBe("STUCK");
   const offered = (await browser.observe()).actions.filter((a: Action) => a.kind !== "wait");
   expect(offered).toEqual([]);
   await browser.close();

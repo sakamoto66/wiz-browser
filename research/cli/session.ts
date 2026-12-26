@@ -36,7 +36,6 @@ export const sessionCommand: CommandDef = {
       },
       { name: "reason", type: "string", help: "Close reason/evidence" },
       { name: "lesson", type: "string", help: "A short fact for next time, used once the user approves it" },
-      { name: "exempt-item", type: "string", help: "Comma-separated checklist item ids excused when closing as done" },
       { name: "url", type: "string", help: "Login URL for profile_login" },
       { name: "chrome", type: "string", choices: ["auto", "linux", "windows"], help: "Chrome host" },
     ],
@@ -48,12 +47,6 @@ export const sessionCommand: CommandDef = {
       status: args.status ?? undefined,
       reason: args.reason ?? undefined,
       lesson: args.lesson ?? undefined,
-      exempt_items: args["exempt-item"]
-        ? String(args["exempt-item"])
-            .split(",")
-            .map((entry: string) => entry.trim())
-            .filter(Boolean)
-        : undefined,
       name: args.name ?? undefined,
       url: args.url ?? undefined,
       chrome: args.chrome ?? undefined,

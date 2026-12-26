@@ -379,6 +379,9 @@ describe("research/batch.ts", () => {
   });
 
   it("gives the child every *_API_KEY and the Jev key, and no license key or caller session marker", async () => {
+    // The batch passes every *_API_KEY on, so the ones of the shell that runs the tests are dropped first.
+    for (const key of Object.keys(process.env)) if (key.endsWith("_API_KEY")) vi.stubEnv(key, undefined);
+    vi.stubEnv("WIZ_BROWSER_HELPER_API_KEY", "");
     vi.stubEnv("ANTHROPIC_API_KEY", "key-value-anthropic");
     vi.stubEnv("OPENAI_API_KEY", "key-value-openai");
     vi.stubEnv("GEMINI_API_KEY", "key-value-gemini");
@@ -399,7 +402,13 @@ describe("research/batch.ts", () => {
       Object.keys(env)
         .filter((key) => /API_KEY|LICENSE|CLAUDECODE|OPENCODE/.test(key))
         .sort(),
-    ).toEqual(["ANTHROPIC_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY", "TYPESAFE_API_KEY"]);
+    ).toEqual([
+      "ANTHROPIC_API_KEY",
+      "GEMINI_API_KEY",
+      "OPENAI_API_KEY",
+      "TYPESAFE_API_KEY",
+      "WIZ_BROWSER_HELPER_API_KEY",
+    ]);
     expect(env).toMatchObject({
       TYPESAFE_API_KEY: "jev",
       CLAUDE_CONFIG_DIR: "/cfg",

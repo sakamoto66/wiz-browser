@@ -1,31 +1,29 @@
-/** Single-step execution, offscreen reveal, telemetry (page_check, screenshots), and history logging. */
+/** Single-step execution, offscreen reveal, blur verification, deterministic scans, telemetry, and history logging. */
 
 import { quote } from "../core/format.ts";
 import { pageEvent, type Recorder, type ScreenshotAfter, safeUrl } from "../core/metrics.ts";
-import { type Action, Decision, type HistoryEntry, type Page, StalePage, type Value } from "../core/types.ts";
+import { type Action, type HelperPolicy, type HistoryEntry, type Page, StalePage, type Value } from "../core/types.ts";
 import { dateShape } from "../core/value-shape.ts";
-import type { SiteMemory } from "../storage/memory.ts";
+import { hasScannableList, solveCollectList, solveLowestPrice } from "../scans/auto-scan.ts";
+import { type SectionKind, scanPaginatedSectionIfPresent } from "../scans/paginated-section.ts";
+import { type Attempt, finalizeDone } from "./attempt.ts";
+import { blurVerifyAfterFill } from "./blur-verify.ts";
+import { computeLastActionDiff } from "./facts/diff.ts";
+import { askedScan, readsReviews } from "./goal-intent.ts";
 import { actionsIn, samePage } from "./guards.ts";
-import { type Actor, MISSING, STALE } from "./outcomes.ts";
+import { type Actor, type AgentOptions, type AgentResult, GOAL_REPORTED, STALE } from "./outcomes.ts";
+import { refusal } from "./readonly.ts";
+import { addScanEvidence } from "./scan-evidence.ts";
+import type { AgentState } from "./state.ts";
 
 export type OnChange = (page: Page) => void;
-
-/** What the observation offered when Jev found the element it needed missing: counts for the run log only. */
-function offered(page: Page): Record<string, number> {
-  const actions: Action[] = page.actions ?? [];
-  const scroll = page.scroll ?? {};
-  return {
-    in_view: actions.filter((a) => !a.offscreen).length,
-    offscreen: actions.filter((a) => a.offscreen).length,
-    omitted_actions: page.omitted_actions ?? 0,
-    omitted_beyond: page.omitted_beyond ?? 0,
-    regions_with_offscreen: (page.regions ?? []).filter((r: { offscreen_actions?: number }) => r.offscreen_actions)
-      .length,
-    below_px: Math.max(0, Math.round((scroll.height ?? 0) - (scroll.y ?? 0) - (page.h ?? 0))),
-  };
+export interface ExecuteChoice {
+  operation: string;
+  action: Action;
+  text?: string | null;
+  confidence?: number | null;
 }
 
-/** Logs a page_check event. Read-only, never sent to Jev; a failed check is logged and never stops the run. */
 export async function checkPage(
   browser: Actor,
   recorder: Recorder,
@@ -36,16 +34,11 @@ export async function checkPage(
   if (!browser.check) return;
   try {
     recorder.event("page_check", { when, attempt, url: safeUrl(url), ...(await browser.check()) });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    recorder.event("page_check_failed", { when, attempt, error: message });
+  } catch (e) {
+    recorder.event("page_check_failed", { when, attempt, error: e instanceof Error ? e.message : String(e) });
   }
 }
 
-/**
- * Opt-in with `enabled` (or WIZ_BROWSER_SCREENSHOTS=1 when `enabled` is unset): the harness, not a model, captures
- * the page after each step so an outside judge can check the run. Never sent to Jev. Failures never stop the run.
- */
 export async function captureScreenshot(
   browser: Actor,
   recorder: Recorder,
@@ -56,42 +49,34 @@ export async function captureScreenshot(
   displayStep = step,
   enabled?: boolean,
 ): Promise<void> {
-  const shouldCapture = enabled ?? process.env.WIZ_BROWSER_SCREENSHOTS === "1";
-  if (!shouldCapture || !browser.screenshot) return;
+  if (!(enabled ?? process.env.WIZ_BROWSER_SCREENSHOTS === "1") || !browser.screenshot) return;
   try {
     recorder.screenshot(step, attempt, after, await browser.screenshot(), url, displayStep);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    recorder.event("screenshot_failed", { step, display_step: displayStep, attempt, error: message });
+  } catch (e) {
+    const error = e instanceof Error ? e.message : String(e);
+    recorder.event("screenshot_failed", { step, display_step: displayStep, attempt, error });
   }
 }
 
-/**
- * A step for the run log: the value's label instead of the typed text (with the shape of a date), the format the
- * field asks for, and the URL without query values.
- */
 function logged(step: HistoryEntry, action: Action, values: Value[]): Record<string, unknown> {
   const { text, url, ...rest } = step;
-  const { region } = action;
-  const entry: Record<string, unknown> = { ...rest, region: typeof region === "string" ? region : null };
-  entry.url = safeUrl(url);
-  entry.value = text === null ? null : (values.find((v) => v.value === text)?.label ?? null);
+  const val = text === null ? null : (values.find((v) => v.value === text)?.label ?? null);
+  const region = typeof action.region === "string" ? action.region : null;
+  const entry: Record<string, unknown> = { ...rest, region, url: safeUrl(url), value: val };
   if (text !== null) entry.text_chars = [...String(text)].length;
   if (step.kind === "fill") {
     const shape = text === null ? null : dateShape(String(text));
     if (shape) entry.value_shape = shape;
-    for (const key of ["placeholder", "pattern"] as const) {
-      if (action[key]) entry[key] = action[key];
-    }
+    if (action.placeholder) entry.placeholder = action.placeholder;
+    if (action.pattern) entry.pattern = action.pattern;
   }
   return entry;
 }
 
-/** Runs once. Logged before the next observation so a navigation cannot erase it. */
 export async function execute(
   browser: Actor,
   page: Page,
-  decision: Decision,
+  choice: ExecuteChoice,
   history: HistoryEntry[],
   recorder: Recorder,
   options: {
@@ -99,22 +84,25 @@ export async function execute(
     attempt: number;
     onChange?: OnChange;
     values?: Value[];
-    memory?: SiteMemory;
+    memory?: AgentOptions["memory"];
     screenshots?: boolean;
   },
 ): Promise<Page> {
   const onChange = options.onChange ?? (() => {});
-  const action = decision.action as Page;
-  await browser.act(action, page, decision.text);
-  const step: HistoryEntry = {
+  const [action, text] = [choice.action, choice.text ?? null];
+  await browser.act(action, page, text);
+  const base = {
     step: history.length + 1,
     attempt: options.attempt,
     decided_by: options.decidedBy,
-    confidence: decision.confidence,
-    operation: decision.operation,
+    confidence: choice.confidence ?? null,
+  };
+  const step: HistoryEntry = {
+    ...base,
+    operation: choice.operation,
     kind: action.kind,
     action: action.label,
-    text: decision.text,
+    text,
     url: page.url,
     page_changed: null,
   };
@@ -127,44 +115,29 @@ export async function execute(
   const newPage = await browser.observe();
   step.page_changed = !samePage(newPage, page);
   recorder.event("step_result", { step: step.step, page_changed: step.page_changed });
+  const rec = { from: page.url, to: newPage.url, kind: String(action.kind ?? ""), label: action.label };
   options.memory?.record({
-    from: page.url,
-    to: newPage.url,
-    kind: action.kind,
-    label: action.label,
+    ...rec,
     changed: step.page_changed,
     inItem: page.guards?.[String(action.node)]?.[14] === "item",
   });
-  if (asked.length) {
+  if (asked.length)
     recorder.event("window_ignored", { step: step.step, attempt: options.attempt, urls: asked.map(safeUrl) });
-  }
   if (step.page_changed) recorder.event("page", pageEvent(newPage, options.attempt));
-  await captureScreenshot(
-    browser,
-    recorder,
-    step.step,
-    options.attempt,
-    "action",
-    newPage.url,
-    actionsIn(history, options.attempt).length,
-    options.screenshots,
-  );
+  const [s, u, d] = [step.step, newPage.url, actionsIn(history, options.attempt).length];
+  await captureScreenshot(browser, recorder, s, options.attempt, "action", u, d, options.screenshots);
   onChange(newPage);
   return newPage;
 }
 
-/**
- * v2: Jev chose an element beyond the viewport. It is scrolled into view (a scroll, never an input), the page
- * is observed again, and the same element with the same operation is taken from that observation.
- */
 export async function intoView(
   browser: Actor,
   page: Page,
-  decision: Decision,
+  choice: ExecuteChoice,
   recorder: Recorder,
   attempt: number,
-): Promise<{ page: Page; decision: Decision }> {
-  const action = decision.action as Action;
+): Promise<{ page: Page; choice: ExecuteChoice }> {
+  const action = choice.action;
   await browser.act({ kind: "reveal", node: action.node, label: action.label }, page);
   const next = await browser.observe();
   const same = (next.actions ?? []).find(
@@ -173,51 +146,17 @@ export async function intoView(
   );
   recorder.event("into_view", { attempt, at: action.at ?? null, found: Boolean(same) });
   if (!same) throw new StalePage("Target was not in view after scrolling to it", ["target_unreachable"]);
-  const chosen = new Decision(decision.operation, same, { confidence: decision.confidence, text: decision.text });
-  return { page: next, decision: chosen };
+  return {
+    page: next,
+    choice: {
+      operation: choice.operation,
+      action: same,
+      text: choice.text ?? null,
+      confidence: choice.confidence ?? null,
+    },
+  };
 }
 
-/** Names the scrollable regions offered on the page, as a hint that the missing element may be inside one. */
-function regionHint(page: Page): string {
-  const ids = (page.actions ?? [])
-    .filter((a: Action) => a.kind === "scroll_element")
-    .map((a: Action) => String(a.id).toUpperCase());
-  return ids.length ? `. Scrollable regions offered: ${ids.join(", ")}` : "";
-}
-
-/** Jev said the element it needs was not listed: noted in the history and the log. Nothing ran. */
-export async function noteNotVisible(
-  browser: Actor,
-  recorder: Recorder,
-  history: HistoryEntry[],
-  page: Page,
-  decision: Decision,
-  attempt: number,
-): Promise<void> {
-  history.push({
-    step: history.length + 1,
-    attempt,
-    operation: "NOT_VISIBLE",
-    kind: MISSING,
-    action: `Wanted to ${decision.wanted}, but the needed element was not listed. Nothing ran${regionHint(page)}`,
-    text: null,
-    url: page.url,
-    page_changed: false,
-  });
-  recorder.event("not_visible", {
-    attempt,
-    wanted: decision.wanted,
-    confidence: decision.confidence,
-    offered: offered(page),
-    ...(browser.unseen ? { unseen: await browser.unseen().catch(() => null) } : {}),
-    ...(page.frames_log ? { frames: page.frames_log } : {}),
-  });
-}
-
-/**
- * A decision given up with no operation to refuse, and asked again: a terminal choice on a page that had changed, or no
- * choice at all because the page would not hold still. For the run log only; it still counts as a decision.
- */
 export function noteDropped(
   recorder: Recorder,
   attempt: number,
@@ -228,33 +167,182 @@ export function noteDropped(
   recorder.event("decision_dropped", { attempt, operation, reason, ...(changed ? { changed } : {}) });
 }
 
-/** An action refused as stale is noted. Unchanged, the same choice would be refused again, so it counts toward STUCK. */
 export function noteRefused(
   recorder: Recorder,
   history: HistoryEntry[],
-  decision: Decision & { action: Action },
+  choice: ExecuteChoice,
   error: StalePage,
   observed: Page,
   now: Page,
   attempt: number,
 ): void {
-  const entry = {
+  const page_changed = !samePage(now, observed);
+  const msg = `${choice.operation} ${quote(choice.action.label)} did not run: ${error.message}`;
+  history.push({
     step: history.length + 1,
     attempt,
     operation: "STALE",
     kind: STALE,
-    action: `${decision.operation} ${quote(decision.action.label)} did not run: ${error.message}`,
+    action: msg,
     text: null,
     url: observed.url,
-    page_changed: !samePage(now, observed),
-  };
-  history.push(entry);
+    page_changed,
+  });
   recorder.event("stale", {
     attempt,
-    wanted: decision.operation,
-    target: decision.action.label,
+    wanted: choice.operation,
+    target: choice.action.label,
     reason: error.message,
     changed: error.changed,
-    page_changed: entry.page_changed,
+    page_changed,
   });
+}
+
+export async function runStepExecution(
+  run: Attempt,
+  state: AgentState,
+  initialChoice: ExecuteChoice,
+  sig: string,
+  step: number,
+  decidedBy: string,
+  values: Value[],
+  options: AgentOptions,
+): Promise<{ page: Page; before: Page; progressed: boolean; refusedResult?: AgentResult }> {
+  let choice = initialChoice;
+  const refused = options.readOnly ? refusal(choice.action, options.readOnly) : null;
+  if (refused)
+    return {
+      page: run.page,
+      before: run.page,
+      progressed: false,
+      refusedResult: run.refuseReadOnly(choice.action.kind, choice.action.label, `read-only: ${refused}`),
+    };
+  let page = run.page;
+  if (choice.action.offscreen) {
+    const moved = await intoView(run.browser, page, choice, run.recorder, run.number);
+    run.throwIfAborted();
+    [page, choice] = [moved.page, moved.choice];
+  }
+  const before = page;
+  const execOpts = {
+    decidedBy,
+    attempt: run.number,
+    onChange: run.onChange,
+    values,
+    memory: options.memory,
+    screenshots: options.screenshots,
+  };
+  let nextPage = await execute(run.browser, before, choice, run.history, run.recorder, execOpts);
+  run.throwIfAborted();
+  state.cycles.pressed(sig, choice.action);
+  const [ran, act, pageUrl] = [run.history[run.history.length - 1], choice.action, String(before.url ?? "")];
+  if (act.kind === "fill" && choice.text !== null && choice.text !== undefined) {
+    const blur = await blurVerifyAfterFill(run.browser, act, choice.text, step);
+    run.throwIfAborted();
+    nextPage = blur.page;
+    run.onChange(nextPage);
+    if (blur.reverted && blur.record) {
+      state.markRevertedFill(blur.record.label);
+      const { label, revertedTo: reverted_to } = blur.record;
+      run.recorder.metric({ type: "blur_revert", attempt: run.number, step, label, reverted_to });
+      if (ran) ran.page_changed = false;
+      state.newlyAppearedSigs = new Set(computeLastActionDiff(before, nextPage).newlyAppearedSigs);
+      return { page: nextPage, before, progressed: false };
+    }
+    state.noteFill(act, choice.text, pageUrl);
+  } else if (act.kind === "click") state.noteClick(act);
+  const postDiff = computeLastActionDiff(before, nextPage);
+  state.noteStepDiff(pageUrl, sig, String(act.kind ?? ""), postDiff);
+  return { page: nextPage, before, progressed: postDiff.pageChanged || postDiff.newlyAppearedSigs.length > 0 };
+}
+
+function hasAnswerForm(page: Page): boolean {
+  const actions = (page.actions ?? []) as Action[];
+  return (
+    actions.some((a) => a.kind === "fill") &&
+    actions.some((a) => a.kind === "click" && /submit|send/i.test(String(a.label ?? "")))
+  );
+}
+
+export async function runDeterministicScans(
+  run: Attempt,
+  state: AgentState,
+  helper: HelperPolicy | null,
+  step: number,
+  refuse: ((a: Action) => string | null) | null,
+): Promise<{ done: AgentResult } | { reobserve: true } | null> {
+  const { browser, plan, recorder } = run;
+  const [pageUrl, pageTitle] = [String(run.page.url ?? ""), String(run.page.title ?? "")];
+  const listed = () => hasScannableList(browser);
+  const mode = state.listScanDone ? null : await askedScan(run.policy, plan.goal, state, listed);
+  run.throwIfAborted();
+  const actionable = mode === "lowest_price" || (mode === "collect" && hasAnswerForm(run.page));
+  const key = `${mode}\n${plan.goal}`;
+  if (mode && actionable && !plan.scanned?.includes(key)) {
+    state.listScanDone = true;
+    plan.scanned = [...(plan.scanned ?? []), key]; // Before pressing: an uncertain press is never made again.
+    const isLowest = mode === "lowest_price";
+    const res = isLowest
+      ? await solveLowestPrice(browser, refuse)
+      : await solveCollectList(browser, plan.goal, helper, refuse);
+    if (!res.ok) plan.scanned = plan.scanned.filter((done) => done !== key); // Nothing was pressed or sent.
+    run.throwIfAborted();
+    const matched = "matches" in res ? res.matches.length : undefined;
+    const m = { type: "auto_scan" as const, attempt: run.number, step, mode };
+    recorder.metric({
+      ...m,
+      rows: res.scan.rows.length,
+      pages: res.scan.pagesVisited,
+      scrolls: res.scan.scrollSteps,
+      ...(matched !== undefined ? { matched } : {}),
+    });
+    if (res.outcome) return { done: run.refuseReadOnly("auto_scan", m.mode, res.detail ?? "read-only") };
+    run.page = await browser.observe();
+    run.throwIfAborted();
+    run.onChange(run.page);
+    if (res.ok)
+      return {
+        done: await finalizeDone(
+          run,
+          state,
+          helper,
+          step,
+          isLowest ? "lowest price plan selected" : "collected matching rows",
+        ),
+      };
+  }
+  const checks: [SectionKind, boolean, boolean][] = [
+    ["reviews", !state.reviewsScanned && readsReviews(plan.goal), true],
+    ["orders", !state.ordersScanned && /\border/i.test(plan.goal) && /order/i.test(pageUrl), false],
+  ];
+  for (const [kind, runIt, doneAfter] of checks) {
+    if (!runIt) continue;
+    const sec = await scanPaginatedSectionIfPresent(browser, kind, refuse);
+    run.throwIfAborted();
+    if (sec.readOnlyDetail) return { done: run.refuseReadOnly("auto_scan", kind, sec.readOnlyDetail) };
+    if (!sec.scanned) continue;
+    if (kind === "reviews") state.reviewsScanned = true;
+    else state.ordersScanned = true;
+    const scan = await addScanEvidence(run, state, helper, sec, { url: pageUrl, title: pageTitle });
+    recorder.metric({
+      type: "auto_scan",
+      attempt: run.number,
+      step,
+      mode: kind,
+      rows: sec.rows,
+      pages: sec.pages,
+      scrolls: 0,
+    });
+    run.pushNote(
+      "recovery",
+      `AUTO_SCAN_${kind.toUpperCase()}`,
+      `Scanned ${sec.rows} ${kind} across ${sec.pages} pages`,
+    );
+    if (scan.answer)
+      return { done: run.finish(GOAL_REPORTED, `scanned ${sec.rows} ${kind}`, { extracted: scan.answer }) };
+    return doneAfter || scan.complete
+      ? { done: await finalizeDone(run, state, helper, step, `scanned ${sec.rows} ${kind}`, true) }
+      : { reobserve: true };
+  }
+  return null;
 }

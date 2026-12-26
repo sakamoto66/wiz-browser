@@ -20,6 +20,8 @@ export default defineConfig({
       // Prevent parent shell API tokens from leaking into tests; tests that need a fake key stub it explicitly.
       TYPESAFE_API_KEY: "",
       CLOUDFLARE_API_TOKEN: "",
+      OPENAI_API_KEY: "",
+      WIZ_BROWSER_HELPER_API_KEY: "",
     },
     testTimeout: 60_000,
     hookTimeout: 60_000,

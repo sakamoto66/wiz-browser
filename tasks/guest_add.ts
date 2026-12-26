@@ -22,6 +22,9 @@ export const SCRIPT: ScriptStep[] = [
   { operation: "CLICK", label: "Confirm RSVP" },
 ];
 
+// The reference run presses one button three times, which the goal has to ask for.
+export const ASKS = ["times_3"];
+
 export function startUrl(root: string): string {
   return pathToFileURL(join(root, "tasks", "fixtures", "guest_add.html")).href;
 }

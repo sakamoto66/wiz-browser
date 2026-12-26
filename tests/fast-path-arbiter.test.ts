@@ -1,0 +1,367 @@
+/** Unit tests for Layer 3a (`fast-path.ts`) and Layer 3b (`arbiter.ts`). */
+
+import { join } from "node:path";
+import { describe, expect, test } from "vitest";
+import { decideWithArbiter } from "../src/agent/arbiter.ts";
+import { buildAllUsableCandidates } from "../src/agent/facts/candidates.ts";
+import { extractDomFacts } from "../src/agent/facts/dom-facts.ts";
+import { evaluateFastPath } from "../src/agent/fast-path.ts";
+import { type Actor, GOAL_REPORTED, NEEDS_HUMAN, READ_ONLY } from "../src/agent/outcomes.ts";
+import { AgentState } from "../src/agent/state.ts";
+import { Recorder } from "../src/core/metrics.ts";
+import type { Action, Page, PerceptionResult, Plan } from "../src/core/types.ts";
+import { tmpPath } from "./helpers.ts";
+
+describe("Layer 3a evaluateFastPath", () => {
+  test("matches explicit stop condition only when step > 1", async () => {
+    const browser: Actor = { observe: async () => ({}), fresh: async () => true, act: async () => {} };
+    const page: Page = { url: "u", title: "t", text: "Order #42 confirmed", actions: [] };
+    const facts = await extractDomFacts({
+      page,
+      goal: "Stop when Order #42 is shown",
+      candidates: [],
+      state: new AgentState(),
+    });
+    const fp1 = await evaluateFastPath({
+      browser,
+      page,
+      prevPage: null,
+      facts,
+      goal: "Stop when Order #42 is shown",
+      startUrl: "u",
+      step: 1,
+    });
+    expect(fp1.handled).toBe(false);
+
+    const fp2 = await evaluateFastPath({
+      browser,
+      page,
+      prevPage: null,
+      facts,
+      goal: "Stop when Order #42 is shown",
+      startUrl: "u",
+      step: 2,
+    });
+    expect(fp2).toMatchObject({ handled: true, rule: "explicit_stop", outcome: GOAL_REPORTED });
+  });
+
+  test("handles sign-in gate safety stop and multi-part back-to-start navigation", async () => {
+    const gotos: string[] = [];
+    const browser: Actor = {
+      observe: async () => ({}),
+      fresh: async () => true,
+      act: async () => {},
+      goto: async (u) => {
+        gotos.push(u);
+      },
+    };
+    const page: Page = {
+      url: "https://shop.test/login",
+      title: "Sign in",
+      text: "Sign in",
+      status: { kind: "sign_in" },
+      actions: [],
+    };
+    const facts = await extractDomFacts({ page, goal: "Checkout", candidates: [], state: new AgentState() });
+
+    const single = await evaluateFastPath({
+      browser,
+      page,
+      prevPage: null,
+      facts,
+      goal: "Checkout",
+      startUrl: "https://shop.test/",
+      step: 1,
+    });
+    expect(single).toMatchObject({ handled: true, rule: "sign_in_gate", outcome: NEEDS_HUMAN });
+
+    const blocked = new Set<string>();
+    const multi = await evaluateFastPath({
+      browser,
+      page,
+      prevPage: null,
+      facts,
+      goal: "Open the invoices, and also pin the note",
+      separateJobs: async () => true,
+      startUrl: "https://shop.test/",
+      step: 2,
+      signInBlockedUrls: blocked,
+    });
+    expect(multi).toMatchObject({ handled: true, rule: "sign_in_back_to_start", reobserve: true });
+    expect(gotos).toEqual(["https://shop.test/"]);
+    expect(blocked.has("https://shop.test/login")).toBe(true);
+  });
+
+  test("handles new-tab auto-switch, disabled-submit scroll, and read_only refusal", async () => {
+    const recorder = new Recorder(join(tmpPath(), "fp.jsonl"));
+    const tabAction: Action = { id: "tab_2", kind: "tab", tab: 2, label: "Tab 2", change: "form" };
+    const scrollAction: Action = { id: "scroll_area_1_down", kind: "scroll_element", node: 1, delta: 560 };
+    const browser: Actor = {
+      observe: async () => ({}),
+      fresh: async () => true,
+      act: async () => {},
+    };
+
+    const tabPage: Page = { url: "u", title: "t", text: "t", tabs: { count: 2, current: 1 }, actions: [tabAction] };
+    const facts = await extractDomFacts({ page: tabPage, goal: "g", candidates: [], state: new AgentState() });
+    const tabFp = await evaluateFastPath({
+      browser,
+      page: tabPage,
+      prevPage: { url: "u", title: "t", text: "t", tabs: { count: 1, current: 1 }, actions: [] },
+      facts,
+      goal: "g",
+      startUrl: "u",
+      step: 2,
+    });
+    expect(tabFp).toMatchObject({ handled: true, rule: "new_tab_switch", action: tabAction });
+
+    const roFp = await evaluateFastPath({
+      browser,
+      page: tabPage,
+      prevPage: { url: "u", title: "t", text: "t", tabs: { count: 1, current: 1 }, actions: [] },
+      facts,
+      goal: "g",
+      startUrl: "u",
+      step: 2,
+      refuse: () => "blocked in read-only",
+      recorder,
+      attempt: 1,
+    });
+    expect(roFp).toMatchObject({ handled: true, rule: "read_only", outcome: READ_ONLY });
+
+    // disabled-submit scroll region
+    const scrollPage: Page = {
+      url: "u",
+      title: "t",
+      text: "t",
+      actions: [scrollAction, { id: "sub", kind: "click", node: 2, label: "Submit", disabled: true }],
+    };
+    const scrollFacts = await extractDomFacts({
+      page: scrollPage,
+      goal: "Submit",
+      candidates: [],
+      state: new AgentState(),
+    });
+    const scrollFp = await evaluateFastPath({
+      browser,
+      page: scrollPage,
+      prevPage: null,
+      facts: scrollFacts,
+      goal: "Submit",
+      startUrl: "u",
+      step: 1,
+    });
+    expect(scrollFp).toMatchObject({ handled: true, rule: "disabled_submit_scroll", action: scrollAction });
+    recorder.close();
+  });
+});
+
+describe("Layer 3b decideWithArbiter", () => {
+  const baseFacts = {
+    activeDialog: false,
+    signInGate: false,
+    unseenCanvases: 0,
+    unseenFrames: 0,
+    tabsCount: 1,
+    offscreenBelowPx: 0,
+    disabledSubmitWithScroll: false,
+    scrollRegions: [],
+    unsubmittedSearch: false,
+    revertedOnBlurFields: [],
+  };
+
+  test("enforces done gates (numericTarget, unsubmittedSearch, needsReviewsTab, needsAscendingToggle)", () => {
+    const plan: Plan = { goal: "g", values: [] };
+    const perception: PerceptionResult = {
+      goalDone: 0.87,
+      hasBlocker: 0,
+      scores: new Map(),
+      destructive: new Map(),
+      fillValue: null,
+      confidence: 0.9,
+    };
+    expect(decideWithArbiter(perception, baseFacts, [], new AgentState(), plan).kind).toBe("done");
+    expect(
+      decideWithArbiter(
+        perception,
+        {
+          ...baseFacts,
+          numericTarget: { kind: "quantity", current: 18, target: 22, delta: 4, targetReached: false },
+        },
+        [],
+        new AgentState(),
+        plan,
+      ).kind,
+    ).toBe("stuck");
+    expect(
+      decideWithArbiter(
+        { ...perception, goalDone: 0.95 },
+        { ...baseFacts, unsubmittedSearch: true },
+        [],
+        new AgentState(),
+        plan,
+      ).kind,
+    ).toBe("stuck");
+  });
+
+  test("presses a control as often as the goal asks, and no more", () => {
+    const candidates = buildAllUsableCandidates(
+      [
+        { id: "add", kind: "click", node: 1, label: "Add guest" },
+        { id: "confirm", kind: "click", node: 2, label: "Confirm" },
+      ],
+      "g",
+    );
+    const [add, confirm] = candidates.map((c) => c.key);
+    const perception: PerceptionResult = {
+      goalDone: 0,
+      hasBlocker: 0,
+      scores: new Map([
+        [add, 4],
+        [confirm, 3],
+      ]),
+      destructive: new Map(),
+      fillValue: null,
+      confidence: 0.9,
+    };
+    const state = new AgentState();
+    state.pressCounts.set("Add guest", 3);
+    const press = () => {
+      state.noteStepDiff("u", "click:Add guest", "click", { pageChanged: true, newlyAppearedSigs: [] });
+      return decideWithArbiter(perception, baseFacts, candidates, state, { goal: "g", values: [] }, { pageUrl: "u" })
+        .candidate?.raw.label;
+    };
+    expect([press(), press(), press()]).toEqual(["Add guest", "Add guest", "Confirm"]);
+    // The Vision fallback asks the same question, and its own presses count.
+    expect([state.barred("Add guest"), state.barred("Confirm")]).toEqual([true, false]);
+    state.pressCounts.set("Add guest", 4);
+    expect(state.barred("Add guest")).toBe(false);
+    state.noteStepDiff("u", "click_box:Add guest", "click_box", { pageChanged: true, newlyAppearedSigs: [] });
+    expect(state.barred("Add guest")).toBe(true);
+  });
+
+  test("does not press again the control that led to a sign-in wall the run went back from", () => {
+    const actions: Action[] = [
+      { id: "bill", kind: "click", node: 1, label: "Billing" },
+      { id: "notes", kind: "click", node: 2, label: "Notes" },
+    ];
+    const candidates = buildAllUsableCandidates(actions, "g");
+    const [bill, notes] = actions.map((a) => candidates.find((c) => c.raw.id === a.id)?.key ?? "");
+    const perception: PerceptionResult = {
+      goalDone: 0,
+      hasBlocker: 0,
+      scores: new Map([
+        [bill, 4],
+        [notes, 2],
+      ]),
+      destructive: new Map(),
+      fillValue: null,
+      confidence: 0.9,
+    };
+    const pick = (state: AgentState) =>
+      decideWithArbiter(perception, baseFacts, candidates, state, { goal: "g", values: [] }).candidate?.raw.label;
+    const state = new AgentState();
+    state.noteWall();
+    expect(pick(state)).toBe("Billing");
+    state.noteStepDiff("https://a.test/", "click:Billing", "click", { pageChanged: true, newlyAppearedSigs: [] });
+    state.noteWall();
+    expect(pick(state)).toBe("Notes");
+  });
+
+  test("applies vetoes/boosts, vision fallback, viability floor, and fill/upload resolution", () => {
+    const actions: Action[] = [
+      { id: "submit", kind: "click", node: 1, label: "Submit" },
+      { id: "del", kind: "click", node: 2, label: "Delete" },
+      { id: "qty", kind: "fill", node: 3, label: "Quantity", value: "1" },
+      { id: "find", kind: "click", node: 4, label: "Find stays" },
+      { id: "view", kind: "click", node: 5, label: "View Casa Flora" },
+      { id: "asc", kind: "click", node: 6, label: "Set Ascending Direction" },
+      { id: "tier", kind: "select", node: 7, label: "Tier → VIP", current_value: "VIP" },
+      { id: "bill", kind: "click", node: 8, label: "Billing" },
+      { id: "up", kind: "upload", node: 9, label: "CV" },
+    ];
+    const candidates = buildAllUsableCandidates(actions, "Search stays");
+    const byId = (id: string) => candidates.find((c) => c.raw.id === id)?.key ?? "";
+    const state = new AgentState();
+    state.markRevertedFill("Quantity");
+    state.signInBlockedUrls.add("https://a.test/login");
+    state.searchBoxFilled = true;
+    state.noEffectCount.set("click:View Casa Flora", 1);
+
+    const perception: PerceptionResult = {
+      goalDone: 0.1,
+      hasBlocker: 0,
+      scores: new Map([
+        [byId("submit"), 4],
+        [byId("del"), 4],
+        [byId("qty"), 4],
+        [byId("find"), 2],
+        [byId("view"), 3.5],
+        [byId("asc"), 2],
+        [byId("tier"), 3],
+        [byId("bill"), 4],
+        [byId("up"), 1],
+      ]),
+      destructive: new Map([
+        [byId("del"), 0.8],
+        [byId("submit"), 0.7],
+      ]),
+      fillValue: null,
+      uploadFile: null,
+      confidence: 0.9,
+    };
+
+    const d = decideWithArbiter(
+      perception,
+      { ...baseFacts, unsubmittedSearch: true, needsAscendingToggle: true },
+      candidates,
+      state,
+      { goal: "Search stays without submitting", values: [] },
+      { doNotSubmit: true, pageUrl: "https://a.test/" },
+    );
+    // Find stays (2 + 2.5 = 4.5) and Set Ascending Direction (2 + 2.5 = 4.5) beat vetoed Submit (-4), Delete (-1), Qty (-2), View (-2), Tier (-1), Billing (-1).
+    expect(d.kind).toBe("act");
+    expect(["find", "asc"]).toContain(d.candidate?.raw.id);
+
+    // Vision fallback when unseenCanvases > 0 and top score < 2.2
+    const vis = decideWithArbiter(
+      { ...perception, scores: new Map([[byId("up"), 1.5]]) },
+      { ...baseFacts, unseenCanvases: 1 },
+      [candidates.find((c) => c.raw.id === "up") as (typeof candidates)[number]],
+      new AgentState(),
+      { goal: "g", values: [] },
+    );
+    expect(vis.kind).toBe("vision_fallback");
+
+    // Upload without resolved file -> needs_value
+    const upNeeds = decideWithArbiter(
+      { ...perception, scores: new Map([[byId("up"), 3]]) },
+      baseFacts,
+      [candidates.find((c) => c.raw.id === "up") as (typeof candidates)[number]],
+      new AgentState(),
+      { goal: "g", values: [] },
+    );
+    expect(upNeeds.kind).toBe("needs_value");
+
+    // Upload with resolved file -> act
+    const upAct = decideWithArbiter(
+      { ...perception, scores: new Map([[byId("up"), 3]]), uploadFile: "/tmp/cv.pdf" },
+      baseFacts,
+      [candidates.find((c) => c.raw.id === "up") as (typeof candidates)[number]],
+      new AgentState(),
+      { goal: "g", values: [] },
+    );
+    expect(upAct).toMatchObject({ kind: "act", text: "/tmp/cv.pdf" });
+
+    // Low score with activeDialog -> decline; without -> stuck
+    expect(
+      decideWithArbiter(
+        { goalDone: 0, hasBlocker: 0.8, scores: new Map(), destructive: new Map(), fillValue: null, confidence: 0.9 },
+        { ...baseFacts, activeDialog: true },
+        [],
+        new AgentState(),
+        { goal: "g", values: [] },
+      ).kind,
+    ).toBe("decline");
+  });
+});

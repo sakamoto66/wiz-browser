@@ -15,7 +15,7 @@
 | データ | 書く人 | 使う条件 | 使い道 |
 | --- | --- | --- | --- |
 | facts | ホストか人が下書き、ユーザーが承認 | 承認済み | Jev の質問、ホストの計画 |
-| Playbook の手順 | 実行記録の蒸留、操作の記録、手書き | 承認済み | `needs_plan` の `suggested_items` |
+| Playbook の手順 | 実行記録の蒸留、操作の記録、手書き | 承認済み | `plan.notes`（Jev への手順ヒント） |
 | lesson の候補 | ホスト | 使わない。承認すると facts になる | 承認待ちの一覧 |
 | landmarks | 自動 | Jev Vision で探すときだけ | 要素の位置の手がかり |
 | transitions | 自動 | 操作の判断には使わない | 記録と振り返り |
@@ -30,8 +30,8 @@ flowchart LR
     REC["人の操作の記録"] --> DRAFT
     HOSTF["ホスト / 人: facts を書く"] --> DRAFT
     DRAFT -->|"ユーザーの承認"| PB
-    PB -->|"facts"| JEV["Jev"]
-    PB -->|"facts と steps（計画の返答のたび）"| HOST["ホスト"]
+    PB -->|"facts と steps（notes）"| JEV["Jev"]
+    PB -->|"facts（停止時の site_knowledge）"| HOST["ホスト"]
     RUN -->|"transitions landmarks"| MEM[("Site Memory（手元だけ）")]
     MEM -->|"landmarks（Vision のときだけ）"| JEV
     classDef jev fill:#cfe2ff,stroke:#1f6feb,color:#000
@@ -58,9 +58,9 @@ flowchart LR
 
 ### 読み込み
 
-ホストは計画を書くたびに、今のページの facts を受け取る。枠の記号は [計画と実行ループ](planning.md#全体の流れ) と同じで、`PRK` は学習データの照合（`src/service/knowledge.ts` の `refreshFacts`、`siteKnowledge`）を表す。
+`browser_do` は開始時に一致した承認済み Playbook / Site Profile の `facts` と `steps`（`notes`）をそのまま Jev に渡し、停止時のみ現在のページの facts（`site_knowledge`）をホストへ返す。枠の記号は `src/service/knowledge.ts` の `refreshFacts`、`siteKnowledge`（`PRK`）を表す。
 
-1段目: プランニングと再プランニング
+1段目: 開始時・停止時の注入と返却
 
 ```mermaid
 ---
@@ -69,25 +69,22 @@ config:
 ---
 flowchart TD
     U([ユーザの指示]) --> PH1["PH1 ホスト: browser_do goal url"]
-    PH1 --> PB1["PB1 ページを開く<br/>開始 URL で照合し、facts をセッションへ<br/>allowed_domains と read_only はここで固定"]
+    PH1 --> PB1["PB1 ページを開く<br/>開始 URL で照合し、facts と steps（notes）を Plan へ<br/>allowed_domains と read_only はここで固定"]
     PB[("承認済みの Playbook / Site Profile<br/>facts と steps")] --> PB1
-    PB1 --> PRK["PRK 今のページの URL で照合<br/>facts をセッションに追加"]
-    F5([⑤ 再プランニングから]) --> PRK
-    PB2[("承認済みの Playbook / Site Profile<br/>facts と steps")] --> PRK
-    PRK -- "初回・作り直し：facts、steps" --> PR1["PR1 needs_plan<br/>site_knowledge: facts<br/>suggested_items: 手順書の steps"]
-    PRK -- "停止の後：facts" --> FR2["FR2 停止をホストへ返す<br/>site_knowledge: facts"]
-    PR1 -- "facts、手順の下書き" --> PH2["PH2 ホスト LLM: facts を読んで<br/>チェックリストと values を書く・直す"]
-    FR2 -- "facts を含む返答" --> PH2
-    PH2 --> T1b([① プラン実行へ])
-    classDef jev fill:#cfe2ff,stroke:#1f6feb,color:#000
+    PB1 --> T1b([① 4層ループへ])
+    LOOP_STOP(["ループが停止<br/>（done / uncertain 以外）"]) --> PRK["PRK 今のページの URL で照合<br/>facts をセッションに追加"]
+    PB2[("承認済みの Playbook / Site Profile<br/>facts")] --> PRK
+    PRK --> FR2["FR2 停止をホストへ返す<br/>site_knowledge: facts"]
+    FR2 --> PH2["PH2 ホスト: facts を読んで<br/>values / note 等を補い再開"]
+    PH2 --> T1b
     classDef host fill:#ffe0b2,stroke:#e65100,color:#000
     classDef browser fill:#fff9c4,stroke:#f9a825,color:#000
     classDef logic fill:#eceff1,stroke:#607d8b,color:#000
     classDef jump fill:none,stroke:#888,stroke-dasharray:4 3
     class PH1,PH2 host
     class PB1 browser
-    class PRK,PR1,FR2 logic
-    class F5,T1b jump
+    class PRK,FR2,LOOP_STOP logic
+    class T1b jump
 ```
 
 2段目: ステップ実行
@@ -98,35 +95,32 @@ config:
   layout: elk
 ---
 flowchart TD
-    F1([① プラン実行から]) --> ERB{"ERB 次の動作"}
-    ERB -- "項目を選ぶ" --> SJK["SJK Jev: チェック項目の質問<br/>facts"]
-    SJK --> SJJ["SJJ Jev: 操作と対象を選ぶ<br/>facts"]
-    ERB -- "そのまま" --> SJJ
-    SJJ -- "操作" --> SBX["SBX ブラウザ操作"]
-    SJJ -- "NOT_VISIBLE" --> SJZ["EJV SJZ Jev: Vision で探して実行<br/>landmarks"]
+    F1([① 4層ループから]) --> L2P["L2P Jev: 並列知覚（perceive）<br/>service_facts と notes（Playbook steps）を参照"]
+    L2P --> ARB{"Arbiter"}
+    ARB -- "操作" --> SBX["SBX ブラウザ操作"]
+    ARB -- "vision_fallback" --> SJZ["SJZ Jev: Vision で探して実行<br/>landmarks"]
     M2[("Site Memory")] -- "landmarks" --> SJZ
-    SBX --> T1c([① プラン実行へ])
-    SJZ --> T1d([① プラン実行へ])
-    ERB -- "停止" --> T5([⑤ 再プランニングへ])
+    SBX --> T1c([① 4層ループへ])
+    SJZ --> T1d([① 4層ループへ])
+    ARB -- "停止" --> T5([停止・再介入へ])
     classDef jev fill:#cfe2ff,stroke:#1f6feb,color:#000
-    classDef host fill:#ffe0b2,stroke:#e65100,color:#000
     classDef browser fill:#fff9c4,stroke:#f9a825,color:#000
     classDef logic fill:#eceff1,stroke:#607d8b,color:#000
     classDef jump fill:none,stroke:#888,stroke-dasharray:4 3
-    class SJK,SJJ,SJZ jev
+    class L2P,SJZ jev
     class SBX browser
-    class ERB logic
+    class ARB logic
     class F1,T1c,T1d,T5 jump
 ```
 
-| データ | Jev の質問（操作、項目、比較、完了確認など） | Jev Vision | ホスト |
+| データ | Jev の並列知覚（`perceive`） | Jev Vision | ホスト |
 | --- | --- | --- | --- |
-| facts | ○ | × | 計画の返答のたび |
-| Playbook の手順 | チェックリストになった後 | × | `suggested_items` |
+| facts | ○（`service_facts`） | × | 停止時の `site_knowledge` |
+| Playbook の手順 | ○（`notes`） | × | — |
 | landmarks | × | ○ | × |
 | lesson の候補 | × | × | 一覧を求めたときだけ |
 
-- 開始ページの facts は残し、返答を作るときに今のページの分を足す。`playbook` で指定した手順書の facts は常に含める。
+- 開始ページの facts は残し、停止して返答を作るときに今のページの分を足す。`playbook` で指定した手順書の facts と `steps` は常に含める。
 - `WIZ_BROWSER_PLAN_KNOWLEDGE=0` は、ホストへの `site_knowledge` を止める。
 
 ### 書き込み
@@ -150,7 +144,7 @@ flowchart TD
     class OK,K,G logic
 ```
 
-`ok` を足すのは、実行が成功した根拠があるときだけである。根拠は、ホスト自身による `done`、`verify()` の成功、コードが判定できる項目のどれか。`close: true` で Jev の `DONE` だけを根拠に閉じた実行は数えない。
+`ok` を足すのは、実行が成功した根拠があるときだけである。根拠は、ホスト自身による `browser_session(close)`、`verify()` の成功、`browser_do(checks)` がすべて通ったこと（`checks_passed`）のどれか。`checks` なしで `close: true` とした実行は Jev の `DONE` だけが根拠になるため数えない。
 
 承認が要るもの。
 
@@ -213,9 +207,9 @@ flowchart TD
 
 「以前うまくいった操作」を停止の返答に載せても、立て直せた数は変わらなかった。効果のない情報でホストの文脈を増やさないため、Jev にもホストにも見せない。landmarks だけは、DOM で見つからない要素を探す場面に限って使う。
 
-### 手順書は下書きとして渡す
+### 手順書は補助ヒントとして渡す
 
-承認済みの手順を、そのままチェックリストにはしない。サイトが変わっていることがあるので、ホストが今の画面と見比べてから送る。
+承認済みの手順（`steps`）は、`params` を展開した上で `plan.notes` として Jev に渡す。サイトが変わっていることがあるため、固定の命令列ではなく参照ヒントとして使い、実際の画面観測と合わせて操作を選ぶ。
 
 ### サイトを指紋で見分けない
 

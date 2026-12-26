@@ -4,19 +4,17 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { parseKv } from "../research/cli/kv.ts";
-import { createResearchMcpHooks } from "../research/wiz-browser.ts";
 import { Browser } from "../src/browser/index.ts";
 import { TabManager } from "../src/browser/tabs.ts";
 import { CHECK_INCONCLUSIVE, CliExit, deps, OK } from "../src/commands/context.ts";
 import { sleep } from "../src/core/format.ts";
 import { safeUrl } from "../src/core/metrics.ts";
-import { Decision, type Page, type Plan, StalePage } from "../src/core/types.ts";
+import { type PerceptionRequest, StalePage } from "../src/core/types.ts";
 import { home } from "../src/core/workspace.ts";
 import * as engines from "../src/engines/index.ts";
 import { JevPolicy } from "../src/policies/jev.ts";
 import { textBlocks } from "../src/scans/text-blocks.ts";
 import { executeDo } from "../src/service/do.ts";
-import { compareCrossCheck, scanCaps, withPagesOf } from "../src/service/do-scan.ts";
 import { closeAllPersistentSessions, enablePersistentMode, stopAllActiveRecordings } from "../src/service/index.ts";
 import { executeInspect } from "../src/service/inspect.ts";
 import { executePlaybook } from "../src/service/playbook.ts";
@@ -59,7 +57,6 @@ function seedFakeSession(id = "default", overrides: Record<string, unknown> = {}
     },
     plan: {
       goal: "Demo goal",
-      items: [{ id: "s1", what: "Step 1", done_when: "Step 1" }],
       values: [],
       notes: [],
       attempt: 1,
@@ -91,11 +88,14 @@ beforeEach(() => {
       name: "stub",
       calls: [],
       config: () => ({ chooser: "stub" }),
-      choose: async (_page: Page, plan: Plan) => {
-        const decision = new Decision("DONE");
-        decision.itemVerdicts = new Map((plan.ask_done ?? []).map((id) => [id, "MET" as const]));
-        return decision;
-      },
+      perceive: async (req: PerceptionRequest) => ({
+        goalDone: 1,
+        hasBlocker: 0,
+        scores: new Map(req.candidates.map((c) => [c.key, 0])),
+        destructive: new Map(),
+        fillValue: null,
+        confidence: 1,
+      }),
     }) as never;
 });
 
@@ -104,6 +104,22 @@ afterEach(async () => {
   await closeAllPersistentSessions();
   await stopAllActiveRecordings();
   vi.restoreAllMocks();
+});
+
+test("executeDo asks for the helper LLM on a hostless call only", async () => {
+  const factory = vi.fn(() => null);
+  deps.helper = factory;
+  seedFakeSession("hosted");
+  const observe = vi.fn(async () => session.load("hosted")?.page);
+  mockAttach({ observe, fresh: async () => true });
+
+  await executeDo({ session: "hosted" });
+  expect(factory).not.toHaveBeenCalled();
+
+  observe.mockClear();
+  await expect(executeDo({ session: "hosted", hostless: true })).rejects.toThrow("WIZ_BROWSER_HELPER_API_KEY");
+  expect(factory).toHaveBeenCalledOnce();
+  expect(observe).not.toHaveBeenCalled();
 });
 
 test("parseKv validates KEY=VALUE syntax", () => {
@@ -140,11 +156,24 @@ test("executeDo validates conflicting flags, draft playbooks, and attempt limits
   seedFakeSession("limit", { max_attempts: 1, plan: { goal: "g", values: [], notes: [], attempt: 1 } });
   await expect(executeDo({ session: "limit", restart: true })).rejects.toThrow("Attempt limit");
 
-  // Outcome mapping branches (needs_value, needs_human, escalate, stuck, blocked, uncertain, budget, jev_failed)
-  for (const [op, expectedStatus] of [
-    ["NEEDS_HUMAN", "needs_human"],
-    ["ESCALATE", "escalate"],
-    ["BLOCKED", "blocked"],
+  // Outcome mapping branches (needs_human, blocked, stuck)
+  seedFakeSession("out-human", {
+    page: {
+      url: "https://demo.test/login",
+      title: "Sign in",
+      text: "Sign in",
+      w: 1280,
+      h: 720,
+      status: { kind: "sign_in" },
+      actions: [{ id: "p", kind: "fill", node: 1, role: "password", label: "Password" }],
+    },
+  });
+  mockAttach({ observe: async () => session.load("out-human")?.page, fresh: async () => true });
+  expect((await executeDo({ session: "out-human" })).status).toBe("needs_human");
+
+  for (const [hasBlocker, expectedStatus] of [
+    [0.95, "blocked"],
+    [0, "stuck"],
   ] as const) {
     seedFakeSession("out");
     mockAttach({
@@ -156,7 +185,14 @@ test("executeDo validates conflicting flags, draft playbooks, and attempt limits
         name: "stub",
         calls: [],
         config: () => ({ chooser: "stub" }),
-        choose: async () => new Decision(op),
+        perceive: async (req: PerceptionRequest) => ({
+          goalDone: 0,
+          hasBlocker,
+          scores: new Map(req.candidates.map((c) => [c.key, 0])),
+          destructive: new Map(),
+          fillValue: null,
+          confidence: 0.95,
+        }),
       }) as never;
     const res = await executeDo({ session: "out", human_done: true });
     expect(res.status).toBe(expectedStatus);
@@ -232,8 +268,8 @@ test("executeRead, executeVerify, executeInspect, executePlaybook, and executeSe
     "flags",
     "--goal",
     "Updated goal",
-    "--checklist",
-    '[{"id":"step-a","what":"Step A","done_when":"text:Hello"},{"id":"signin","what":"Sign in","done_when":"Signed in.","actor":"human"}]',
+    "--check",
+    "text:Hello",
     "--value",
     "City=Kyoto",
     "--focus",
@@ -351,7 +387,8 @@ test("compactElements shows the format hints and states actionSpace carries, and
   expect(found[0]).toContain('placeholder="DD/MM/YYYY"');
 });
 
-test("browser_do asks for a numeric field's value up front, then runs once the host supplies it", async () => {
+test("browser_do returns needs_value when a field needs a value, then runs once the host supplies it", async () => {
+  let qtyVal = "1";
   seedFakeSession("numeric-missing", {
     page: {
       url: "https://demo.test/notebook",
@@ -366,39 +403,68 @@ test("browser_do asks for a numeric field's value up front, then runs once the h
     },
     plan: {
       goal: "Order 3 Notebooks: set the quantity to 3 and press Place order",
-      items: [{ id: "s1", what: "Set the quantity to 3", done_when: "Set the quantity to 3" }],
       values: [],
       notes: [],
       attempt: 1,
     },
   });
-  mockAttach({ observe: async () => session.load()?.page, fresh: async () => true });
-  let chooseCalls = 0;
+  mockAttach({
+    observe: async () => ({
+      url: "https://demo.test/notebook",
+      title: "Notebook",
+      text: "Notebook Quantity Place order",
+      w: 1280,
+      h: 720,
+      actions: [
+        { id: "q", kind: "fill", node: 1, role: "spinbutton", label: "Quantity", value: qtyVal },
+        { id: "place", kind: "click", node: 2, role: "button", label: "Place order", value: "" },
+      ],
+    }),
+    fresh: async () => true,
+    act: async (action: { label?: string }, _page: unknown, text?: string | null) => {
+      if (action.label === "Quantity" && text) qtyVal = text;
+    },
+  });
+  let perceiveCalls = 0;
   deps.policy = () =>
     ({
       name: "stub",
       calls: [],
       config: () => ({ chooser: "stub" }),
-      choose: async (page: Page, plan: Plan) => {
-        chooseCalls++;
-        // The supplied value is now on the page, as if Jev had filled the field.
-        const field = page.actions?.find((action: { label?: string; value?: string }) => action.label === "Quantity");
-        if (field) field.value = "3";
-        const decision = new Decision("DONE");
-        decision.itemVerdicts = new Map((plan.ask_done ?? []).map((id) => [id, "MET" as const]));
-        return decision;
+      perceive: async (req: PerceptionRequest) => {
+        perceiveCalls++;
+        if (req.facts.numericTarget?.targetReached) {
+          return {
+            goalDone: 0.95,
+            hasBlocker: 0,
+            scores: new Map(req.candidates.map((c) => [c.key, 0])),
+            destructive: new Map(),
+            fillValue: null,
+            confidence: 0.95,
+          };
+        }
+        const qtyCand = req.candidates.find((c) => c.raw.label === "Quantity");
+        const supplied = req.values.find((v) => v.label === "Quantity")?.value ?? null;
+        return {
+          goalDone: 0,
+          hasBlocker: 0,
+          scores: new Map(req.candidates.map((c) => [c.key, c.key === qtyCand?.key ? 4 : 0])),
+          destructive: new Map(),
+          fillValue: supplied,
+          confidence: 0.9,
+        };
       },
     }) as never;
 
   const missing = await executeDo({ session: "numeric-missing" });
   expect(missing.status).toBe("needs_value");
   expect(missing.needs?.field).toMatchObject({ label: "Quantity", value: "1" });
-  expect(missing.needs?.why).toContain("no value for it");
-  expect(chooseCalls).toBe(0);
+  expect(missing.needs?.why).toContain("no value from the plan fits this field");
+  expect(perceiveCalls).toBe(1);
 
   const supplied = await executeDo({ session: "numeric-missing", values: { Quantity: "3" } });
   expect(supplied.status).toBe("done");
-  expect(chooseCalls).toBeGreaterThan(0);
+  expect(perceiveCalls).toBeGreaterThanOrEqual(2);
 });
 
 test("MCP-exit fallback closes open sessions via resolver, checks SiteMemory confirmation rules, and deduplicates concurrent close", async () => {
@@ -568,7 +634,17 @@ test("a session whose tabs all closed is recorded with snake_case evidence and s
       name: "stub",
       calls: [],
       config: () => ({ chooser: "stub" }),
-      choose: async () => new Decision("CLICK", doState.page.actions[0]),
+      perceive: async (req: PerceptionRequest) => {
+        const key = req.candidates[0]?.key ?? "A1";
+        return {
+          goalDone: 0,
+          hasBlocker: 0,
+          scores: new Map(req.candidates.map((c) => [c.key, c.key === key ? 4 : 0])),
+          destructive: new Map(),
+          fillValue: null,
+          confidence: 0.9,
+        };
+      },
     }) as never;
   enablePersistentMode(true);
   await expect(executeDo({ session: "do-self-closed", goal: "Click Save" })).rejects.toThrow("Every tab is closed");
@@ -760,13 +836,14 @@ test("executePlaybook handles site CRUD, from_log, migrate, and recording lifecy
   expect(syncRec.playbook?.id).toBe("portal/syncrec");
 });
 
-test("a new session with a goal and no steps returns needs_plan, then runs the items from the same session", async () => {
+test("a new session with a goal executes immediately in 1 call and verifies inline checks", async () => {
   deps.startChrome = async () => ({ pid: 99991, port: 44441, engine: "chrome" }) as never;
+  let pageText = "Pending";
   mockAttach({
     observe: async () => ({
       url: "https://demo.test/form",
       title: "Form",
-      text: "Saved",
+      text: pageText,
       w: 1280,
       h: 720,
       actions: [
@@ -776,146 +853,102 @@ test("a new session with a goal and no steps returns needs_plan, then runs the i
       ],
     }),
     fresh: async () => true,
+    act: async () => {
+      pageText = "Saved";
+    },
   });
 
-  const first = await executeDo({ session: "needs-plan", url: "https://demo.test/form", goal: "Save the form" });
-  expect(first.status).toBe("needs_plan");
-  expect(first.checklist).toBeUndefined();
-  expect(first.plan_request?.goal).toBe("Save the form");
-  expect(first.plan_request?.url).toBe("https://demo.test/form");
-  // The password field is never listed, and its value is never read.
-  expect(first.plan_request?.fields).toEqual([
-    { kind: "fill", label: "Name", role: "textbox", placeholder: "Your name" },
-  ]);
-  expect(first.plan_request?.format.join("\n")).toContain("done_when");
-  expect(first.plan_request?.page_evidence).toEqual({
-    scrollable: false,
-    pagination_controls: [],
-    terminal_markers: [],
-    visible_actions: 3,
-  });
-  expect(first.plan_request?.suggested_items).toBeUndefined();
-  expect(session.load("needs-plan")?.plan.items).toBeUndefined();
+  // Step 1 prematurely says goalDone=0.95 (rejected by verifyChecks), step 2 clicks Save, step 3 passes verifyChecks.
+  let callCount = 0;
+  deps.policy = () =>
+    ({
+      name: "stub",
+      calls: [],
+      config: () => ({ chooser: "stub" }),
+      perceive: async (req: PerceptionRequest) => {
+        callCount++;
+        const saveCand = req.candidates.find((c) => c.raw.label === "Save");
+        if (callCount === 2 && saveCand) {
+          return {
+            goalDone: 0,
+            hasBlocker: 0,
+            scores: new Map(req.candidates.map((c) => [c.key, c.key === saveCand.key ? 4 : 0])),
+            destructive: new Map(),
+            fillValue: null,
+            confidence: 0.95,
+          };
+        }
+        return {
+          goalDone: 0.95,
+          hasBlocker: 0,
+          scores: new Map(req.candidates.map((c) => [c.key, 0])),
+          destructive: new Map(),
+          fillValue: null,
+          confidence: 0.95,
+        };
+      },
+    }) as never;
 
-  const second = await executeDo({
-    session: "needs-plan",
-    checklist: [{ id: "saved", what: "The form is saved", done_when: "text:Saved" }],
-  });
-  expect(second.status).toBe("done");
-  expect(second.checklist).toEqual({ done: ["saved"], open: [] });
-
-  const rejected = await executeDo({ session: "needs-plan", checklist: [{ id: "saved", what: "", done_when: "" }] });
-  expect(rejected.status).toBe("needs_plan");
-  expect(rejected.needs?.why).toContain("items were rejected");
-  expect(rejected.needs?.why).toContain("has no what");
-  expect(rejected.plan_request?.format.join("\n")).toContain("done_when");
-  const secondCorrection = await executeDo({
-    session: "needs-plan",
-    checklist: [{ id: "saved", what: "", done_when: "" }],
-  });
-  expect(secondCorrection.status).toBe("needs_plan");
-  const beyondLimit = await executeDo({ session: "needs-plan", checklist: [{ id: "saved", what: "", done_when: "" }] });
-  expect(beyondLimit.status).toBe("plan_invalid");
-});
-
-test("needs_plan on a whole-list page carries list evidence and a suggested skeleton", async () => {
-  deps.startChrome = async () => ({ pid: 99992, port: 44442, engine: "chrome" }) as never;
-  mockAttach({
-    observe: async () => ({
-      url: "https://demo.test/plans",
-      title: "Plans",
-      text: "Plans\nAlpha €30\nBeta €21\nAll plans are shown.",
-      w: 1280,
-      h: 720,
-      scroll: { y: 0, height: 3000 },
-      actions: [
-        { id: "n", kind: "click", node: 1, role: "button", label: "Next page" },
-        { id: "c", kind: "click", node: 2, role: "button", label: "Choose Alpha" },
-      ],
-    }),
-    fresh: async () => true,
-  });
-
-  const first = await executeDo({
-    session: "needs-plan-list",
-    url: "https://demo.test/plans",
-    goal: "Choose the plan with the lowest monthly price among all plans",
-  });
-  expect(first.status).toBe("needs_plan");
-  expect(first.plan_request?.page_evidence).toEqual({
-    scrollable: true,
-    pagination_controls: ["Next page"],
-    terminal_markers: ["All plans are shown."],
-    visible_actions: 2,
-  });
-  const suggested = first.plan_request?.suggested_items ?? [];
-  expect(suggested.map((item) => item.id)).toEqual(["collect_all", "find_best", "choose_best"]);
-  expect(suggested[0]?.kind).toBe("collect");
-  expect(suggested[0]?.done_when).toBe("text:All plans are shown.");
-  expect(suggested[0]?.kind_args?.max_pages).toBe(25);
-  expect(suggested[0]?.kind_args?.max_scrolls).toBeUndefined();
-  expect(suggested[2]?.requires).toEqual(["collect_all", "find_best"]);
-});
-
-test("via_mcp first call on a new session always pauses at needs_plan, then runs the resent checklist", async () => {
-  deps.startChrome = async () => ({ pid: 99997, port: 44446, engine: "chrome" }) as never;
-  mockAttach({
-    observe: async () => ({
-      url: "https://demo.test/form",
-      title: "Form",
-      text: "Saved",
-      w: 1280,
-      h: 720,
-      actions: [
-        { id: "f", kind: "fill", node: 1, role: "textbox", label: "Name", placeholder: "Your name" },
-        { id: "c", kind: "click", node: 3, role: "button", label: "Save" },
-      ],
-    }),
-    fresh: async () => true,
-  });
-
-  const first = await executeDo({
-    session: "forced-plan",
-    via_mcp: true,
+  const res = await executeDo({
+    session: "one-call-checks",
     url: "https://demo.test/form",
     goal: "Save the form",
-    checklist: [{ id: "saved", what: "The form is saved", done_when: "text:Saved" }],
+    checks: ["text:Saved"],
   });
-  expect(first.status).toBe("needs_plan");
-  expect(first.needs?.why).toContain("first call on a new session");
-  expect(first.plan_request?.fields).toEqual([
-    { kind: "fill", label: "Name", role: "textbox", placeholder: "Your name" },
-  ]);
-  expect(session.load("forced-plan")?.plan.items).toEqual([]);
-
-  const second = await executeDo({
-    session: "forced-plan",
-    via_mcp: true,
-    checklist: [{ id: "saved", what: "The form is saved", done_when: "text:Saved" }],
-  });
-  expect(second.status).toBe("done");
-  expect(second.checklist).toEqual({ done: ["saved"], open: [] });
+  expect(res.status).toBe("done");
+  expect(session.load("one-call-checks")?.checks_passed).toBe(true);
 });
 
 test("a repeat browser_do on an unchanged page returns a delta instead of resending text", async () => {
   deps.startChrome = async () => ({ pid: 99995, port: 44444, engine: "chrome" }) as never;
+  let clicked = false;
   mockAttach({
     observe: async () => ({
       url: "https://demo.test/form",
       title: "Form",
-      text: "Saved",
+      text: clicked ? "Saved" : "Ready",
       w: 1280,
       h: 720,
       actions: [{ id: "c", kind: "click", node: 3, role: "button", label: "Save" }],
     }),
     fresh: async () => true,
+    act: async () => {
+      clicked = true;
+    },
   });
+  deps.policy = () =>
+    ({
+      name: "stub",
+      calls: [],
+      config: () => ({ chooser: "stub" }),
+      perceive: async (req: PerceptionRequest) => {
+        if (!clicked) {
+          const saveCand = req.candidates.find((c) => c.raw.label === "Save");
+          return {
+            goalDone: 0,
+            hasBlocker: 0,
+            scores: new Map(req.candidates.map((c) => [c.key, c.key === saveCand?.key ? 4 : 0])),
+            destructive: new Map(),
+            fillValue: null,
+            confidence: 0.95,
+          };
+        }
+        return {
+          goalDone: 0.95,
+          hasBlocker: 0,
+          scores: new Map(req.candidates.map((c) => [c.key, 0])),
+          destructive: new Map(),
+          fillValue: null,
+          confidence: 0.95,
+        };
+      },
+    }) as never;
 
   const first = await executeDo({
     session: "delta-return",
     url: "https://demo.test/form",
     goal: "Save the form",
-    checklist: [{ id: "saved", what: "The form is saved", done_when: "text:Saved" }],
+    checks: ["text:Saved"],
   });
   expect(first.status).toBe("done");
   expect(first.text).toContain("Saved");
@@ -924,297 +957,8 @@ test("a repeat browser_do on an unchanged page returns a delta instead of resend
   expect(second.status).toBe("done");
   expect(second.delta?.page_text_changed).toBe(false);
   expect(second.delta?.text_unchanged).toBe(true);
-  expect(second.delta?.checklist_newly_done).toEqual([]);
   expect(second.text).toBeUndefined();
   expect(second.elements).toBeUndefined();
-});
-
-test("checklist_edits replans by delta and invalid edits keep the old checklist", async () => {
-  deps.startChrome = async () => ({ pid: 99994, port: 44443, engine: "chrome" }) as never;
-  mockAttach({
-    observe: async () => ({
-      url: "https://demo.test/form",
-      title: "Form",
-      text: "Saved",
-      w: 1280,
-      h: 720,
-      actions: [{ id: "c", kind: "click", node: 3, role: "button", label: "Save" }],
-    }),
-    fresh: async () => true,
-  });
-
-  const first = await executeDo({
-    session: "needs-plan-edit",
-    url: "https://demo.test/form",
-    goal: "Save the form",
-    checklist: [
-      { id: "saved", what: "The form is saved", done_when: "text:Saved" },
-      { id: "extra", what: "An extra thing", done_when: "text:Saved" },
-    ],
-  });
-  expect(first.status).toBe("done");
-  expect(session.load("needs-plan-edit")?.plan.items?.map((entry: { id: string }) => entry.id)).toEqual([
-    "saved",
-    "extra",
-  ]);
-
-  const edited = await executeDo({
-    session: "needs-plan-edit",
-    checklist_edits: {
-      exempt: ["extra"],
-      upsert: [{ id: "saved", what: "The form is saved for sure", done_when: "text:Saved" }],
-    },
-  });
-  expect(edited.status).toBe("done");
-  const plan = session.load("needs-plan-edit")?.plan;
-  expect(plan?.items?.map((entry: { id: string }) => entry.id)).toEqual(["saved"]);
-  expect(plan?.items?.[0]?.what).toBe("The form is saved for sure");
-
-  const rejected = await executeDo({
-    session: "needs-plan-edit",
-    checklist_edits: { upsert: [{ id: "saved", what: "", done_when: "" }] },
-  });
-  expect(rejected.status).toBe("needs_plan");
-  expect(rejected.needs?.why).toContain("has no what");
-  expect(session.load("needs-plan-edit")?.plan.items?.map((entry: { id: string }) => entry.id)).toEqual(["saved"]);
-  expect(session.load("needs-plan-edit")?.plan.items?.[0]?.what).toBe("The form is saved for sure");
-});
-
-test("restricted research hooks refuse close(done) with open items; exempted close records them", async () => {
-  const guardState = seedFakeSession("done-guard", {
-    page: { url: "https://demo.test/", title: "Demo", text: "Saved", w: 1280, h: 720, actions: [] },
-    plan: {
-      goal: "Save the form",
-      values: [],
-      notes: [],
-      attempt: 1,
-      items: [
-        { id: "saved", what: "The form is saved", done_when: "text:Saved" },
-        { id: "extra", what: "An extra thing", done_when: "text:Missing" },
-      ],
-      collected: { criterion: "every plan", items: [], matched: 0, seen: 20, rounds: 3, stopped: "limit" },
-    },
-  });
-
-  const hooks = createResearchMcpHooks(null, { restricted: true });
-  const beforeTool = hooks.beforeTool;
-  if (!beforeTool) throw new Error("research hooks must provide beforeTool");
-  await expect(
-    beforeTool("browser_session", { action: "close", session: "done-guard", status: "done" }),
-  ).rejects.toThrow("open checklist items: extra");
-  await expect(
-    beforeTool("browser_session", { action: "close", session: "done-guard", status: "done" }),
-  ).rejects.toThrow("collected seen=20 stopped=limit");
-  await expect(
-    beforeTool("browser_session", {
-      action: "close",
-      session: "done-guard",
-      status: "done",
-      exempt_items: ["extra"],
-    }),
-  ).resolves.toBeTruthy();
-  expect(session.load("done-guard")).not.toBeNull();
-
-  const closed = await executeSession({
-    action: "close",
-    session: "done-guard",
-    status: "done",
-    exempt_items: ["extra"],
-    reason: "Extra is not required by the goal",
-  });
-  expect(closed.status).toBe("done");
-  const end = readFileSync(guardState.log, "utf8")
-    .trim()
-    .split("\n")
-    .map((line) => JSON.parse(line))
-    .find((entry) => entry.type === "run_end");
-  expect(end?.exempted_items).toEqual(["extra"]);
-
-  seedFakeSession("blocked-guard", {
-    plan: {
-      goal: "Save the form",
-      values: [],
-      notes: [],
-      attempt: 1,
-      items: [{ id: "extra", what: "An extra thing", done_when: "text:Missing" }],
-    },
-  });
-  const blocked = await executeSession({ action: "close", session: "blocked-guard", status: "blocked" });
-  expect(blocked.status).toBe("blocked");
-});
-
-test("a compare item without more reads the pages of the collect item it comes after", () => {
-  const base = { what: "w", done_when: "d" };
-  const collect = {
-    ...base,
-    id: "scan",
-    kind: "collect" as const,
-    kind_args: { criterion: "rows", more: "press Next", max_pages: 7 },
-  };
-  const compare = {
-    ...base,
-    id: "best",
-    kind: "compare" as const,
-    requires: ["scan"],
-    kind_args: { criterion: "lowest" },
-  };
-  expect(withPagesOf(compare, [collect, compare]).kind_args).toEqual({
-    criterion: "lowest",
-    more: "press Next",
-    max_pages: 7,
-  });
-  const own = { ...compare, kind_args: { criterion: "lowest", more: "show more" } };
-  expect(withPagesOf(own, [collect, own])).toBe(own);
-  const apart = { ...compare, requires: [] };
-  expect(withPagesOf(apart, [collect, apart])).toBe(apart);
-});
-
-test("compareCrossCheck tells the host that a compare item without more saw only the page in view", () => {
-  const rows = ["Pyrite €30", "Tuff €11"];
-  const without = compareCrossCheck("lowest monthly price", "Choose Pyrite", rows, "find-lowest");
-  expect(without.ok).toBe(false);
-  expect(without.detail).toContain('item "find-lowest" has no kind_args.more');
-  expect(without.detail).toContain("only the page in view");
-  expect(compareCrossCheck("lowest monthly price", "Choose Pyrite", rows).detail).not.toContain("kind_args.more");
-  expect(compareCrossCheck("lowest monthly price", "Choose Tuff", rows, "find-lowest")).toEqual({
-    checked: true,
-    ok: true,
-  });
-});
-
-test("compareCrossCheck rejects a best entry whose price is not the collected extremum", () => {
-  const rows = ["Pyrite 200 GB €22", "Garnet 20 GB €21", "Tuff 200 GB €11", "Basalt 50 GB €27"];
-  expect(compareCrossCheck("lowest monthly price", "Choose Pyrite", rows).ok).toBe(false);
-  expect(compareCrossCheck("lowest monthly price", "Choose Pyrite", rows).detail).toContain(
-    "lowest collected price (11)",
-  );
-  expect(compareCrossCheck("lowest monthly price", "Choose Tuff — Tuff 200 GB €11 Choose Tuff", rows)).toEqual({
-    checked: true,
-    ok: true,
-  });
-  // A tie at the extremum also passes.
-  expect(compareCrossCheck("lowest monthly price", "Choose Garnet", ["Garnet €11", "Tuff €11"]).ok).toBe(true);
-  expect(compareCrossCheck("highest monthly price", "Choose Basalt", rows).ok).toBe(true);
-  // No currency amounts or no superlative direction: left unchecked.
-  expect(compareCrossCheck("lowest monthly price", "Choose Pyrite", ["Pyrite", "Tuff"])).toEqual({
-    checked: false,
-    ok: true,
-  });
-  expect(compareCrossCheck("best for families", "Choose Pyrite", rows)).toEqual({ checked: false, ok: true });
-  expect(compareCrossCheck("lowest monthly price", null, rows)).toEqual({ checked: false, ok: true });
-});
-
-test("needs_plan on a search goal suggests an event search item gated on the term", async () => {
-  deps.startChrome = async () => ({ pid: 99996, port: 44445, engine: "chrome" }) as never;
-  mockAttach({
-    observe: async () => ({
-      url: "https://demo.test/stays",
-      title: "Stays",
-      text: "Find a stay",
-      w: 1280,
-      h: 720,
-      actions: [
-        { id: "d", kind: "fill", node: 1, role: "searchbox", label: "Destination" },
-        { id: "s", kind: "click", node: 2, role: "button", label: "Find stays" },
-      ],
-    }),
-    fresh: async () => true,
-  });
-
-  const first = await executeDo({
-    session: "needs-plan-search",
-    url: "https://demo.test/stays",
-    goal: "Search for Lisbon, set the category to Design and turn on Free cancellation, then open Casa Flora",
-  });
-  expect(first.status).toBe("needs_plan");
-  const suggested = first.plan_request?.suggested_items ?? [];
-  expect(suggested.map((item) => item.id)).toEqual(["search_submit", "goal_state"]);
-  expect(suggested[0]?.done_when).toBe("text:Lisbon");
-  expect(suggested[0]?.type).toBe("event");
-  expect(suggested[1]?.requires).toEqual(["search_submit"]);
-});
-
-test("scanCaps clamps host-set scan budgets to the service ceilings", () => {
-  const base = { id: "scan", what: "Scan the list", done_when: "Done" };
-  expect(scanCaps({ ...base, kind: "collect" })).toEqual({ maxPages: undefined, maxScrolls: undefined });
-  expect(scanCaps({ ...base, kind: "collect", kind_args: { max_pages: 25, max_scrolls: 300 } })).toEqual({
-    maxPages: 25,
-    maxScrolls: 300,
-  });
-  expect(scanCaps({ ...base, kind: "collect", kind_args: { max_pages: 999, max_scrolls: 0.7 } })).toEqual({
-    maxPages: 50,
-    maxScrolls: 1,
-  });
-});
-
-test("a host item is explicitly completed before its dependent browser item becomes ready", async () => {
-  vi.stubEnv("TYPESAFE_API_KEY", "test");
-  deps.startChrome = async () => ({ pid: 99993, port: 44443, engine: "chrome" }) as never;
-  mockAttach({
-    observe: async () => ({
-      url: "https://demo.test/summary",
-      title: "Summary",
-      text: "Saved",
-      w: 1280,
-      h: 720,
-      actions: [{ id: "c", kind: "click", node: 1, role: "button", label: "Submit" }],
-    }),
-    fresh: async () => true,
-  });
-  const items = [
-    {
-      id: "total",
-      what: "Calculate the total outside the browser",
-      done_when: "The host has calculated the total",
-      actor: "host" as const,
-      type: "event" as const,
-    },
-    { id: "saved", what: "The total is submitted", done_when: "text:Saved", requires: ["total"] },
-  ];
-  const first = await executeDo({ session: "host-item", url: "https://demo.test/summary", goal: "Submit the total" });
-  expect(first.status).toBe("needs_plan");
-  const handedOff = await executeDo({ session: "host-item", checklist: items });
-  expect(handedOff.status).toBe("escalate");
-  expect(handedOff.needs?.pending_items).toEqual(["total"]);
-  expect(handedOff.checklist?.open[0]).toMatchObject({ id: "total", actor: "host", mark: "ready" });
-
-  const resumed = await executeDo({
-    session: "host-item",
-    completed_items: ["total"],
-    values: { Total: "42" },
-  });
-  expect(resumed.status).toBe("done");
-  expect(resumed.checklist?.done).toEqual(["total", "saved"]);
-});
-
-test("human_done completes only the human checklist item handed off for manual work", async () => {
-  vi.stubEnv("TYPESAFE_API_KEY", "test");
-  deps.startChrome = async () => ({ pid: 99994, port: 44444, engine: "chrome" }) as never;
-  let pageText = "Sign in";
-  mockAttach({
-    observe: async () => ({
-      url: "https://demo.test/login",
-      title: "Sign in",
-      text: pageText,
-      w: 1280,
-      h: 720,
-      actions: [{ id: "f", kind: "fill", node: 1, role: "password", label: "Password" }],
-    }),
-    fresh: async () => true,
-  });
-  const first = await executeDo({ session: "human-item", url: "https://demo.test/login", goal: "Sign in" });
-  expect(first.status).toBe("needs_plan");
-  const handedOff = await executeDo({
-    session: "human-item",
-    checklist: [{ id: "signin", what: "Sign in", done_when: "text:Signed in", actor: "human", type: "event" }],
-  });
-  expect(handedOff.status).toBe("needs_human");
-  expect(handedOff.needs?.pending_items).toEqual(["signin"]);
-
-  pageText = "Signed in";
-  const resumed = await executeDo({ session: "human-item", human_done: true });
-  expect(resumed.status).toBe("done");
-  expect(resumed.checklist?.done).toEqual(["signin"]);
 });
 
 test("executeDo enforces explicit allowed_domains only, safely skips unmet-param auto-match, and resolves local relative URLs", async () => {
@@ -1313,7 +1057,7 @@ test("executeDo enforces explicit allowed_domains only, safely skips unmet-param
   const autoRes = await executeDo({
     url: "local.html",
     goal: "Search books",
-    checklist: [{ id: "search", what: "Search books", done_when: "text:Local" }],
+    checks: ["text:Local"],
   });
   expect(autoRes.status).toBe("done");
   expect(autoRes.matched_site).toBe("local");
@@ -1504,11 +1248,16 @@ test("Round 2 hardening: shutdown parallel/catch/har_error/SiteMemory guards, ha
       name: "stub",
       calls: [],
       config: () => ({ chooser: "stub" }),
-      choose: async (_page: Page, plan: Plan) => {
+      perceive: async (req: PerceptionRequest) => {
         markAllPagesClosed("do-close-self", "https://demo.test/self");
-        const decision = new Decision("DONE");
-        decision.itemVerdicts = new Map((plan.ask_done ?? []).map((id) => [id, "MET" as const]));
-        return decision;
+        return {
+          goalDone: 1,
+          hasBlocker: 0,
+          scores: new Map(req.candidates.map((c) => [c.key, 0])),
+          destructive: new Map(),
+          fillValue: null,
+          confidence: 1,
+        };
       },
     }) as never;
   const doSelfRes = await executeDo(
@@ -1535,11 +1284,16 @@ test("Round 2 hardening: shutdown parallel/catch/har_error/SiteMemory guards, ha
       name: "stub",
       calls: [],
       config: () => ({ chooser: "stub" }),
-      choose: async (_page: Page, plan: Plan) => {
+      perceive: async (req: PerceptionRequest) => {
         session.clear("do-already-closed");
-        const decision = new Decision("DONE");
-        decision.itemVerdicts = new Map((plan.ask_done ?? []).map((id) => [id, "MET" as const]));
-        return decision;
+        return {
+          goalDone: 1,
+          hasBlocker: 0,
+          scores: new Map(req.candidates.map((c) => [c.key, 0])),
+          destructive: new Map(),
+          fillValue: null,
+          confidence: 1,
+        };
       },
     }) as never;
   const raceRes = await executeDo({ session: "do-already-closed", close: true });
@@ -1673,19 +1427,15 @@ test("Round 3 hardening: SiteMemory shutdown+null skip, resolveHooks throw, safe
   await expect(emptyTabs.rememberedTab({ pages: () => [] } as never)).rejects.toThrow("Every tab is closed");
 });
 
-test("site memory counts a done close as worked unless it only follows Jev's DONE without a code-judged item", async () => {
+test("site memory counts a done close as worked unless unconfirmed without checks_passed", async () => {
   const worked = (host: string) => new SiteMemory().hosts().find((h) => h.host === host)?.worked;
-  const closeAs = async (
-    host: string,
-    input: { unconfirmed?: boolean },
-    items?: { id: string; what: string; done_when: string }[],
-  ) => {
+  const closeAs = async (host: string, input: { unconfirmed?: boolean }, checksPassed = false) => {
     const url = `https://${host}/`;
     new SiteMemory().record({ from: url, to: `${url}next`, kind: "click", label: "Go", changed: true });
     const state = seedFakeSession(host.replace(".test", ""), {
       history: [{ step: 1, attempt: 1, kind: "click", action: "Go", url, page_changed: true }],
+      checks_passed: checksPassed,
     });
-    if (items) state.plan.items = items;
     session.save(state);
     mockAttach({ observe: async () => state.page });
     await executeSession({ action: "close", session: host.replace(".test", ""), status: "done", ...input });
@@ -1694,17 +1444,14 @@ test("site memory counts a done close as worked unless it only follows Jev's DON
   await closeAs("host-says.test", {});
   expect(worked("host-says.test")).toBe(1);
 
-  await closeAs("jev-only.test", { unconfirmed: true });
+  await closeAs("jev-only.test", { unconfirmed: true }, false);
   expect(worked("jev-only.test")).toBe(0);
 
-  await closeAs("sentence.test", { unconfirmed: true }, [{ id: "a", what: "A", done_when: "The order is placed" }]);
-  expect(worked("sentence.test")).toBe(0);
-
-  await closeAs("checked.test", { unconfirmed: true }, [{ id: "a", what: "A", done_when: "text:Order placed" }]);
+  await closeAs("checked.test", { unconfirmed: true }, true);
   expect(worked("checked.test")).toBe(1);
 });
 
-test("over MCP an approved playbook's steps are a draft for the host, and a stop carries what is known", async () => {
+test("an approved playbook injects steps and facts immediately on the first call, and a stop carries site knowledge", async () => {
   deps.startChrome = async () => ({ pid: 99994, port: 44443, engine: "chrome" }) as never;
   mockAttach({
     observe: async () => ({ url: "https://steps.test/", title: "Steps", text: "Go", w: 1280, h: 720, actions: [] }),
@@ -1726,31 +1473,26 @@ test("over MCP an approved playbook's steps are a draft for the host, and a stop
     },
     "user",
   );
+  deps.policy = () =>
+    ({
+      name: "stub",
+      calls: [],
+      config: () => ({ chooser: "stub" }),
+      perceive: async () => ({
+        goalDone: 0,
+        hasBlocker: 0.9,
+        scores: new Map(),
+        destructive: new Map(),
+        fillValue: null,
+        confidence: 0.9,
+      }),
+    }) as never;
 
-  const first = await executeDo({ session: "steps", via_mcp: true, playbook: "steps/go" });
-  expect(first.status).toBe("needs_plan");
-  expect(first.plan_request?.suggested_items?.map((item) => [item.what, item.actor])).toEqual([
-    ["Open the terms", "agent"],
-    ["Sign the terms", "human"],
-  ]);
-  expect(first.plan_request?.site_knowledge?.facts).toEqual(["Terms first"]);
-
-  const stopped = await executeDo({
-    session: "steps",
-    via_mcp: true,
-    checklist: [{ id: "sign", what: "The terms are signed", done_when: "text:Signed", actor: "human" }],
-  });
-  expect(stopped.status).not.toBe("done");
+  const stopped = await executeDo({ session: "steps", playbook: "steps/go" });
+  expect(stopped.status).toBe("blocked");
   expect(stopped.site_knowledge?.facts).toEqual(["Terms first"]);
-
-  // A checklist sent with the first call is dropped, and must not come back as the playbook's steps.
-  const early = await executeDo({
-    session: "early",
-    via_mcp: true,
-    playbook: "steps/go",
-    checklist: [{ id: "own", what: "The host's own plan", done_when: "text:Own" }],
-  });
-  expect(early.plan_request?.suggested_items?.map((item) => item.what)).toEqual(["Open the terms", "Sign the terms"]);
+  expect(session.load("steps")?.plan.notes).toEqual(["Open the terms", "[person] Sign the terms"]);
+  expect(session.load("steps")?.plan.service?.facts).toEqual(["Terms first"]);
 });
 
 test("a session whose browser refuses the connection says to close it and start a new one", async () => {

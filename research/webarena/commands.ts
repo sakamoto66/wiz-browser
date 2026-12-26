@@ -51,21 +51,8 @@ async function commandStart(args: string[], io: IO): Promise<number> {
     { dataset: values.dataset, config: values.config, explicitAuth, io, watch: false, sessionId: sid },
   );
 
-  const hasItems = forwarded.some((arg) => /^--checklist(=|$)/.test(arg));
   const code = await startWatched(
-    [
-      "do",
-      "--goal",
-      task.intent,
-      "--url",
-      task.start_urls[0],
-      "--har",
-      harPath,
-      ...(hasItems
-        ? []
-        : ["--checklist", JSON.stringify([{ id: "goal", what: task.intent, done_when: "The goal is achieved." }])]),
-      ...forwarded,
-    ],
+    ["do", "--goal", task.intent, "--url", task.start_urls[0], "--har", harPath, ...forwarded],
     io,
     hooks,
   );

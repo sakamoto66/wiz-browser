@@ -21,7 +21,7 @@ describe("host instructions in the run log", () => {
       {
         params: { price_min: "100000" },
         values: { 価格設定: "100000", 数量: "2" },
-        checklist: [{ id: "a100000", what: "下限が100000", done_when: "url:pdf_pr=100000-", requires: ["b"] }],
+        checks: ["url:pdf_pr=100000-", "text:下限が100000"],
         note: "100000 の次に (1.5) を入れる",
       },
       [{ label: "メモ", value: "(1.5)" }],
@@ -31,7 +31,7 @@ describe("host instructions in the run log", () => {
       type: "host_input",
       value_labels: ["価格設定", "数量"],
       param_names: ["price_min"],
-      checklist: [{ id: "a100000", what: "下限が{price_min}", done_when: "url:pdf_pr={price_min}-", requires: ["b"] }],
+      checks: ["url:pdf_pr={price_min}-", "text:下限が{price_min}"],
       note: "{price_min} の次に {メモ} を入れる",
     });
   });

@@ -1,0 +1,297 @@
+/** Unit tests for Layer 1 (`dom-facts.ts`, `diff.ts`, `candidates.ts`, `state.ts`) and `guards.ts` 0-step latch regression. */
+
+import { describe, expect, test } from "vitest";
+import {
+  buildAllUsableCandidates,
+  classifyZone,
+  selectBalancedCandidates,
+  summarizeZones,
+} from "../src/agent/facts/candidates.ts";
+import { actionSig, computeLastActionDiff } from "../src/agent/facts/diff.ts";
+import {
+  extractDateFacts,
+  extractDomFacts,
+  extractNumericTarget,
+  extractScrollRegions,
+  isStrictSignInGate,
+} from "../src/agent/facts/dom-facts.ts";
+import { missingValue, revealedNewContent, stopReason } from "../src/agent/guards.ts";
+import { Budget } from "../src/agent/outcomes.ts";
+import { AgentState } from "../src/agent/state.ts";
+import { type Action, Decision, type HistoryEntry, type Page } from "../src/core/types.ts";
+
+describe("candidates: 9 semantic UI zones & balanced selection", () => {
+  test("classifyZone classifies controls into all 9 ZoneKinds", () => {
+    expect(classifyZone({ kind: "fill", role: "searchbox", label: "Search catalog" })).toBe("HEADER_SEARCH");
+    expect(classifyZone({ kind: "click", role: "button", label: "Search" })).toBe("HEADER_SEARCH");
+    expect(classifyZone({ kind: "hover", role: "menuitem", label: "Electronics" })).toBe("CATEGORY_MENU");
+    expect(classifyZone({ kind: "click", label: "$10 - $20", context: "Shopping Options" })).toBe("SIDEBAR_FILTERS");
+    expect(classifyZone({ kind: "click", label: "Set Ascending Direction" })).toBe("TOOLBAR_SORT");
+    expect(classifyZone({ kind: "select", label: "Sort By → Price" })).toBe("TOOLBAR_SORT");
+    expect(classifyZone({ kind: "click", label: "My Orders" })).toBe("ACCOUNT_ORDERS");
+    expect(classifyZone({ kind: "fill", role: "textbox", label: "Email" })).toBe("FORMS_INPUTS");
+    expect(classifyZone({ kind: "click", role: "tab", label: "Reviews 5" })).toBe("PAGINATION_TABS");
+    expect(classifyZone({ kind: "click", region: "footer", label: "Privacy Policy" })).toBe("FOOTER");
+    expect(classifyZone({ kind: "click", role: "button", label: "Add to Cart" })).toBe("MAIN_CONTENT");
+  });
+
+  test("buildAllUsableCandidates filters wait/skip links, deduplicates giant selects, masks passwords, and keeps metadata", () => {
+    const actions: Action[] = [
+      { id: "w", kind: "wait", label: "Wait" },
+      { id: "sk", kind: "click", node: 1, label: "Skip to main content" },
+      { id: "pw", kind: "fill", node: 2, role: "password", label: "Password", value: "s3cr3t" },
+      { id: "f", kind: "fill", node: 3, role: "textbox", label: "Qty", value: "1", placeholder: "1..9" },
+      { id: "s1", kind: "select", node: 4, label: "Country → France", current_value: "Japan" },
+      { id: "s2", kind: "select", node: 4, label: "Country → Germany", current_value: "Japan" },
+      { id: "s3", kind: "select", node: 4, label: "Country → Italy", current_value: "Japan" },
+      { id: "s4", kind: "select", node: 4, label: "Country → Portugal", current_value: "Japan" },
+      { id: "s5", kind: "select", node: 4, label: "Country → Price", current_value: "Japan" },
+      { id: "hv", kind: "click", node: 5, label: "Submenu Item" },
+    ];
+    const usable = buildAllUsableCandidates(
+      actions,
+      "Ship to Portugal",
+      new Set(["click:Submenu Item"]),
+      new Map([["click:Submenu Item", 2]]),
+      new Set(["Qty"]),
+    );
+    expect(usable.map((u) => u.raw.id)).toEqual(["pw", "f", "s1", "s2", "s4", "s5", "hv"]);
+    expect(usable[0].summary).not.toContain("s3cr3t");
+    expect(usable[1].revertedOnBlur).toBe(true);
+    expect(usable[1].summary).toContain("REVERTED_ON_BLUR_DO_NOT_TYPE");
+    expect(usable.at(-1)?.newlyRevealed).toBe(true);
+    expect(usable.at(-1)?.failCount).toBe(2);
+    expect(usable.at(-1)?.summary).toContain("NEWLY_REVEALED");
+    expect(usable.at(-1)?.summary).toContain("FAILED_2x");
+
+    const balanced = selectBalancedCandidates(usable, "Portugal", 4, { CATEGORY_MENU: 4 });
+    expect(balanced.map((b) => b.key)).toEqual(["A1", "A2", "A3", "A4"]);
+    const summaries = summarizeZones(usable);
+    expect(summaries.FORMS_INPUTS).toContain("controls");
+  });
+});
+
+describe("diff & AgentState", () => {
+  test("computeLastActionDiff detects url/title/page/tabs/newlyAppeared/disappeared changes", () => {
+    const p1: Page = {
+      url: "https://a.test/1",
+      title: "One",
+      marker: [1],
+      tabs: { count: 1, current: 1 },
+      actions: [
+        { kind: "click", label: "Old" },
+        { kind: "wait", label: "Wait" },
+      ],
+    };
+    const p2: Page = {
+      url: "https://a.test/2",
+      title: "Two",
+      marker: [2],
+      tabs: { count: 2, current: 1 },
+      actions: [{ kind: "click", label: "Submenu" }],
+    };
+    expect(computeLastActionDiff(null, p2)).toMatchObject({
+      urlChanged: false,
+      pageChanged: false,
+      newlyAppearedSigs: [],
+    });
+    expect(computeLastActionDiff(p1, p2)).toEqual({
+      urlChanged: true,
+      titleChanged: true,
+      pageChanged: true,
+      tabsDelta: 1,
+      newlyAppearedSigs: ["click:Submenu"],
+      disappearedSigs: ["click:Old"],
+    });
+    expect(actionSig({ kind: "scroll", id: "scroll_down" })).toBe("scroll:scroll_down");
+  });
+
+  test("AgentState clears noEffectCount when page changes or submenu reveals, caches values, and deduplicates evidence", () => {
+    const st = new AgentState();
+    st.noteStepDiff("https://a.test", "click:X", "click", { pageChanged: false, newlyAppearedSigs: [] });
+    st.noteActionError("click:X");
+    expect(st.noEffectCount.get("click:X")).toBe(2);
+    expect(st.consecutiveNoChange).toBe(2);
+
+    st.noteStepDiff("https://a.test", "hover:Menu", "hover", {
+      pageChanged: false,
+      newlyAppearedSigs: ["click:Sub"],
+    });
+    expect(st.noEffectCount.size).toBe(0);
+    expect(st.consecutiveNoChange).toBe(0);
+    expect(st.newlyAppearedSigs.has("click:Sub")).toBe(true);
+
+    st.noteFill({ role: "searchbox", label: "Search", placeholder: "q" }, "books", "https://a.test");
+    expect(st.searchBoxFilled).toBe(true);
+    expect(st.searchSubmitted).toBe(false);
+    expect(st.getCachedValue("Search", "q", "https://a.test")).toBe("books");
+    st.noteClick({ label: "Find stays" });
+    expect(st.searchSubmitted).toBe(true);
+
+    expect(st.addEvidence({ url: "u1", title: "t", text: "body" })).toBe(true);
+    expect(st.addEvidence({ url: "u1", title: "t", text: "body" })).toBe(false);
+  });
+});
+
+describe("dom-facts: strict sign-in, numeric targets, dates, scroll regions, and extractDomFacts", () => {
+  test("isStrictSignInGate rejects booking forms with selects unless title or password_submit confirms sign-in", () => {
+    expect(
+      isStrictSignInGate({
+        url: "u",
+        title: "Book a room",
+        text: "Guests",
+        status: { kind: "sign_in" },
+        actions: [{ kind: "select", label: "Room → Suite" }],
+      }),
+    ).toBe(false);
+    expect(
+      isStrictSignInGate({
+        url: "u",
+        title: "Sign in",
+        text: "Enter password",
+        status: { kind: "sign_in" },
+        actions: [{ kind: "select", label: "Locale → EN" }],
+      }),
+    ).toBe(true);
+  });
+
+  test("extractNumericTarget compares the quantity field with the quantity the goal asks for", () => {
+    const field = (value: string) => [{ kind: "fill", label: "Quantity", value }];
+    expect(extractNumericTarget("Set quantity to 4", field("2"))).toEqual({
+      kind: "quantity",
+      current: 2,
+      target: 4,
+      delta: 2,
+      targetReached: false,
+      direction: "up",
+    });
+    expect(extractNumericTarget("Set qty to 4", field("4"))).toMatchObject({ targetReached: true, direction: "exact" });
+    expect(extractNumericTarget("Set quantity to 1", field("3"))).toMatchObject({ delta: -2, direction: "down" });
+    expect(extractNumericTarget("Open the settings", field("3"))).toBeUndefined();
+  });
+
+  test("extractDateFacts compares DD/MM/YYYY, YYYY-MM-DD, and Japanese dates against goal", () => {
+    const facts = extractDateFacts("Check in on June 15, 2026", [
+      { kind: "fill", label: "Check-in", placeholder: "DD/MM/YYYY", value: "14/06/2026" },
+      {
+        kind: "fill",
+        label: "IsoDate",
+        placeholder: "YYYY-MM-DD",
+        pattern: "\\d{4}-\\d{1,2}-\\d{1,2}",
+        value: "2026-06-15",
+      },
+      { kind: "fill", role: "password", label: "Password date", placeholder: "DD/MM/YYYY", value: "secret" },
+    ]);
+    expect(facts).toHaveLength(2);
+    expect(facts?.[0]).toMatchObject({
+      fieldLabel: "Check-in",
+      parsedCurrentIso: "2026-06-14",
+      targetIso: "2026-06-15",
+      formattedTarget: "15/06/2026",
+      diffDays: 1,
+      matchesGoal: false,
+    });
+    expect(facts?.[1]).toMatchObject({ fieldLabel: "IsoDate", diffDays: 0, matchesGoal: true });
+  });
+
+  test("extractScrollRegions deduplicates regions and extractDomFacts populates review/sort/long-doc flags", async () => {
+    const actions: Action[] = [
+      {
+        id: "scroll_area_1_down",
+        kind: "scroll_element",
+        node: 1,
+        scroll_id: 1,
+        delta: 300,
+        target_state: { scrollTop: 100, scrollHeight: 800, clientHeight: 400 },
+      },
+      {
+        id: "scroll_area_1_up",
+        kind: "scroll_element",
+        node: 1,
+        scroll_id: 1,
+        delta: -300,
+        target_state: { scrollTop: 100, scrollHeight: 800, clientHeight: 400 },
+      },
+      { id: "sub", kind: "click", node: 2, label: "Submit", disabled: true },
+      { id: "rev", kind: "click", node: 3, label: "Reviews (4)" },
+      { id: "asc", kind: "click", node: 4, label: "Set Ascending Direction" },
+    ];
+    expect(extractScrollRegions(actions)).toEqual([
+      { id: "scroll_area_1_down", remainingBelowPx: 300, atBottom: false },
+    ]);
+
+    const candidates = buildAllUsableCandidates(actions, "Check reviews and ascending price");
+    const page: Page = {
+      url: "https://shop.test/p",
+      title: "Product",
+      text: "Top",
+      h: 720,
+      scroll: { y: 0, height: 5000 },
+      tabs: { count: 2, current: 1 },
+      status: { kind: "dialog", unseen: { canvases: 1, frames: 2 } },
+      actions,
+    };
+    const facts = await extractDomFacts({
+      page,
+      goal: "Read appendix at the end of the document, check reviews, sort ascending",
+      candidates,
+      state: new AgentState(),
+      actor: { evaluate: async () => "Appendix A: details" },
+      serviceFacts: ["Site fact"],
+    });
+    expect(facts).toMatchObject({
+      activeDialog: true,
+      unseenCanvases: 1,
+      unseenFrames: 2,
+      tabsCount: 2,
+      disabledSubmitWithScroll: true,
+      documentBottomExcerpt: "Appendix A: details",
+      needsReviewsTab: true,
+      needsAscendingToggle: true,
+      serviceFacts: ["Site fact"],
+    });
+  });
+});
+
+describe("guards: 0-step latch regression & helpers", () => {
+  test("stuck() scopes to sinceAnswer(history, attempt).slice(-3) and does not latch after recovery/answer", () => {
+    const noChange = (step: number, kind = "click"): HistoryEntry => ({
+      step,
+      attempt: 1,
+      kind,
+      operation: "CLICK",
+      action: "Go",
+      url: "u",
+      page_changed: false,
+    });
+    const stuckHistory = [noChange(1), noChange(2), noChange(3)];
+    expect(stopReason(stuckHistory, { actions: [] }, 1, new Budget(), 0)?.[0]).toBe("STUCK");
+
+    // Regression: recovery/answer clears the prior 3 no-change entries so attempt doesn't permanently latch at 0 steps.
+    const recoveredHistory: HistoryEntry[] = [
+      ...stuckHistory,
+      { step: 4, attempt: 1, kind: "recovery", operation: "STALL_DIAGNOSIS", action: "Try search", page_changed: true },
+      noChange(5),
+    ];
+    expect(stopReason(recoveredHistory, { actions: [] }, 1, new Budget(), 0)).toBeNull();
+  });
+
+  test("revealedNewContent and missingValue handle new elements/lines and mask passwords", () => {
+    expect(revealedNewContent({ actions: [], text: "A" }, { actions: [], text: "A\nB" })).toBe(true);
+    expect(revealedNewContent({ actions: [], text: "A" }, { actions: [], text: "A" })).toBe(false);
+
+    const fill = { id: "f1", kind: "fill", label: "City", role: "textbox", value: "" };
+    const missing = missingValue(
+      new Decision("TYPE_TEXT", fill),
+      {
+        actions: [
+          fill,
+          { id: "p", kind: "fill", label: "Password", role: "password" },
+          { id: "k", kind: "fill", label: "Known", role: "textbox" },
+        ],
+      },
+      [{ label: "Known", value: "v" }],
+    );
+    expect(missing?.fields.map((f) => f.label)).toEqual(["City"]);
+  });
+});

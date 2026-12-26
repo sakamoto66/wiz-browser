@@ -25,12 +25,12 @@ Ask in your own words:
 On HOTEL PLANISPHERE, book 2 nights for 2 people from the first Saturday of next month
 ```
 
-1. **The page opens first.** Your agent gives wiz-browser the goal and the address. wiz-browser opens the page and returns its fields, so the plan is made from the real page.
-2. **Your agent writes a checklist.** Each item says what must become true and how that can be seen, without an order or click-by-click steps. It asks you for missing values, and confirms before booking, buying, sending or deleting.
-3. **Jev does the steps.** It picks each operation among the elements on the page and the values it was given, until every item is done.
+1. **Your agent starts in 1 call.** Your agent sends the goal, the address, any known values, and optional page checks to wiz-browser. It confirms with you before booking, buying, sending or deleting.
+2. **wiz-browser works through the task.** Deterministic pre-facts, fast-paths, and list/section scans handle structured work without extra LLM calls, while Jev selects each remaining operation among observed elements on the page.
+3. **Your agent takes over, or the helper does.** By default wiz-browser pauses and asks your agent. With `hostless: true` (experimental, needs `WIZ_BROWSER_HELPER_API_KEY` or `OPENAI_API_KEY`), the Layer 4 helper fills missing non-password values, diagnoses stalls, and extracts structured answers instead.
 4. **Your agent checks the result** on the page and closes the session.
 
-If it stops on the way, your agent changes the checklist or the values and continues from the same page. If a sign-in, a code or a CAPTCHA comes up, you do it yourself in the browser window.
+If it stops on the way, your agent supplies the missing values or a short hint (`note`) and continues from the same page. If a sign-in, a code or a CAPTCHA comes up, you do it yourself in the browser window.
 
 ### Tips
 
@@ -103,7 +103,7 @@ Do not tell your agent passwords. You type them into the window yourself. See [S
 | Symptom | What to do |
 | --- | --- |
 | `TYPESAFE_API_KEY` is not set | Export it in your shell profile and restart the coding agent. `.env` is not read |
-| It stops on the way (stuck) | Ask "review the checklist and continue". Saying where on the page it is lost helps |
+| It stops on the way (stuck) | Ask your agent to add a `note` saying where on the page to look and continue |
 | It asks again for a value you gave | Give the value again under the field's name on the page |
 | It stops because the result is uncertain | Do not let it try again. Check on the page or in the service whether it went through, and decide yourself |
 | Draft steps are not used | If the trial was good, say "approve it" |

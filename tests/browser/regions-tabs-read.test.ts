@@ -259,7 +259,7 @@ test("the plan_lowest task passes verification only for the cheapest plan, and i
   expect((await plans.verify(browser)).success).toBe(false);
   const recorder = new Recorder(join(tmpPath(), "run.jsonl"));
   const plan = { goal: plans.GOAL, steps: [], values: [] };
-  const result = await runAgent(browser, new ScriptedPolicy(plans.SCRIPT), plan, recorder);
+  const result = await runAgent(browser, new ScriptedPolicy(plans.SCRIPT, plans.ASKS), plan, recorder);
   recorder.close();
   expect(result.outcome).toBe("GOAL_REPORTED");
   expect((await plans.verify(browser)).success).toBe(true);

@@ -1,0 +1,233 @@
+/** Semantic UI zone classification, candidate deduplication, and control-balanced selection (Layer 1). */
+
+import type { Action, ActionCandidate, ZoneKind } from "../../core/types.ts";
+import { actionSig } from "./diff.ts";
+
+const PASSWORD_HINT_RE = /password|passwd|パスワード/i;
+const STRUCTURAL_SELECT_RE = /price|position|name|date|relevance|rating|newest|50|20/i;
+const STRUCTURAL_SORT_RE = /set (ascending|descending) direction/i;
+
+function isPasswordField(action: Action): boolean {
+  return PASSWORD_HINT_RE.test([action.role, action.type, action.label, action.placeholder].filter(Boolean).join(" "));
+}
+
+function tokenize(text: string): Set<string> {
+  return new Set(
+    text
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((w) => w.length >= 2),
+  );
+}
+
+/** Classifies an observed browser action into one of 9 semantic UI zones. */
+export function classifyZone(action: Action): ZoneKind {
+  const lbl = String(action.label ?? "").toLowerCase();
+  const ctx = String(action.context ?? "").toLowerCase();
+  const role = String(action.role ?? "").toLowerCase();
+  const region = String(action.region ?? "").toLowerCase();
+  const kind = String(action.kind ?? "");
+
+  if ((kind === "fill" && /search/i.test(lbl)) || role === "searchbox") return "HEADER_SEARCH";
+  if (kind === "click" && /^(search|open search|go)$/i.test(lbl.trim()) && (role === "button" || /search/i.test(ctx))) {
+    return "HEADER_SEARCH";
+  }
+  if ((kind === "fill" || kind === "select") && /sort by|limiter|show.*per page/i.test(lbl)) return "TOOLBAR_SORT";
+  if (/set (ascending|descending) direction|sort by|view as (grid|list)|per page/i.test(lbl)) return "TOOLBAR_SORT";
+  if (/^(grid|list)$/i.test(lbl.trim()) && /sort|view|toolbar/i.test(ctx)) return "TOOLBAR_SORT";
+
+  if (
+    kind === "fill" ||
+    kind === "select" ||
+    kind === "upload" ||
+    role === "checkbox" ||
+    role === "radio" ||
+    role === "switch" ||
+    role === "spinbutton" ||
+    role === "textbox"
+  ) {
+    return "FORMS_INPUTS";
+  }
+  if (role === "menuitem" || kind === "hover") return "CATEGORY_MENU";
+  if (role === "tab" || /\bpage\b|\bnext\b|\bprevious\b|reviews?\s*\d*/i.test(lbl)) return "PAGINATION_TABS";
+  if (
+    kind === "click" &&
+    /\$\d|\bprice\b|\bcategory\b|\bfilter\b|\bshopping options\b|\bclear all\b|\bunder\b/i.test(`${lbl} ${ctx}`)
+  ) {
+    return "SIDEBAR_FILTERS";
+  }
+  if (
+    /my account|my orders|view order|reorder|my wish list|wish list|account information|address book|my product reviews/i.test(
+      lbl,
+    )
+  ) {
+    return "ACCOUNT_ORDERS";
+  }
+  if (
+    region === "footer" ||
+    /contact us|about us|privacy|customer service|newsletter|subscribe|advanced search|search terms|orders and returns/i.test(
+      `${lbl} ${ctx}`,
+    )
+  ) {
+    return "FOOTER";
+  }
+  if (region === "nav") return "CATEGORY_MENU";
+  return "MAIN_CONTENT";
+}
+
+function formatSummary(action: Action, newlyRevealed: boolean, failCount: number, revertedOnBlur: boolean): string {
+  const meta: string[] = [];
+  if (action.role) meta.push(`role=${String(action.role)}`);
+  if (action.value !== undefined && action.value !== "" && !isPasswordField(action)) {
+    meta.push(`val=${JSON.stringify(String(action.value).slice(0, 50))}`);
+  }
+  if (action.placeholder) meta.push(`ph=${JSON.stringify(String(action.placeholder))}`);
+  if (action.pattern) meta.push(`pat=${JSON.stringify(String(action.pattern))}`);
+  if (action.checked !== undefined) meta.push(`checked=${String(action.checked)}`);
+  if (action.current_value !== undefined && action.current_value !== "") {
+    meta.push(`cur=${JSON.stringify(String(action.current_value))}`);
+  }
+  if (newlyRevealed) meta.push("NEWLY_REVEALED");
+  if (action.offscreen) meta.push("offscreen");
+  if (action.context) meta.push(`ctx=${JSON.stringify(String(action.context).slice(0, 60))}`);
+  if (failCount > 0) meta.push(`FAILED_${failCount}x`);
+  if (revertedOnBlur) meta.push("REVERTED_ON_BLUR_DO_NOT_TYPE");
+  const kindLabel = String(action.kind ?? "action").toUpperCase();
+  const target = JSON.stringify(action.label ?? action.id ?? "");
+  return `${kindLabel} ${target}${meta.length ? ` (${meta.join(", ")})` : ""}`;
+}
+
+/** Filters wait / skip links and deduplicates large select dropdowns into usable candidates. */
+export function buildAllUsableCandidates(
+  actions: Action[],
+  goal: string,
+  newlyAppearedSigs: ReadonlySet<string> = new Set(),
+  noEffectCount: ReadonlyMap<string, number> = new Map(),
+  revertedLabels: ReadonlySet<string> = new Set(),
+): ActionCandidate[] {
+  const goalTokens = tokenize(goal);
+  const goalLower = goal.toLowerCase();
+  const selectSamples = new Map<string, number>();
+  const usable: ActionCandidate[] = [];
+
+  for (const action of actions) {
+    if (action.kind === "wait") continue;
+    const labelStr = String(action.label ?? "");
+    if (/^skip to\b/i.test(labelStr.trim())) continue;
+
+    if (action.kind === "select") {
+      const fieldPrefix = labelStr.split(" → ")[0] ?? "";
+      const fieldKey = `${String(action.node ?? "")}:${fieldPrefix}`;
+      const opt = (labelStr.split(" → ").pop() ?? "").trim().toLowerCase();
+      const matchesGoal = (opt.length >= 2 && goalLower.includes(opt)) || [...goalTokens].some((t) => opt.includes(t));
+      const structural = STRUCTURAL_SELECT_RE.test(opt);
+      const count = selectSamples.get(fieldKey) ?? 0;
+      if (!matchesGoal && !structural) {
+        if (count >= 2) continue;
+        selectSamples.set(fieldKey, count + 1);
+      }
+    }
+
+    const sig = actionSig(action);
+    const newlyRevealed = newlyAppearedSigs.has(sig);
+    const failCount = noEffectCount.get(sig) ?? 0;
+    const revertedOnBlur = action.kind === "fill" && revertedLabels.has(labelStr.trim());
+    usable.push({
+      key: `A${usable.length + 1}`,
+      sig,
+      zone: classifyZone(action),
+      raw: action,
+      summary: formatSummary(action, newlyRevealed, failCount, revertedOnBlur),
+      ...(newlyRevealed ? { newlyRevealed: true } : {}),
+      ...(failCount > 0 ? { failCount } : {}),
+      ...(revertedOnBlur ? { revertedOnBlur: true } : {}),
+    });
+  }
+
+  return usable;
+}
+
+function candidatePriority(
+  candidate: ActionCandidate,
+  goalLower: string,
+  goalTokens: ReadonlySet<string>,
+  zoneWeights?: Partial<Record<ZoneKind, number>>,
+): number {
+  const a = candidate.raw;
+  const label = String(a.label ?? "");
+  const text = `${label} ${String(a.context ?? "")}`.toLowerCase();
+  let hits = 0;
+  for (const token of goalTokens) {
+    if (text.includes(token)) hits += 1;
+  }
+
+  let typePriority = 10;
+  if (a.kind === "fill") typePriority = 40;
+  else if (a.kind === "select") {
+    const opt = (label.split(" → ").pop() ?? "").trim().toLowerCase();
+    typePriority = opt.length >= 2 && goalLower.includes(opt) ? 50 : -10;
+  } else if (a.role === "checkbox" || a.role === "switch" || a.role === "radio" || a.kind === "scroll_element") {
+    typePriority = 35;
+  } else if (a.kind === "click" && a.role === "button") {
+    typePriority = 30;
+  } else if (a.kind === "hover") {
+    typePriority = 22;
+  } else if (a.kind === "scroll") {
+    typePriority = 20;
+  } else if (a.kind === "click" && a.role === "link") {
+    typePriority = 12;
+  }
+
+  const revealedBoost = candidate.newlyRevealed ? 45 : 0;
+  const structuralBoost = STRUCTURAL_SORT_RE.test(label) ? 30 : 0;
+  const zoneBoost = (zoneWeights?.[candidate.zone] ?? 0) * 20;
+  const blurPenalty = candidate.revertedOnBlur ? -25 : 0;
+  const viewportBias = a.offscreen ? -4 : 4;
+
+  return typePriority + hits * 14 + revealedBoost + structuralBoost + zoneBoost + blurPenalty + viewportBias;
+}
+
+/** Selects up to `limit` candidates balancing form controls, newly revealed menus, sort icons, and zone weights. */
+export function selectBalancedCandidates(
+  usable: ActionCandidate[],
+  goal: string,
+  limit = 34,
+  zoneWeights?: Partial<Record<ZoneKind, number>>,
+): ActionCandidate[] {
+  const goalLower = goal.toLowerCase();
+  const goalTokens = tokenize(goal);
+  return usable
+    .map((candidate, index) => ({
+      candidate,
+      index,
+      priority: candidatePriority(candidate, goalLower, goalTokens, zoneWeights),
+    }))
+    .sort((a, b) => b.priority - a.priority || a.index - b.index)
+    .slice(0, limit)
+    .map((entry, idx) => ({ ...entry.candidate, key: `A${idx + 1}` }));
+}
+
+/** Summarizes each non-empty semantic UI zone for stage-1 Jev zone routing when usable > 34. */
+export function summarizeZones(usable: ActionCandidate[]): Partial<Record<ZoneKind, string>> {
+  const grouped = new Map<ZoneKind, ActionCandidate[]>();
+  for (const candidate of usable) {
+    const list = grouped.get(candidate.zone) ?? [];
+    list.push(candidate);
+    grouped.set(candidate.zone, list);
+  }
+  const summaries: Partial<Record<ZoneKind, string>> = {};
+  for (const [zone, items] of grouped) {
+    const samples = items
+      .slice(0, 8)
+      .map(
+        (item) =>
+          `${String(item.raw.kind ?? "")}:${String(item.raw.label ?? item.raw.id ?? "")
+            .replace(/\s+/g, " ")
+            .trim()
+            .slice(0, 32)}`,
+      )
+      .join(", ");
+    summaries[zone] = `${items.length} controls (e.g. ${samples})`;
+  }
+  return summaries;
+}

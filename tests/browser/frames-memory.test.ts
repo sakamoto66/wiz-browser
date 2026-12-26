@@ -9,7 +9,7 @@ import { loadTask } from "../../research/tasks.ts";
 import { Budget, runAgent } from "../../src/agent/index.ts";
 import { Browser, type ViewChoice } from "../../src/browser/index.ts";
 import { Recorder } from "../../src/core/metrics.ts";
-import type { HistoryEntry, Page } from "../../src/core/types.ts";
+import type { HistoryEntry, PerceptionRequest, Policy } from "../../src/core/types.ts";
 import { ScriptedPolicy } from "../../src/policies/scripted.ts";
 import { ROOT, tmpPath } from "../helpers.ts";
 import { find, task } from "./support.ts";
@@ -171,19 +171,20 @@ test("v2: a run that finished as done records what worked, which Jev is not offe
   expect(worked().join("\n")).toContain('CLICK "More"');
   // The record is not guidance: the state Jev is asked about does not carry it.
   const seen: unknown[] = [];
-  const spy = {
+  const scripted = new ScriptedPolicy([]);
+  const spy: Policy = {
     name: "spy",
     calls: [],
     config: () => ({}),
-    choose: async (page: Page) => {
-      seen.push((page as { known?: unknown }).known ?? null);
-      return new ScriptedPolicy([]).choose(page, plan, []);
+    perceive: async (req: PerceptionRequest) => {
+      seen.push((req.page as { known?: unknown }).known ?? null);
+      return scripted.perceive(req);
     },
   };
   await browser.close();
   await open(menu.startUrl(ROOT));
   const again = new Recorder(join(tmpPath(), "again.jsonl"));
-  await runAgent(browser, spy as never, plan, again, new Budget(), { memory: new SiteMemory(dir) });
+  await runAgent(browser, spy, plan, again, new Budget(), { memory: new SiteMemory(dir) });
   again.close();
   expect(seen[0]).toBeNull();
 });

@@ -1,17 +1,18 @@
 /**
  * Hybrid DOM + Jev Vision fallback inside the agent loop.
  *
- * Triggered ONLY when DOM observation cannot find a target (`NOT_VISIBLE`) or is about to give up (`STUCK`),
+ * Triggered when DOM observation has unseen canvases/low confidence or is about to give up (`STUCK`),
  * keeping normal DOM steps zero-vision-cost while handling Canvas, icon-only controls, shadow UIs, and
  * unlabeled elements without sending screenshots to the host LLM.
  */
 
-import { type Action, Decision, type NormalizedBox } from "../core/types.ts";
-import type { SiteMemory } from "../storage/memory.ts";
+import type { Action, NormalizedBox, Page } from "../core/types.ts";
 import type { Attempt } from "./attempt.ts";
 import { execute } from "./execute.ts";
-import { type AgentResult, READ_ONLY } from "./outcomes.ts";
+import { actionSig, computeLastActionDiff } from "./facts/diff.ts";
+import { type AgentOptions, type AgentResult, READ_ONLY } from "./outcomes.ts";
 import { type ReadOnly, refusal } from "./readonly.ts";
+import type { AgentState } from "./state.ts";
 
 const MIN_VISIBLE_CONFIDENCE = 0.6;
 const MIN_BOX_CONFIDENCE = 0.5;
@@ -38,27 +39,33 @@ export class VisionFallback {
   /**
    * Attempts to visually locate and act on the next target using Jev Vision `box`.
    * Returns:
-   * - `{ handled: true, result?: AgentResult }` if a visual action ran or was refused by read-only
-   * - `{ handled: false }` if Vision could not confidently locate a target (caller continues normal handling)
+   * - `{ handled: true, result?: AgentResult, beforePage, action }` if a visual action ran or was refused by read-only
+   * - `{ handled: false }` if Vision could not confidently locate a target
    */
   async tryLocateAndAct(
     run: Attempt,
-    options: { readOnly?: ReadOnly | null; memory?: SiteMemory; wanted?: string | null; screenshots?: boolean },
-  ): Promise<{ handled: boolean; result?: AgentResult }> {
+    options: {
+      readOnly?: ReadOnly | null;
+      memory?: AgentOptions["memory"];
+      wanted?: string | null;
+      screenshots?: boolean;
+      barred?: (label: string) => boolean;
+    },
+  ): Promise<{ handled: boolean; result?: AgentResult; beforePage?: Page; action?: Action }> {
     if (!this.canTry(run)) return { handled: false };
     const key = String(run.page.url ?? "");
     this.usedPerUrl.set(key, (this.usedPerUrl.get(key) ?? 0) + 1);
 
     const plan = run.activePlan();
-    const stepHint = (plan.items ?? []).map((item) => `${item.id}. ${item.what}`).join(" | ");
+    const hints = [...(plan.notes ?? []), ...(plan.instructions ?? [])].filter(Boolean);
     const targetDesc = options.wanted
       ? `${options.wanted} for goal: ${plan.goal}`
       : `Next UI control needed for goal: ${plan.goal}`;
 
-    const landmarks = options.memory?.landmarks(run.page.url) ?? [];
+    const landmarks = options.memory?.landmarks?.(run.page.url) ?? [];
     const context: Record<string, unknown> = {
       goal: plan.goal,
-      ...(stepHint ? { steps: stepHint } : {}),
+      ...(hints.length ? { hints: hints.join(" | ") } : {}),
       ...(landmarks.length ? { known_visual_landmarks: landmarks } : {}),
     };
 
@@ -87,11 +94,16 @@ export class VisionFallback {
     const cx = Math.round(((box.left + box.right) / 2) * w);
     const cy = Math.round(((box.top + box.bottom) / 2) * h);
 
-    // Inspect underlying DOM element at point (if any) to enforce read-only safety!
+    // Inspect underlying DOM element at point (if any) to enforce read-only safety.
     const pointInfo = run.browser.inspectPoint ? await run.browser.inspectPoint(cx, cy).catch(() => null) : null;
     run.throwIfAborted();
     const label = pointInfo?.label || options.wanted || `visual(${cx},${cy})`;
     const change = pointInfo?.change ?? (pointInfo?.tag === "a" ? null : "visual");
+    if (options.barred?.(label)) {
+      run.recorder.event("vision_barred", { attempt: run.number, target: label });
+      this.missedStates.add(this.stateKey(run));
+      return { handled: false };
+    }
 
     const action: Action = {
       kind: "click_box",
@@ -110,22 +122,50 @@ export class VisionFallback {
       }
     }
 
-    const decision = new Decision("CLICK", action, { confidence: located.confidence });
-    run.decision = decision;
-    run.page = await execute(run.browser, run.page, decision, run.history, run.recorder, {
-      decidedBy: `${run.policy.name}:vision`,
-      attempt: run.number,
-      onChange: run.onChange,
-      values: [...plan.values, ...(plan.files ?? [])],
-      memory: options.memory,
-      screenshots: options.screenshots,
-    });
+    const beforePage = run.page;
+    run.page = await execute(
+      run.browser,
+      beforePage,
+      { operation: "CLICK", action, text: null, confidence: located.confidence },
+      run.history,
+      run.recorder,
+      {
+        decidedBy: `${run.policy.name}:vision`,
+        attempt: run.number,
+        onChange: run.onChange,
+        values: [...plan.values, ...(plan.files ?? [])],
+        memory: options.memory,
+        screenshots: options.screenshots,
+      },
+    );
     run.throwIfAborted();
 
     const ran = run.history[run.history.length - 1];
-    if (ran?.page_changed && options.memory) {
+    if (ran?.page_changed && options.memory?.recordLandmark) {
       options.memory.recordLandmark(run.page.url, label, box);
     }
-    return { handled: true };
+    return { handled: true, beforePage, action };
+  }
+
+  /** Runs vision recovery and updates state diff; returns result, beforePage if handled, or null if not handled. */
+  async recover(
+    run: Attempt,
+    state: AgentState,
+    options: { readOnly?: ReadOnly | null; memory?: AgentOptions["memory"]; screenshots?: boolean },
+  ): Promise<{ result?: AgentResult; beforePage?: Page } | null> {
+    if (!this.canTry(run)) return null;
+    const visual = await this.tryLocateAndAct(run, { ...options, barred: (label) => state.barred(label) });
+    run.throwIfAborted();
+    if (visual.result) return { result: visual.result };
+    if (visual.handled && visual.beforePage && visual.action) {
+      state.noteStepDiff(
+        String(visual.beforePage.url ?? ""),
+        actionSig(visual.action),
+        String(visual.action.kind ?? ""),
+        computeLastActionDiff(visual.beforePage, run.page),
+      );
+      return { beforePage: visual.beforePage };
+    }
+    return null;
   }
 }

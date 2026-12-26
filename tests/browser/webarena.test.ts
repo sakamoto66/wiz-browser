@@ -626,7 +626,7 @@ function serveShop(req: IncomingMessage, res: ServerResponse, seenAuthPaths: str
     }
     res
       .writeHead(200, { "content-type": "text/html" })
-      .end("<!doctype html><title>My Account</title><p>Welcome, Emma!</p>");
+      .end('<!doctype html><title>My Account</title><p>Welcome, Emma!</p><a href="/customer/account/">Orders</a>');
     return true;
   }
   return false;

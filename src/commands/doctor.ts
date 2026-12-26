@@ -14,6 +14,7 @@ import { checkWindowsChrome, probes as chromeProbes, listProfiles } from "../eng
 import { shellProbe } from "../engines/headless-shell.ts";
 import { defaultChromeEngine } from "../engines/index.ts";
 import { which } from "../engines/process.ts";
+import { helperApiKey, helperBaseUrl } from "../policies/helper.ts";
 import { JevPolicy } from "../policies/jev.ts";
 import * as auth from "../storage/auth.ts";
 import { SiteMemory } from "../storage/memory.ts";
@@ -119,6 +120,22 @@ function checkApiKey(): DoctorCheck {
     status: "FAIL",
     detail: "not set",
     fix: "Export TYPESAFE_API_KEY in your shell profile (e.g. export TYPESAFE_API_KEY=...) and restart your coding agent.",
+  };
+}
+
+function checkHelperApi(): DoctorCheck {
+  const baseUrl = helperBaseUrl();
+  if (!helperApiKey(baseUrl)) {
+    const unused = process.env.OPENAI_API_KEY?.trim()
+      ? `; OPENAI_API_KEY is not sent to ${baseUrl}, set WIZ_BROWSER_HELPER_API_KEY`
+      : "";
+    return { name: "helper_llm", status: "INFO", detail: `not set (\`hostless\` is unavailable)${unused}` };
+  }
+  const model = process.env.WIZ_BROWSER_HELPER_MODEL?.trim() || "gpt-4o-mini";
+  return {
+    name: "helper_llm",
+    status: "OK",
+    detail: `set (model: ${model}, base_url: ${baseUrl}); used by \`hostless\` calls only`,
   };
 }
 
@@ -258,6 +275,7 @@ async function runDoctor(vision = false): Promise<DoctorReport> {
     checkHeadlessShell(),
     checkBrowsers(),
     checkApiKey(),
+    checkHelperApi(),
     checkWorkspace(chrome.resolved),
   ];
   const legacy = checkLegacy();

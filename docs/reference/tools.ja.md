@@ -8,46 +8,41 @@
 
 | ツール | 用途 |
 | --- | --- |
-| [`browser_do`](#browser_do) | 目的に向けて進める。チェックリストが済むまで、Jev が操作を1つずつ選ぶ |
+| [`browser_do`](#browser_do) | 4層 Jev＋決定論エンジンで、1回の呼び出しから即座に目的まで実行する |
 | [`browser_read`](#browser_read) | ページを読む。概要、要素、抽出、一覧から詳細、視覚の質問 |
 | [`browser_verify`](#browser_verify) | 期待どおりかを確かめる。Playbook の検査で回帰も見る |
 | [`browser_inspect`](#browser_inspect) | タブ、コンソール、ネットワーク、ダウンロード |
 | [`browser_playbook`](#browser_playbook) | サイトプロファイル、Playbook、録画、サイト記憶 |
 | [`browser_session`](#browser_session) | セッションの終了と一覧、保存プロファイル、保存ログイン |
 
-`browser_do` で `session` を省略して `url` または `playbook` を渡すと新しいセッションを開き、返答の `session` で ID を返します。継続・遷移・`read`/`act`/`verify`/`inspect`/`close`/`auth_save`/`save(from_session)` ではその `session` ID が必須で、省略するとエラーになります。別プロセスがロック中の名前を明示すると busy エラーです。[セッションとログイン](configuration.ja.md#セッションとログイン)を参照してください。
+`browser_do` で `session` を省略して `url` または `playbook` を渡すと新しいセッションを開き、返答の `session` で ID を返します。継続・遷移・`read`/`verify`/`inspect`/`close`/`auth_save`/`save(from_session)` ではその `session` ID が必須で、省略するとエラーになります。別プロセスがロック中の名前を明示すると busy エラーです。[セッションとログイン](configuration.ja.md#セッションとログイン)を参照してください。
 
 ### 役割分担
 
 | 担当 | 役割 |
 | --- | --- |
-| ホストエージェント（コーディングエージェント） | 目的、チェックリスト、値を書く。実サービスの変更をユーザーに確認する。結果を確かめ、計画を見直し、セッションを閉じる |
-| Jev（TypeSafe API） | 観測済みの要素と、ホストが渡した値を番号で選ぶ。画面の JPEG についての Vision の質問に答える |
-| wiz-browser | 選択肢を観測済みの要素とホストの値に限る。操作の直前に鮮度を確かめ、`read_only` と `allow_domains` を守らせ、結果が不確かな変更を繰り返さない |
+| ホストエージェント（コーディングエージェント） | `goal`、開始 `url`（または `playbook`）、`values`、`checks` を渡す。実サービスの変更をユーザーに確認する。`needs_value` / `stuck` / `needs_human` 時に介入し、結果を確かめてセッションを閉じる |
+| Jev（TypeSafe API、Layer 2） | 1回の並列呼び出しで `goal_done`・`has_blocker`・候補別 `score`（0〜4）・入力値の番号を選ぶ（操作候補が 34 件超のときは 2 段階ゾーンルーティングも実行）。画面の JPEG に対して `locateBox` / `askVisual` / `verifyVisualClaims` に答える |
+| Helper LLM（Layer 4、任意） | `hostless: true` の呼び出しが使う純粋 `fetch` の OpenAI 互換補助クライアント（`WIZ_BROWSER_HELPER_API_KEY` または `OPENAI_API_KEY` が必要）。不足値の合成、停滞診断、中間再計画、`extracted` 構造化抽出を担う。ほかの呼び出しでは使わず、ホストエージェントに制御を返す |
+| wiz-browser（Layer 1・3） | 決定論 DOM 事前事実（`StepFacts`）、差分、9 ゾーン候補選定、入力後 `blur` 検証、0-Jev の Fast-Path・一覧/セクション走査、Arbiter、鮮度確認、`read_only`、`allow_domains` を担う |
 
 ## `browser_do`
 
 ### 呼び出しの流れ
 
-1. **最初の呼び出し**: `goal` と `url`（または `playbook`）。セッションとページを開き、入力欄と画面の手がかりを付けて必ず `needs_plan` を返します。この呼び出しで渡した `checklist` は使われません。
-2. **2回目**: `checklist` と `values`。全項目が済むか、何かで止まるまで Jev が進めます。
-3. **止まったら**: 変えるものだけを渡して呼び直します（`checklist_edits`、`values`、`note`、`human_done`、`completed_items`、`restart`）。
-4. **終わり**: `close: true` なら `done` になった時点で閉じます。それ以外は `browser_session` で閉じます。
+1. **1回の呼び出し**: `goal` と `url`（または `playbook`）、必要に応じて `values`・`files`・`checks`・`close: true` を渡します。wiz-browser がセッションとページを開き、一致する承認済み Playbook の facts と手順を注入して即座に実行を始めます。
+2. **停止したら**（`needs_value`・`needs_human`・`stuck`・`escalate`・`blocked`・`budget` で止まった場合）: `session` と変えるものだけ（`values`・`files`・`note`・`human_done`・`restart`・更新した `checks`）を渡して呼び直します。
+3. **終わり**: `close: true` なら `done` になった時点で自動的に閉じます。それ以外は `browser_session` で閉じます。
 
 ```text
-browser_do(goal: "2名のプランを安い順に表示する", url: "https://example.com/plans")
-→ status: "needs_plan", plan_request: { fields, page_evidence, suggested_items?, site_knowledge?, format }
-
 browser_do(
-  checklist: [
-    { id: "guests", what: "人数が2名になっている", done_when: "field:人数=2" },
-    { id: "sorted", what: "プランが安い順に並んでいる",
-      done_when: "プランの一覧が価格の安い順に並んでいる", requires: ["guests"] }
-  ],
+  goal: "2名のプランを安い順に表示する",
+  url: "https://example.com/plans",
   values: { "人数": "2" },
+  checks: ["field:人数=2"],
   close: true
 )
-→ status: "done", checklist: { done: ["guests", "sorted"], open: [] }
+→ status: "done", actions: [...], closed: true
 ```
 
 ### 入力
@@ -56,97 +51,64 @@ browser_do(
 | --- | --- |
 | `goal` | 到達したい状態。画面で見える状態で終える。新しいセッションでは必須（`playbook` があれば省略可） |
 | `url` | 開くページ。新しいセッションでは必須（Playbook に `start_url` があれば省略可）。2回目以降は別のページを開く |
-| `checklist` | 順序のない項目。セッションのチェックリストを置き換える |
-| `checklist_edits` | ID を指定した変更。`upsert` は置き換えか追加、`remove` と `exempt` は削除 |
-| `completed_items` | 引き渡された `host`・`human` の項目のうち、済んだものの ID |
-| `values` | Jev が入力してよい文字列。キーは入力欄のラベル。同じラベルは上書き |
+| `checks` | 任意の DOM [期待の書式](#期待の書式) または `visual:...` 検証。`done` を返す前に確認する |
+| `values` | Jev が入力してよい文字列。キーは入力欄のラベル。目的が設定する数値欄や `needs_value` が示した欄も含める。同じラベルは上書き |
 | `files` | Jev がアップロードしてよいファイル。キーは入力欄のラベル。[ファイル](#ファイル)を参照 |
-| `note` | 続きの実行へのヒント |
+| `note` | 続きの実行へのヒント（`stuck`・`escalate`・`restart` で使う） |
 | `lesson` | サイトについての事実。ユーザーが承認するまでは[候補](playbooks.ja.md#教訓の候補)として残るだけ |
 | `human_done` | `needs_human` で頼まれた操作を人が終えた |
-| `restart` | 開始ページから新しい試行を始める（1セッション最大3試行） |
-| `close` | `done` ならセッションを閉じる |
+| `restart` | `start_url` から新しい試行を始める（1セッション最大3試行） |
+| `close` | `done` ならセッションを自動的に閉じ、サイト記憶を確定する |
+| `hostless` | 実験的。呼び出しごとに指定する（既定は `false`）。ホストの代わりに Helper LLM が不足値の補完・再計画・`extracted` の抽出を行う。パスワード以外のページ本文を Helper LLM に送る。API キーがなければ拒否する |
 | `playbook`・`params`・`allow_draft` | 指定した [Playbook](playbooks.ja.md) を使う |
 | `mode`・`allow_controls` | `read_only` は何かを変えうる操作を拒否する。`allow_controls` はユーザーが承認したボタン名 |
 | `allow_domains` | ページを読み込んでよいホスト。[許可ドメイン](browsers.ja.md#許可ドメイン)を参照 |
-| `profile`・`auth`・`headed`・`browser` | セッションの始め方。[セッションとログイン](configuration.ja.md#セッションとログイン)と[ブラウザ](browsers.ja.md)を参照 |
+| `session`・`profile`・`auth`・`headed`・`browser` | セッションの指定と始め方。[セッションとログイン](configuration.ja.md#セッションとログイン)と[ブラウザ](browsers.ja.md)を参照 |
 | `download_dir`・`screenshots`・`har` | 保存するもの。[ファイル](#ファイル)と[ログ](configuration.ja.md#ログ)を参照 |
-
-### チェックリスト
-
-| キー | 必須 | 意味 |
-| --- | --- | --- |
-| `id` | はい | 英数字・`_`・`-` の1〜32文字。ほかの項目から参照する |
-| `what` | はい | 何が成り立てばよいか。操作の仕方は書かない |
-| `done_when` | はい | コードが判定する[期待の書式](#期待の書式)、または Jev が判定する文 |
-| `requires` | いいえ | 先に済んでいるべき ID（AND）。配列の要素は OR。例: `["login", ["card", "bank"]]` |
-| `kind` | いいえ | `act`（既定）、`condition`、`compare`、`collect`、`read`（ホストがページを読む。`actor: "host"` が必要） |
-| `kind_args` | `compare`・`collect` では必須 | `criterion`（必須）、`more`、`max_pages`、`max_scrolls`。[長い一覧](#長い一覧)を参照 |
-| `actor` | いいえ | `agent`（既定）、`human`（人が窓で操作する）、`host`（ブラウザの外の作業） |
-| `type` | いいえ | `state`（既定）はページごとに判定し直す。`event` は一度済んだら済みのまま |
-
-- 最大30項目です。知らない ID、ID の重複、キーの不足、`requires` の循環は、理由を付けて `needs_plan` で差し戻します。3回目の差し戻しで `plan_invalid` になります。
-- 目的に画面で見える状態や値が含まれるなら、`done_when` は期待の書式で書きます。文で書いた条件は、Jev の次の選択と一緒に聞くので、判定が1ステップ遅れます。
-- 後から画面で見えなくなること（「カートに入れた」など）は `type: "event"` にします。次のページで済みが外れません。`event` の項目と、人やホストが済ませた項目は、呼び出しと試行をまたいで済みのままです。
-- 着手できる項目が1つならそれを進めます。複数あれば、どれを先に進めるかを Jev に聞きます。
-- 着手できる `host`・`human`・`read` の項目があると、`needs.pending_items` を付けて返ります。作業を終えたら、`completed_items`（または `human_done: true`）で知らせます。
-- 目的か項目に数字があり、画面の数値の欄に対応する値がないと、Jev を動かす前に `needs_value` を返します。入れたい値か、今の表示でよければその値を渡します。
-
-### `needs_plan` の内容
-
-| `plan_request` のキー | 内容 |
-| --- | --- |
-| `fields` | 画面の入力欄。ラベル、種類、今の値、選択肢。パスワード欄は含まない |
-| `page_evidence` | スクロールできるか、ページ送りの部品、一覧の終わりを示す文字 |
-| `suggested_items` | 一致した承認済み Playbook の手順、または一覧全体・検索の目的向けの下書き。画面に合わせて直して使う |
-| `site_knowledge` | このページの承認済みの [facts](playbooks.ja.md) |
-| `format` | チェックリストの書式の要約 |
 
 ### ステータス
 
 | ステータス | 意味 | 次にすること |
 | --- | --- | --- |
-| `done` | 全項目が済んだ。または Jev が完了を報告し、反する証拠がない | 画面を確かめて閉じる |
-| `needs_plan` | 使えるチェックリストがない | `plan_request` を見て `checklist` を書き、呼び直す |
-| `plan_invalid` | チェックリストが3回差し戻された | 閉じて項目を直し、新しいセッションで始める |
-| `needs_value` | 渡されていない値が必要 | `values` に足す。分からなければユーザーに聞く |
-| `needs_human` | ログイン、確認コード、CAPTCHA、`human` の項目 | `headed: true` の窓で人が操作し、その後 `human_done: true` |
-| `escalate` | `host`・`read` の項目に着手できる。または、目的にない手順に Jev が出会った | 項目を済ませて知らせる。または `needs.why` を読んで計画を直す |
-| `stuck` | 進んでいない。[止まる条件](#止まる条件)を参照 | チェックリストを直す、`note` を足す |
-| `blocked` | 先に進む操作が画面にない | 別の `url` や `restart` で計画を直す。または `blocked` で閉じる |
+| `done` | 目的達成と判断された（`checks` 指定時はすべて合格） | 必要なら結果を確かめ、閉じる（`close: true` 以外） |
+| `needs_value` | `values` にも Layer 4 Helper にも合わない入力欄がある | `values` に足す。分からなければユーザーに聞く |
+| `needs_human` | サインイン障壁、確認コード、CAPTCHA | `headed: true` の窓で人が操作し、その後 `human_done: true` |
+| `escalate` | 目的にない手順や確認に Jev が出会った | `needs.why` を読んで計画を見直すか、`note` で補う |
+| `stuck` | 進んでいない。[止まる条件](#止まる条件)を参照 | `note` や `values` を足す、または `restart: true` |
+| `blocked` | 先に進む操作が画面にない（解消できないダイアログなど） | 別の `url` や `restart` でやり直す。または `blocked` で閉じる |
 | `read_only` | `read_only` が操作を拒否した | 報告する。またはユーザーの承認を得て `allow_controls` に入れる |
-| `uncertain` | 変更が起きたかどうか分からない | **繰り返さない。** 画面を確かめ、`abandoned` で閉じて報告する |
-| `budget` | この試行で30操作または60回の判断に達した | `restart: true`、または `budget` で閉じる |
+| `uncertain` | 変更が起きたかどうか分からない（`MutationUncertain`） | **繰り返さない。** 画面を確かめ、`abandoned` で閉じて報告する |
+| `budget` | この試行で30操作、60回の判断、または180秒に達した | `restart: true`、または `budget` で閉じる |
 | `jev_failed` | Jev から使える答えがなかった。何も実行していない | 呼び直す |
 | `error` | 対応するステータスがない結果 | `needs.why` を読んで閉じる |
 
-`done` は申告で、証拠ではありません。呼び出しの失敗（引数の誤り、ブラウザの切断など）は、ステータスではなく MCP のエラーになります。
+`checks` なしの `done` はモデル／Arbiter の申告であり、証拠ではありません。呼び出しの失敗（引数の誤り、ブラウザの切断など）は、ステータスではなく MCP のエラーになります。
 
-返答にはほかに、`actions`（この呼び出しで行った操作）、ページの `text` と `elements`、`checklist`（済みと未完了の項目。停止後は `exemption_suggestions` も）、`delta`（前回からの変化。変わっていない本文は再送しない）、`collected`・`compared`、停止後の `site_knowledge` が入ります。
+返答にはほかに、`actions`（この呼び出しで行った操作）、ページの `text` と `elements`（`done` のときは省略）、`extracted`（`hostless` の呼び出しで取得・レビュー・注文ゴールで Layer 4 `extractStructured` が抽出した配列）、`delta`（前回からの変化。変わっていない本文は再送しない）、`matched_playbook`・`matched_site`、停止後の `site_knowledge`（現在ページの承認済み facts）が入ります。
 
 ### 止まる条件
 
-上限に達したときのほか、次の場合に `stuck` で止まります。
+30操作／60判断／180秒の上限に達したときのほか、次の場合に（設定時は Layer 4 の停滞診断・再計画、および該当時は Vision フォールバックを試みた上で）`stuck` で止まります。
 
-- 3回続けて操作しても画面が変わらない。または、スクロール、クリック、ホバーを行き来している
-- 8ステップ続けて、済んだ項目が増えない。または、同じ項目を3回選んでも済まない
-- 項目や数値が残っているのに、Jev が完了を3回報告した
-- `compare`・`collect` の走査が一覧の終わりに届かなかった（呼び直すと続きから再開する）
-- `GET`・`HEAD`・`OPTIONS` 以外のリクエストを送って画面が変わらなかったクリックを、もう一度選んだ。2度目は押さない
+- 直近の回復／回答以降、3回続けて操作しても画面が変わらない。または、スクロール、クリック、ホバーが6手にわたり往復している
+- 同じ `hover`、`scroll`、`scroll_element` が画面変化なしで2回連続した
+- 不可視要素（canvas / frame）がある画面で、必要な要素が2回連続で提示されなかった
+- Policy Arbiter の下で下限スコア（`0.5`）以上の候補がなかった
+- インライン `checks` の検証（`verifyChecks`）が2回拒否した後の3回目に達した
 
 ### 操作前のガード
 
-| ガード | 拒否するもの |
+| ガード | 拒否・防止するもの |
 | --- | --- |
-| 鮮度 | 読み取った後にページが変わった場合の、すべての操作 |
-| `read_only` | `GET` 以外の送信、アップロード、フォーム外のボタン、未承認の視覚クリック |
-| 数値 | 欄の数値が `values` と違うときに、確定するボタン。2回拒否した後は `escalate` |
-| ログイン | パスワード欄のあるフォームのログインボタン（`actor: "human"` の項目がない場合） |
-| 未完了の走査 | `compare`・`collect` の項目が残っているときの、確定するボタン（購入、送信、削除など） |
+| 鮮度 | 読み取った後にページが変わった場合の、すべての操作（`StalePage`） |
+| `read_only` | `GET` 以外のフォーム送信、アップロード、フォーム外のボタン、未承認の視覚クリック（`click_box`）。Fast-Path と決定論スキャナ内でも適用 |
+| `blur` 検証 | `fill` 直後に通常の text/number/tel 入力欄からフォーカスを外し（combobox / autocomplete 欄はスキップ）再観測。ページ側で値が戻されたら登録し、Arbiter が再入力を避ける |
+| Arbiter 減点 | ゴールが許していない破壊的・ログイン操作、送信禁止時の送信ボタン、数値目標（`°C`・`kg`・人数・数量・写真番号）や未送信検索が残る状態での確定ボタン、同一状態での無変化操作の繰り返しを強く減点する |
+| サインイン障壁 | 厳密なサインイン障壁を検知した際、goal に無関係な別の用事もあるかを Jev に聞く。あれば `start_url` へ戻り、サインインの壁へ進んだ操作は使わずに続ける。完了は goal の残りの部分で判定し、詳細にサインインしなかったページを書く。なければ `NEEDS_HUMAN` で停止する |
 
 ### Vision への切り替え
 
-通常の操作はページの構造だけで進み、画像は送りません。必要な部品が観測した要素の中にないとき、または `stuck` で止まる直前に、画面の JPEG を1枚 Jev Vision に送って位置を探します（同じ URL で最大2回）。クリックの前にその位置の要素を調べるので、`read_only` は守られます。数値ガードが本文由来の不一致で止めるときにも、確認のため画面の JPEG を1枚 Jev Vision に送ることがあります。ホストに画像は届きません。
+通常の操作は DOM 構造だけで進み、画像は送りません。ページに不可視 canvas があり DOM 候補スコアが低い（`< 2.2`）とき、または `stuck` で止まる直前に、画面の JPEG を1枚 Jev Vision（`locateBox`）に送って位置を探します（同じ URL で最大2回）。返された `box` 中心の DOM 要素を `inspectPoint` で調べてからクリックするため、`read_only` は守られます。ホスト LLM に画像は届きません。
 
 ## `browser_read`
 
@@ -160,7 +122,7 @@ browser_do(
 | `drilldown` | 一致した一覧の行ごとに、詳細ページの項目（ファイルに保存） | `match`、`link_text`、`fields`、`max_items`（既定20、最大100）、`more`、`within`、`columns`、`table`、`rows`、`out` |
 | `visual` | 画面に見えるものについての Jev Vision の答え | `question`、`choices` |
 
-`drilldown` は同じオリジン（またはセッションの許可ドメイン）の詳細ページだけを `GET` で開き、最後に一覧へ戻ります。`more` がなければ、`max_items` まで一覧の次ページのリンクを `GET` でたどります。追加読み込みのボタンは押しません。一覧の残りがあるときは `notes` で知らせます。`match` は一覧の行の文字だけで判定し、詳細ページは見ません。`link_text` がないときは、サイドの列（メニューや関連一覧）の行を除きます。`fields` が取るのは項目名と値の組です。詳細ページの表も常に読むので、注文の明細のような複数列の表の値も取れます。行は返り値に直接入りません。表の1行を1行（その項目の一覧の行と URL 付き）にしたタブ区切りで、本人だけが読める一時フォルダのファイルに書き出し、セッションを閉じると削除します。強制終了で残ったフォルダは、最後の書き込みから1日たつと、後のセッションがフォルダを作るときに削除します。返るのは `file`、`columns`、`lines`、`preview`（先頭の約2,000文字までの行。全行が入ったときは `notes` で知らせます）です。`out` はファイル名の指定で、名前の部分だけを使います。`read_kinds` はページ全体の読み取りを足します。[観測の範囲](#観測の範囲)を参照してください。
+`drilldown` は同じオリジン（またはセッションの許可ドメイン）の詳細ページだけを `GET` で開き、最後に一覧へ戻ります。`more` がなければ、`max_items` まで一覧の次ページのリンクを `GET` でたどります。追加読み込みのボタンは押しません。一覧の残りがあるときは `notes` で知らせます。`match` は一覧の行の文字だけを使って Jev `scoreNoul` で並列判定し、詳細ページは見ません。`link_text` がないときは、サイドの列（メニューや関連一覧）の行を除きます。`fields` が取るのは項目名と値の組です。詳細ページの表も常に読むので、注文の明細のような複数列の表の値も取れます。行は返り値に直接入りません。表の1行を1行（その項目の一覧の行と URL 付き）にしたタブ区切りで、本人だけが読める一時フォルダのファイルに書き出し、セッションを閉じると削除します。強制終了で残ったフォルダは、最後の書き込みから1日たつと、後のセッションがフォルダを作るときに削除します。返るのは `file`、`columns`、`lines`、`preview`（先頭の約2,000文字までの行。全行が入ったときは `notes` で知らせます）です。`out` はファイル名の指定で、名前の部分だけを使います。`read_kinds` はページ全体の読み取りを足します。[観測の範囲](#観測の範囲)を参照してください。
 
 `summary` がページの一部を省いたときは `hint` で知らせます。`extract` はスクロールせずにページ全体を読みます。
 
@@ -179,7 +141,7 @@ browser_do(
 | `count:ロール=N` | そのロールの要素がちょうど N 個で、ページ全体を見ている |
 | `url:URL`、`url:/path` | アドレス、またはパスだけが一致する。`:` の後ろの空白は無視する |
 | `title:タイトル` | タイトルが一致する。`:` の後ろの空白は無視する |
-| `visual:主張` | 画面の JPEG を見た Jev Vision が真と判定する。`checks` だけで使え、`done_when` では使えない |
+| `visual:主張` | 画面の JPEG を見た Jev Vision が真と判定する |
 
 ページの一部を見ていないなど、判定できなかった検査は `FAIL` ではなく `INCONCLUSIVE` です。
 
@@ -215,7 +177,7 @@ browser_do(
 
 | `action` | 動き |
 | --- | --- |
-| `close` | セッションとブラウザを終える。`status` は `done`（既定）・`blocked`・`budget`・`error`・`abandoned`。ほかに `reason`、`lesson`、`exempt_items`（免除する項目。ログに残る） |
+| `close` | セッションとブラウザを終える。`status` は `done`（既定）・`blocked`・`budget`・`error`・`abandoned`。ほかに `reason`、`lesson` |
 | `list` | 開いているセッション |
 | `profile_login`・`profile_list`・`profile_delete` | 保存プロファイル |
 | `auth_save`・`auth_list`・`auth_delete` | 保存ログイン |
@@ -226,24 +188,20 @@ browser_do(
 
 1回の観測には、見えている文字6,000字、操作250件（画面外は近い順に200件まで）、`main/form:Reservation` や `nav#2` のような領域40個までが入ります。
 
+- `browser_do` の内部では、Layer 1 がステップごとに最大 34 件の候補を選定します（利用可能な候補が 34 件を超える場合は、9 ゾーンに対する 2 段階 Jev ゾーンルーティングを行います）。
 - Playbook の `focus` の領域は、ページ全体の文字を含めて先に出ます。`skip` の領域は要約にだけ出て、その操作は選択の対象になりません。画面外の操作も対象ですが、上限があります。鮮度の確認は、`focus`・`skip` に関係なく同じです。
 - `read_kinds` は、ページ全体の読み取りを12,000字まで足します。種類は `outline`・`text`・`table`・`list`・`link`・`control`・`media` で、`none` は無効にします。入力欄の値は含みません。
 
-## 長い一覧
+## 自動走査
 
-| `kind` | 動き | 結果 |
-| --- | --- | --- |
-| `compare` | 先頭からスクロールし、`criterion` に最も合う項目を残す | `compared.best` |
-| `collect` | 先頭からスクロールし、`criterion` に合う項目を100件まで残す | `collected.items` と `seen`・`matched` |
+Layer 3 は、ページとゴールが条件に合う場合に 0-Jev で自動的に決定論走査を行います。
 
-- `kind_args.more` は、続きを表示する部品（「もっと見る」、次のページへのリンク）の名前です。`more` のない `compare` は `requires` に含まれる `collect` から `more`（と `max_pages`）を引き継ぎます。それ以外で `more` を書かないと、今のページだけを走査します。
-- スクロールは100回、`more` を押すのは10回までです。`max_scrolls`（最大300）と `max_pages`（最大50）で変えられます。
-- 一覧の終わりまで届いたとき（`stopped: "bottom"`）だけ、項目が済みになります。届かなければ止まり、次の呼び出しで続きから再開します。完了した `collect`・`compare` は次の `browser_do` 呼び出しでも済みのまま残り、項目の `kind`・`kind_args`・`requires` が変わったとき、前提の項目が追加または変更されたとき、または `restart` や別の `url` を渡したときだけ読み直します。
-- 最安・最高の価格を選ぶ場合は、完了した `collect` の価格とコードで照合します。食い違えば項目は済みになりません。
+- **一覧全体走査（`auto-scan`）**: 最安の項目を選ぶゴール（ほかの条件がないもの）か、条件に合う項目をすべて集めて回答を送るゴールかは、Jev が goal を読んで判断します（そういう一覧のあるページで、1 回の実行につき 1 回）。goal の言い回しには依存しません。ただし送信を禁じる goal では走査せず、空の回答は送りません。対象は静的テーブル・ARIA テーブル・カード・仮想スクロールリスト・無限スクロール・`Show more` / `Load more`・`Next page` ページネーション（最大 15 ページ）を走査します。すべてのスクロールとクリックは `observe` → `readOnly` 確認 → `fresh` → `act` を通ります。Layer 4 Helper が設定されていれば、定型外の一覧フィルタ条件にも `extractStructured` へフォールバックできます。
+- **ページ送り付きセクション走査（`paginated-section`）**: ページ送り付きのカスタマーレビュー（星評価の CSS `%` 表記を `X.X/5 stars` へ数値化）や注文履歴テーブル（複数ページ走査後に 1 ページ目へ戻る）を `observe` → `readOnly` 確認 → `fresh` → `act` で走査し、証拠として収集します。
 
 ## タブ
 
-複数のタブがあると Jev が切り替えることがあり、セッションは今のタブを覚えています。新しいタブの読み込みは最大5秒待ちます。読み込まれないタブが接続を30秒止めたときは、そのタブを閉じて1回だけ接続し直します。タブのタイトルはページの文字なので、データとして扱ってください。
+複数のタブが開くと、Layer 3a が新しいタブへ自動で切り替え、既存のタブ間も Jev が切り替えることがあります。セッションは今のタブを覚えています。新しいタブの読み込みは最大5秒待ちます。読み込まれないタブが接続を30秒止めたときは、そのタブを閉じて1回だけ接続し直します。タブのタイトルはページの文字なので、データとして扱ってください。
 
 ## ファイル
 

@@ -20,8 +20,8 @@ flowchart LR
   H["Lesson from the host"] --> C["candidate"]
   D -->|"trial, then the user approves"| A["approved<br/>facts and steps"]
   C -->|"the user approves"| A
-  A -->|"facts"| JEV["Jev"]
-  A -->|"facts, steps as suggested_items"| HOST["Host agent"]
+  A -->|"facts and steps (notes)"| JEV["Jev"]
+  A -->|"facts (site_knowledge on stop)"| HOST["Host agent"]
 ```
 
 ## Where the files live
@@ -115,12 +115,12 @@ nights = "Number of nights"
 
 When `browser_do` opens a session without `playbook`:
 
-- Approved profiles and playbooks for the start page's host (or local file) supply `facts`, `allowed_domains` and `viewport`.
+- Approved profiles and playbooks for the start page's host (or local file) supply `facts`, `allowed_domains`, and `viewport`.
 - One playbook is selected when all its parameters were given and its id, title and steps fit the goal best.
-- The selected playbook's steps come back as `suggested_items` in `needs_plan`. The host adjusts them to the page and sends them as the `checklist`; they do not run by themselves.
+- The selected playbook's `facts` and `steps` (with `{params}` expanded into `plan.notes`) are injected directly into Jev in 1 call; `steps` serve as guidance alongside live page observation rather than a rigid script.
 - Drafts never match. Try one with `playbook` and `allow_draft: true`.
 
-Facts are looked up again for the current page each time the host is asked for a plan, so facts of a sign-in or payment host are added on the way. `allowed_domains` and `read_only` stay as they were at the start.
+Facts are refreshed for the current page whenever a run stops (`site_knowledge`), so facts of a sign-in or payment host are added on the way. `allowed_domains` and `read_only` stay as they were at the start.
 
 A file with broken TOML is left out, `allowed_domains` included, and the run goes on. It is named with the line in `broken_files` of the reply, in `browser_playbook(action: "list")`, and by `wiz-browser doctor`.
 

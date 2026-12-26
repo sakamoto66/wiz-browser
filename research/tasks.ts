@@ -14,6 +14,8 @@ import type { ScriptStep } from "../src/policies/scripted.ts";
 export interface Task {
   GOAL: string;
   SCRIPT: ScriptStep[];
+  /** Questions about the goal the scripted policy answers yes to. */
+  ASKS?: string[];
   /** The start URL; root is the repository root. */
   startUrl(root: string): string;
   /** Reads the final page directly. It never looks at the agent's DONE or its history. */

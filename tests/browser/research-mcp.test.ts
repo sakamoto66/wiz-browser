@@ -34,17 +34,6 @@ const HOTEL_FILTER_MOVES: Move[] = [
   ["DONE", null, null],
 ];
 
-/** One natural-language item: ScriptedJev answers its done verdict MET on DONE. */
-const GOAL_ITEMS = [{ id: "goal", what: "Achieve the goal", done_when: "The goal is achieved." }];
-
-/** One predicate item per hotel_filter step, so each becomes done as its move lands. */
-const HOTEL_ITEMS = [
-  { id: "search", what: "Destination is Lisbon", done_when: "field:Destination=Lisbon" },
-  { id: "cat", what: "Category is Design", done_when: "field:Stay category=Design" },
-  { id: "free", what: "Free cancellation is on", done_when: "checked:Free cancellation" },
-  { id: "open", what: "Casa Flora is open", done_when: "text:Casa Flora" },
-];
-
 let cleanup: () => Promise<void>;
 let activeServer: Server | null = null;
 
@@ -56,20 +45,8 @@ async function withMcpClient(
   const client = new Client({ name: "research-mcp-test", version: "1.0.0" });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
-  const primed = new Set<string>();
   try {
     await fn(async (name, args) => {
-      // New MCP sessions always pause at needs_plan first; prime once per session so the
-      // checklist-bearing call below is the second call, as in the specified flow.
-      const sessionId = typeof args.session === "string" ? args.session : null;
-      if (name === "browser_do" && sessionId && args.checklist && !primed.has(sessionId)) {
-        primed.add(sessionId);
-        const { checklist: _checklist, checklist_edits: _ce, close: _close, ...primeArgs } = args;
-        const prime = await client.callTool({ name, arguments: primeArgs });
-        expect(prime.isError, `prime ${name} failed: ${JSON.stringify(prime)}`).not.toBe(true);
-        const primeBody = JSON.parse((prime.content as { text: string }[])[0].text) as Record<string, unknown>;
-        expect(primeBody.status).toBe("needs_plan");
-      }
       const res = await client.callTool({ name, arguments: args });
       expect(res.isError, `${name} failed: ${JSON.stringify(res)}`).not.toBe(true);
       return JSON.parse((res.content as { text: string }[])[0].text) as Record<string, unknown>;
@@ -118,7 +95,6 @@ test("browser_do(..., close: true) via createResearchMcpHooks preserves host goa
   await withMcpClient(createResearchMcpHooks("hotel_filter"), async (call) => {
     const result = await call("browser_do", {
       session: "temp-hotel-1",
-      checklist: HOTEL_ITEMS,
       goal: "Custom host goal",
       url: task.startUrl(ROOT),
       values: { Destination: "Lisbon" },
@@ -150,7 +126,6 @@ test("browser_session(close) records run_end.verified in <task>.jsonl while hidi
     ScriptedJev.moves = [["DONE", null, null]];
     const doUnmet = await call("browser_do", {
       session: "two-turn-unmet",
-      checklist: GOAL_ITEMS,
       goal: "Unmet attempt",
       url: task.startUrl(ROOT),
     });
@@ -167,7 +142,6 @@ test("browser_session(close) records run_end.verified in <task>.jsonl while hidi
     ScriptedJev.moves = [...HOTEL_FILTER_MOVES];
     await call("browser_do", {
       session: "two-turn-met",
-      checklist: HOTEL_ITEMS,
       goal: "Met attempt",
       url: task.startUrl(ROOT),
       values: { Destination: "Lisbon" },
@@ -198,7 +172,6 @@ test("multiple sessions in one MCP server record sequential hotel_filter.jsonl f
     ScriptedJev.moves = [["DONE", null, null]];
     const first = await call("browser_do", {
       session: "s1",
-      checklist: GOAL_ITEMS,
       goal: "First session",
       url: task.startUrl(ROOT),
     });
@@ -207,7 +180,6 @@ test("multiple sessions in one MCP server record sequential hotel_filter.jsonl f
     ScriptedJev.moves = [...HOTEL_FILTER_MOVES];
     const second = await call("browser_do", {
       session: "s2",
-      checklist: HOTEL_ITEMS,
       goal: "Second session",
       url: task.startUrl(ROOT),
       values: { Destination: "Lisbon" },
@@ -320,7 +292,6 @@ test("createWebArenaMcpHooks attaches preAuthenticate, HAR recording, and wiz-br
   await withMcpClient(createWebArenaMcpHooks("108", outDir), async (call) => {
     const result = await call("browser_do", {
       session: "wa-mcp-1",
-      checklist: GOAL_ITEMS,
       url: `${baseUrl}task`,
       goal: "Custom WA goal",
       close: true,
@@ -420,17 +391,7 @@ async function driveStdioMcp(
       expect(res.isError, `${name} failed: ${JSON.stringify(res)}`).not.toBe(true);
       return JSON.parse(res.content[0].text) as Record<string, unknown>;
     };
-    const primed = new Set<string>();
-    await fn(async (name, args) => {
-      const sessionId = typeof args.session === "string" ? args.session : null;
-      if (name === "browser_do" && sessionId && args.checklist && !primed.has(sessionId)) {
-        primed.add(sessionId);
-        const { checklist: _checklist, checklist_edits: _ce, close: _close, ...primeArgs } = args;
-        const primeBody = await callOnce(name, primeArgs);
-        expect(primeBody.status).toBe("needs_plan");
-      }
-      return callOnce(name, args);
-    }, shutdownAndEmitSigterm);
+    await fn(callOnce, shutdownAndEmitSigterm);
   } finally {
     await shutdownAndEmitSigterm();
   }
@@ -445,7 +406,6 @@ test("MCP-exit fallback closes open sessions with research verify() even when SI
   await driveStdioMcp(createResearchMcpHooks("hotel_filter"), async (call, shutdownAndEmitSigterm) => {
     const res = await call("browser_do", {
       session: "mcp-exit-research",
-      checklist: HOTEL_ITEMS,
       goal: "Custom host goal",
       url: task.startUrl(ROOT),
       values: { Destination: "Lisbon" },
@@ -477,7 +437,6 @@ test("MCP-exit fallback without verify hooks records status=shutdown and verifie
   await driveStdioMcp(undefined, async (call, shutdownAndEmitSigterm) => {
     const res = await call("browser_do", {
       session: "mcp-exit-plain",
-      checklist: GOAL_ITEMS,
       goal: "Open page",
       url: "data:text/html,<title>Plain</title><p>Hello</p>",
     });
@@ -557,7 +516,6 @@ test("MCP-exit fallback flushes WebArena HAR and materializes canonical network.
   await driveStdioMcp(createWebArenaMcpHooks("109", outDir), async (call, shutdownAndEmitSigterm) => {
     const res = await call("browser_do", {
       session: "mcp-exit-wa",
-      checklist: GOAL_ITEMS,
       url: `${baseUrl}task`,
       goal: "Fallback WA goal",
     });
@@ -594,7 +552,6 @@ test("popup self-close during session logs page_closed (remaining_tabs: 1) witho
   await driveStdioMcp(createResearchMcpHooks("hotel_filter"), async (call, shutdownAndEmitSigterm) => {
     const res = await call("browser_do", {
       session: "mcp-exit-popup",
-      checklist: HOTEL_ITEMS,
       goal: "Custom host goal",
       url: task.startUrl(ROOT),
       values: { Destination: "Lisbon" },
@@ -633,7 +590,6 @@ test("real StdioClientTransport subprocess (research/wiz-browser.ts mcp) closes 
   const doRes = await executeDo(
     {
       session: "stdio-subproc",
-      checklist: HOTEL_ITEMS,
       goal: "Filter hotels",
       url: task.startUrl(ROOT),
       values: { Destination: "Lisbon" },
@@ -703,7 +659,6 @@ test("browser_do(close: true) releases existing research_web lease when closing 
     await withMcpClient(createResearchMcpHooks("hotel_filter"), async (call) => {
       const res = await call("browser_do", {
         session: "lease-do-close",
-        checklist: HOTEL_ITEMS,
         goal: "Filter hotels",
         close: true,
       });
@@ -786,8 +741,8 @@ test("research_web lease is released at most once even when browser_do(close: tr
     const realPolicyFactory = deps.policy;
     deps.policy = () => {
       const p = realPolicyFactory();
-      const origFn = p.choose.bind(p);
-      p.choose = async (...args) => {
+      const origFn = p.perceive.bind(p);
+      p.perceive = async (...args) => {
         await new Promise((r) => setTimeout(r, 650));
         return origFn(...args);
       };
@@ -867,7 +822,6 @@ test("WebArena two-turn MCP close, continuing do(close: true), and startup-failu
   await withMcpClient(createWebArenaMcpHooks("110", outDir), async (call) => {
     const r1 = await call("browser_do", {
       session: "wa-two-turn",
-      checklist: GOAL_ITEMS,
       url: `${baseUrl}task`,
       goal: "Start",
     });
@@ -882,17 +836,16 @@ test("WebArena two-turn MCP close, continuing do(close: true), and startup-failu
   // 2. Continuing existing session with browser_do(close: true) materializes newer HAR (0600).
   writeFileSync(canonicalHar, "older-canonical");
   ScriptedJev.moves = [
-    ["ESCALATE", null, null],
+    ["STUCK", null, null],
     ["DONE", null, null],
   ];
   await withMcpClient(createWebArenaMcpHooks("110", outDir), async (call) => {
     const r1 = await call("browser_do", {
       session: "wa-resume-close",
-      checklist: GOAL_ITEMS,
       url: `${baseUrl}task`,
       goal: "Part 1",
     });
-    expect(r1.status).toBe("escalate");
+    expect(r1.status).toBe("stuck");
     const r2 = await call("browser_do", { session: "wa-resume-close", goal: "Part 2", close: true });
     expect(r2.status).toBe("done");
     expect(r2.closed).toBe(true);
@@ -991,7 +944,6 @@ test("createWebArenaMcpHooks restores preAuthenticate storageState on shared-bro
       const result = await call("browser_do", {
         session: "wa-shared-1",
         browser: "shared-browser",
-        checklist: GOAL_ITEMS,
         url: `${baseUrl}task`,
         goal: "Shared WA goal",
         close: true,

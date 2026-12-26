@@ -28,7 +28,6 @@ export {
   createResearchMcpHooks,
   RESEARCH_DISABLED_TOOLS,
   RESEARCH_RESTRICTED_INSTRUCTIONS,
-  researchDoneCloseBlockers,
 } from "./wiz-browser-mcp.ts";
 
 async function ensureResearchBrowsers() {
@@ -193,16 +192,12 @@ async function runStart(argv: string[], io: IO | undefined): Promise<number> {
   let opened = false;
   let remembered = false;
   try {
-    const hasItems = others.some((arg) => /^--(checklist|items)(=|$)/.test(arg));
     const argv2 = [
       "do",
       "--goal",
       task.GOAL,
       "--url",
       researchStartUrl(task.startUrl(process.cwd()), process.cwd(), lease?.base),
-      ...(hasItems
-        ? []
-        : ["--checklist", JSON.stringify([{ id: "goal", what: task.GOAL, done_when: "The goal is achieved." }])]),
       ...others,
     ];
     const code = await startWatched(argv2, io, {

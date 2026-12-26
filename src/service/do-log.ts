@@ -11,9 +11,6 @@ import type { DoInput } from "./types.ts";
 /** Shorter values would rewrite ordinary text ("2" in "2 guests"). */
 const MIN_MASKED_CHARS = 2;
 
-/** Checklist fields that name items or kinds, not text a value could be written into. */
-const STRUCTURAL = new Set(["id", "requires", "exempt", "remove", "kind", "type", "actor"]);
-
 type Mask = (text: string) => string;
 
 /**
@@ -49,9 +46,7 @@ function masked(value: unknown, mask: Mask): unknown {
   if (typeof value === "string") return mask(value);
   if (Array.isArray(value)) return value.map((entry) => masked(entry, mask));
   if (value === null || typeof value !== "object") return value;
-  return Object.fromEntries(
-    Object.entries(value).map(([key, entry]) => [key, STRUCTURAL.has(key) ? entry : masked(entry, mask)]),
-  );
+  return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, masked(entry, mask)]));
 }
 
 function maskFor(input: DoInput, planValues: Value[]): Mask {
@@ -66,15 +61,14 @@ export function recordHostInput(recorder: Recorder, attempt: number, input: DoIn
   recorder.event("host_input", {
     attempt,
     playbook: input.playbook,
-    checklist: masked(input.checklist, mask),
-    checklist_edits: masked(input.checklist_edits, mask),
     value_labels: labels(input.values),
     param_names: labels(input.params),
     file_labels: labels(input.files),
+    checks: masked(input.checks, mask),
     note: masked(input.note, mask),
-    completed_items: input.completed_items,
     human_done: input.human_done,
     restart: input.restart,
+    hostless: input.hostless,
   });
 }
 
