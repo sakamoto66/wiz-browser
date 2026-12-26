@@ -64,7 +64,7 @@ test("doctor --json returns structured checks without leaking secrets", async ()
   const apiCheck = report.checks.find((c) => c.name === "typesafe_api_key");
   expect(apiCheck?.detail).toBe("set (model: jev-custom)");
   const helperCheck = report.checks.find((c) => c.name === "helper_llm");
-  expect(helperCheck).toEqual({ name: "helper_llm", status: "INFO", detail: "not set (MCP host fallback mode)" });
+  expect(helperCheck).toEqual({ name: "helper_llm", status: "INFO", detail: "not set (`hostless` is unavailable)" });
 });
 
 test("doctor reports helper_llm OK when helper API key is set without leaking it", async () => {
@@ -78,7 +78,7 @@ test("doctor reports helper_llm OK when helper API key is set without leaking it
   expect(report.checks.find((c) => c.name === "helper_llm")).toEqual({
     name: "helper_llm",
     status: "OK",
-    detail: "set (model: gpt-5-mini, base_url: https://proxy.example/v1)",
+    detail: "set (model: gpt-5-mini, base_url: https://proxy.example/v1); used by `hostless` calls only",
   });
 });
 

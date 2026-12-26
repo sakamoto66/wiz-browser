@@ -23,7 +23,7 @@ Omitting `session` on `browser_do` with `url` or `playbook` opens a new session 
 | --- | --- |
 | Host agent (your coding agent) | Sets the `goal`, starting `url` (or `playbook`), `values`, and `checks`; confirms real-service changes with the user; intervenes on `needs_value` / `stuck` / `needs_human` when needed; verifies and closes the session |
 | Jev (TypeSafe API, Layer 2) | Evaluates `goal_done`, `has_blocker`, per-candidate `score` (0–4), and value choices in 1 parallel call (plus 2-stage zone routing when usable controls exceed 34); answers Vision `locateBox` / `askVisual` / `verifyVisualClaims` on viewport JPEGs |
-| Helper LLM (Layer 4, optional) | Pure-`fetch` OpenAI-compatible helper enabled by `WIZ_BROWSER_HELPER_API_KEY` or `OPENAI_API_KEY`: synthesizes missing non-password field values, diagnoses stalls, replans mid-run, and extracts `extracted` structured answers. When unset, control falls back cleanly to the host agent |
+| Helper LLM (Layer 4, optional) | Pure-`fetch` OpenAI-compatible helper used by `hostless: true` calls, with `WIZ_BROWSER_HELPER_API_KEY` or `OPENAI_API_KEY`: synthesizes missing non-password field values, diagnoses stalls, replans mid-run, and extracts `extracted` structured answers. Other calls do not use it and come back to the host agent |
 | wiz-browser (Layers 1 & 3) | Computes deterministic DOM pre-facts (`StepFacts`), diffs, 9-zone candidate filtering, blur-revert verification, 0-Jev fast-paths and list/section scans, policy arbitration, freshness checks, `read_only`, and `allow_domains` |
 
 ## `browser_do`
@@ -59,6 +59,7 @@ browser_do(
 | `human_done` | The person finished the step a `needs_human` asked for |
 | `restart` | Start a new attempt from `start_url` (at most 3 attempts per session) |
 | `close` | Auto-close the session and confirm site memory when `status` is `done` |
+| `hostless` | Experimental, per call (default `false`): the helper LLM supplies missing values, replans and returns `extracted` instead of the host. Sends non-password page text to it; refused without its API key |
 | `playbook`, `params`, `allow_draft` | Run a named [playbook](playbooks.md) |
 | `mode`, `allow_controls` | `read_only` refuses what may change something; `allow_controls` names buttons the user approved |
 | `allow_domains` | Hosts the run may load pages from; see [Allowed domains](browsers.md#allowed-domains) |
@@ -83,7 +84,7 @@ browser_do(
 
 `done` without `checks` is a model/arbiter claim, not proof. A failed call (a bad argument, a lost browser) is an MCP error, not a status.
 
-The reply also includes `actions` (what ran in this call), `text`, `elements` (omitted when `status` is `done`), `extracted` (structured array produced by Layer 4 `extractStructured` for retrieve/review/order goals when the helper LLM is configured), `delta` (what changed since the previous call on this session; unchanged page text is omitted), `matched_playbook` / `matched_site`, and after a stop `site_knowledge` (approved facts for the current URL).
+The reply also includes `actions` (what ran in this call), `text`, `elements` (omitted when `status` is `done`), `extracted` (structured array produced by Layer 4 `extractStructured` for retrieve/review/order goals on `hostless` calls), `delta` (what changed since the previous call on this session; unchanged page text is omitted), `matched_playbook` / `matched_site`, and after a stop `site_knowledge` (approved facts for the current URL).
 
 ### When a run stops
 

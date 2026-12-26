@@ -92,6 +92,7 @@ test("1-call browser_do executes, runs Helper synthesizeValues & extractStructur
         goal: "What is the total after applying SAVE8?",
         checks: ["text:Total $42.00"],
         close: true,
+        hostless: true,
       },
     });
     expect(res.isError).not.toBe(true);

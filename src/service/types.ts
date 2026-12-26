@@ -62,6 +62,8 @@ export interface DoInput {
   restart?: boolean;
   human_done?: boolean;
   close?: boolean;
+  /** Experimental: this call uses the helper LLM instead of coming back to the caller. */
+  hostless?: boolean;
 }
 
 export type DoStatus =

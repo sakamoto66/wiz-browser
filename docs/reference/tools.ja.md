@@ -23,7 +23,7 @@
 | --- | --- |
 | ホストエージェント（コーディングエージェント） | `goal`、開始 `url`（または `playbook`）、`values`、`checks` を渡す。実サービスの変更をユーザーに確認する。`needs_value` / `stuck` / `needs_human` 時に介入し、結果を確かめてセッションを閉じる |
 | Jev（TypeSafe API、Layer 2） | 1回の並列呼び出しで `goal_done`・`has_blocker`・候補別 `score`（0〜4）・入力値の番号を選ぶ（操作候補が 34 件超のときは 2 段階ゾーンルーティングも実行）。画面の JPEG に対して `locateBox` / `askVisual` / `verifyVisualClaims` に答える |
-| Helper LLM（Layer 4、任意） | `WIZ_BROWSER_HELPER_API_KEY` または `OPENAI_API_KEY` で有効になる純粋 `fetch` の OpenAI 互換補助クライアント。不足値の合成、停滞診断、中間再計画、`extracted` 構造化抽出を担う。未設定時はホストエージェントへフォールバックする |
+| Helper LLM（Layer 4、任意） | `hostless: true` の呼び出しが使う純粋 `fetch` の OpenAI 互換補助クライアント（`WIZ_BROWSER_HELPER_API_KEY` または `OPENAI_API_KEY` が必要）。不足値の合成、停滞診断、中間再計画、`extracted` 構造化抽出を担う。ほかの呼び出しでは使わず、ホストエージェントに制御を返す |
 | wiz-browser（Layer 1・3） | 決定論 DOM 事前事実（`StepFacts`）、差分、9 ゾーン候補選定、入力後 `blur` 検証、0-Jev の Fast-Path・一覧/セクション走査、Arbiter、鮮度確認、`read_only`、`allow_domains` を担う |
 
 ## `browser_do`
@@ -59,6 +59,7 @@ browser_do(
 | `human_done` | `needs_human` で頼まれた操作を人が終えた |
 | `restart` | `start_url` から新しい試行を始める（1セッション最大3試行） |
 | `close` | `done` ならセッションを自動的に閉じ、サイト記憶を確定する |
+| `hostless` | 実験的。呼び出しごとに指定する（既定は `false`）。ホストの代わりに Helper LLM が不足値の補完・再計画・`extracted` の抽出を行う。パスワード以外のページ本文を Helper LLM に送る。API キーがなければ拒否する |
 | `playbook`・`params`・`allow_draft` | 指定した [Playbook](playbooks.ja.md) を使う |
 | `mode`・`allow_controls` | `read_only` は何かを変えうる操作を拒否する。`allow_controls` はユーザーが承認したボタン名 |
 | `allow_domains` | ページを読み込んでよいホスト。[許可ドメイン](browsers.ja.md#許可ドメイン)を参照 |
@@ -83,7 +84,7 @@ browser_do(
 
 `checks` なしの `done` はモデル／Arbiter の申告であり、証拠ではありません。呼び出しの失敗（引数の誤り、ブラウザの切断など）は、ステータスではなく MCP のエラーになります。
 
-返答にはほかに、`actions`（この呼び出しで行った操作）、ページの `text` と `elements`（`done` のときは省略）、`extracted`（Helper LLM 設定時に取得・レビュー・注文ゴールで Layer 4 `extractStructured` が抽出した配列）、`delta`（前回からの変化。変わっていない本文は再送しない）、`matched_playbook`・`matched_site`、停止後の `site_knowledge`（現在ページの承認済み facts）が入ります。
+返答にはほかに、`actions`（この呼び出しで行った操作）、ページの `text` と `elements`（`done` のときは省略）、`extracted`（`hostless` の呼び出しで取得・レビュー・注文ゴールで Layer 4 `extractStructured` が抽出した配列）、`delta`（前回からの変化。変わっていない本文は再送しない）、`matched_playbook`・`matched_site`、停止後の `site_knowledge`（現在ページの承認済み facts）が入ります。
 
 ### 止まる条件
 

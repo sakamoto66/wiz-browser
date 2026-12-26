@@ -26,7 +26,7 @@ wiz-browser は、コーディングエージェント（ホスト）または�
 | **Layer 1（決定論 Pre-Facts・状態記憶）** | `src/agent/facts/`、`state.ts`、`blur-verify.ts` | DOM 事実抽出（`StepFacts`：数値目標、日付書式、スクロール領域、未送信検索、ダイアログ、ログイン障壁等）、前後差分（`LastActionDiff`）、9 ゾーン分類と候補絞り込み（上限 34）、状態スコープ失敗記憶、入力後の `blur` 検証 |
 | **Layer 2（Jev 知覚・Vision）** | `src/policies/perception.ts`、`jev.ts`、`agent/vision-fallback.ts` | 1 回の並列質問による `goal_done`（`noul`）・`has_blocker`（`noul`）・候補別 `score`（0〜4）・条件付き `dest_<key>` / `fill_value` / `upload_file`、候補数 > 34 時の 2 段階ゾーンルーティング（`scoreZones`）、DOM 不可視時のオンデマンド Vision（`locateBox`） |
 | **Layer 3（0-Jev 決定論実行・調停）** | `src/agent/fast-path.ts`、`arbiter.ts`、`scans/auto-scan.ts`、`scans/paginated-section.ts` | Fast-Path（明示停止条件、サインイン停止、新規タブ切替、画面外一致ジャンプ、disabled submit 用スクロール）、一覧/レビュー/注文履歴の 0-Jev 走査、Arbiter（完了ゲート・各種ペナルティ/加点・Vision/値不足/停止判定） |
-| **Layer 4（軽量補助 LLM・任意）** | `src/policies/helper.ts`、`agent/attempt.ts` | 純粋 `fetch` ベースの OpenAI 互換クライアント（`FetchHelperPolicy`）。環境変数にキーがある場合に、不足入力値の合成（`synthesizeValues`）、停滞診断（`diagnoseStall`）、中間再計画（`replanMidRun`）、構造化抽出（`extractStructured`）を担う。キー未設定時は MCP ホストへフォールバックする |
+| **Layer 4（軽量補助 LLM・任意）** | `src/policies/helper.ts`、`agent/attempt.ts` | 純粋 `fetch` ベースの OpenAI 互換クライアント（`FetchHelperPolicy`）。`hostless: true` の呼び出しでだけ使い、不足入力値の合成（`synthesizeValues`）、停滞診断（`diagnoseStall`）、中間再計画（`replanMidRun`）、構造化抽出（`extractStructured`）を担う。ほかの呼び出しは MCP ホストに制御を返す。キーがない `hostless` の呼び出しは、セッションを開く前に拒否する |
 
 | 担当 | 決めること | 決めないこと |
 | --- | --- | --- |
@@ -81,12 +81,12 @@ flowchart LR
 1. ホストが `browser_do` に `goal` と `url`（または `playbook`）、必要なら `values`・`checks`・`close` を渡す。
 2. セッションとページが開き、一致した承認済み Playbook / Site Profile の `facts` と `steps`（`notes`）を注入して、そのまま 4 層ループに入る。
 3. ループは Layer 1 → Layer 3a（Fast-Path / 0-Jev 走査）→（必要時）Layer 4 再計画 → Layer 2（Jev 並列知覚）→ Layer 3b（Arbiter）→ 実行・`blur` 検証を繰り返す。
-4. 完了条件（`checks` があれば評価後）または停止条件に達すると結果を返す。`close: true` かつ `done` なら即時にセッションを閉じる。`HelperPolicy` 未設定時や `needs_human` 時はホストへ制御を返し、ホストが `values` / `note` / `human_done` を補って再開する。
+4. 完了条件（`checks` があれば評価後）または停止条件に達すると結果を返す。`close: true` かつ `done` なら即時にセッションを閉じる。`hostless` でない呼び出しや `needs_human` 時はホストへ制御を返し、ホストが `values` / `note` / `human_done` を補って再開する。
 
 ### 外へ送るデータ
 
 - **Jev へ送るデータ**: `goal`、ホスト指示/ノート、承認済み `facts`、Layer 1 の `StepFacts`、候補一覧（最大 34 件）、画面本文の要約、操作履歴、ならびに視覚フォールバック・`mode="visual"`・`visual:` 検証時の表示範囲 JPEG。
-- **Helper LLM（Layer 4、設定時のみ）へ送るデータ**: `goal`、URL/タイトル、操作履歴、ページ本文の抜粋、操作名一覧、および入力値合成時の対象欄メタ情報。
+- **Helper LLM（Layer 4、`hostless` の呼び出しのみ）へ送るデータ**: `goal`、URL/タイトル、操作履歴、ページ本文の抜粋、操作名一覧、および入力値合成時の対象欄メタ情報。
 - **送らないデータ**: `password` 欄（`role === "password"` またはラベル/プレースホルダーがパスワードを示す欄）の値は読まず、Jev にも Helper LLM にも送らない。保存ログイン（Cookie / `StorageState`）や環境変数の展開値も外部モデルへ送らない。
 
 ## 設計の判断
@@ -108,4 +108,4 @@ flowchart LR
 
 - セッション用プロセスは 1 つなので、あるセッションでの異常終了が、ほかのセッションも終わらせる。
 - ページ本文は信頼しないデータとして渡すが、外部モデルがページ内の文に影響されないことまでは保証しない。
-- Layer 4（`FetchHelperPolicy`）は `WIZ_BROWSER_HELPER_API_KEY` または `OPENAI_API_KEY` が設定されている場合のみ有効であり、未設定時はホストエージェントへのフォールバック（`needs_value` / `stuck`）となる。
+- Layer 4（`FetchHelperPolicy`）は `browser_do` の `hostless: true` の呼び出しでだけ有効になる（`WIZ_BROWSER_HELPER_API_KEY` または `OPENAI_API_KEY` が必要）。ほかの呼び出しはホストエージェントに制御を返す（`needs_value` / `stuck`）。

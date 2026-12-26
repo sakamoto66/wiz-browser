@@ -106,6 +106,22 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
+test("executeDo asks for the helper LLM on a hostless call only", async () => {
+  const factory = vi.fn(() => null);
+  deps.helper = factory;
+  seedFakeSession("hosted");
+  const observe = vi.fn(async () => session.load("hosted")?.page);
+  mockAttach({ observe, fresh: async () => true });
+
+  await executeDo({ session: "hosted" });
+  expect(factory).not.toHaveBeenCalled();
+
+  observe.mockClear();
+  await expect(executeDo({ session: "hosted", hostless: true })).rejects.toThrow("WIZ_BROWSER_HELPER_API_KEY");
+  expect(factory).toHaveBeenCalledOnce();
+  expect(observe).not.toHaveBeenCalled();
+});
+
 test("parseKv validates KEY=VALUE syntax", () => {
   expect(parseKv(undefined, "value")).toBeUndefined();
   expect(parseKv(["a=1", "b=2=3"], "value")).toEqual({ a: "1", b: "2=3" });

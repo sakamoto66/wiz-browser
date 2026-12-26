@@ -3,7 +3,8 @@
  *
  * - Auto-opens an isolated session if none is active
  * - Auto-matches approved Playbooks & Site Profiles directly into Jev (no `needs_plan` round-trip)
- * - Runs the 4-layer agent loop with optional Layer 4 helper (`deps.helper`) and inline `checks` verification
+ * - Runs the 4-layer agent loop with inline `checks` verification; the Layer 4 helper (`deps.helper`) joins only
+ *   a `hostless` call
  * - Supports `close: true` for 1-turn one-shot completion
  */
 
@@ -11,7 +12,7 @@ import * as agent from "../agent/index.ts";
 import * as readonly from "../agent/readonly.ts";
 import type { Driver } from "../browser/driver.ts";
 import * as check from "../check/index.ts";
-import { deps, type Hooks } from "../commands/context.ts";
+import { CliExit, deps, type Hooks } from "../commands/context.ts";
 import type { Recorder } from "../core/metrics.ts";
 import type { HelperPolicy, Page, Policy } from "../core/types.ts";
 import { memoryEnabled, memoryUseEnabled, SiteMemory } from "../storage/memory.ts";
@@ -199,12 +200,25 @@ async function runAttempt(
   }
 }
 
+/** The helper LLM for a `hostless` call. A hosted call uses none: the caller plans and retries. */
+function helperFor(input: DoInput, signal: AbortSignal): HelperPolicy | null {
+  if (!input.hostless) return null;
+  const helper = deps.helper?.({ signal }) ?? null;
+  if (!helper) {
+    throw new CliExit(
+      "`hostless` needs WIZ_BROWSER_HELPER_API_KEY, or OPENAI_API_KEY for api.openai.com. Omit `hostless` to run without a helper LLM.",
+    );
+  }
+  return helper;
+}
+
 /** Attaches to the session's browser for one attempt and releases it, whatever happens. */
 async function driveSession(
   sid: string,
   input: DoInput,
   state: session.State,
   signal: AbortSignal,
+  helper: HelperPolicy | null,
 ): Promise<agent.AgentResult> {
   const targetUrl = targetUrlFor(input, state);
   const { driver, release } = await attachDriver(state, targetUrl, state.view, sid);
@@ -216,7 +230,6 @@ async function driveSession(
     return await withPolicyRecorder(
       state.log,
       async (policy, recorder) => {
-        const helper = deps.helper?.({ signal }) ?? null;
         try {
           return await runAttempt(sid, input, state, targetUrl, {
             driver,
@@ -229,7 +242,6 @@ async function driveSession(
           });
         } finally {
           if (helper?.calls.length) recorder.flushCalls(helper);
-          await helper?.close?.();
         }
       },
       { signal, sessionId: sid },
@@ -279,18 +291,24 @@ export async function executeDo(input: DoInput, hooksOverride?: Hooks, parentSig
   return await runSessionOp(
     sid,
     async ({ signal, markClosing }) => {
-      const loaded = session.load(sid);
-      const state = loaded ? laterCall(loaded, input) : await firstCall(sid, input, hooks, signal);
-      const before = snapshotSession(state);
-      const agentResult = await driveSession(sid, input, state, signal);
-      const result = replyFor(sid, state, before, agentResult);
-      if (input.close && result.status === "done" && !signal.aborted && !isSessionClosing(sid)) {
-        markClosing();
-        await closeSession(result, sid, agentResult.detail ?? "Goal completed", hooks);
+      // Before the session opens, so a `hostless` call without a key leaves nothing behind.
+      const helper = helperFor(input, signal);
+      try {
+        const loaded = session.load(sid);
+        const state = loaded ? laterCall(loaded, input) : await firstCall(sid, input, hooks, signal);
+        const before = snapshotSession(state);
+        const agentResult = await driveSession(sid, input, state, signal, helper);
+        const result = replyFor(sid, state, before, agentResult);
+        if (input.close && result.status === "done" && !signal.aborted && !isSessionClosing(sid)) {
+          markClosing();
+          await closeSession(result, sid, agentResult.detail ?? "Goal completed", hooks);
+        }
+        // A broken playbook is otherwise silent: the run goes on without its steps, facts and allowed_domains.
+        const broken = brokenPlaybooks();
+        return broken.length ? { ...result, broken_files: broken } : result;
+      } finally {
+        await helper?.close?.();
       }
-      // A broken playbook is otherwise silent: the run goes on without its steps, facts and allowed_domains.
-      const broken = brokenPlaybooks();
-      return broken.length ? { ...result, broken_files: broken } : result;
     },
     parentSignal,
   );

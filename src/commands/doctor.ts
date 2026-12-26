@@ -129,10 +129,14 @@ function checkHelperApi(): DoctorCheck {
     const unused = process.env.OPENAI_API_KEY?.trim()
       ? `; OPENAI_API_KEY is not sent to ${baseUrl}, set WIZ_BROWSER_HELPER_API_KEY`
       : "";
-    return { name: "helper_llm", status: "INFO", detail: `not set (MCP host fallback mode)${unused}` };
+    return { name: "helper_llm", status: "INFO", detail: `not set (\`hostless\` is unavailable)${unused}` };
   }
   const model = process.env.WIZ_BROWSER_HELPER_MODEL?.trim() || "gpt-4o-mini";
-  return { name: "helper_llm", status: "OK", detail: `set (model: ${model}, base_url: ${baseUrl})` };
+  return {
+    name: "helper_llm",
+    status: "OK",
+    detail: `set (model: ${model}, base_url: ${baseUrl}); used by \`hostless\` calls only`,
+  };
 }
 
 function checkChrome(engine: string): { check: DoctorCheck; resolved: string | null } {

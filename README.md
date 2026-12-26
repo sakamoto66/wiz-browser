@@ -14,7 +14,7 @@
 
 **wiz-browser** gives your coding agent (**Claude Code**, **Antigravity**, **OpenAI Codex CLI**, **OpenCode**, **Pi**, or any MCP client) an isolated browser through **6 MCP tools**.
 
-Your agent supplies the `goal`, starting `url` (or `playbook`), optional `values`, and optional `checks`. Inside `browser_do`, a **4-layer engine** runs immediately in **1 call**: deterministic pre-facts and `blur` verification (Layer 1), parallel Jev perception with 2-stage zone routing and on-demand Vision (Layer 2), zero-Jev fast-path rules, list/section scanners, and a deterministic arbiter (Layer 3), plus an optional `fetch`-based OpenAI-compatible Helper LLM for hostless value synthesis, stall diagnosis, mid-run replanning, and structured extraction (Layer 4). When the Helper LLM is not configured (or a step needs human input), control falls back cleanly to your host agent.
+Your agent supplies the `goal`, starting `url` (or `playbook`), optional `values`, and optional `checks`. Inside `browser_do`, a **4-layer engine** runs immediately in **1 call**: deterministic pre-facts and `blur` verification (Layer 1), parallel Jev perception with 2-stage zone routing and on-demand Vision (Layer 2), zero-Jev fast-path rules, list/section scanners, and a deterministic arbiter (Layer 3), plus an optional `fetch`-based OpenAI-compatible Helper LLM for value synthesis, stall diagnosis, mid-run replanning, and structured extraction (Layer 4), used only by `hostless: true` calls (experimental). Otherwise control comes back to your host agent.
 
 > [!NOTE]
 > **Data sent externally:** The text, interactive elements, and (on visual fallback or `visual` Q&A/checks) viewport JPEG screenshots of operated pages are sent to **Jev (the TypeSafe API)**, including signed-in pages when using a saved `profile` or `auth`. If `WIZ_BROWSER_HELPER_API_KEY` or `OPENAI_API_KEY` is configured, page text excerpts, URLs, and non-password form metadata are also sent to that OpenAI-compatible endpoint. See [Safety and privacy](#safety-and-privacy).
@@ -25,13 +25,13 @@ Your agent supplies the `goal`, starting `url` (or `playbook`), optional `values
 
 1. Your agent calls `browser_do` with a `goal` and an address (plus optional `values`, `checks`, and `close: true`). wiz-browser opens the page, injects any matching approved playbook facts, and starts executing immediately in 1 call.
 2. Layer 1/3 handle deterministic facts, `blur` verification, fast-paths, and full list/review/order scans with 0 Jev calls; Layer 2 uses parallel `score`/`noul` Jev perception (with 2-stage zone routing on large pages and Vision fallback on canvases/unlabeled controls).
-3. If `WIZ_BROWSER_HELPER_API_KEY` or `OPENAI_API_KEY` is set, Layer 4 handles missing field values, mid-run replanning, and `extracted` structured answers autonomously; otherwise wiz-browser pauses (`needs_value` / `stuck`) so your host agent can supply `values` or a `note` and resume.
+3. By default wiz-browser pauses (`needs_value` / `stuck`) so your host agent can supply `values` or a `note` and resume. With `hostless: true` (experimental), Layer 4 handles missing field values, mid-run replanning, and `extracted` structured answers instead.
 4. Your agent checks the result (or passes `checks` inline) and closes the session (or uses `close: true` for one-shot completion).
 
 ## Key features
 
 - **1-call execution, 4-layer control.** No mandatory planning round-trip or manual checklist authoring. Jev selects only from observed candidate keys and host/helper values; code enforces safety guards, freshness, and stopping conditions.
-- **Hostless autonomy or MCP fallback.** Set `OPENAI_API_KEY`, or `WIZ_BROWSER_HELPER_API_KEY` with `WIZ_BROWSER_HELPER_BASE_URL` for another OpenAI-compatible endpoint, for autonomous Layer 4 recovery and structured extraction, or omit it to keep full control in your coding agent.
+- **You choose who is in charge, per call.** By default your coding agent is, and no helper LLM is called. `hostless: true` (experimental) hands the call to the Layer 4 helper; it needs `OPENAI_API_KEY`, or `WIZ_BROWSER_HELPER_API_KEY` with `WIZ_BROWSER_HELPER_BASE_URL` for another OpenAI-compatible endpoint.
 - **DOM first, Vision when needed.** Normal steps use structured DOM observation. If an element is on a canvas or unlabeled, Jev Vision locates it from a viewport JPEG. No images go to your agent's LLM.
 - **Approved playbooks.** Save steps and facts about a site as TOML, approve them, and share them through Git. Drafts are not used in normal runs.
 - **Your choice of browser.** Chrome works out of the box. Add other local or cloud browsers in `browsers.json`.
@@ -73,14 +73,14 @@ The CLI has two commands: `wiz-browser mcp` starts the server, and `wiz-browser 
 - **Node.js 22** or later
 - **Google Chrome** (or `chrome-headless-shell`; for others, see [Browsers](docs/reference/browsers.md))
 - **`TYPESAFE_API_KEY`** environment variable for Jev (TypeSafe API)
-- Optional: **`WIZ_BROWSER_HELPER_API_KEY`** (or **`OPENAI_API_KEY`**) for Layer 4 autonomous helper
+- Optional: **`WIZ_BROWSER_HELPER_API_KEY`** (or **`OPENAI_API_KEY`**) for `hostless` calls (experimental)
 
 ### 1. Set `TYPESAFE_API_KEY` (and optional Helper LLM)
 
 ```bash
 echo 'export TYPESAFE_API_KEY=...' >> ~/.bashrc   # or ~/.zshrc
 # Optional: export TYPESAFE_MODEL=jev-1.16.0
-# Optional (Layer 4 autonomous helper):
+# Optional (for `hostless: true` calls):
 # export WIZ_BROWSER_HELPER_API_KEY=...            # or OPENAI_API_KEY
 # export WIZ_BROWSER_HELPER_BASE_URL=https://api.openai.com/v1
 # export WIZ_BROWSER_HELPER_MODEL=gpt-4o-mini
@@ -131,7 +131,7 @@ npx -y wiz-browser@latest doctor --vision # optional: verify Jev Vision box API 
 
 ## Safety and privacy
 
-- **What leaves your machine:** Text and interactive targets of operated pages, plus compressed viewport JPEG screenshots when visual fallback, `mode: "visual"`, or `visual:` checks are used, are sent to **Jev (TypeSafe API)**. When `WIZ_BROWSER_HELPER_API_KEY` or `OPENAI_API_KEY` is set, page excerpts, URLs, and non-password form metadata are sent to the configured OpenAI-compatible API via `fetch` (`.env` is never read).
+- **What leaves your machine:** Text and interactive targets of operated pages, plus compressed viewport JPEG screenshots when visual fallback, `mode: "visual"`, or `visual:` checks are used, are sent to **Jev (TypeSafe API)**. On `hostless: true` calls, page excerpts, URLs, and non-password form metadata are sent to the configured OpenAI-compatible API via `fetch` (`.env` is never read).
 - **Isolated profiles:** Throwaway temporary profiles by default (deleted on close). Saved profiles (`profile`) and saved logins (`auth`) are opt-in per run; everyday Chrome profiles are never touched.
 - **Credentials stay with you:** Passwords, 2FA codes, and CAPTCHAs are entered directly by you in a `headed: true` Chrome window (`needs_human`). Password field values are never read or sent to Jev or Helper LLM, and cookies/`StorageState` stay local.
 - **No blind mutation retries:** Changing actions check freshness immediately before executing and stop with `uncertain` if interrupted.

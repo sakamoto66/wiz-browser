@@ -17,7 +17,7 @@ flowchart TD
     U([ホスト: browser_do]) --> E{"session あり？"}
     E -- なし --> FC["firstCall: Playbook / SiteProfile 照合<br/>openNewSession: ブラウザ起動・開始 URL 開く<br/>facts と steps（notes）・checks を Plan に注入"]
     E -- あり --> LC["laterCall: applySessionUpdates<br/>values / files / goal / checks / note / restart / human_done を反映"]
-    FC --> DS["driveSession: ドライバ接続・Policy/Helper 準備"]
+    FC --> DS["driveSession: ドライバ接続・Policy 準備"]
     LC --> DS
     DS --> RA["runAgent: 4層ループ（最大 30 操作 / 60 判断 / 180 秒）"]
     RA --> RF["replyFor: facts 更新・delta 生成・返答構築"]
@@ -55,7 +55,7 @@ flowchart TD
     L3A -->|"確定停止 / 再観測 / 単発操作"| S0
     L3A -->|"未処理"| L3S["4. Layer 3a: runDeterministicScans<br/>（auto-scan / paginated-section）"]
     L3S -->|"完了 / 再観測"| S0
-    L3S -->|"未適用"| L4R{"5. Layer 4 設定あり？<br/>step 5/10・停滞2回・URL再訪3回"}
+    L3S -->|"未適用"| L4R{"5. hostless の呼び出し？<br/>step 5/10・停滞2回・URL再訪3回"}
     L4R -- "already_has_answer"| FIN([finalizeDone + extractStructured])
     L4R -- "続行 / 未設定"| L2Z{"6. usable > 34 かつ<br/>scoreZones あり？"}
     L2Z -- はい --> SZ["Layer 2 Stage-1: scoreZones → 候補再選定"]
@@ -132,7 +132,7 @@ flowchart TD
 
 ### Layer 4: 軽量補助 LLM（`HelperPolicy`）
 
-`src/policies/helper.ts` の `FetchHelperPolicy` は、`WIZ_BROWSER_HELPER_API_KEY`（または `OPENAI_API_KEY`）が環境変数にある場合のみ有効化され、MCP ホストへの往復なしに自律補完する。
+`src/policies/helper.ts` の `FetchHelperPolicy` は、`browser_do` が `hostless: true` の呼び出しでだけ用意し（`executeDo`。`WIZ_BROWSER_HELPER_API_KEY` または `OPENAI_API_KEY` がなければ拒否）、MCP ホストへの往復なしに自律補完する。
 
 | メソッド | 呼び出し条件 | 役割 |
 | --- | --- | --- |

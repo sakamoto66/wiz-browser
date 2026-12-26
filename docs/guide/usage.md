@@ -27,7 +27,7 @@ On HOTEL PLANISPHERE, book 2 nights for 2 people from the first Saturday of next
 
 1. **Your agent starts in 1 call.** Your agent sends the goal, the address, any known values, and optional page checks to wiz-browser. It confirms with you before booking, buying, sending or deleting.
 2. **wiz-browser works through the task.** Deterministic pre-facts, fast-paths, and list/section scans handle structured work without extra LLM calls, while Jev selects each remaining operation among observed elements on the page.
-3. **Optional autonomous recovery or host fallback.** If `WIZ_BROWSER_HELPER_API_KEY` (or `OPENAI_API_KEY`) is set, the Layer 4 helper fills missing non-password values, diagnoses stalls, and extracts structured answers automatically. Otherwise, wiz-browser pauses and asks your agent.
+3. **Your agent takes over, or the helper does.** By default wiz-browser pauses and asks your agent. With `hostless: true` (experimental, needs `WIZ_BROWSER_HELPER_API_KEY` or `OPENAI_API_KEY`), the Layer 4 helper fills missing non-password values, diagnoses stalls, and extracts structured answers instead.
 4. **Your agent checks the result** on the page and closes the session.
 
 If it stops on the way, your agent supplies the missing values or a short hint (`note`) and continues from the same page. If a sign-in, a code or a CAPTCHA comes up, you do it yourself in the browser window.

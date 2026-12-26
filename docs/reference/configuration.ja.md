@@ -33,7 +33,7 @@ browser_session(action: "auth_save", name: "work")
 browser_do(auth: "work", goal: "...", url: "https://example.com/")
 ```
 
-- ログインした状態で見たページと、Vision を使ったときの画面の画像は、Jev（TypeSafe API）に送られます。`WIZ_BROWSER_HELPER_API_KEY` または `OPENAI_API_KEY` が設定されている場合は、パスワード以外のページ抜粋とフォームメタ情報も Helper LLM に送られます。`profile` や `auth` を使う前に、ユーザーに伝えてください。
+- ログインした状態で見たページと、Vision を使ったときの画面の画像は、Jev（TypeSafe API）に送られます。`hostless: true` の呼び出しでは、パスワード以外のページ抜粋とフォームメタ情報も Helper LLM に送られます。`profile` や `auth` を使う前に、ユーザーに伝えてください。
 - 資格情報は人が窓に直接入力します。wiz-browser は受け取らず、パスワード欄の値も読みません。
 - `auth` は新しいセッションでだけ使え、`profile` とは併用できません。保存ログインはログインそのものです。表示、共有、コミットをしないでください。
 - 普段使いの Chrome のプロファイルには接続しません。
@@ -49,7 +49,7 @@ browser_do(auth: "work", goal: "...", url: "https://example.com/")
 | --- | --- | --- |
 | `TYPESAFE_API_KEY` | *(`browser_do`、`browser_read` の `visual`、`visual:` 検証、`doctor --vision` で必須)* | Jev（TypeSafe API）のキー。環境変数のみから読み、`.env` からは読まない |
 | `TYPESAFE_MODEL` | `jev-1.16.0` | TypeSafe API に送るモデル名 |
-| `WIZ_BROWSER_HELPER_API_KEY` | *(任意。未設定時は、送り先が `api.openai.com` の場合だけ `OPENAI_API_KEY` を使う)* | Layer 4 自律 Helper LLM（`src/policies/helper.ts`、純粋 `fetch`）用 API キー。未設定時は MCP ホスト制御へフォールバック。`.env` からは読まない |
+| `WIZ_BROWSER_HELPER_API_KEY` | *(任意。未設定時は、送り先が `api.openai.com` の場合だけ `OPENAI_API_KEY` を使う)* | Layer 4 Helper LLM（`src/policies/helper.ts`、純粋 `fetch`）用 API キー。使うのは `hostless: true` の呼び出しだけで、キーがなければその呼び出しは拒否する。`.env` からは読まない |
 | `OPENAI_API_KEY` | *(任意。`WIZ_BROWSER_HELPER_API_KEY` 未設定時のフォールバック)* | `WIZ_BROWSER_HELPER_API_KEY` 未設定時に Layer 4 Helper LLM が使う API キー。`https://api.openai.com` にだけ送る。`WIZ_BROWSER_HELPER_BASE_URL` を別の送り先にする場合は `WIZ_BROWSER_HELPER_API_KEY` を設定する |
 | `WIZ_BROWSER_HELPER_BASE_URL` | `https://api.openai.com/v1` | Layer 4 の OpenAI 互換 `/chat/completions` リクエスト先ベース URL |
 | `WIZ_BROWSER_HELPER_MODEL` | `gpt-4o-mini` | Layer 4 Helper LLM に送るモデル名 |
@@ -98,7 +98,7 @@ CLI のコマンドは2つです。ブラウザの操作はすべて MCP ツー�
 | `type` | 内容 |
 | --- | --- |
 | `run_start` | ゴール、マスク済み開始 URL、タスク名、Playbook、安全モード |
-| `host_input` / `host_reply` | `browser_do` の呼び出しごとにホストが渡した指示（`playbook`、値・引数・ファイルのラベル、`checks`、`note`、`human_done`、`restart`）と、呼び出しの終わり方（`outcome`、`detail`、`actions`）。2文字以上の値が文中にあれば `{ラベル}` に置き換える |
+| `host_input` / `host_reply` | `browser_do` の呼び出しごとにホストが渡した指示（`playbook`、値・引数・ファイルのラベル、`checks`、`note`、`human_done`、`restart`、`hostless`）と、呼び出しの終わり方（`outcome`、`detail`、`actions`）。2文字以上の値が文中にあれば `{ラベル}` に置き換える |
 | `page` | 開始時および画面変化後の領域サマリ（件数のみ、本文なし） |
 | `call` | Jev または Helper LLM API 呼び出しごとのトークン数とレイテンシ（`provider`: `"typesafe"` / `"helper"`） |
 | `step` / `step_result` | 実行操作、領域、入力値のラベルと `text_chars`（入力本文なし）、`decided_by`、確信度、`page_changed` |

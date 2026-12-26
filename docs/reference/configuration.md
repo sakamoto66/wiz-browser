@@ -33,7 +33,7 @@ browser_session(action: "auth_save", name: "work")
 browser_do(auth: "work", goal: "...", url: "https://example.com/")
 ```
 
-- Pages viewed while signed in, and their screenshots when Vision is used, are sent to Jev (TypeSafe API). If `WIZ_BROWSER_HELPER_API_KEY` or `OPENAI_API_KEY` is set, non-password page excerpts and form metadata are also sent to the Helper LLM. Tell the user before using `profile` or `auth`.
+- Pages viewed while signed in, and their screenshots when Vision is used, are sent to Jev (TypeSafe API). On `hostless: true` calls, non-password page excerpts and form metadata are also sent to the Helper LLM. Tell the user before using `profile` or `auth`.
 - A person types credentials into the window. wiz-browser does not accept them and never reads password fields.
 - `auth` starts a new session only, and not together with `profile`. A saved login is the sign-in itself: do not print, share or commit it.
 - wiz-browser never connects to your everyday Chrome profile.
@@ -49,7 +49,7 @@ Calling `browser_do` with `url` or `playbook` and without `session` opens a new 
 | --- | --- | --- |
 | `TYPESAFE_API_KEY` | *(required for `browser_do`, `visual` mode of `browser_read`, `visual:` checks, and `doctor --vision`)* | Jev (TypeSafe API) key. Read only from the environment, never from `.env` |
 | `TYPESAFE_MODEL` | `jev-1.16.0` | Model name sent to the TypeSafe API |
-| `WIZ_BROWSER_HELPER_API_KEY` | *(optional; falls back to `OPENAI_API_KEY` for `api.openai.com` only)* | API key for Layer 4 autonomous Helper LLM (`src/policies/helper.ts` via pure `fetch`). When unset, falls back to MCP host control. Never read from `.env` |
+| `WIZ_BROWSER_HELPER_API_KEY` | *(optional; falls back to `OPENAI_API_KEY` for `api.openai.com` only)* | API key for the Layer 4 Helper LLM (`src/policies/helper.ts` via pure `fetch`), used by `hostless: true` calls only. Without a key those calls are refused. Never read from `.env` |
 | `OPENAI_API_KEY` | *(optional fallback if `WIZ_BROWSER_HELPER_API_KEY` is unset)* | API key used by Layer 4 Helper LLM when `WIZ_BROWSER_HELPER_API_KEY` is not set. Sent to `https://api.openai.com` only: with another `WIZ_BROWSER_HELPER_BASE_URL`, set `WIZ_BROWSER_HELPER_API_KEY` |
 | `WIZ_BROWSER_HELPER_BASE_URL` | `https://api.openai.com/v1` | Base URL for Layer 4 OpenAI-compatible `/chat/completions` requests |
 | `WIZ_BROWSER_HELPER_MODEL` | `gpt-4o-mini` | Model name sent to the Layer 4 Helper LLM endpoint |
@@ -98,7 +98,7 @@ Each session writes one JSONL file, `~/.wiz-browser/runs/<stamp>-<hex>/<name>.js
 | Event `type` | Contents |
 | --- | --- |
 | `run_start` | Goal, masked start URL, task, playbook, safety mode |
-| `host_input` / `host_reply` | What the host sent with each `browser_do` call (`playbook`, value/parameter/file labels, `checks`, `note`, `human_done`, `restart`) and how the call ended (`outcome`, `detail`, `actions`). A value of 2 or more characters found in those texts is written as `{label}` |
+| `host_input` / `host_reply` | What the host sent with each `browser_do` call (`playbook`, value/parameter/file labels, `checks`, `note`, `human_done`, `restart`, `hostless`) and how the call ended (`outcome`, `detail`, `actions`). A value of 2 or more characters found in those texts is written as `{label}` |
 | `page` | Region outline at start and after page changes (counts only, no text) |
 | `call` | Tokens and latency per Jev or Helper LLM API call (`provider`: `"typesafe"` or `"helper"`) |
 | `step` / `step_result` | Executed action, region, typed value label & `text_chars` (never value text), `decided_by`, confidence, `page_changed` |
