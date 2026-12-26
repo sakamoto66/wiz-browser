@@ -17,6 +17,8 @@ export interface FastPathInput {
   startUrl: string;
   step: number;
   signInBlockedUrls?: Set<string>;
+  /** Asked at a sign-in wall only: whether the goal holds another job to go on with. */
+  separateJobs?: () => Promise<boolean>;
   refuse?: ((action: Action) => string | null) | null;
   recorder?: Recorder;
   attempt?: number;
@@ -68,8 +70,7 @@ export async function evaluateFastPath(input: FastPathInput): Promise<FastPathRe
   // 2. Sign-in gate safety stop (never supply credentials not in goal)
   if (facts.signInGate) {
     if (typeof page.url === "string" && page.url) signInBlockedUrls?.add(page.url);
-    const isMultiPartGoal = /\bdo two things\b|\bfirst,.*\bsecond,/i.test(goal);
-    if (isMultiPartGoal && startUrl && page.url !== startUrl && browser.goto) {
+    if (startUrl && page.url !== startUrl && browser.goto && (await input.separateJobs?.())) {
       await browser.goto(startUrl);
       return {
         handled: true,

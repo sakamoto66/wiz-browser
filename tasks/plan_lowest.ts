@@ -20,6 +20,9 @@ export const GOAL =
 // from the page, so reading this file does not give the answer away.
 export const SCRIPT: ScriptStep[] = [{ operation: "CLICK", label: `Choose ${String.fromCharCode(70, 108, 97, 120)}` }];
 
+// The reference run relies on the price scan, which starts when the goal asks for the cheapest item.
+export const ASKS = ["cheapest"];
+
 export function startUrl(root: string): string {
   return pathToFileURL(join(root, "tasks", "fixtures", "plans.html")).href;
 }

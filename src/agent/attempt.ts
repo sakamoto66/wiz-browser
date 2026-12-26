@@ -17,7 +17,7 @@ import {
 } from "../core/types.ts";
 import { shownHistory } from "../policies/base.ts";
 import { selectBalancedCandidates, summarizeZones } from "./facts/candidates.ts";
-import { asksForAnswerOnly } from "./goal-intent.ts";
+import { asksForAnswerOnly, withSkipped } from "./goal-intent.ts";
 import { actionsIn } from "./guards.ts";
 import {
   type Actor,
@@ -184,7 +184,7 @@ export async function finalizeDone(
   detail: string | null,
   forceExtract = false,
 ): Promise<AgentResult> {
-  const goal = run.plan.goal;
+  const [goal, said] = [run.plan.goal, withSkipped(detail, state.signInBlockedUrls)];
   const want =
     forceExtract || state.reviewsScanned || state.ordersScanned || RETRIEVE_RE.test(goal) || OBJECT_KEYS_RE.test(goal);
   if (helper && want && state.collectedEvidence.length > 0) {
@@ -192,9 +192,9 @@ export async function finalizeDone(
     const res = await runHelperOp(run, helper, step, "extract_structured", () =>
       helper.extractStructured({ goal, asksForObjectKeys: OBJECT_KEYS_RE.test(goal), collectedEvidence }),
     );
-    if (res.ok) return run.finish(GOAL_REPORTED, detail, { extracted: res.value.retrieved_data });
+    if (res.ok) return run.finish(GOAL_REPORTED, said, { extracted: res.value.retrieved_data });
   }
-  return run.finish(GOAL_REPORTED, detail);
+  return run.finish(GOAL_REPORTED, said);
 }
 
 export async function maybeStallAndReplan(

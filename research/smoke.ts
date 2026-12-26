@@ -41,7 +41,7 @@ async function runOnce(taskName: string, task: Task, repeat: number, folder: str
   let result: Record<string, unknown> = { status: "error", reason: null };
   let verdict: Verdict = { success: false, evidence: null };
   try {
-    const policy = new ScriptedPolicy(task.SCRIPT);
+    const policy = new ScriptedPolicy(task.SCRIPT, task.ASKS);
     browser = await Browser.open(task.startUrl(ROOT), { headless: !options.headed });
     recorder.event("run_start", {
       task: taskName,

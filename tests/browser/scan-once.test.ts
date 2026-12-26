@@ -26,7 +26,7 @@ test("a second call does not press the lowest-price button again", async () => {
   );
   const plan: Plan = { goal: "Choose the plan with the lowest monthly price.", values: [] };
   const recorder = new Recorder(join(tmpPath(), "scan.jsonl"));
-  for (let call = 0; call < 2; call++) await runAgent(browser, new ScriptedPolicy([]), plan, recorder);
+  for (let call = 0; call < 2; call++) await runAgent(browser, new ScriptedPolicy([], ["cheapest"]), plan, recorder);
   expect(await browser.evaluate("window.__presses")).toBe(1);
 }, 60_000);
 

@@ -317,7 +317,8 @@ export async function solveCollectList(
   const page = await browser.observe();
   const isSubmit = (a: Action) => a.kind === "click" && /submit|send/i.test(String(a.label ?? ""));
   const input = findAct(page, (a) => a.kind === "fill");
-  if (!input || !findAct(page, isSubmit)) return { ok: false, matches, scan };
+  // An empty answer is never sent: no match can also mean the condition was not understood.
+  if (!matches.length || !input || !findAct(page, isSubmit)) return { ok: false, matches, scan };
   const fillRes = await safeAct(browser, page, input, matches.join(", "), refuse);
   if (!fillRes.ok) return { ok: false, matches, scan, ...roExtra(fillRes) };
 

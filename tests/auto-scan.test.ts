@@ -200,6 +200,12 @@ describe("auto-scan unit tests", () => {
       }),
       extractStructured: vi.fn(async () => ({ status: "SUCCESS" as const, retrieved_data: ["Tuff"] })),
     } satisfies HelperPolicy;
+    // Without a helper the condition is not understood; no answer is sent.
+    submitted.clicked = "";
+    const unread = await solveCollectList(browser, "List eco plans");
+    expect(unread).toMatchObject({ ok: false, matches: [] });
+    expect(submitted.clicked).toBe("");
+
     const viaHelper = await solveCollectList(browser, "List eco plans", helper);
     expect(viaHelper.ok).toBe(true);
     expect(viaHelper.matches).toEqual(["Tuff"]);

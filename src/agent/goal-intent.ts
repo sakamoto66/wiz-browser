@@ -1,23 +1,83 @@
-/** What the goal text allows the deterministic (0-Jev) steps to do on their own. */
+/**
+ * What a goal asks the agent to do on its own. Jev reads the goal to start a list scan or to go on past a sign-in
+ * wall, since a host words the same request in many ways. The word rules left here only hold the agent back, or
+ * end a run that has its answer.
+ */
+
+import type { Policy } from "../core/types.ts";
 
 export const DO_NOT_SUBMIT_RE =
   /\b(do not submit|don't submit|without submitting|draft only|keep ready for review)\b|送信しない|下書き/i;
 
-const LOWEST_PRICE_RE = /\b(lowest|cheapest)\b.*\b(price|plan|monthly)\b|\b(price|plan)\b.*\b(lowest|cheapest)\b/i;
-const COLLECT_LIST_RE =
-  /\b(list|collect|matching|find\s+all)\b.*\b(\d+\s*(?:GB|TB)|[€$£]\s*\d+)\b|\b(\d+\s*(?:GB|TB))\b.*\b(less than|under|below|at most|up to)\b/i;
-// The lowest-price scan presses the item's button and the collect scan sends a form, so the goal has to ask for it.
-const ASKS_CHOICE_RE = /(?<!\b(?:not|never|don't)\s)\b(choose|select|pick)\b[^.!?]*\b(lowest|cheapest)\b/i;
-const ASKS_SEND_RE = /\b(submit|send)\b/i;
 const WRITES_REVIEW_RE = /\b(write|add|post|leave|submit|rate)\b|\bfor review\b/i;
+const ASKED = 0.7;
+const NARROWED = 0.5;
+const SCAN_QUESTIONS = [
+  {
+    key: "cheapest",
+    instructions:
+      "Does `goal` ask to choose, pick or buy whichever item in a list is the cheapest, by pressing something for that item? Only asking what the lowest price is does not count, and neither does being told not to choose.",
+  },
+  {
+    key: "narrowed",
+    instructions:
+      "Does `goal` limit which items qualify by a property other than price, such as a size, capacity, feature, rating or brand?",
+  },
+  {
+    key: "every",
+    instructions: "Does `goal` ask to find all the items of a list that meet a condition, and not just one item?",
+  },
+  { key: "send", instructions: "Does `goal` ask to submit or send an answer through a form on the page?" },
+];
+const SEPARATE_JOBS = [
+  {
+    key: "unrelated",
+    instructions:
+      "Does `goal` ask for two or more unrelated errands, where the later one does not depend on the earlier one?",
+  },
+];
 
 export type ScanMode = "lowest_price" | "collect";
 
-/** The list scan the goal asks for, or null to leave the page to Jev. */
-export function scanMode(goal: string): ScanMode | null {
+/** The list scan the goal asks for, or null to leave the page to Jev. The scan presses a button or sends a form. */
+export async function scanMode(policy: Pick<Policy, "scoreNoul">, goal: string): Promise<ScanMode | null> {
   if (DO_NOT_SUBMIT_RE.test(goal)) return null;
-  if (LOWEST_PRICE_RE.test(goal)) return ASKS_CHOICE_RE.test(goal) ? "lowest_price" : null;
-  return COLLECT_LIST_RE.test(goal) && ASKS_SEND_RE.test(goal) ? "collect" : null;
+  const got = await policy.scoreNoul?.({ goal }, SCAN_QUESTIONS, "goal_scan");
+  const p = (key: string) => got?.get(key) ?? 0;
+  // The price scan takes the cheapest of the whole list, so another condition on the item rules it out.
+  if (p("cheapest") >= ASKED) return p("narrowed") < NARROWED ? "lowest_price" : null;
+  return p("every") >= ASKED && p("send") >= ASKED ? "collect" : null;
+}
+
+/** `scanMode` once per run, asked only on a page that has a list to scan. */
+export async function askedScan(
+  policy: Pick<Policy, "scoreNoul">,
+  goal: string,
+  known: { scanMode?: ScanMode | null },
+  listed: () => Promise<boolean>,
+): Promise<ScanMode | null> {
+  if (known.scanMode === null || !(await listed())) return null;
+  known.scanMode ??= await scanMode(policy, goal);
+  return known.scanMode;
+}
+
+/** True when the rest of the goal can be done although one part needs a sign-in. Asked once per run. */
+export async function asksSeparateJobs(
+  policy: Pick<Policy, "scoreNoul">,
+  goal: string,
+  known: { separateJobs?: boolean },
+): Promise<boolean> {
+  if (known.separateJobs === undefined) {
+    const got = await policy.scoreNoul?.({ goal }, SEPARATE_JOBS, "goal_jobs");
+    known.separateJobs = (got?.get("unrelated") ?? 0) >= ASKED;
+  }
+  return known.separateJobs;
+}
+
+/** A completion that passed over a sign-in wall says so, so the host does not report that part as done. */
+export function withSkipped(detail: string | null, blocked: ReadonlySet<string>): string | null {
+  if (!blocked.size) return detail;
+  return `${detail ?? "done"}; NOT done, sign-in required at ${[...blocked].join(", ")}`;
 }
 
 /** A goal about reading the reviews, which reading them all completes. Writing one is Jev's work. */

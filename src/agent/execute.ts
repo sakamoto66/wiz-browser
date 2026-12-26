@@ -9,7 +9,7 @@ import { type SectionKind, scanPaginatedSectionIfPresent } from "../scans/pagina
 import { type Attempt, finalizeDone } from "./attempt.ts";
 import { blurVerifyAfterFill } from "./blur-verify.ts";
 import { computeLastActionDiff } from "./facts/diff.ts";
-import { readsReviews, scanMode } from "./goal-intent.ts";
+import { askedScan, readsReviews } from "./goal-intent.ts";
 import { actionsIn, samePage } from "./guards.ts";
 import { type Actor, type AgentOptions, type AgentResult, GOAL_REPORTED, STALE } from "./outcomes.ts";
 import { refusal } from "./readonly.ts";
@@ -273,10 +273,12 @@ export async function runDeterministicScans(
 ): Promise<{ done: AgentResult } | { reobserve: true } | null> {
   const { browser, plan, recorder } = run;
   const [pageUrl, pageTitle] = [String(run.page.url ?? ""), String(run.page.title ?? "")];
-  const mode = state.listScanDone ? null : scanMode(plan.goal);
+  const listed = () => hasScannableList(browser);
+  const mode = state.listScanDone ? null : await askedScan(run.policy, plan.goal, state, listed);
+  run.throwIfAborted();
   const actionable = mode === "lowest_price" || (mode === "collect" && hasAnswerForm(run.page));
   const key = `${mode}\n${plan.goal}`;
-  if (mode && actionable && !plan.scanned?.includes(key) && (await hasScannableList(browser))) {
+  if (mode && actionable && !plan.scanned?.includes(key)) {
     state.listScanDone = true;
     plan.scanned = [...(plan.scanned ?? []), key]; // Before pressing: an uncertain press is never made again.
     const isLowest = mode === "lowest_price";

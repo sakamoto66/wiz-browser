@@ -2,6 +2,7 @@
 
 import type { HelperReplanAdvice, LastActionDiff } from "../core/types.ts";
 import { CycleMemory } from "./cycles.ts";
+import type { ScanMode } from "./goal-intent.ts";
 
 export interface CollectedEvidence {
   key?: string;
@@ -17,6 +18,9 @@ export class AgentState {
   readonly valueCache = new Map<string, string>();
   readonly revertedFillLabels = new Set<string>();
   readonly signInBlockedUrls = new Set<string>();
+  /** Jev's reading of the goal, asked once a page calls for it (goal-intent.ts). */
+  scanMode?: ScanMode | null;
+  separateJobs?: boolean;
   readonly urlVisits = new Map<string, number>();
   newlyAppearedSigs = new Set<string>();
   searchBoxFilled = false;

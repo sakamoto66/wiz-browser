@@ -19,7 +19,7 @@ import { actionSig, computeLastActionDiff } from "./facts/diff.ts";
 import { extractDomFacts } from "./facts/dom-facts.ts";
 import { evaluateFastPath } from "./fast-path.ts";
 import { findOnLongPage } from "./find.ts";
-import { DO_NOT_SUBMIT_RE, messagesToLookUp } from "./goal-intent.ts";
+import { asksSeparateJobs, DO_NOT_SUBMIT_RE, messagesToLookUp } from "./goal-intent.ts";
 import { executed, stopReason } from "./guards.ts";
 import {
   type Actor,
@@ -164,6 +164,7 @@ export async function runAgent(
       const fp = await evaluateFastPath({
         ...fpCtx,
         signInBlockedUrls: state.signInBlockedUrls,
+        separateJobs: () => asksSeparateJobs(policy, plan.goal, state),
         refuse,
         recorder,
         attempt: run.number,

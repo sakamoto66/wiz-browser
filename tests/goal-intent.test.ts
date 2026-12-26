@@ -1,26 +1,69 @@
-import { readdirSync } from "node:fs";
 import { expect, test } from "vitest";
 import { shownDiff } from "../src/agent/facts/diff.ts";
-import { askedPresses, asksForAnswerOnly, messagesToLookUp, readsReviews, scanMode } from "../src/agent/goal-intent.ts";
+import {
+  askedPresses,
+  askedScan,
+  asksForAnswerOnly,
+  asksSeparateJobs,
+  messagesToLookUp,
+  readsReviews,
+  scanMode,
+  withSkipped,
+} from "../src/agent/goal-intent.ts";
 import type { HistoryEntry } from "../src/core/types.ts";
 import { shownHistory } from "../src/policies/base.ts";
 
-test("a list scan acts only when the goal asks for the press or the submission", () => {
-  expect(scanMode("Choose the plan with the lowest monthly price.")).toBe("lowest_price");
-  expect(scanMode("What is the lowest monthly price of any plan?")).toBeNull();
-  expect(scanMode("Do not choose the cheapest plan; report its price.")).toBeNull();
-  expect(scanMode("Find every plan with 200 GB under €40 and press Submit.")).toBe("collect");
-  expect(scanMode("List every plan with 200 GB under €40.")).toBeNull();
-  expect(scanMode("Find every plan with 200 GB under €40, fill the box, but do not submit.")).toBeNull();
+/** Jev's answers by question key; records the purpose of every call. */
+function jev(scores: Record<string, number>) {
+  const asked: string[] = [];
+  const scoreNoul = async (_state: unknown, items: { key: string }[], purpose = "noul") => {
+    asked.push(purpose);
+    return new Map(items.map((item) => [item.key, scores[item.key] ?? 0]));
+  };
+  return { asked, scoreNoul };
+}
+
+test("the list scan follows Jev's reading of the goal, not its words", async () => {
+  const goal = "Take the most affordable tier.";
+  expect(await scanMode(jev({ cheapest: 0.9 }), goal)).toBe("lowest_price");
+  expect(await scanMode(jev({ cheapest: 0.9, narrowed: 0.8 }), goal)).toBeNull();
+  expect(await scanMode(jev({ cheapest: 0.6 }), goal)).toBeNull();
+  expect(await scanMode(jev({ every: 0.9, send: 0.9 }), goal)).toBe("collect");
+  expect(await scanMode(jev({ every: 0.9, send: 0.3 }), goal)).toBeNull();
+  expect(await scanMode({}, goal)).toBeNull();
 });
 
-test("the scanner tasks of tasks/ still start a scan", async () => {
-  const names = readdirSync("tasks").filter((name) => /^(plan_(lowest|many|more|pages|virtual)|collect_)/.test(name));
-  expect(names.length).toBeGreaterThanOrEqual(12);
-  for (const name of names) {
-    const { GOAL } = (await import(`../tasks/${name}`)) as { GOAL: string };
-    expect(scanMode(GOAL), name).toBe(name.startsWith("plan_") ? "lowest_price" : "collect");
-  }
+test("a goal not to submit starts no scan and asks nothing", async () => {
+  const policy = jev({ cheapest: 1 });
+  expect(await scanMode(policy, "Choose the cheapest plan but do not submit.")).toBeNull();
+  expect(policy.asked).toEqual([]);
+});
+
+test("Jev reads the goal once, and only for a page with a list", async () => {
+  const policy = jev({ cheapest: 0.9 });
+  const known = {};
+  expect(await askedScan(policy, "g", known, async () => false)).toBeNull();
+  expect(policy.asked).toEqual([]);
+  expect(await askedScan(policy, "g", known, async () => true)).toBe("lowest_price");
+  expect(await askedScan(policy, "g", known, async () => true)).toBe("lowest_price");
+  expect(policy.asked).toEqual(["goal_scan"]);
+});
+
+test("another job is asked for once", async () => {
+  const policy = jev({ unrelated: 0.9 });
+  const known = {};
+  expect(await asksSeparateJobs(policy, "g", known)).toBe(true);
+  expect(await asksSeparateJobs(policy, "g", known)).toBe(true);
+  expect(policy.asked).toEqual(["goal_jobs"]);
+  expect(await asksSeparateJobs(jev({ unrelated: 0.2 }), "g", {})).toBe(false);
+  expect(await asksSeparateJobs({}, "g", {})).toBe(false);
+});
+
+test("a completion names the pages it passed over for their sign-in", () => {
+  expect(withSkipped("done", new Set())).toBe("done");
+  expect(withSkipped(null, new Set(["https://a.test/login"]))).toBe(
+    "done; NOT done, sign-in required at https://a.test/login",
+  );
 });
 
 test("reading every review completes only a goal that reads them", () => {

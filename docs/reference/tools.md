@@ -104,7 +104,7 @@ Besides the 30-action / 60-decision / 180-second budget, an attempt stops as `st
 | `read_only` | Non-`GET` form submits, uploads, buttons outside a form, and unapproved visual clicks (`click_box`) — including inside fast-path rules and deterministic scanners |
 | Blur-revert check | After a `fill`, blurs plain text/number/tel inputs (skipping combobox/autocomplete fields) and re-observes; if the page reverted the value, marks the field so the arbiter switches away from typing |
 | Arbiter vetoes | Penalizes destructive/sign-in actions not in the goal, submit buttons when the goal says not to submit, premature finalize clicks while numeric targets (`°C`, `kg`, guests, quantity, photo index) or unsubmitted searches are incomplete, and repeated no-effect actions in the same page state |
-| Sign-in gate | Fast-path stops with `NEEDS_HUMAN` (or returns to `start_url` on multi-part goals) when a strict sign-in gate is detected |
+| Sign-in gate | When a strict sign-in gate is detected, Jev is asked whether the goal also holds an unrelated task. If so, the run returns to `start_url`, goes on with it, and the completion detail names the page it did not sign in to. Otherwise it stops with `NEEDS_HUMAN` |
 
 ### Vision fallback
 
@@ -196,7 +196,7 @@ One observation holds up to 6,000 characters of visible text, 250 operations (of
 
 Layer 3 runs deterministic 0-Jev scans automatically when the page and goal match:
 
-- **Full-list scan (`auto-scan`)**: For lowest-price selection or matching-item collection goals on static tables, ARIA tables, cards, virtualized lists, infinite scroll, `Show more` / `Load more`, and `Next page` pagination (up to 15 pages). Every scroll and click runs through `observe` -> `readOnly` check -> `fresh` -> `act`. If Layer 4 Helper is configured, non-standard collection criteria can fall back to `extractStructured`.
+- **Full-list scan (`auto-scan`)**: Jev reads the goal, once per run and only on a page with such a list, to tell whether it asks to pick the cheapest item (with no other condition) or to collect every matching item and send the answer. The words of the goal do not matter, but a goal not to submit never starts the scan, and an empty answer is never sent. It works on static tables, ARIA tables, cards, virtualized lists, infinite scroll, `Show more` / `Load more`, and `Next page` pagination (up to 15 pages). Every scroll and click runs through `observe` -> `readOnly` check -> `fresh` -> `act`. If Layer 4 Helper is configured, non-standard collection criteria can fall back to `extractStructured`.
 - **Paginated section scan (`paginated-section`)**: Scans paginated customer reviews (converting CSS percentage star ratings into `X.X/5 stars`) or order history tables (returning to page 1 after multi-page traversal) through `observe` -> `readOnly` check -> `fresh` -> `act`, collecting all pages into evidence for final extraction.
 
 ## Tabs

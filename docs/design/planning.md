@@ -115,13 +115,13 @@ flowchart TD
 
 - **Fast-Path（`src/agent/fast-path.ts`）**: Jev 呼び出し前に 0-Jev で以下を判定する。
   1. **明示停止条件**: ゴール内の `Stop when ... is shown` が 2 ステップ目以降で画面本文に一致したら即 `GOAL_REPORTED`。
-  2. **サインイン障壁**: `facts.signInGate` が真なら、複合タスクで別 URL に逸れた場合は開始 URL へ戻し、それ以外は即 `NEEDS_HUMAN` で返す。
+  2. **サインイン障壁**: `facts.signInGate` が真で、開始 URL と違うページにいるときは、goal に無関係な別の用事があるかを Jev の `noul` に聞き（`asksSeparateJobs`、0.7 以上、1 試行に 1 回）、あれば開始 URL へ戻す。以後の完了の詳細には、サインインしなかったページを書く（`withSkipped`）。それ以外は即 `NEEDS_HUMAN` で返す。
   3. **新規タブ自動切替**: 直前よりタブ数が増え、`tab` 操作が存在する場合は自動で最新タブへ切り替える（`read_only` 確認付き）。
   4. **無効送信ボタン用スクロール**: `disabledSubmitWithScroll` かつ残りスクロール可能な単一領域がある場合、その `scroll_element` を実行する。
 - **走査結果からの回答（`src/agent/scan-evidence.ts`）**: レビューの走査後、Helper LLM がある場合は、1 件ずつ「goal が尋ねているレビューか」を Jev の `noul` に聞く（20 件ずつ）。確率 0.5 以上の件だけを抽出の材料にし、同じページの本文は材料から外す。0 件か全件なら、走査結果と本文をそのまま渡す。あわせて「goal が求める答えは投稿者名だけか、題名だけか」を Jev に聞き、片方だけが 0.7 以上なら、該当レビューのその値をコードが写して回答にする（Helper LLM の抽出は通さない。キー指定のオブジェクトを求める goal は除く）。`review_match` イベントを記録する。注文履歴の走査後は、「goal が最新の注文1件だけを対象にし、条件がないか」と「状態・日付・金額を答えるだけで、開いたり変えたりしないか」を Jev に聞き、両方が 0.7 以上なら、履歴の先頭行だけを材料にしてその場で回答する（履歴は新しい順という前提。`latest_order` イベントを記録する）。
 - **長いページの検索（`src/agent/find.ts`）**: 観測に入る画面外の操作には上限があるので、画面より下の操作対象（名前と周囲の文字で 1 件、最大 5,000 件）が 200 件を超えるときは、ゴールと共通する語で順位を付ける（少数の行にしかない語ほど重い）。1 位が 1 画面の中に決まれば、そこへスクロールする。共通する語がないときは全行、同点が離れているときは同点の行（最大 80 件）を、40 行ずつ最大 8 並列で Jev の `noul` に聞く。確率が 0.5 未満か、近い確率（差 0.1 以内）の行が 1 画面より離れていれば移動しない。行うのはスクロールだけで、押すかどうかは通常の判断に任せる。同じ URL とゴールでは 1 試行に 1 回だけで、`find` イベントを記録する。
 - **0-Jev 決定論スキャナ（`src/scans/auto-scan.ts`、`paginated-section.ts`）**:
-  - `auto-scan.ts`: 最安の項目を選ぶよう頼むゴール、または条件に合う項目を集めて送信するゴール（`src/agent/goal-intent.ts`。送信を禁じるゴールは除く）でリスト/テーブルを検知した際、Jev を呼ばずに `observe → refuse → fresh → act` 経路でスクロール・`Show more`・ページ送りを走査し、対象選択または収集結果入力まで完了させる。末尾まで読み切れなかったときは何も押さない。押すか送る走査は実行の前に `plan.scanned` へ記録し、同じ goal の続きの呼び出しでは走らせない（何も押さなかったと分かれば記録を消す。`restart` か別の URL の指定でも消す）。`read_only` 拒否があれば即 `READ_ONLY` で停止する。
+  - `auto-scan.ts`: 走査できる一覧のあるページで、`goal` だけを state にした Jev の `noul` に一度だけ聞く（`src/agent/goal-intent.ts` の `askedScan`、0.7 以上）。「いちばん安い項目を押して選ぶ」なら最安走査（価格以外の条件がある goal は 0.5 以上で除く）、「条件に合う項目をすべて挙げる」と「回答を送る」の両方なら収集走査。語の一致は使わないので、言い換えても同じになる。送信を禁じる goal は聞かずに除く。収集結果が 0 件なら何も送らない。走査そのものは Jev を呼ばずに `observe → refuse → fresh → act` 経路でスクロール・`Show more`・ページ送りを走査し、対象選択または収集結果入力まで完了させる。末尾まで読み切れなかったときは何も押さない。押すか送る走査は実行の前に `plan.scanned` へ記録し、同じ goal の続きの呼び出しでは走らせない（何も押さなかったと分かれば記録を消す。`restart` か別の URL の指定でも消す）。`read_only` 拒否があれば即 `READ_ONLY` で停止する。
   - `paginated-section.ts`: レビュー一覧（`.review-item` と星評価 CSS `%` の数値化）または注文履歴（`.table-wrapper.orders-history`）をページ送りしながら全件収集し、注文履歴では複数ページ走査後に必ず 1 ページ目へ戻す。すべてのページ送り操作は `page.actions` から見つけたアクションを `observe → refuse → fresh → act` で実行する。レビューを読むだけのゴールでは走査完了時に即 `finalizeDone` へ進む。
 - **Policy Arbiter（`src/agent/arbiter.ts`）**: `decideWithArbiter` が Layer 2 の知覚と Layer 1 の `StepFacts` / `AgentState` を統合して最終判断（`done` / `act` / `vision_fallback` / `decline` / `needs_value` / `stuck`）を下す。
   - **完了ゲート**: `numericTarget.targetReached`、未送信検索なし、`needsReviewsTab` / `needsAscendingToggle` 偽の前提が揃い、`goalDone >= 0.85`（`numericTarget` ありは `0.88`）なら `done`。

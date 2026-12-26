@@ -46,8 +46,12 @@ export class ScriptedPolicy implements Policy {
   private pending: number | null = null; // history length when the current step was chosen
   private readonly script: ScriptStep[];
 
-  constructor(script: ScriptStep[]) {
+  /** Stands in for Jev's reading of the goal: yes to the listed question keys, no to the rest. */
+  scoreNoul?: Policy["scoreNoul"];
+
+  constructor(script: ScriptStep[], yes: readonly string[] = []) {
     this.script = script;
+    if (yes.length) this.scoreNoul = async (_state, items) => new Map(items.map((i) => [i.key, +yes.includes(i.key)]));
   }
 
   config(): Record<string, unknown> {
