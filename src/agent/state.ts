@@ -15,6 +15,9 @@ export interface CollectedEvidence {
 export class AgentState {
   readonly noEffectCount = new Map<string, number>();
   readonly clickedOnce = new Map<string, number>();
+  /** Presses the goal asks of a control, by label (goal-intent.ts), and every click made, by signature. */
+  readonly pressCounts = new Map<string, number>();
+  readonly presses = new Map<string, number>();
   readonly valueCache = new Map<string, string>();
   readonly revertedFillLabels = new Set<string>();
   readonly signInBlockedUrls = new Set<string>();
@@ -54,6 +57,9 @@ export class AgentState {
     diff: Pick<LastActionDiff, "pageChanged" | "newlyAppearedSigs">,
   ): void {
     this.lastSig = sig;
+    // A press the Vision fallback made counts as a press of the control it landed on.
+    const pressed = sig.replace(/^click_box:/, "click:");
+    if (pressed.startsWith("click:")) this.presses.set(pressed, (this.presses.get(pressed) ?? 0) + 1);
     this.newlyAppearedSigs = new Set(diff.newlyAppearedSigs);
     const progressed = diff.pageChanged || diff.newlyAppearedSigs.length > 0;
     if (!progressed) {
@@ -68,6 +74,12 @@ export class AgentState {
       const clickKey = `${url}|${sig}`;
       this.clickedOnce.set(clickKey, (this.clickedOnce.get(clickKey) ?? 0) + 1);
     }
+  }
+
+  /** A control not to press again: it led to a sign-in wall, or was pressed as often as the goal asks. */
+  barred(label: string): boolean {
+    const [sig, asked] = [`click:${label}`, this.pressCounts.get(label) ?? 0];
+    return this.walledSigs.has(sig) || (asked > 0 && (this.presses.get(sig) ?? 0) >= asked);
   }
 
   noteWall(): void {

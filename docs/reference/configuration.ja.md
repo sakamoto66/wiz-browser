@@ -113,6 +113,7 @@ CLI のコマンドは2つです。ブラウザの操作はすべて MCP ツー�
 | `blur_revert` | Layer 1 の `fill` 後 `blur` 検証で入力値が戻ったことを検知（`label`・`reverted_to`） |
 | `helper` | Layer 4 Helper LLM の操作（`op`: `synthesize_values`・`diagnose_stall`・`replan_mid_run`・`extract_structured`、`model`・`latency_ms`・`ok`） |
 | `vision_fallback` | Jev Vision フォールバックの `attempt`・`visible`・`confidence`・`found` |
+| `vision_barred` | `attempt`・`target`: Vision フォールバックが、もう押さない操作（サインインの壁へ進んだもの、または goal の回数だけ押したもの）を指したので、何も押さなかった |
 | `needs_value` / `decline` / `dead_end` | 値不足の返却、妨害ダイアログの辞退、行き止まりからの復帰 |
 | `record_start` / `record_end` | 録画の開始と終了 |
 | `stuck_tabs_closed` / `page_closed` | 読み込まれないタブの終了、ページが自分で閉じた記録 |

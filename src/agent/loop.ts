@@ -19,7 +19,7 @@ import { actionSig, computeLastActionDiff } from "./facts/diff.ts";
 import { extractDomFacts } from "./facts/dom-facts.ts";
 import { evaluateFastPath } from "./fast-path.ts";
 import { findOnLongPage } from "./find.ts";
-import { asksSeparateJobs, DO_NOT_SUBMIT_RE, messagesToLookUp } from "./goal-intent.ts";
+import { asksSeparateJobs, DO_NOT_SUBMIT_RE, messagesToLookUp, notePressCounts } from "./goal-intent.ts";
 import { executed, stopReason } from "./guards.ts";
 import {
   type Actor,
@@ -231,6 +231,7 @@ export async function runAgent(
         notes: plan.notes,
       };
       const perception = await policy.perceive({ ...reqA, ...reqB, instructions: run.activePlan().instructions });
+      await notePressCounts(policy, plan.goal, candidates, state);
       run.throwIfAborted();
       run.flushCalls();
 

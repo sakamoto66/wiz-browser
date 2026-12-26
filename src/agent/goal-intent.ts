@@ -4,7 +4,7 @@
  * end a run that has its answer.
  */
 
-import type { Policy } from "../core/types.ts";
+import type { ActionCandidate, Policy } from "../core/types.ts";
 
 export const DO_NOT_SUBMIT_RE =
   /\b(do not submit|don't submit|without submitting|draft only|keep ready for review)\b|送信しない|下書き/i;
@@ -128,18 +128,45 @@ export function otherItem(label: string, goal: string): boolean {
 }
 
 const NUMBER_WORDS = ["two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
-const COUNT = `(\\d{1,2}|${NUMBER_WORDS.join("|")})`;
-const ADD_COUNT_RE = new RegExp(`\\b(?:add|press|click|tap)\\s+${COUNT}\\s+(?:more\\s+)?([a-z]{3,})`, "gi");
-const TIMES_RE = new RegExp(`\\b${COUNT}\\s+times\\b|(\\d{1,2})\\s*回`, "i");
 
-const countOf = (text: string): number => Number(text) || NUMBER_WORDS.indexOf(text.toLowerCase()) + 2;
+/** The numbers from 2 to 10 the goal writes, in digits or words: the only press counts worth asking about. */
+export function countsIn(goal: string): number[] {
+  const text = goal.normalize("NFKC").toLowerCase();
+  const written = (text.match(/\d+/g) ?? []).map(Number);
+  const spelled = NUMBER_WORDS.flatMap((word, i) => (new RegExp(`\\b${word}\\b`).test(text) ? [i + 2] : []));
+  const twice = /\btwice\b/.test(text) ? [2] : [];
+  return [...new Set([...written, ...spelled, ...twice])].filter((n) => n >= 2 && n <= 10);
+}
 
-/** How often the goal asks for this control to be pressed ("add 3 guests" for "Add guest"), or 0 when it does not. */
-export function askedPresses(label: string, goal: string): number {
-  const words = label.toLowerCase();
-  for (const [, count, noun] of goal.matchAll(ADD_COUNT_RE)) {
-    if (new RegExp(`\\b${noun.toLowerCase().replace(/s$/, "")}s?\\b`).test(words)) return countOf(count);
+const pressQuestion = (n: number) => ({
+  key: `times_${n}`,
+  instructions: `\`control\` is a button on the page. Does \`goal\` ask for this button to be pressed ${n} times, either by saying so or because each press adds one of ${n} things the goal asks for?`,
+});
+
+/** How often the goal asks for this control to be pressed, or 0. Jev reads the goal, so a paraphrase counts too. */
+export async function askedPresses(policy: Pick<Policy, "scoreNoul">, label: string, goal: string): Promise<number> {
+  const counts = countsIn(goal);
+  if (!counts.length) return 0;
+  const got = await policy.scoreNoul?.({ goal, control: label }, counts.map(pressQuestion), "press_count");
+  const scored = counts.map((n) => ({ n, p: got?.get(`times_${n}`) ?? 0 })).sort((a, b) => b.p - a.p);
+  return scored[0].p >= ASKED ? scored[0].n : 0;
+}
+
+interface PressMemory {
+  readonly pressCounts: Map<string, number>;
+  readonly presses: ReadonlyMap<string, number>;
+}
+
+/** Asks the count of each click already made once: only pressing one of those again is in question. */
+export async function notePressCounts(
+  policy: Pick<Policy, "scoreNoul">,
+  goal: string,
+  candidates: readonly ActionCandidate[],
+  known: PressMemory,
+): Promise<void> {
+  for (const { raw, sig } of candidates) {
+    const label = String(raw.label ?? "");
+    if (raw.kind !== "click" || !known.presses.has(sig) || known.pressCounts.has(label)) continue;
+    known.pressCounts.set(label, await askedPresses(policy, label, goal));
   }
-  const times = TIMES_RE.exec(goal);
-  return times && words && goal.toLowerCase().includes(words) ? countOf(times[1] ?? times[2]) : 0;
 }

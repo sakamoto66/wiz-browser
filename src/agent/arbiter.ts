@@ -5,7 +5,7 @@
  */
 
 import type { ActionCandidate, ArbiterDecision, PerceptionResult, Plan, StepFacts } from "../core/types.ts";
-import { askedPresses, otherItem, unrequestedChange } from "./goal-intent.ts";
+import { otherItem, unrequestedChange } from "./goal-intent.ts";
 
 /** Lightweight state view so arbiter.ts compiles independently of AgentState implementation. */
 export interface ArbiterStateView {
@@ -14,6 +14,8 @@ export interface ArbiterStateView {
   clickedOnce: ReadonlyMap<string, number>;
   noEffectCount: ReadonlyMap<string, number>;
   walledSigs?: ReadonlySet<string>;
+  pressCounts?: ReadonlyMap<string, number>;
+  presses?: ReadonlyMap<string, number>;
   cycles: { readonly vetoed: ReadonlySet<string> };
   searchBoxFilled: boolean;
   searchSubmitted: boolean;
@@ -75,12 +77,14 @@ function adjustedScore(
   const pageUrl = options.pageUrl ?? "";
   let score = perception.scores.get(candidate.key) ?? 0;
   const fails = candidate.failCount ?? state.noEffectCount.get(candidate.sig) ?? 0;
-  const presses = fails + (state.clickedOnce.get(`${pageUrl}|${candidate.sig}`) ?? 0);
+  const [asked, made] = [state.pressCounts?.get(label) ?? 0, state.presses?.get(candidate.sig) ?? 0];
   // While the goal still asks for more presses of this control, pressing it again is not a repeat to avoid.
-  const counting = kind === "click" && presses < askedPresses(label, goal);
+  const counting = kind === "click" && made < asked;
   // Vetoes that no boost below can outweigh.
   if (state.cycles.vetoed.has(candidate.sig) && !counting) score -= 8.0;
   if (state.walledSigs?.has(candidate.sig)) score -= 8.0;
+  // Never press more often than the goal asks: a press is not undone.
+  if (kind === "click" && asked && made >= asked) score -= 8.0;
   if (kind === "click" && (unrequestedChange(label, goal) || otherItem(label, goal))) score -= 8.0;
 
   const dest = perception.destructive.get(candidate.key) ?? 0;

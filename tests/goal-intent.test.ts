@@ -5,12 +5,14 @@ import {
   askedScan,
   asksForAnswerOnly,
   asksSeparateJobs,
+  countsIn,
   messagesToLookUp,
+  notePressCounts,
   readsReviews,
   scanMode,
   withSkipped,
 } from "../src/agent/goal-intent.ts";
-import type { HistoryEntry } from "../src/core/types.ts";
+import type { ActionCandidate, HistoryEntry } from "../src/core/types.ts";
 import { shownHistory } from "../src/policies/base.ts";
 
 /** Jev's answers by question key; records the purpose of every call. */
@@ -95,13 +97,37 @@ test("a model sees only the first controls a long page changed", () => {
   expect(shown.disappearedSigs).toHaveLength(12);
 });
 
-test("a count in the goal says how often a control is to be pressed", () => {
-  expect(askedPresses("Add guest", "Add 3 guests to the party and press Confirm.")).toBe(3);
-  expect(askedPresses("Add guest", "Add three more guests.")).toBe(3);
-  expect(askedPresses("Warmer", "Press Warmer 4 times.")).toBe(4);
-  expect(askedPresses("Confirm RSVP", "Add 3 guests and press Confirm RSVP.")).toBe(0);
-  expect(askedPresses("Add Sage Cushion 420 to cart", "Add one Sage Cushion 420 to the cart.")).toBe(0);
-  expect(askedPresses("Add to cart", "Add 420 to the cart.")).toBe(0);
+test("only the numbers from 2 to 10 in the goal can be press counts", () => {
+  expect(countsIn("Add 3 guests, then press Next five times and Save twice.")).toEqual([3, 5, 2]);
+  expect(countsIn("同伴者を３名増やして。")).toEqual([3]);
+  expect(countsIn("Add one Sage Cushion 420 to the cart.")).toEqual([]);
+});
+
+test("Jev says how often a control is to be pressed", async () => {
+  const goal = "Add exactly 3 guests to the party, 2 of them vegetarian.";
+  expect(await askedPresses(jev({ times_3: 0.9, times_2: 0.4 }), "Add guest", goal)).toBe(3);
+  expect(await askedPresses(jev({ times_3: 0.5 }), "Confirm RSVP", goal)).toBe(0);
+  expect(await askedPresses({}, "Add guest", goal)).toBe(0);
+  const unasked = jev({});
+  expect(await askedPresses(unasked, "Add guest", "Add a guest.")).toBe(0);
+  expect(unasked.asked).toEqual([]);
+});
+
+test("a count is asked once, and only for a click already made", async () => {
+  const policy = jev({ times_3: 0.9 });
+  const candidates = [
+    { key: "A1", sig: "click:Add guest", raw: { kind: "click", label: "Add guest" } },
+    { key: "A2", sig: "click:Confirm", raw: { kind: "click", label: "Confirm" } },
+  ] as unknown as ActionCandidate[];
+  const known = { pressCounts: new Map<string, number>(), presses: new Map<string, number>() };
+  const note = () => notePressCounts(policy, "Add 3 guests.", candidates, known);
+  await note();
+  expect(policy.asked).toEqual([]);
+  known.presses.set("click:Add guest", 1);
+  await note();
+  await note();
+  expect(policy.asked).toEqual(["press_count"]);
+  expect([...known.pressCounts]).toEqual([["Add guest", 3]]);
 });
 
 test("a question that reaches a write-to-us form composes no message", () => {

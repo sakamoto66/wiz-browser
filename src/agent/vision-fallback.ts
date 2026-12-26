@@ -49,6 +49,7 @@ export class VisionFallback {
       memory?: AgentOptions["memory"];
       wanted?: string | null;
       screenshots?: boolean;
+      barred?: (label: string) => boolean;
     },
   ): Promise<{ handled: boolean; result?: AgentResult; beforePage?: Page; action?: Action }> {
     if (!this.canTry(run)) return { handled: false };
@@ -98,6 +99,11 @@ export class VisionFallback {
     run.throwIfAborted();
     const label = pointInfo?.label || options.wanted || `visual(${cx},${cy})`;
     const change = pointInfo?.change ?? (pointInfo?.tag === "a" ? null : "visual");
+    if (options.barred?.(label)) {
+      run.recorder.event("vision_barred", { attempt: run.number, target: label });
+      this.missedStates.add(this.stateKey(run));
+      return { handled: false };
+    }
 
     const action: Action = {
       kind: "click_box",
@@ -148,7 +154,7 @@ export class VisionFallback {
     options: { readOnly?: ReadOnly | null; memory?: AgentOptions["memory"]; screenshots?: boolean },
   ): Promise<{ result?: AgentResult; beforePage?: Page } | null> {
     if (!this.canTry(run)) return null;
-    const visual = await this.tryLocateAndAct(run, options);
+    const visual = await this.tryLocateAndAct(run, { ...options, barred: (label) => state.barred(label) });
     run.throwIfAborted();
     if (visual.result) return { result: visual.result };
     if (visual.handled && visual.beforePage && visual.action) {

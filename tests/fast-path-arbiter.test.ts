@@ -204,6 +204,42 @@ describe("Layer 3b decideWithArbiter", () => {
     ).toBe("stuck");
   });
 
+  test("presses a control as often as the goal asks, and no more", () => {
+    const candidates = buildAllUsableCandidates(
+      [
+        { id: "add", kind: "click", node: 1, label: "Add guest" },
+        { id: "confirm", kind: "click", node: 2, label: "Confirm" },
+      ],
+      "g",
+    );
+    const [add, confirm] = candidates.map((c) => c.key);
+    const perception: PerceptionResult = {
+      goalDone: 0,
+      hasBlocker: 0,
+      scores: new Map([
+        [add, 4],
+        [confirm, 3],
+      ]),
+      destructive: new Map(),
+      fillValue: null,
+      confidence: 0.9,
+    };
+    const state = new AgentState();
+    state.pressCounts.set("Add guest", 3);
+    const press = () => {
+      state.noteStepDiff("u", "click:Add guest", "click", { pageChanged: true, newlyAppearedSigs: [] });
+      return decideWithArbiter(perception, baseFacts, candidates, state, { goal: "g", values: [] }, { pageUrl: "u" })
+        .candidate?.raw.label;
+    };
+    expect([press(), press(), press()]).toEqual(["Add guest", "Add guest", "Confirm"]);
+    // The Vision fallback asks the same question, and its own presses count.
+    expect([state.barred("Add guest"), state.barred("Confirm")]).toEqual([true, false]);
+    state.pressCounts.set("Add guest", 4);
+    expect(state.barred("Add guest")).toBe(false);
+    state.noteStepDiff("u", "click_box:Add guest", "click_box", { pageChanged: true, newlyAppearedSigs: [] });
+    expect(state.barred("Add guest")).toBe(true);
+  });
+
   test("does not press again the control that led to a sign-in wall the run went back from", () => {
     const actions: Action[] = [
       { id: "bill", kind: "click", node: 1, label: "Billing" },

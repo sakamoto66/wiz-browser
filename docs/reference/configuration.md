@@ -113,6 +113,7 @@ Each session writes one JSONL file, `~/.wiz-browser/runs/<stamp>-<hex>/<name>.js
 | `blur_revert` | Layer 1 post-`fill` blur check detected a field value reverting (`label`, `reverted_to`) |
 | `helper` | Layer 4 Helper LLM operation (`op`: `synthesize_values`, `diagnose_stall`, `replan_mid_run`, `extract_structured`; `model`, `latency_ms`, `ok`) |
 | `vision_fallback` | `attempt`, `visible`, `confidence`, `found` from Jev Vision fallback |
+| `vision_barred` | `attempt`, `target`: the Vision fallback landed on a control not to press again (behind a sign-in wall, or already pressed as often as the goal asks), so nothing was pressed |
 | `needs_value` / `decline` / `dead_end` | Missing field value handoff, blocking-dialog decline, recovery from a dead end |
 | `record_start` / `record_end` | Start and end of a recording |
 | `stuck_tabs_closed` / `page_closed` | Tabs that never loaded and were closed, a page that closed itself |
