@@ -104,7 +104,7 @@ Besides the 30-action / 60-decision / 180-second budget, an attempt stops as `st
 | `read_only` | Non-`GET` form submits, uploads, buttons outside a form, and unapproved visual clicks (`click_box`) — including inside fast-path rules and deterministic scanners |
 | Blur-revert check | After a `fill`, blurs plain text/number/tel inputs (skipping combobox/autocomplete fields) and re-observes; if the page reverted the value, marks the field so the arbiter switches away from typing |
 | Arbiter vetoes | Penalizes destructive/sign-in actions not in the goal, submit buttons when the goal says not to submit, premature finalize clicks while numeric targets (`°C`, `kg`, guests, quantity, photo index) or unsubmitted searches are incomplete, and repeated no-effect actions in the same page state |
-| Sign-in gate | When a strict sign-in gate is detected, Jev is asked whether the goal also holds an unrelated task. If so, the run returns to `start_url`, goes on with it, and the completion detail names the page it did not sign in to. Otherwise it stops with `NEEDS_HUMAN` |
+| Sign-in gate | When a strict sign-in gate is detected, Jev is asked whether the goal also holds an unrelated task. If so, the run returns to `start_url` and goes on with it, without using the control that led to the sign-in again. Completion is then judged on the rest of the goal, and its detail names the page it did not sign in to. Otherwise it stops with `NEEDS_HUMAN` |
 
 ### Vision fallback
 

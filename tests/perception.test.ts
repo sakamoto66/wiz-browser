@@ -88,6 +88,14 @@ describe("perception request & response builders", () => {
       instructions: ["Instr 1"],
     };
 
+    const done = (walled: string[]) =>
+      JSON.stringify(
+        buildPerceptionRequest("jev-1.16.0", { ...req, facts: { ...facts, signInBlockedUrls: walled } }).questions
+          .goal_done,
+      );
+    expect(done([])).not.toContain("behind the sign-in");
+    expect(done(["https://shop.test/login"])).toContain("behind the sign-in");
+
     const built = buildPerceptionRequest("jev-1.16.0", req);
     expect(DEFAULT_SCORE_CRITERIA).toHaveLength(5);
     expect(ZONE_SCORE_CRITERIA).toHaveLength(5);

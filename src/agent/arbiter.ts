@@ -13,6 +13,7 @@ export interface ArbiterStateView {
   revertedFillLabels: ReadonlySet<string>;
   clickedOnce: ReadonlyMap<string, number>;
   noEffectCount: ReadonlyMap<string, number>;
+  walledSigs?: ReadonlySet<string>;
   cycles: { readonly vetoed: ReadonlySet<string> };
   searchBoxFilled: boolean;
   searchSubmitted: boolean;
@@ -79,6 +80,7 @@ function adjustedScore(
   const counting = kind === "click" && presses < askedPresses(label, goal);
   // Vetoes that no boost below can outweigh.
   if (state.cycles.vetoed.has(candidate.sig) && !counting) score -= 8.0;
+  if (state.walledSigs?.has(candidate.sig)) score -= 8.0;
   if (kind === "click" && (unrequestedChange(label, goal) || otherItem(label, goal))) score -= 8.0;
 
   const dest = perception.destructive.get(candidate.key) ?? 0;

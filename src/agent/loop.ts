@@ -170,6 +170,7 @@ export async function runAgent(
         attempt: run.number,
       });
       run.throwIfAborted();
+      if (fp.rule === "sign_in_back_to_start") state.noteWall();
       if (fp.handled) {
         const m = { type: "fast_path" as const, attempt: run.number, step, rule: fp.rule ?? "unknown" };
         recorder.metric({ ...m, ...(fp.outcome ? { outcome: fp.outcome } : {}) });

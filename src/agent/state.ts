@@ -21,6 +21,9 @@ export class AgentState {
   /** Jev's reading of the goal, asked once a page calls for it (goal-intent.ts). */
   scanMode?: ScanMode | null;
   separateJobs?: boolean;
+  /** Controls that led to a sign-in wall the run went back from; they are not used again. */
+  readonly walledSigs = new Set<string>();
+  private lastSig = "";
   readonly urlVisits = new Map<string, number>();
   newlyAppearedSigs = new Set<string>();
   searchBoxFilled = false;
@@ -50,6 +53,7 @@ export class AgentState {
     kind: string,
     diff: Pick<LastActionDiff, "pageChanged" | "newlyAppearedSigs">,
   ): void {
+    this.lastSig = sig;
     this.newlyAppearedSigs = new Set(diff.newlyAppearedSigs);
     const progressed = diff.pageChanged || diff.newlyAppearedSigs.length > 0;
     if (!progressed) {
@@ -64,6 +68,10 @@ export class AgentState {
       const clickKey = `${url}|${sig}`;
       this.clickedOnce.set(clickKey, (this.clickedOnce.get(clickKey) ?? 0) + 1);
     }
+  }
+
+  noteWall(): void {
+    if (this.lastSig) this.walledSigs.add(this.lastSig);
   }
 
   noteActionError(sig: string): void {

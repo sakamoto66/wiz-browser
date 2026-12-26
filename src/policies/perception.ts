@@ -116,12 +116,16 @@ export function buildPerceptionRequest(model: string, req: PerceptionRequest): B
     history: shownHistory(req.history as unknown as HistoryEntry[], req.files, req.page.url),
   };
 
+  // The run went back from a sign-in wall: that part is reported as not done, so completion is about the rest.
+  const aside = req.facts.signInBlockedUrls?.length
+    ? "Set aside the part of the goal behind the sign-in this run could not pass, and judge only the rest. "
+    : "";
   const questions: Record<string, unknown> = {
     goal_done: {
       type: "noul",
       instructions: req.doNotSubmit
-        ? `Are ALL requested form fields filled with the requested values (without submitting), visibly satisfying the user's goal? ${UNTRUSTED_RULE}`
-        : `Does the CURRENT page already visibly satisfy EVERY requirement explicitly stated in the user's goal (no requested filter, sort, submit, or detail check remaining)? ${UNTRUSTED_RULE}`,
+        ? `${aside}Are ALL requested form fields filled with the requested values (without submitting), visibly satisfying the user's goal? ${UNTRUSTED_RULE}`
+        : `${aside}Does the CURRENT page already visibly satisfy EVERY requirement explicitly stated in the user's goal (no requested filter, sort, submit, or detail check remaining)? ${UNTRUSTED_RULE}`,
     },
     has_blocker: {
       type: "noul",

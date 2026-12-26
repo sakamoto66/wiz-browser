@@ -204,6 +204,34 @@ describe("Layer 3b decideWithArbiter", () => {
     ).toBe("stuck");
   });
 
+  test("does not press again the control that led to a sign-in wall the run went back from", () => {
+    const actions: Action[] = [
+      { id: "bill", kind: "click", node: 1, label: "Billing" },
+      { id: "notes", kind: "click", node: 2, label: "Notes" },
+    ];
+    const candidates = buildAllUsableCandidates(actions, "g");
+    const [bill, notes] = actions.map((a) => candidates.find((c) => c.raw.id === a.id)?.key ?? "");
+    const perception: PerceptionResult = {
+      goalDone: 0,
+      hasBlocker: 0,
+      scores: new Map([
+        [bill, 4],
+        [notes, 2],
+      ]),
+      destructive: new Map(),
+      fillValue: null,
+      confidence: 0.9,
+    };
+    const pick = (state: AgentState) =>
+      decideWithArbiter(perception, baseFacts, candidates, state, { goal: "g", values: [] }).candidate?.raw.label;
+    const state = new AgentState();
+    state.noteWall();
+    expect(pick(state)).toBe("Billing");
+    state.noteStepDiff("https://a.test/", "click:Billing", "click", { pageChanged: true, newlyAppearedSigs: [] });
+    state.noteWall();
+    expect(pick(state)).toBe("Notes");
+  });
+
   test("applies vetoes/boosts, vision fallback, viability floor, and fill/upload resolution", () => {
     const actions: Action[] = [
       { id: "submit", kind: "click", node: 1, label: "Submit" },
