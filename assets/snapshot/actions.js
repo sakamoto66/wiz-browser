@@ -1,4 +1,4 @@
-(C, nodes, dom, el, reg) => {
+(C, nodes, dom, el, reg, sec) => {
   const { state, nodeId } = nodes;
   const { walkDeep, closestDeep, flatParent } = dom;
   const { regionOf, actionRegions } = reg;
@@ -110,6 +110,7 @@
     if ("value" in element) value = String(element.value);
     // biome-ignore lint/performance/useDomNodeTextContent: rendered text (excludes hidden CSS) is required for editable/combobox values.
     else if (element.isContentEditable || role === "combobox") value = element.innerText.trim();
+    if (sec?.isSecret(element, el.accessibleName(element))) value = sec.maskValue(value);
     const hinted = editable ? { ...base, ...formatHints(element, base.label) } : base;
     const actions = [{ ...hinted, kind: editable ? "fill" : "click", value }];
     if (editable) actions.push({ ...hinted, kind: "click", value, label: `Open ${base.label}` });

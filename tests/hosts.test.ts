@@ -13,3 +13,11 @@ test("a host matches itself and its subdomains, and a port in the rule must matc
   expect(hostAllowed("file:///etc/passwd", allow)).toBe(false);
   expect(hostAllowed("not a url", allow)).toBe(false);
 });
+
+test("trailing FQDN dots and case differences are normalized", () => {
+  expect(hostAllowed("https://example.com./account", ["example.com"])).toBe(true);
+  expect(hostAllowed("https://sub.example.com./account", ["example.com."])).toBe(true);
+  expect(hostAllowed("https://EXAMPLE.COM/account", ["EXAMPLE.COM"])).toBe(true);
+  expect(hostAllowed("https://evilexample.com./account", ["example.com"])).toBe(false);
+  expect(hostAllowed("https://example.com./account", [""])).toBe(false);
+});
