@@ -16,7 +16,10 @@
   // A property the field lacks is null, not undefined: the key is the same after the state file's JSON round trip.
   const formFieldsKey = () =>
     queryAllDeep(C.FORM_FIELD_SELECTOR)
-      .filter(el.isObservableInput)
+      .filter((field) => {
+        if (field.type === "password") state.everPassword?.add(field);
+        return el.isObservableInput(field);
+      })
       .map((field) => [
         nodeId(field),
         fieldValue(field),
