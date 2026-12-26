@@ -1,18 +1,25 @@
-(C, nodes, dom, el) => {
+(C, nodes, dom, el, sec) => {
   const { state, nodeId } = nodes;
   const { queryAllDeep, closestDeep, flatParent, deepElementFromPoint } = dom;
 
   const viewportKey = () => [performance.timeOrigin, location.href, scrollX, scrollY, innerWidth, innerHeight];
 
-  const fieldValue = (field) =>
-    field.tagName === "SELECT" && field.multiple
-      ? [...field.selectedOptions].map((option) => option.value).join("\0")
-      : (field.value ?? null);
+  const fieldValue = (field) => {
+    const raw =
+      field.tagName === "SELECT" && field.multiple
+        ? [...field.selectedOptions].map((option) => option.value).join("\0")
+        : (field.value ?? null);
+    if (raw !== null && sec?.isSecret(field, el.accessibleName(field))) return sec.maskValue(String(raw));
+    return raw;
+  };
 
   // A property the field lacks is null, not undefined: the key is the same after the state file's JSON round trip.
   const formFieldsKey = () =>
     queryAllDeep(C.FORM_FIELD_SELECTOR)
-      .filter(el.isObservableInput)
+      .filter((field) => {
+        if (field.type === "password") state.everPassword?.add(field);
+        return el.isObservableInput(field);
+      })
       .map((field) => [
         nodeId(field),
         fieldValue(field),

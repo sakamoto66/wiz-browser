@@ -22,9 +22,21 @@ function project(name: string): string {
 test("local hostnames are loopback, private ranges and link-local; public hosts are not", () => {
   for (const name of [
     "localhost",
+    "localhost.",
     "app.localhost",
+    "app.localhost.",
+    "0.0.0.0",
     "127.0.0.1",
     "[::1]",
+    "[::]",
+    "[::ffff:7f00:1]",
+    "[::ffff:127.0.0.1]",
+    "[::ffff:0:0]",
+    "[::ffff:a00:1]",
+    "[::ffff:c0a8:1]",
+    "[fe80::1]",
+    "[fc00::1]",
+    "[fd12::1]",
     "10.1.2.3",
     "192.168.0.5",
     "172.20.0.1",
@@ -32,7 +44,7 @@ test("local hostnames are loopback, private ranges and link-local; public hosts 
   ]) {
     expect(isLocalHostname(name), name).toBe(true);
   }
-  for (const name of ["example.com", "172.32.0.1", "8.8.8.8", "192.169.0.1"])
+  for (const name of ["example.com", "example.com.", "172.32.0.1", "8.8.8.8", "192.169.0.1", "[::ffff:808:808]"])
     expect(isLocalHostname(name), name).toBe(false);
 });
 

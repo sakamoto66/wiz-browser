@@ -3,11 +3,12 @@
   const nodes = mods.nodes();
   const dom = mods.dom();
   const el = mods.elements(C, dom);
-  const fresh = mods.freshness(C, nodes, dom, el);
+  const sec = mods.secret(nodes.state.everPassword);
+  const fresh = mods.freshness(C, nodes, dom, el, sec);
   const reg = mods.regions(view, C, dom, el);
   const scrolls = mods.scrolls(C, nodes, dom, el, reg);
   const readMod = mods.readLayer(view, C, dom, el, reg);
-  const actMod = mods.actions(C, nodes, dom, el, reg);
+  const actMod = mods.actions(C, nodes, dom, el, reg, sec);
 
   const { state } = nodes;
   const { regions, pageRegion, regionOf, actionRegions, viewing, decide, positionOf } = reg;
