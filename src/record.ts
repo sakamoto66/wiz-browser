@@ -8,7 +8,10 @@ import { asset, type Browser, READ_STATE } from "./browser/index.ts";
 import type { Recorder } from "./core/metrics.ts";
 
 // A function replacer: the snapshot holds "$" sequences that a string replacement would expand.
-const RECORDER = asset("recorder.js").replaceAll("__SNAPSHOT__", () => READ_STATE.trim());
+const SECRET_HELPER = asset("snapshot/secret.js").trim().replace(/;+$/, "");
+const RECORDER = asset("recorder.js")
+  .replaceAll("__SNAPSHOT__", () => READ_STATE.trim())
+  .replaceAll("__SECRET__", () => SECRET_HELPER);
 const FIELDS = ["change", "operation", "role", "label", "value", "checked", "reason", "url", "title", "text", "region"];
 const KINDS = new Set(["action", "page", "unsupported", "tab"]);
 const MAX_REGIONS = 60;
