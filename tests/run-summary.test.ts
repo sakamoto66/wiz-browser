@@ -20,7 +20,7 @@ test("a run is summarized with its calls, stops and replans", () => {
     [
       { type: "run_start", url: "https://shop.example.com/" },
       { type: "host_input", playbook: "shop/search" },
-      { type: "host_reply", outcome: "NEEDS_PLAN", detail: "plan" },
+      { type: "host_reply", outcome: "GOAL_REPORTED", detail: "done" },
       { type: "host_input", note: "scroll on" },
       { type: "call", input_tokens: 10 },
       { type: "call", input_tokens: 5 },

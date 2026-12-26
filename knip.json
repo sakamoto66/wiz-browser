@@ -6,6 +6,8 @@
     "research/wiz-browser.ts",
     "research/webarena-wiz-browser.ts",
     "research/engines.ts",
+    "research/hostless.ts",
+    "research/hostless-webarena.ts",
     "research/drilldown-probe.ts",
     "research/shared.ts",
     "research/batch/agents/agy/guard.ts",

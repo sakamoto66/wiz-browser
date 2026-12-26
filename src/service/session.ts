@@ -2,45 +2,28 @@
  * `browser_session`: session lifecycle, saved profiles, and saved logins (`auth`).
  */
 
-import { existsSync } from "node:fs";
-import { join } from "node:path";
 import * as agent from "../agent/index.ts";
 import { recordedEntries } from "../browser/har.ts";
 import { Browser } from "../browser/index.ts";
-import { parseExpectation } from "../check/index.ts";
-import { CliExit, deps, type Hooks } from "../commands/context.ts";
-import { quote } from "../core/format.ts";
+import { CliExit, type Hooks } from "../commands/context.ts";
 import { Recorder, safeUrl } from "../core/metrics.ts";
-import type { Item } from "../core/types.ts";
-import { PROFILE_NAME, profileNames } from "../engines/chrome.ts";
-import { engineFor } from "../engines/index.ts";
-import * as authStore from "../storage/auth.ts";
 import { memoryEnabled, memoryUseEnabled, SiteMemory } from "../storage/memory.ts";
 import * as session from "../storage/session.ts";
 import { reviewRun } from "./review.ts";
+import * as rt from "./runtime.ts";
 import {
-  abortSessionForShutdown,
-  acquirePersistentLock,
-  allPagesClosedFor,
-  attachDriver,
-  detachPersistentDriver,
-  forgetAllPagesClosed,
-  getActiveSessionOpIds,
-  getHooks,
-  getPendingOpeningIds,
-  liveDriverFor,
-  liveSessionIds,
-  markCloseQueued,
-  markSessionClosing,
-  orphanedSessionIds,
-  registerInteractiveAbort,
-  releasePersistentLockIfUnused,
-  requireActiveSession,
-  resolveEngine,
-  sessionArtifacts,
-  useSession,
-  waitForNonClosingSessionOps,
-} from "./runtime.ts";
+  doneIsEvidenced,
+  finishHar,
+  handleAuthDelete,
+  handleAuthList,
+  handleAuthSave,
+  handleList,
+  handleProfileDelete,
+  handleProfileList,
+  handleProfileLogin,
+  keepCandidate,
+  runVerifyHook,
+} from "./session-profiles.ts";
 import type { SessionAction, SessionInput, SessionResult } from "./types.ts";
 
 const ALLOWED_CLOSE_STATUSES = new Set<string>(["done", "blocked", "budget", "error", "abandoned"]);
@@ -53,65 +36,12 @@ type ShutdownCloseHooksResolver = (
   | Promise<{ hooks?: Hooks; after?: () => Promise<void> | void }>
   | { hooks?: Hooks; after?: () => Promise<void> | void };
 
-function handleList(): SessionResult {
-  const sessions = session.active().map(([id, st]) => ({
-    id,
-    url: String(st.page?.url ?? st.start_url ?? ""),
-    goal: String(st.plan?.goal ?? ""),
-    attempt: Number(st.plan?.attempt ?? 1),
-  }));
-  return { action: "list", sessions };
-}
-
-async function runVerifyHook(
-  sid: string,
-  state: session.State,
-  hooks: Hooks,
-): Promise<{ verified: boolean | null; evidence: unknown }> {
-  if (!hooks.verify || !state.page) return { verified: null, evidence: undefined };
-  let release: (() => Promise<void>) | undefined;
+function tryQuiet<T>(fn: () => T): T | undefined {
   try {
-    const attached = await attachDriver(state, null, state.view, sid);
-    release = attached.release;
-    const raw = await hooks.verify(attached.driver as unknown as Browser, state);
-    if (raw && typeof raw === "object" && "success" in raw) {
-      return { verified: raw.success as boolean | null, evidence: (raw as { evidence?: unknown }).evidence };
-    }
-    return { verified: typeof raw === "boolean" ? raw : null, evidence: undefined };
-  } catch (error) {
-    return { verified: false, evidence: error instanceof Error ? error.message : String(error) };
-  } finally {
-    await release?.().catch(() => {});
-  }
-}
-
-/** True when `done_when` is a check expectation (field:, text:, url:, ...), which code judges, not a sentence. */
-function judgedByCode(doneWhen: string): boolean {
-  try {
-    parseExpectation(doneWhen);
-    return true;
+    return fn();
   } catch {
-    return false;
+    return undefined;
   }
-}
-
-/**
- * Whether a run that ended as done is evidence enough for site memory to count its operations as worked: the host
- * said so itself, the task's verify() passed, or at least one checklist item was judged by code. A close that
- * only follows Jev's own DONE (`close: true`) is not.
- */
-function doneIsEvidenced(state: session.State, input: SessionInput, verified: boolean | null): boolean {
-  if (verified === true || !input.unconfirmed) return true;
-  return (state.plan?.items ?? []).some((item: Item) => judgedByCode(item.done_when));
-}
-
-/** Keeps the lesson a close carries as a candidate, and tells the host how the user approves it. */
-function keepCandidate(state: session.State, lesson: string | undefined): string | null {
-  const url = state.page?.url;
-  if (!lesson || !url || !memoryEnabled()) return null;
-  if (!new SiteMemory().recordLesson(url, lesson)) return null;
-  const { protocol, host, pathname } = new URL(url);
-  return `Lesson kept as a candidate, not used yet. If the user agrees it is true: browser_playbook(action="approve", url="${protocol}//${host}${pathname}", lesson=<the same text>).`;
 }
 
 async function performClose(
@@ -122,14 +52,14 @@ async function performClose(
 ): Promise<SessionResult> {
   const state = session.load(sid);
   if (!state) {
-    forgetAllPagesClosed(sid);
+    rt.forgetAllPagesClosed(sid);
     return { action: "close", session: sid, status: "already_closed", note: `No active session "${sid}".` };
   }
-  markSessionClosing(sid, true);
+  rt.markSessionClosing(sid, true);
   try {
-    const live = liveDriverFor(sid);
+    const live = rt.liveDriverFor(sid);
     if (live instanceof Browser) await live.flushPendingPageCloses();
-    const rawClosed = allPagesClosedFor(sid);
+    const rawClosed = rt.allPagesClosedFor(sid);
     const effectivePageClosed =
       rawClosed && live instanceof Browser
         ? live.disconnectedUnexpectedly() || live.hasOpenTabs()
@@ -151,22 +81,12 @@ async function performClose(
           : status === "shutdown"
             ? "MCP exited without session close"
             : status);
-    const tryQuiet = <T>(fn: () => T): T | undefined => {
-      try {
-        return fn();
-      } catch {
-        return undefined;
-      }
-    };
-    let lessonNote: string | null = null;
-    let review: ReturnType<typeof reviewRun> | undefined;
     try {
-      // Once all tabs have closed, verify() has no live page to read: record the fact, do not attempt it.
       const { verified, evidence } = effectivePageClosed
         ? { verified: null, evidence: undefined }
         : await runVerifyHook(sid, state, hooks);
-      lessonNote = tryQuiet(() => keepCandidate(state, input.lesson)) ?? null;
-      review = tryQuiet(() => reviewRun(state, status));
+      const lessonNote = tryQuiet(() => keepCandidate(state, input.lesson)) ?? null;
+      const review = tryQuiet(() => reviewRun(state, status));
       const harPath = state.har?.path;
       const harResult = harPath
         ? await finishHar(sid, harPath).catch((error) => ({
@@ -204,7 +124,6 @@ async function performClose(
           actions: actionsCount,
           decisions: state.decisions ?? 0,
           verified,
-          ...(input.exempt_items?.length ? { exempted_items: input.exempt_items } : {}),
           ...(harResult && !harResult.error ? { har_entries: harResult.entries } : {}),
           ...(harResult?.error ? { har_error: harResult.error } : {}),
           ...(runEvidence !== undefined ? { evidence: runEvidence } : {}),
@@ -218,27 +137,21 @@ async function performClose(
         status,
         attempts: state.plan?.attempt ?? 1,
         log: state.log,
-        ...sessionArtifacts(state),
+        ...rt.sessionArtifacts(state),
         ...(verified !== null && !hooks.hideVerified ? { verified } : {}),
         ...(lessonNote ? { note: lessonNote } : {}),
         ...(review ? { review } : {}),
       };
     } finally {
-      await detachPersistentDriver(sid).catch(() => {});
+      await rt.detachPersistentDriver(sid).catch(() => {});
       await session.stopChrome(state).catch(() => {});
       session.clear(sid);
-      forgetAllPagesClosed(sid);
+      rt.forgetAllPagesClosed(sid);
     }
   } finally {
-    markSessionClosing(sid, false);
-    releasePersistentLockIfUnused(sid);
+    rt.markSessionClosing(sid, false);
+    rt.releasePersistentLockIfUnused(sid);
   }
-}
-
-/** The HAR's entry count, after writing what a live connection still holds. */
-async function finishHar(sid: string, path: string): Promise<{ entries: number; error?: string }> {
-  const written = await liveDriverFor(sid)?.stopHar?.();
-  return written ?? { entries: recordedEntries(path) };
 }
 
 async function closeSessionInternal(
@@ -247,7 +160,7 @@ async function closeSessionInternal(
   hooks: Hooks,
   internal?: { shutdownFallback?: boolean },
 ): Promise<{ result: SessionResult; waitedForInProgress: boolean }> {
-  const releaseLock = internal?.shutdownFallback ? () => {} : acquirePersistentLock(sid);
+  const releaseLock = internal?.shutdownFallback ? () => {} : rt.acquirePersistentLock(sid);
   try {
     let waitedForInProgress = false;
     while (true) {
@@ -264,11 +177,11 @@ async function closeSessionInternal(
     }
     const run = (async () => {
       if (!internal?.shutdownFallback) {
-        markCloseQueued(sid, true);
+        rt.markCloseQueued(sid, true);
         try {
-          await waitForNonClosingSessionOps(sid);
+          await rt.waitForNonClosingSessionOps(sid);
         } finally {
-          markCloseQueued(sid, false);
+          rt.markCloseQueued(sid, false);
         }
       }
       return await performClose(sid, input, hooks, internal);
@@ -294,16 +207,14 @@ async function handleClose(
       `Invalid close status "${input.status}". Expected one of: done, blocked, budget, error, abandoned.`,
     );
   }
-  const sid = useSession(input.session);
+  const sid = rt.useSession(input.session);
   const { result } = await closeSessionInternal(sid, input, hooks, internal);
   return result;
 }
 
 /**
  * MCP-exit fallback: close every still-open persistent session through the full close sequence
- * (verify with hooks resolved from `resolveHooks`, HAR stop, memory confirm, `run_end`, cleanup)
- * instead of silently dropping the browser. A session whose tabs all closed themselves (while
- * still connected) is recorded as `closed_by_page` without attempting verify.
+ * (verify with hooks resolved from `resolveHooks`, HAR stop, memory confirm, `run_end`, cleanup).
  */
 export async function closeOpenSessionsForShutdown(
   resolveHooks?: ShutdownCloseHooksResolver,
@@ -312,16 +223,16 @@ export async function closeOpenSessionsForShutdown(
   let abortedInFlight = false;
   const sids = [
     ...new Set([
-      ...liveSessionIds(),
+      ...rt.liveSessionIds(),
       ...closingSessions.keys(),
-      ...getPendingOpeningIds(),
-      ...getActiveSessionOpIds(),
-      ...orphanedSessionIds(),
+      ...rt.getPendingOpeningIds(),
+      ...rt.getActiveSessionOpIds(),
+      ...rt.orphanedSessionIds(),
     ]),
   ];
   await Promise.allSettled(
     sids.map(async (sid) => {
-      const opReport = await abortSessionForShutdown(sid);
+      const opReport = await rt.abortSessionForShutdown(sid);
       if (opReport.waitedForClosing) waitedForInProgressClose = true;
       if (opReport.abortedInFlight) abortedInFlight = true;
 
@@ -332,8 +243,8 @@ export async function closeOpenSessionsForShutdown(
           waitedForInProgressClose = true;
           await inProgress.catch(() => {});
         }
-        await detachPersistentDriver(sid).catch(() => {});
-        forgetAllPagesClosed(sid);
+        await rt.detachPersistentDriver(sid).catch(() => {});
+        rt.forgetAllPagesClosed(sid);
         return;
       }
       let resolved: { hooks?: Hooks; after?: () => Promise<void> | void } | undefined;
@@ -342,11 +253,7 @@ export async function closeOpenSessionsForShutdown(
       } catch {
         resolved = undefined;
       }
-      if (state.task && resolved === undefined) {
-        // A process with no close-fallback hooks of its own must not close a task session on shutdown:
-        // it would record verified=null and clear the session before the process that can verify it gets to.
-        return;
-      }
+      if (state.task && resolved === undefined) return;
       let closedByFallback = true;
       try {
         const { result, waitedForInProgress } = await closeSessionInternal(
@@ -358,113 +265,30 @@ export async function closeOpenSessionsForShutdown(
         if (waitedForInProgress) waitedForInProgressClose = true;
         if (result.status === "already_closed") {
           closedByFallback = false;
-          await detachPersistentDriver(sid).catch(() => {});
-          forgetAllPagesClosed(sid);
+          await rt.detachPersistentDriver(sid).catch(() => {});
+          rt.forgetAllPagesClosed(sid);
         }
       } catch {
-        // The full close could not run (e.g. the browser is already gone or log failed): fall back to raw cleanup.
         try {
           const latest = session.load(sid);
           if (latest) {
-            await detachPersistentDriver(sid).catch(() => {});
+            await rt.detachPersistentDriver(sid).catch(() => {});
             await session.stopChrome(latest).catch(() => {});
             session.clear(sid);
           } else {
-            await detachPersistentDriver(sid).catch(() => {});
+            await rt.detachPersistentDriver(sid).catch(() => {});
           }
         } catch {
           // Nothing left to clean through the state file.
         }
-        forgetAllPagesClosed(sid);
+        rt.forgetAllPagesClosed(sid);
       } finally {
-        if (closedByFallback) {
-          await Promise.resolve(resolved?.after?.()).catch(() => {});
-        }
-        releasePersistentLockIfUnused(sid);
+        if (closedByFallback) await Promise.resolve(resolved?.after?.()).catch(() => {});
+        rt.releasePersistentLockIfUnused(sid);
       }
     }),
   );
   return { waitedForInProgressClose, abortedInFlight };
-}
-
-/** The saved profiles of the browser asked for, else of the one a profile session would run on. */
-function profilesRoot(input: SessionInput): string {
-  const name = input.browser ?? resolveEngine({ chrome: input.chrome, headed: true, profile: input.name ?? "-" });
-  const root = engineFor(name).profilesRoot?.();
-  if (root) return root;
-  if (input.browser) throw new CliExit(`Browser ${name} has no saved profile.`);
-  return engineFor("chrome").profilesRoot?.() as string;
-}
-
-function handleProfileDelete(input: SessionInput): SessionResult {
-  if (!input.name) throw new CliExit('`name` is required for action="profile_delete".');
-  const root = profilesRoot(input);
-  if (!PROFILE_NAME.test(input.name)) throw new CliExit(`Invalid profile name: ${quote(input.name)}`);
-  const folder = join(root, input.name);
-  if (!existsSync(folder)) throw new CliExit(`Profile not found: ${input.name}`);
-  session.deleteProfile(folder);
-  return { action: "profile_delete", note: `Deleted profile "${input.name}".` };
-}
-
-async function handleProfileLogin(input: SessionInput): Promise<SessionResult> {
-  if (!input.name) throw new CliExit('`name` is required for action="profile_login".');
-  let aborted = false;
-  const controller = new AbortController();
-  const unregisterAbort = registerInteractiveAbort(() => {
-    aborted = true;
-    controller.abort(new CliExit("Profile login aborted by MCP shutdown"));
-  });
-  let chromeState: session.State | null = null;
-  try {
-    chromeState = await deps.startChrome({
-      headed: true,
-      profile: input.name,
-      engine: resolveEngine({ browser: input.browser, chrome: input.chrome, headed: true, profile: input.name }),
-      signal: controller.signal,
-    });
-    if (aborted) throw new CliExit("Profile login aborted by MCP shutdown");
-    if (input.url) {
-      const b = await engineFor(chromeState.engine, chromeState.browser ?? null).attach(chromeState, input.url);
-      await b.close().catch(() => {});
-    }
-    const deadline = Date.now() + 15 * 60_000;
-    await session.waitUntilClosed(chromeState, () => aborted || Date.now() >= deadline, controller.signal);
-    return {
-      action: "profile_login",
-      note: `Saved login profile "${input.name}". Reminder: signed-in pages operated with this profile are sent to Jev (TypeSafe API).`,
-    };
-  } finally {
-    unregisterAbort();
-    if (chromeState) await session.stopChrome(chromeState).catch(() => {});
-  }
-}
-
-function handleAuthDelete(input: SessionInput): SessionResult {
-  if (!input.name) throw new CliExit('`name` is required for action="auth_delete".');
-  if (!authStore.remove(input.name)) throw new CliExit(`Saved login not found: ${input.name}`);
-  return { action: "auth_delete", note: `Deleted saved login "${input.name}".` };
-}
-
-async function handleAuthSave(input: SessionInput): Promise<SessionResult> {
-  if (!input.name) throw new CliExit('`name` is required for action="auth_save".');
-  const state = requireActiveSession(input.session);
-  const sid = session.id();
-  const releaseLock = acquirePersistentLock(sid);
-  try {
-    const { driver, release } = await attachDriver(state, null, state.view, sid);
-    try {
-      authStore.save(input.name, await driver.storageState());
-      const saved = authStore.load(input.name);
-      return {
-        action: "auth_save",
-        note: `Saved login "${input.name}" (${authStore.summary(saved)}). Never print or commit ~/.wiz-browser/state/auth files.`,
-      };
-    } finally {
-      await release();
-    }
-  } finally {
-    releaseLock();
-  }
 }
 
 const SESSION_HANDLERS: Record<
@@ -473,10 +297,10 @@ const SESSION_HANDLERS: Record<
 > = {
   list: () => handleList(),
   close: handleClose,
-  profile_list: (input) => ({ action: "profile_list", profiles: profileNames(profilesRoot(input)) }),
+  profile_list: handleProfileList,
   profile_delete: handleProfileDelete,
   profile_login: handleProfileLogin,
-  auth_list: () => ({ action: "auth_list", auths: authStore.names() }),
+  auth_list: handleAuthList,
   auth_delete: handleAuthDelete,
   auth_save: handleAuthSave,
 };
@@ -484,5 +308,5 @@ const SESSION_HANDLERS: Record<
 export async function executeSession(input: SessionInput, hooksOverride?: Hooks): Promise<SessionResult> {
   const handler = SESSION_HANDLERS[input.action];
   if (!handler) throw new CliExit(`Unknown session action: ${input.action}`);
-  return await handler(input, getHooks(hooksOverride));
+  return await handler(input, rt.getHooks(hooksOverride));
 }

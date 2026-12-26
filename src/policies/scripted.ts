@@ -2,11 +2,11 @@
 
 import { quote } from "../core/format.ts";
 import {
-  type Decision,
-  type HistoryEntry,
+  type Action,
+  type ActionCandidate,
   type ModelCall,
-  type Page,
-  type Plan,
+  type PerceptionRequest,
+  type PerceptionResult,
   type Policy,
   PolicyError,
 } from "../core/types.ts";
@@ -16,6 +16,21 @@ export interface ScriptStep {
   operation: string;
   label?: string;
   text?: string;
+}
+
+function sameAction(a: Record<string, unknown>, b: Record<string, unknown> | null): boolean {
+  if (!b) return false;
+  if (a === b) return true;
+  if (a.id !== undefined && b.id !== undefined && a.id === b.id && a.kind === b.kind) return true;
+  return a.kind === b.kind && a.label === b.label && a.node === b.node;
+}
+
+function findScrollDownCandidate(candidates: ActionCandidate[]): ActionCandidate | undefined {
+  return candidates.find(
+    (c) =>
+      String(c.raw.id ?? "").toUpperCase() === "SCROLL_DOWN" ||
+      (c.raw.kind === "scroll" && Number(c.raw.delta ?? 1) > 0),
+  );
 }
 
 /**
@@ -39,39 +54,106 @@ export class ScriptedPolicy implements Policy {
     return { chooser: "scripted" };
   }
 
-  async choose(page: Page, _plan: unknown, history: HistoryEntry[]): Promise<Decision> {
-    if (this.pending !== null && history.length > this.pending) this.position += 1;
+  async perceive(request: PerceptionRequest): Promise<PerceptionResult> {
+    if (this.pending !== null && request.history.length > this.pending) this.position += 1;
     this.pending = null;
-    if (this.position >= this.script.length) return resolve(page, "DONE", null);
-    const step = this.script[this.position];
-    if (!Object.values(OPERATIONS).includes(step.operation)) {
-      this.pending = history.length;
-      return resolve(page, step.operation, null);
+
+    const currentTab = (request.page.tabs as { current?: number } | undefined)?.current;
+    while (this.position < this.script.length) {
+      const tabMatch = /^TAB_(\d+)$/.exec(this.script[this.position].operation);
+      if (!tabMatch || currentTab !== Number(tabMatch[1])) break;
+      this.position += 1;
     }
+
+    const scores = new Map<string, number>(request.candidates.map((c) => [c.key, 0]));
+    const destructive = new Map<string, number>();
+    const result = (
+      goalDone: number,
+      hasBlocker = 0,
+      fillValue: string | null = null,
+      uploadFile: string | null = null,
+    ): PerceptionResult => ({
+      goalDone,
+      hasBlocker,
+      scores,
+      destructive,
+      fillValue,
+      uploadFile,
+      confidence: 1,
+    });
+
+    if (this.position >= this.script.length) return result(1);
+    const step = this.script[this.position];
+    if (step.operation === "DONE") return result(1);
+    if (step.operation === "NEEDS_HUMAN") {
+      if (Array.isArray(request.page.actions)) resolve(request.page, "NEEDS_HUMAN", null);
+      return result(0, 1);
+    }
+    if (step.operation === "BLOCKED") {
+      if (Array.isArray(request.page.actions)) resolve(request.page, "BLOCKED", null);
+      return result(0, 0);
+    }
+
+    const hasPageActions = Array.isArray(request.page.actions);
+
+    if (!Object.values(OPERATIONS).includes(step.operation)) {
+      let matched: ActionCandidate | undefined;
+      if (hasPageActions) {
+        const decision = resolve(request.page, step.operation, null);
+        matched = request.candidates.find((c) => sameAction(c.raw, decision.action));
+      } else {
+        matched = request.candidates.find(
+          (c) =>
+            String(c.raw.id ?? "").toUpperCase() === step.operation ||
+            (step.operation === "SCROLL_DOWN" && c.raw.kind === "scroll" && Number(c.raw.delta ?? 1) > 0) ||
+            (step.operation === "SCROLL_UP" && c.raw.kind === "scroll" && Number(c.raw.delta ?? -1) < 0),
+        );
+      }
+      if (!matched) throw new PolicyError(`Scripted step not found: ${quote(step)}`);
+      this.pending = request.history.length;
+      scores.set(matched.key, 4);
+      return result(0);
+    }
+
     const kind = Object.entries(OPERATIONS).find(([, operation]) => operation === step.operation)?.[0];
-    const [, targets, controls] = actionSpace(page.actions);
-    for (const [target, action] of targets.get(step.operation) ?? []) {
-      if (action.kind === kind && String(action.label).includes(step.label ?? "")) {
-        this.pending = history.length;
-        const decision = resolve(page, step.operation, target);
-        decision.text = step.text ?? null;
-        return decision;
+    const matched = request.candidates.find(
+      (c) => c.raw.kind === kind && String(c.raw.label ?? "").includes(step.label ?? ""),
+    );
+    if (matched) {
+      if (hasPageActions) {
+        const [, targets] = actionSpace(request.page.actions as Action[]);
+        for (const [target, action] of targets.get(step.operation) ?? []) {
+          if (sameAction(matched.raw, action)) {
+            resolve(request.page, step.operation, target);
+            break;
+          }
+        }
+      }
+      this.pending = request.history.length;
+      scores.set(matched.key, 4);
+      return result(0, 0, kind === "fill" ? (step.text ?? null) : null, kind === "upload" ? (step.text ?? null) : null);
+    }
+
+    if (hasPageActions) {
+      const [, , controls] = actionSpace(request.page.actions as Action[]);
+      if (controls.has("SCROLL_DOWN")) {
+        const decision = resolve(request.page, "SCROLL_DOWN", null);
+        const scrollCand =
+          request.candidates.find((c) => sameAction(c.raw, decision.action)) ??
+          findScrollDownCandidate(request.candidates);
+        if (scrollCand) {
+          scores.set(scrollCand.key, 4);
+          return result(0);
+        }
+      }
+    } else {
+      const scrollCand = findScrollDownCandidate(request.candidates);
+      if (scrollCand) {
+        scores.set(scrollCand.key, 4);
+        return result(0);
       }
     }
-    if (controls.has("SCROLL_DOWN")) return resolve(page, "SCROLL_DOWN", null);
-    throw new PolicyError(`Scripted step not found: ${quote(step)}`);
-  }
 
-  /** The first ready item, else the first open one: the scripted stand-in for a model's checklist choice. */
-  async pickItem(_page: Page, plan: Plan): Promise<{ id: string | null; confidence: number }> {
-    const done = new Set([
-      ...(plan.checklist?.done ?? []),
-      ...Object.entries(plan.marks ?? {})
-        .filter(([, mark]) => mark === "done")
-        .map(([id]) => id),
-    ]);
-    const open = (plan.items ?? []).filter((item) => !done.has(item.id));
-    const ready = open.find((item) => plan.marks?.[item.id] === "ready");
-    return { id: (ready ?? open[0])?.id ?? null, confidence: 0.9 };
+    throw new PolicyError(`Scripted step not found: ${quote(step)}`);
   }
 }

@@ -1,8 +1,7 @@
 /** Token-budget and per-question choice-limit fitting for Jev requests. */
 
 import { toJson } from "../core/format.ts";
-import type { Action, DroppedBreakdown, Page } from "../core/types.ts";
-import { OPERATIONS } from "./prompts.ts";
+import type { PerceptionRequest } from "../core/types.ts";
 
 // Jev refuses a request over its token limit (HTTP 400 max_tokens_exceeded) and a question with more than 255
 // choices (HTTP 422).
@@ -20,8 +19,12 @@ export function estimateTokens(text: string): number {
 }
 
 function criteriaSize(question: unknown): number {
-  const criteria = (question as { criteria: Map<string, unknown> | Record<string, unknown> }).criteria;
-  return criteria instanceof Map ? criteria.size : Object.keys(criteria).length;
+  const criteria = (question as { criteria?: Map<string, unknown> | Record<string, unknown> | readonly unknown[] })
+    .criteria;
+  if (!criteria) return 0;
+  if (criteria instanceof Map) return criteria.size;
+  if (Array.isArray(criteria)) return criteria.length;
+  return Object.keys(criteria).length;
 }
 
 /** The number of choices over all questions of a request. */
@@ -51,13 +54,17 @@ export function requestSize(fitted: {
   body: unknown;
   questions: Record<string, unknown>;
   targets?: Map<string, Map<string, unknown>>;
+  candidateKeys?: string[];
 }) {
   const chars = requestJson(fitted.body);
+  const elements = fitted.targets
+    ? [...fitted.targets.values()].reduce((n, m) => n + m.size, 0)
+    : (fitted.candidateKeys?.length ?? 0);
   return {
     estimated_tokens: estimateTokens(chars),
     request_chars: chars.length,
     choices: choiceCount(fitted.questions),
-    elements: fitted.targets ? [...fitted.targets.values()].reduce((n, m) => n + m.size, 0) : 0,
+    elements,
   };
 }
 
@@ -68,110 +75,111 @@ function fits(body: unknown, questions: Record<string, unknown>, budget: number)
   return estimateTokens(requestJson(body)) <= budget;
 }
 
-function overChoiceLimit(questions: Record<string, unknown>): { op: string; excess: number }[] {
-  const over: { op: string; excess: number }[] = [];
-  for (const [name, question] of Object.entries(questions)) {
-    const size = criteriaSize(question);
-    if (size > MAX_CHOICES && name.endsWith("_target")) {
-      over.push({ op: name.slice(0, -"_target".length).toUpperCase(), excess: size - MAX_CHOICES });
+function fitsPerception(body: unknown, questions: Record<string, unknown>, budget: number): boolean {
+  if (choiceCount(questions) > MAX_CHOICES) return false;
+  return fits(body, questions, budget);
+}
+
+function truncatePageText(page: Record<string, unknown>, nextLimit: number): Record<string, unknown> {
+  const updated: Record<string, unknown> = { ...page };
+  if (typeof updated.text === "string" && updated.text.length > nextLimit) {
+    updated.text = updated.text.slice(0, nextLimit);
+  }
+  if (updated.read && typeof updated.read === "object") {
+    const read = updated.read as { text?: unknown; chars?: unknown };
+    if (typeof read.text === "string" && read.text.length > nextLimit) {
+      updated.read = { ...read, text: read.text.slice(0, nextLimit) };
     }
   }
-  return over;
-}
-
-function breakdown(
-  left: Set<unknown>,
-  nodes: Map<unknown, { offscreen: boolean; opCounts: Map<string, number> }>,
-  overLimit: number,
-): DroppedBreakdown {
-  let offscreen = 0;
-  const byOperation: Record<string, number> = {};
-  for (const node of left) {
-    const info = nodes.get(node);
-    if (!info) continue;
-    if (info.offscreen) offscreen++;
-    for (const op of info.opCounts.keys()) byOperation[op] = (byOperation[op] ?? 0) + 1;
+  if (updated.offscreen_tables && typeof updated.offscreen_tables === "object") {
+    const tables = updated.offscreen_tables as { text?: unknown; chars?: unknown };
+    if (typeof tables.text === "string" && tables.text.length > nextLimit) {
+      updated.offscreen_tables = { ...tables, text: tables.text.slice(0, nextLimit) };
+    }
   }
-  return {
-    in_view: left.size - offscreen,
-    offscreen,
-    by_operation: byOperation,
-    by_stage: { choice_limit: overLimit, token_budget: left.size - overLimit },
-  };
+  return updated;
 }
 
-const pixels = (action: Action): number => Number(/(\d+)px/.exec(String(action.at ?? ""))?.[1] ?? 0);
+function maxPageTextLength(page: Record<string, unknown>): number {
+  let maxLen = typeof page.text === "string" ? page.text.length : 0;
+  if (page.read && typeof page.read === "object") {
+    const t = (page.read as { text?: unknown }).text;
+    if (typeof t === "string" && t.length > maxLen) maxLen = t.length;
+  }
+  if (page.offscreen_tables && typeof page.offscreen_tables === "object") {
+    const t = (page.offscreen_tables as { text?: unknown }).text;
+    if (typeof t === "string" && t.length > maxLen) maxLen = t.length;
+  }
+  return maxLen;
+}
 
 /**
- * Asks about the page as observed when the request fits Jev's limits. Otherwise elements are left out until it
- * fits: first, any operation whose target question exceeds MAX_CHOICES drops only its own nodes; then, if still
- * over the token budget, remaining elements drop farthest offscreen first and in-view from the end.
+ * Fits a Layer 2 `PerceptionRequest` within `TOKEN_BUDGET` and the `MAX_CHOICES` (`<= 255`) criteria limit
+ * by trimming lowest-priority candidates from the tail and truncating `page.text` without mutating `req`.
  */
-export function fitChoose<T extends { body: unknown; questions: Record<string, unknown> }>(
-  page: Page,
-  build: (page: Page) => T,
-  budget: number,
-): T & { page: Page; dropped: number; breakdown?: DroppedBreakdown } {
-  let built = build(page);
-  if (fits(built.body, built.questions, budget)) return { ...built, page, dropped: 0 };
-  const nodes = new Map<
-    unknown,
-    { offscreen: boolean; distance: number; order: number; opCounts: Map<string, number> }
-  >();
-  for (const action of page.actions) {
-    const op = OPERATIONS[action.kind];
-    if (!op) continue;
-    let info = nodes.get(action.node);
-    if (!info) {
-      info = { offscreen: Boolean(action.offscreen), distance: pixels(action), order: nodes.size, opCounts: new Map() };
-      nodes.set(action.node, info);
-    }
-    info.opCounts.set(op, (info.opCounts.get(op) ?? 0) + 1);
-  }
-  const left = new Set<unknown>();
-  let asked = page;
-  const rebuild = () => {
-    asked = { ...page, actions: page.actions.filter((a: Action) => !(a.kind in OPERATIONS && left.has(a.node))) };
-    built = build(asked);
+export function fitPerception<T extends { body: unknown; questions: Record<string, unknown>; candidateKeys: string[] }>(
+  req: PerceptionRequest,
+  build: (req: PerceptionRequest) => T,
+  budget = TOKEN_BUDGET,
+): T & { request: PerceptionRequest; dropped: number } {
+  let current: PerceptionRequest = {
+    ...req,
+    values: req.values.slice(0, MAX_CHOICES - 1),
+    ...(req.files ? { files: req.files.slice(0, MAX_CHOICES - 1) } : {}),
   };
-  for (const { op, excess } of overChoiceLimit(built.questions)) {
-    const candidates = [...nodes]
-      .filter(([node, info]) => !left.has(node) && (info.opCounts.get(op) ?? 0) > 0)
-      .sort(
-        ([, a], [, b]) =>
-          Number(b.offscreen) - Number(a.offscreen) ||
-          b.distance - a.distance ||
-          (b.opCounts.get(op) ?? 0) - (a.opCounts.get(op) ?? 0) ||
-          b.order - a.order,
-      );
-    let removed = 0;
-    for (const [node, info] of candidates) {
-      if (removed >= excess) break;
-      left.add(node);
-      removed += info.opCounts.get(op) ?? 0;
+  let built = build(current);
+  if (fitsPerception(built.body, built.questions, budget)) {
+    return { ...built, request: current, dropped: req.candidates.length - current.candidates.length };
+  }
+
+  // First enforce total criteria <= MAX_CHOICES by trimming tail candidates (or values/files if no candidates).
+  while (choiceCount(built.questions) > MAX_CHOICES) {
+    if (current.candidates.length > 0) {
+      const drop = Math.max(1, Math.ceil((choiceCount(built.questions) - MAX_CHOICES) / 6));
+      current = { ...current, candidates: current.candidates.slice(0, Math.max(0, current.candidates.length - drop)) };
+      built = build(current);
+    } else if (current.values.length > 0 || (current.files?.length ?? 0) > 0) {
+      current = {
+        ...current,
+        values: current.values.slice(0, Math.max(0, current.values.length - 10)),
+        ...(current.files ? { files: current.files.slice(0, Math.max(0, current.files.length - 10)) } : {}),
+      };
+      built = build(current);
+    } else {
+      break;
     }
   }
-  const overLimit = left.size;
-  const result = () => ({
+
+  // Next enforce token budget: truncate long page text first, then trim tail candidates, then clear text/history.
+  while (estimateTokens(requestJson(built.body)) > budget) {
+    const textLen = maxPageTextLength(current.page);
+    if (textLen > 2000) {
+      const nextLimit = Math.max(1500, Math.floor(textLen * 0.5));
+      current = { ...current, page: truncatePageText(current.page, nextLimit) };
+      built = build(current);
+      continue;
+    }
+    if (current.candidates.length > 0) {
+      const step = Math.max(1, Math.ceil(current.candidates.length / 8));
+      current = { ...current, candidates: current.candidates.slice(0, Math.max(0, current.candidates.length - step)) };
+      built = build(current);
+      continue;
+    }
+    if (textLen > 0 || current.history.length > 2) {
+      current = {
+        ...current,
+        page: truncatePageText(current.page, 0),
+        history: current.history.slice(-2),
+      };
+      built = build(current);
+      continue;
+    }
+    break;
+  }
+
+  return {
     ...built,
-    page: asked,
-    dropped: left.size,
-    ...(left.size ? { breakdown: breakdown(left, nodes, overLimit) } : {}),
-  });
-  if (left.size) {
-    rebuild();
-    if (fits(built.body, built.questions, budget)) return result();
-  }
-  const remaining = [...nodes]
-    .filter(([node]) => !left.has(node))
-    .sort(([, a], [, b]) => Number(b.offscreen) - Number(a.offscreen) || b.distance - a.distance || b.order - a.order);
-  let cursor = 0;
-  while (cursor < remaining.length) {
-    const step = Math.max(1, Math.ceil((remaining.length - cursor) / 10));
-    for (const [node] of remaining.slice(cursor, cursor + step)) left.add(node);
-    cursor += step;
-    rebuild();
-    if (fits(built.body, built.questions, budget)) break;
-  }
-  return result();
+    request: current,
+    dropped: req.candidates.length - current.candidates.length,
+  };
 }

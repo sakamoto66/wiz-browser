@@ -42,7 +42,8 @@ test("a session is held by a child of the server, which survives that child bein
   try {
     const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
     const opened = await call("browser_do", { goal: "g", url });
-    expect(opened.text).toContain("needs_plan");
+    expect(opened.error).toBe(false);
+    expect(JSON.parse(opened.text).status).toBe("jev_failed");
     const sid = JSON.parse(opened.text).session as string;
     expect((await call("browser_read", { session: sid, mode: "elements" })).text).toContain("Go");
 

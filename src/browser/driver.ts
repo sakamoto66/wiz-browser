@@ -1,13 +1,15 @@
+import type { Actor } from "../agent/outcomes.ts";
 import type { Downloaded } from "../core/types.ts";
-import type { RowReader } from "../scans/collect.ts";
-import type { Reader } from "../scans/compare.ts";
 import type { StorageState } from "../storage/auth.ts";
 import type { PageCheck, PointInfo, ViewChoice } from "./index.ts";
 
 /** What a command needs of a browser. Browser is the one implementation; tests stand in their own. */
-export interface Driver extends Reader, RowReader {
+export interface Driver extends Actor {
   view: ViewChoice | null;
   readonly version: string;
+  contexts(nodes: number[]): Promise<Record<string, string>>;
+  rows(knownSigs?: string[]): Promise<string[]>;
+  mainListSigs?(): Promise<string[]>;
   screenshot(): Promise<Buffer>;
   screenshotJpeg?(quality?: number): Promise<string>;
   inspectPoint?(x: number, y: number): Promise<PointInfo | null>;

@@ -5,15 +5,18 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { buildAllUsableCandidates } from "../../src/agent/facts/candidates.ts";
+import { extractDomFacts } from "../../src/agent/facts/dom-facts.ts";
+import { AgentState } from "../../src/agent/state.ts";
 import { Browser } from "../../src/browser/index.ts";
 import * as files from "../../src/browser/read-file.ts";
 import { CliExit } from "../../src/commands/context.ts";
 import { toJson } from "../../src/core/format.ts";
 import { type Action, type Page, PolicyError, StalePage } from "../../src/core/types.ts";
 import { describePlan, recentActions } from "../../src/output.ts";
-import { actionSpace, fileChoices, modelState } from "../../src/policies/base.ts";
+import { modelState } from "../../src/policies/base.ts";
 import { JevPolicy } from "../../src/policies/jev.ts";
-import { buildQuestions } from "../../src/policies/jev-questions.ts";
+import { buildPerceptionRequest } from "../../src/policies/perception.ts";
 import { validateUploadPath } from "../../src/service/runtime.ts";
 import * as session from "../../src/storage/session.ts";
 import { tmpPath } from "../helpers.ts";
@@ -222,13 +225,23 @@ test("without a download directory nothing is reported", async () => {
 test("Jev is asked which file by label, never by path", async () => {
   browser = await Browser.open(url);
   const page = await browser.observe();
-  const plan = { goal: "g", steps: [], values: [], files: [{ label: "my resume", value: "/home/x/secret/cv.pdf" }] };
-  const [, targets, controls] = actionSpace(page.actions);
-  const [questions] = buildQuestions(plan, targets, controls, new Map(), false, false, fileChoices(plan));
-  const asked = toJson(questions);
+  const plan = { goal: "g", values: [], files: [{ label: "my resume", value: "/home/x/secret/cv.pdf" }] };
+  const candidates = buildAllUsableCandidates((page.actions ?? []) as Action[], plan.goal);
+  const facts = await extractDomFacts({ page, goal: plan.goal, candidates, state: new AgentState() });
+  const built = buildPerceptionRequest("jev-1.16.0", {
+    goal: plan.goal,
+    page,
+    facts,
+    candidates,
+    history: [],
+    values: plan.values,
+    files: plan.files,
+    goalAllowsDestructive: false,
+  });
+  const asked = toJson(built.questions);
   expect(asked).toContain("my resume");
   expect(asked).not.toContain("/home/x/secret");
-  expect(questions).toHaveProperty("upload_file_file");
+  expect(built.questions).toHaveProperty("upload_file");
 });
 
 const uploaded = (value: string) => ({
@@ -246,7 +259,9 @@ test("no request to Jev holds the path of an uploaded file", async () => {
   browser = await Browser.open(url);
   const page = await browser.observe();
   const path = "/home/x/secret/cv.pdf";
-  const plan = { goal: "g", steps: [], values: [], files: [{ label: "my resume", value: path }], attempt: 1 };
+  const plan = { goal: "g", values: [], files: [{ label: "my resume", value: path }], attempt: 1 };
+  const candidates = buildAllUsableCandidates((page.actions ?? []) as Action[], plan.goal);
+  const facts = await extractDomFacts({ page, goal: plan.goal, candidates, state: new AgentState() });
   const sent: string[] = [];
   vi.stubEnv("TYPESAFE_API_KEY", "test");
   const policy = new JevPolicy({
@@ -255,7 +270,18 @@ test("no request to Jev holds the path of an uploaded file", async () => {
       return { status: 400, json: async () => ({}) };
     },
   });
-  await expect(policy.choose(page, plan, [uploaded(path)])).rejects.toThrow(PolicyError);
+  await expect(
+    policy.perceive({
+      goal: plan.goal,
+      page,
+      facts,
+      candidates,
+      history: [uploaded(path)],
+      values: plan.values,
+      files: plan.files,
+      goalAllowsDestructive: false,
+    }),
+  ).rejects.toThrow(PolicyError);
   vi.unstubAllEnvs();
   expect(sent).toHaveLength(1);
   expect(sent[0]).not.toContain("/home/x/secret");

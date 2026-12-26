@@ -122,6 +122,16 @@ function checkApiKey(): DoctorCheck {
   };
 }
 
+function checkHelperApi(): DoctorCheck {
+  const key = process.env.WIZ_BROWSER_HELPER_API_KEY?.trim() || process.env.OPENAI_API_KEY?.trim() || "";
+  if (!key) {
+    return { name: "helper_llm", status: "INFO", detail: "not set (MCP host fallback mode)" };
+  }
+  const model = process.env.WIZ_BROWSER_HELPER_MODEL?.trim() || "gpt-4o-mini";
+  const baseUrl = (process.env.WIZ_BROWSER_HELPER_BASE_URL?.trim() || "https://api.openai.com/v1").replace(/\/+$/, "");
+  return { name: "helper_llm", status: "OK", detail: `set (model: ${model}, base_url: ${baseUrl})` };
+}
+
 function checkChrome(engine: string): { check: DoctorCheck; resolved: string | null } {
   if (engine === "chrome:windows") {
     const reason = checkWindowsChrome();
@@ -258,6 +268,7 @@ async function runDoctor(vision = false): Promise<DoctorReport> {
     checkHeadlessShell(),
     checkBrowsers(),
     checkApiKey(),
+    checkHelperApi(),
     checkWorkspace(chrome.resolved),
   ];
   const legacy = checkLegacy();

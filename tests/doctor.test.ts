@@ -58,10 +58,28 @@ test("doctor --json returns structured checks without leaking secrets", async ()
     "headless_shell",
     "browsers",
     "typesafe_api_key",
+    "helper_llm",
     "workspace",
   ]);
   const apiCheck = report.checks.find((c) => c.name === "typesafe_api_key");
   expect(apiCheck?.detail).toBe("set (model: jev-custom)");
+  const helperCheck = report.checks.find((c) => c.name === "helper_llm");
+  expect(helperCheck).toEqual({ name: "helper_llm", status: "INFO", detail: "not set (MCP host fallback mode)" });
+});
+
+test("doctor reports helper_llm OK when helper API key is set without leaking it", async () => {
+  vi.stubEnv("WIZ_BROWSER_HELPER_API_KEY", "sk-helper-secret-xyz");
+  vi.stubEnv("WIZ_BROWSER_HELPER_MODEL", "gpt-5-mini");
+  vi.stubEnv("WIZ_BROWSER_HELPER_BASE_URL", "https://proxy.example/v1/");
+  const { code, out } = await cli("doctor", "--json");
+  expect(code).toBe(OK);
+  expect(out).not.toContain("sk-helper-secret-xyz");
+  const report = JSON.parse(out) as DoctorReport;
+  expect(report.checks.find((c) => c.name === "helper_llm")).toEqual({
+    name: "helper_llm",
+    status: "OK",
+    detail: "set (model: gpt-5-mini, base_url: https://proxy.example/v1)",
+  });
 });
 
 test("doctor fails when Node.js is below 22 or TYPESAFE_API_KEY is missing", async () => {
@@ -135,7 +153,7 @@ test("doctor --vision verifies Jev Vision locateBox via stubbed policy", async (
     name: "stub",
     calls: [],
     config: () => ({ chooser: "jev-1.14.0" }),
-    choose: async () => {
+    perceive: async () => {
       throw new Error("unused");
     },
     locateBox: async () => ({

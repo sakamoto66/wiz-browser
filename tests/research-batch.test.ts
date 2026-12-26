@@ -399,7 +399,13 @@ describe("research/batch.ts", () => {
       Object.keys(env)
         .filter((key) => /API_KEY|LICENSE|CLAUDECODE|OPENCODE/.test(key))
         .sort(),
-    ).toEqual(["ANTHROPIC_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY", "TYPESAFE_API_KEY"]);
+    ).toEqual([
+      "ANTHROPIC_API_KEY",
+      "GEMINI_API_KEY",
+      "OPENAI_API_KEY",
+      "TYPESAFE_API_KEY",
+      "WIZ_BROWSER_HELPER_API_KEY",
+    ]);
     expect(env).toMatchObject({
       TYPESAFE_API_KEY: "jev",
       CLAUDE_CONFIG_DIR: "/cfg",

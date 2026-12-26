@@ -20,8 +20,8 @@ flowchart LR
   H["ホストが渡す教訓"] --> C["候補"]
   D -->|"試してから、ユーザーが承認"| A["承認済みの<br/>facts と手順"]
   C -->|"ユーザーが承認"| A
-  A -->|"facts"| JEV["Jev"]
-  A -->|"facts、手順は suggested_items"| HOST["ホストエージェント"]
+  A -->|"facts と steps（notes）"| JEV["Jev"]
+  A -->|"facts（停止時の site_knowledge）"| HOST["ホストエージェント"]
 ```
 
 ## ファイルの置き場所
@@ -117,10 +117,10 @@ nights = "Number of nights"
 
 - 開始ページのホスト（またはローカルのファイル）に合う承認済みのプロファイルと Playbook が、`facts`、`allowed_domains`、`viewport` を与えます。
 - パラメーターがすべて渡され、ID・題名・手順が目的に最も合う Playbook を1つ選びます。
-- 選んだ Playbook の手順は、`needs_plan` の `suggested_items` として返ります。ホストが画面に合わせて直し、`checklist` として送ります。手順がそのまま実行されることはありません。
+- 選んだ Playbook の `facts` と `steps`（`{params}` を展開した `plan.notes`）は 1 回の呼び出しでそのまま Jev に注入されます。`steps` は固定のスクリプトではなく、実際の画面観測とあわせて使う案内ヒントとして働きます。
 - 下書きは一致しません。試すときは `playbook` と `allow_draft: true` を指定します。
 
-facts は、ホストに計画を求めるたびに、今のページでも探し直します。途中で移ったログイン先や決済先の facts も加わります。`allowed_domains` と `read_only` は、開始時のまま変わりません。
+facts は、実行が停止したときに今のページでも探し直して `site_knowledge` に加えます。途中で移ったログイン先や決済先の facts も加わります。`allowed_domains` と `read_only` は、開始時のまま変わりません。
 
 TOML が壊れたファイルは、`allowed_domains` も含めて使われず、実行は続きます。ファイル名と行番号は、返答の `broken_files`、`browser_playbook(action: "list")`、`wiz-browser doctor` に出ます。
 

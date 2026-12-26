@@ -2,9 +2,7 @@ import { createHash } from "node:crypto";
 import type { ViewChoice } from "./browser/index.ts";
 import { optionLabel, quote, show } from "./core/format.ts";
 import type { Downloaded, HistoryEntry, Page, Plan } from "./core/types.ts";
-import { actionSpace, checklistText, offscreen } from "./policies/base.ts";
-import { type Collected, MAX_COLLECTED } from "./scans/collect.ts";
-import { type Compared, MAX_PAGES, MAX_SCROLLS } from "./scans/compare.ts";
+import { actionSpace, offscreen } from "./policies/base.ts";
 
 const RECENT = 8; // Actions shown to Claude when an attempt stops.
 
@@ -198,58 +196,12 @@ function regionLine(region: Record<string, any>): string {
   return line + (region.view ? ` (${region.view})` : "");
 }
 
-/** How a scan went: its scrolls, how often more items were loaded (with --more), and why it stopped. */
-function scanned(scan: { rounds: number; stopped: string; pages?: number }): string {
-  const stopped =
-    scan.stopped === "bottom"
-      ? "reached the bottom"
-      : scan.stopped === "pages"
-        ? `stopped after loading more ${MAX_PAGES} times`
-        : scan.stopped === "text_limit"
-          ? "stopped at the text output limit"
-          : `stopped at ${MAX_SCROLLS} scrolls`;
-  const more = scan.pages === undefined ? "" : `, loaded more ${scan.pages} times`;
-  return `${scan.rounds} scrolls${more}, ${stopped}`;
-}
-
-/**
- * Said when a scan stopped before the end of the list. In round 22, three runs sent 4 of 11 items and finished
- * done after "stopped at 20 scrolls", read as the end of the list.
- */
-function cutShort(scan: { stopped: string }, what: string): string[] {
-  if (scan.stopped === "bottom") return [];
-  return [
-    `NOT THE WHOLE LIST: the scan stopped before the end of the list, and items further down were not read. ${what} ` +
-      "Unless the goal needs none of the rest, say the answer is partial and finish blocked.",
-  ];
-}
-
-export function comparedLine(compared: Compared): string {
-  return [
-    `COMPARED (${scanned(compared)}): ${compared.best ?? "nothing fit the criterion"}`,
-    ...cutShort(compared, "This is the best among the items read."),
-  ].join("\n");
-}
-
-export function collectedLine(collected: Collected): string {
-  const lines = [
-    `COLLECTED (${scanned(collected)}): ${collected.matched} of ${collected.seen} items meet: ${collected.criterion}`,
-    ...collected.items.map((item) => `- ${item}`),
-  ];
-  if (collected.matched > collected.items.length) lines.push(`(the first ${MAX_COLLECTED} are shown)`);
-  lines.push(...cutShort(collected, "These are the matching items among those read."));
-  return lines.join("\n");
-}
-
 export function describePlan(plan: Plan, view: ViewChoice | null = null): string {
-  const items = checklistText(plan);
-  const lines = [
-    `GOAL: ${plan.goal}`,
-    "CHECKLIST:",
-    ...(items.length ? items : ["(needs plan)"]).map((line) => `  ${line}`),
-  ];
+  const lines = [`GOAL: ${plan.goal}`];
   if (plan.values.length) lines.push(`VALUES: ${plan.values.map((value) => value.label).join(", ")}`);
   if (plan.files?.length) lines.push(`FILES: ${plan.files.map((file) => file.label).join(", ")}`);
+  if (plan.checks?.length) lines.push(`CHECKS: ${plan.checks.join(", ")}`);
+  if (plan.service?.facts?.length) lines.push(`FACTS: ${plan.service.facts.join(" | ")}`);
   for (const key of ["focus", "skip", "read"] as const) {
     if (view?.[key]?.length) lines.push(`${key.toUpperCase()}: ${view[key].join(", ")}`);
   }

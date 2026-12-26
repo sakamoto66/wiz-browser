@@ -1,0 +1,230 @@
+/**
+ * Layer 3b: Pure deterministic policy arbiter.
+ * Applies done gates, destructive/doNotSubmit/blur-revert/no-effect/repeat vetoes,
+ * search & ascending boosts, Vision trigger, viability floor, and fill value resolution.
+ */
+
+import type { ActionCandidate, ArbiterDecision, PerceptionResult, Plan, StepFacts } from "../core/types.ts";
+import { otherItem, unrequestedChange } from "./goal-intent.ts";
+
+/** Lightweight state view so arbiter.ts compiles independently of AgentState implementation. */
+export interface ArbiterStateView {
+  valueCache: ReadonlyMap<string, string>;
+  revertedFillLabels: ReadonlySet<string>;
+  clickedOnce: ReadonlyMap<string, number>;
+  noEffectCount: ReadonlyMap<string, number>;
+  cycles: { readonly vetoed: ReadonlySet<string> };
+  searchBoxFilled: boolean;
+  searchSubmitted: boolean;
+}
+
+export interface ArbiterOptions {
+  doNotSubmit?: boolean;
+  pageUrl?: string;
+  allActions?: Record<string, unknown>[];
+}
+
+function lookupCachedValue(
+  cache: ReadonlyMap<string, string>,
+  pageUrl: string,
+  raw: Record<string, unknown>,
+): string | null {
+  const label = String(raw.label ?? "");
+  const placeholder = String(raw.placeholder ?? "");
+  for (const key of [`${pageUrl}|${label}`, `${label}|${placeholder}`, label]) {
+    const found = cache.get(key);
+    if (found !== undefined) return found;
+  }
+  return null;
+}
+
+function resolveFillText(
+  perception: PerceptionResult,
+  candidate: ActionCandidate,
+  state: ArbiterStateView,
+  plan: Plan,
+  pageUrl: string,
+): string | null {
+  if (perception.fillValue !== null && perception.fillValue !== undefined) return perception.fillValue;
+  const cached = lookupCachedValue(state.valueCache, pageUrl, candidate.raw);
+  if (cached !== null) return cached;
+  const labelLower = String(candidate.raw.label ?? "")
+    .trim()
+    .toLowerCase();
+  if (labelLower) {
+    const matched = plan.values.find((v) => v.label.trim().toLowerCase() === labelLower);
+    if (matched) return matched.value;
+  }
+  return null;
+}
+
+function adjustedScore(
+  candidate: ActionCandidate,
+  perception: PerceptionResult,
+  facts: StepFacts,
+  state: ArbiterStateView,
+  options: ArbiterOptions,
+  searchPending: boolean,
+  hasEmptyFill: boolean,
+  goal: string,
+): number {
+  const raw = candidate.raw;
+  const kind = String(raw.kind ?? "");
+  const label = String(raw.label ?? "");
+  const pageUrl = options.pageUrl ?? "";
+  let score = perception.scores.get(candidate.key) ?? 0;
+  // Vetoes that no boost below can outweigh.
+  if (state.cycles.vetoed.has(candidate.sig)) score -= 8.0;
+  if (kind === "click" && (unrequestedChange(label, goal) || otherItem(label, goal))) score -= 8.0;
+
+  const dest = perception.destructive.get(candidate.key) ?? 0;
+  if (options.doNotSubmit && (dest >= 0.5 || (kind === "click" && /^(submit|send)$/i.test(label.trim())))) {
+    score -= 8.0;
+  } else if (dest >= 0.6) {
+    score -= 5.0;
+  }
+
+  if (kind === "fill" && (candidate.revertedOnBlur || state.revertedFillLabels.has(label))) score -= 6.0;
+  const fails = candidate.failCount ?? state.noEffectCount.get(candidate.sig) ?? 0;
+  if (fails > 0) score -= 2.5 * fails;
+
+  if (kind === "fill") {
+    const desired = lookupCachedValue(state.valueCache, pageUrl, raw);
+    if (desired !== null && String(raw.value ?? "").trim() === desired) score -= 4.0;
+  }
+  if (kind === "select") {
+    const opt = label.split(" → ").pop()?.trim() ?? "";
+    if (
+      opt &&
+      String(raw.current_value ?? "")
+        .trim()
+        .toLowerCase() === opt.toLowerCase()
+    )
+      score -= 4.0;
+  }
+  if (searchPending && kind === "click") {
+    if (/find|search/i.test(label)) score += 2.5;
+    if (/^view\b|^open\b/i.test(label)) score -= 3.0;
+  }
+  if (facts.needsAscendingToggle && /set ascending direction/i.test(label)) score += 2.5;
+  if (facts.numericTarget && !facts.numericTarget.targetReached && /save|place order|confirm/i.test(label)) {
+    score -= 3.5;
+  }
+  const isScroll = kind === "scroll" || kind === "scroll_element";
+  const isRepeatable =
+    isScroll || /^\s*[+−-]\s*$/.test(label) || /\+|increase|decrease|next|prev|scroll/i.test(candidate.summary);
+  if (!isRepeatable && kind === "click" && raw.role !== "checkbox") {
+    if ((state.clickedOnce.get(`${pageUrl}|${candidate.sig}`) ?? 0) >= 1 && !hasEmptyFill) score -= 1.8;
+  }
+  return score;
+}
+
+/** Deterministically decides the next step given Layer 2 perception and Layer 1 facts. */
+export function decideWithArbiter(
+  perception: PerceptionResult,
+  facts: StepFacts,
+  candidates: ActionCandidate[],
+  state: ArbiterStateView,
+  plan: Plan,
+  options: ArbiterOptions = {},
+): ArbiterDecision {
+  const pageUrl = options.pageUrl ?? "";
+  const numTarget = facts.numericTarget;
+  const targetOk = !numTarget || numTarget.targetReached;
+  const searchPending = facts.unsubmittedSearch || (state.searchBoxFilled && !state.searchSubmitted);
+  const prereqsClear = targetOk && !searchPending && !facts.needsReviewsTab && !facts.needsAscendingToggle;
+  const doneThreshold = numTarget ? 0.88 : 0.85;
+
+  if (prereqsClear && perception.goalDone >= doneThreshold) {
+    return {
+      kind: "done",
+      score: perception.goalDone,
+      margin: 0,
+      reason: `goal_done=${perception.goalDone.toFixed(2)}`,
+    };
+  }
+
+  const actionPool = options.allActions ?? candidates.map((c) => c.raw);
+  const hasEmptyFill = actionPool.some((a) => a.kind === "fill" && !String(a.value ?? "").trim());
+  const ranked = candidates
+    .map((candidate) => ({
+      candidate,
+      score: adjustedScore(candidate, perception, facts, state, options, searchPending, hasEmptyFill, plan.goal),
+    }))
+    .sort((a, b) => b.score - a.score);
+
+  const best = ranked[0];
+  const second = ranked[1];
+  const margin = best ? Number((best.score - (second?.score ?? 0)).toFixed(3)) : 0;
+  const rankedPreview = ranked.slice(0, 5).map((r) => ({ key: r.candidate.key, score: Number(r.score.toFixed(2)) }));
+
+  if (facts.unseenCanvases > 0 && (!best || best.score < 2.2)) {
+    return {
+      kind: "vision_fallback",
+      score: best?.score ?? 0,
+      margin,
+      reason: "unseen canvas with low DOM confidence",
+      rankedPreview,
+    };
+  }
+  if (!best || best.score < 0.5) {
+    const kind = facts.activeDialog || perception.hasBlocker >= 0.6 ? "decline" : "stuck";
+    const reason = kind === "decline" ? "blocking dialog with no viable action" : "no viable action above score floor";
+    return { kind, score: best?.score ?? 0, margin, reason, rankedPreview };
+  }
+
+  const bestKind = String(best.candidate.raw.kind ?? "");
+  if (bestKind === "fill") {
+    const text = resolveFillText(perception, best.candidate, state, plan, pageUrl);
+    return text === null
+      ? {
+          kind: "needs_value",
+          candidate: best.candidate,
+          score: best.score,
+          margin,
+          text: null,
+          reason: "fill candidate lacks resolved value",
+          rankedPreview,
+        }
+      : {
+          kind: "act",
+          candidate: best.candidate,
+          score: best.score,
+          margin,
+          text,
+          reason: "top scored fill candidate",
+          rankedPreview,
+        };
+  }
+  if (bestKind === "upload") {
+    const file = perception.uploadFile ?? null;
+    return !file
+      ? {
+          kind: "needs_value",
+          candidate: best.candidate,
+          score: best.score,
+          margin,
+          text: null,
+          reason: "upload candidate lacks resolved file",
+          rankedPreview,
+        }
+      : {
+          kind: "act",
+          candidate: best.candidate,
+          score: best.score,
+          margin,
+          text: file,
+          reason: "top scored upload candidate",
+          rankedPreview,
+        };
+  }
+  return {
+    kind: "act",
+    candidate: best.candidate,
+    score: best.score,
+    margin,
+    text: null,
+    reason: "top scored candidate",
+    rankedPreview,
+  };
+}

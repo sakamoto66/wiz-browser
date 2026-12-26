@@ -1,17 +1,23 @@
-/** Jev replaced for CLI tests: no paid API. */
+/** Jev replaced for CLI and browser tests: no paid API. */
 
 import { join } from "node:path";
 import { vi } from "vitest";
 import { deps } from "../src/commands/context.ts";
-import { Decision, type HistoryEntry, type ModelCall, modelCall, type Page, type Plan } from "../src/core/types.ts";
-import { actionSpace, modelState, resolve, valueChoices } from "../src/policies/base.ts";
-import type { Row } from "../src/scans/collect.ts";
-import { type Best, type Candidate, KEEP, NONE } from "../src/scans/compare.ts";
+import {
+  type ModelCall,
+  modelCall,
+  type Page,
+  type PerceptionRequest,
+  type PerceptionResult,
+  type Plan,
+  type Policy,
+} from "../src/core/types.ts";
+import { OPERATIONS } from "../src/policies/base.ts";
 import type { FieldMatch, LabelView, LinkView } from "../src/scans/drilldown.ts";
 import * as session from "../src/storage/session.ts";
 import { tmpPath } from "./helpers.ts";
 
-/** [operation, element label, value label]. The value label picks one of Claude's values; null: none fits. */
+/** [operation, element label, value label]. The value label picks one of host values; null: none fits. */
 export type Move = [string, string | null, string | null];
 
 function exactFields(wanted: string[], labels: LabelView[]): Map<string, FieldMatch> {
@@ -23,8 +29,8 @@ function exactFields(wanted: string[], labels: LabelView[]): Map<string, FieldMa
   );
 }
 
-/** Plays Jev: chooses from the observed page and records the plan and state it was given. */
-export class ScriptedJev {
+/** Plays Jev: chooses from the observed candidates and records the plan and perception state it was given. */
+export class ScriptedJev implements Policy {
   static moves: Move[] = [];
   static plans: Plan[] = [];
   static states: Record<string, unknown>[] = [];
@@ -33,33 +39,6 @@ export class ScriptedJev {
 
   config() {
     return { chooser: "scripted-jev" };
-  }
-
-  /** Compares by the price in each item's text, the lowest winning. */
-  async compare(_page: Page, _plan: Plan, _criterion: string, best: Best | null, items: Candidate[]): Promise<string> {
-    this.calls.push(modelCall("typesafe", "jev", "compare", 1, 10, 1));
-    const price = (text: string) => Number(/€(\d+)/.exec(text)?.[1] ?? Number.POSITIVE_INFINITY);
-    let choice = best ? KEEP : NONE;
-    let lowest = best ? price(best.context) : Number.POSITIVE_INFINITY;
-    for (const item of items) {
-      if (price(item.context) < lowest) [choice, lowest] = [item.key, price(item.context)];
-    }
-    return choice;
-  }
-
-  /** Finds Claude's control by its label. */
-  async more(_page: Page, _plan: Plan, control: string, items: Candidate[]): Promise<string> {
-    this.calls.push(modelCall("typesafe", "jev", "more", 1, 10, 1));
-    const found = items.find((item) => item.action.label.toLowerCase() === control.toLowerCase());
-    return found ? found.key : NONE;
-  }
-
-  /** Collects the 200 GB rows under the price in the criterion, such as "less than €40". */
-  async collect(_page: Page, _plan: Plan, criterion: string, rows: Row[]): Promise<Set<string>> {
-    this.calls.push(modelCall("typesafe", "jev", "collect", 1, 10, 1));
-    const limit = Number(/€(\d+)/.exec(criterion)?.[1] ?? 0);
-    const price = (text: string) => Number(/€(\d+)/.exec(text)?.[1] ?? Number.POSITIVE_INFINITY);
-    return new Set(rows.filter((r) => r.text.includes("200 GB") && price(r.text) < limit).map((r) => r.key));
   }
 
   /** Takes each row's first link as its detail link. */
@@ -79,31 +58,77 @@ export class ScriptedJev {
     return new Set<string>();
   }
 
-  async choose(page: Page, plan: Plan, history: HistoryEntry[]): Promise<Decision> {
-    ScriptedJev.plans.push(structuredClone(plan));
-    ScriptedJev.states.push(modelState(page, history, plan));
-    this.calls.push(modelCall("typesafe", "jev", "choose", 1, 10, 1));
+  async scoreNoul(_state: Record<string, unknown>, items: { key: string; instructions: unknown }[], purpose = "noul") {
+    this.calls.push(modelCall("typesafe", "jev", purpose, 1, 10, 1));
+    return new Map(items.map((item) => [item.key, 0.95]));
+  }
+
+  async perceive(request: PerceptionRequest): Promise<PerceptionResult> {
+    ScriptedJev.plans.push(
+      structuredClone({
+        goal: request.goal,
+        values: request.values,
+        ...(request.files ? { files: request.files } : {}),
+        ...(request.notes ? { notes: request.notes } : {}),
+        ...(request.instructions ? { instructions: request.instructions } : {}),
+      }),
+    );
+    ScriptedJev.states.push(structuredClone(request as unknown as Record<string, unknown>));
+    this.calls.push(modelCall("typesafe", "jev", "perceive", 1, 10, 1));
+
     const move = ScriptedJev.moves.shift();
     if (!move) throw new Error("ScriptedJev ran out of moves");
     const [operation, label, value] = move;
+    const scores = new Map<string, number>(request.candidates.map((c) => [c.key, 0]));
+    const destructive = new Map<string, number>();
+
+    if (operation === "DONE") {
+      return { goalDone: 1, hasBlocker: 0, scores, destructive, fillValue: null, confidence: 0.9 };
+    }
+    if (operation === "BLOCKED") {
+      return { goalDone: 0, hasBlocker: 0.95, scores, destructive, fillValue: null, confidence: 0.9 };
+    }
+    if (operation === "STUCK" || operation === "ESCALATE" || operation === "NEEDS_HUMAN") {
+      return { goalDone: 0, hasBlocker: 0, scores, destructive, fillValue: null, confidence: 0.9 };
+    }
+
     if (label === null) {
-      const decision = new Decision(operation, null, { confidence: 0.9 });
-      if (operation === "DONE" && plan.ask_done?.length) {
-        decision.itemVerdicts = new Map(plan.ask_done.map((id) => [id, "MET" as const]));
-      }
-      return decision;
+      const ctrl = request.candidates.find(
+        (c) =>
+          String(c.raw.id ?? "").toUpperCase() === operation ||
+          (operation === "SCROLL_DOWN" && c.raw.kind === "scroll" && Number(c.raw.delta ?? 1) > 0) ||
+          (operation === "SCROLL_UP" && c.raw.kind === "scroll" && Number(c.raw.delta ?? -1) < 0),
+      );
+      if (!ctrl) throw new Error(`ScriptedJev control ${operation} not found in candidates`);
+      scores.set(ctrl.key, 4);
+      return { goalDone: 0, hasBlocker: 0, scores, destructive, fillValue: null, confidence: 0.9 };
     }
-    const [, targets] = actionSpace(page.actions);
-    const index = [...(targets.get(operation) ?? [])].find(([, a]) => String(a.label).includes(label))?.[0];
-    const decision = resolve(page, operation, index);
-    decision.confidence = 0.9;
-    if (operation === "DONE" && plan.ask_done?.length) {
-      decision.itemVerdicts = new Map(plan.ask_done.map((id) => [id, "MET" as const]));
+
+    const kind = Object.entries(OPERATIONS).find(([, op]) => op === operation)?.[0];
+    const match = request.candidates.find(
+      (c) => (kind ? c.raw.kind === kind : true) && String(c.raw.label ?? "").includes(label),
+    );
+    if (!match) {
+      throw new Error(`ScriptedJev candidate ${operation} ${JSON.stringify(label)} not found`);
     }
+    scores.set(match.key, 4);
+    let fillValue: string | null = null;
     if (operation === "TYPE_TEXT" && value !== null) {
-      decision.text = [...valueChoices(plan).values()].find((v) => v.label === value)?.value ?? null;
+      fillValue = request.values.find((v) => v.label === value)?.value ?? null;
     }
-    return decision;
+    let uploadFile: string | null = null;
+    if (operation === "UPLOAD_FILE" && value !== null) {
+      uploadFile = request.files?.find((f) => f.label === value)?.value ?? null;
+    }
+    return {
+      goalDone: 0,
+      hasBlocker: 0,
+      scores,
+      destructive,
+      fillValue,
+      uploadFile,
+      confidence: 0.9,
+    };
   }
 }
 

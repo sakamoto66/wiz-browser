@@ -111,7 +111,7 @@ export interface RunSummary {
   jev_calls: number;
   jev_input_tokens: number;
   stops: Array<{ outcome: string; detail: string }>;
-  replans: Array<{ checklist_edits?: string; note?: string }>;
+  replans: Array<{ note?: string }>;
 }
 
 export interface PlaybookResult {
@@ -164,8 +164,6 @@ export interface SessionInput {
   session?: string;
   status?: "done" | "blocked" | "budget" | "error" | "abandoned";
   reason?: string;
-  /** Checklist item ids the host explicitly excuses when closing as done. */
-  exempt_items?: string[];
   /** A non-PII lesson from this session, kept as a candidate for the user to approve. */
   lesson?: string;
   /** Set by `browser_do` with `close: true`: the close only follows Jev's DONE, which site memory does not count. */

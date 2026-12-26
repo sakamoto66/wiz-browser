@@ -4,7 +4,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "vitest";
 import { deps, OK } from "../../src/commands/context.ts";
-import { Decision } from "../../src/core/types.ts";
+import type { PerceptionRequest } from "../../src/core/types.ts";
 import { executeRead } from "../../src/service/read.ts";
 import { executeVerify } from "../../src/service/verify.ts";
 import { SiteMemory } from "../../src/storage/memory.ts";
@@ -62,18 +62,22 @@ afterEach(async () => {
 });
 
 test("VisionFallback clicks an unseen Canvas seat via click_box and visual read/verify work on real Chrome", async () => {
-  let chooseCount = 0;
   let receivedJpeg = "";
   deps.policy = () =>
     ({
       name: "vision-stub",
       calls: [],
       config: () => ({ chooser: "jev-1.14.0-stub" }),
-      choose: async () => {
-        chooseCount++;
-        return chooseCount === 1
-          ? new Decision("NOT_VISIBLE", null, { wanted: "Green seat B4" })
-          : new Decision("DONE");
+      perceive: async (req: PerceptionRequest) => {
+        const picked = String(req.page.text ?? "").includes("Seat B4 Picked");
+        return {
+          goalDone: picked ? 0.95 : 0,
+          hasBlocker: 0,
+          scores: new Map(req.candidates.map((c) => [c.key, 0])),
+          destructive: new Map(),
+          fillValue: null,
+          confidence: 0.95,
+        };
       },
       locateBox: async (jpeg: string, instruction: string) => {
         receivedJpeg = jpeg;
@@ -100,11 +104,11 @@ test("VisionFallback clicks an unseen Canvas seat via click_box and visual read/
         new Map(claims.map((c) => [c, { verdict: "MET" as const, confidence: 0.94 }])),
     }) as never;
 
-  // 1. `do` triggers VisionFallback on NOT_VISIBLE and clicks Canvas seat B4!
+  // 1. `do` triggers VisionFallback on unseen Canvas and clicks Canvas seat B4!
   const ran = await command(
     "do",
-    "--checklist",
-    '[{"id":"goal","what":"Pick green seat B4","done_when":"text:Seat B4 Picked"}]',
+    "--check",
+    "text:Seat B4 Picked",
     "--url",
     baseUrl,
     "--goal",

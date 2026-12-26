@@ -41,9 +41,7 @@ export interface McpToolHooks {
 }
 
 const MCP_DISPATCH: Record<string, (args: Record<string, unknown>, hooks?: Hooks) => Promise<unknown>> = {
-  // via_mcp is server-set (never taken from client args) so a new session's first MCP call
-  // always pauses at needs_plan; see DoInput.via_mcp.
-  browser_do: (args, hooks) => executeDo({ ...(args as unknown as DoInput), via_mcp: true }, hooks),
+  browser_do: (args, hooks) => executeDo(args as unknown as DoInput, hooks),
   browser_read: (args) => executeRead(args as unknown as ReadInput),
   browser_verify: (args) => executeVerify(args as unknown as VerifyInput),
   browser_inspect: (args) => executeInspect(args as unknown as InspectInput),
@@ -63,12 +61,6 @@ export async function dispatchMcpTool(
   const fn = MCP_DISPATCH[name];
   if (!fn) throw new Error(`Unknown wiz-browser MCP tool: ${name}`);
   if (name === "browser_do") {
-    const renamed = ["items", "item_edits"].filter((key) => key in args);
-    if (renamed.length) {
-      throw new CliExit(
-        `\`${renamed.join("` and `")}\` ${renamed.length > 1 ? "were" : "was"} renamed in 2.0: use \`checklist\` and \`checklist_edits\`.`,
-      );
-    }
     if (args.har !== undefined && typeof args.har !== "boolean") {
       throw new CliExit("`har` must be a boolean (HAR is saved beside the run log).");
     }

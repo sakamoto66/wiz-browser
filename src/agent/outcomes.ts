@@ -1,28 +1,36 @@
-/** Agent loop outcomes, budget, actor interface, and result types. */
+/** Agent loop outcomes, budget, actor interface, options, and result types. */
 
 import type { PageCheck, PointInfo } from "../browser/index.ts";
-import type { ChecklistReport, Downloaded, Page } from "../core/types.ts";
+import type { Downloaded, HelperPolicy, HistoryEntry, NormalizedBox, Page } from "../core/types.ts";
 
-// Why the loop handed control back to Claude.
-export const GOAL_REPORTED = "GOAL_REPORTED"; // Jev chose DONE. Claude checks the page; finish verifies.
+// Why the loop handed control back to the host agent.
+export const GOAL_REPORTED = "GOAL_REPORTED"; // Layer 2/3 reported goal done. Host checks the page; finish verifies.
 export const BLOCKED = "BLOCKED";
-export const STUCK = "STUCK"; // Three actions in a row did not change the page, or REPEATED_CLICK.
-/** The detail of a STUCK that stopped Jev from pressing again a control whose press sent a request and changed nothing. */
-export const REPEATED_CLICK = "Jev chose again a click that sent a request and did not change the page; it did not run";
+export const STUCK = "STUCK"; // Actions in a row did not change the page.
 export const ATTEMPT_BUDGET = "ATTEMPT_BUDGET";
-export const NEEDS_HUMAN = "NEEDS_HUMAN"; // A person acts in the window: sign-in, codes, CAPTCHA, [person] steps.
-export const NEEDS_VALUE = "NEEDS_VALUE"; // A field needs text and none of Claude's values fits.
-export const NEEDS_PLAN = "NEEDS_PLAN"; // A new session has no items and no ordered steps: Claude writes the checklist.
-export const PLAN_INVALID = "PLAN_INVALID"; // The host exceeded the bounded checklist-plan corrections.
-export const ESCALATE = "ESCALATE"; // v2: Jev handed the decision to Claude. `answer` continues the same attempt.
+export const NEEDS_HUMAN = "NEEDS_HUMAN"; // A person acts in the window: sign-in, codes, CAPTCHA.
+export const NEEDS_VALUE = "NEEDS_VALUE"; // A field needs text and neither values nor helper could supply one.
+export const ESCALATE = "ESCALATE"; // Control handed back to the host agent. `answer` continues the same attempt.
 export const JEV_FAILED = "JEV_FAILED"; // No usable decision. Nothing was executed.
 export const UNCERTAIN = "UNCERTAIN"; // A mutation may have happened. Never retried, never replanned.
-export const READ_ONLY = "READ_ONLY"; // A read-only session refused the action Jev chose. Nothing was executed.
+export const READ_ONLY = "READ_ONLY"; // A read-only session refused the action. Nothing was executed.
+
+type AgentOutcomeCode =
+  | typeof GOAL_REPORTED
+  | typeof NEEDS_VALUE
+  | typeof NEEDS_HUMAN
+  | typeof STUCK
+  | typeof BLOCKED
+  | typeof ESCALATE
+  | typeof ATTEMPT_BUDGET
+  | typeof READ_ONLY
+  | typeof UNCERTAIN
+  | typeof JEV_FAILED;
 
 /** Outcomes after which the log keeps a page check, to tell a bot check or an error page from a plan problem. */
 export const CHECKED_OUTCOMES = [BLOCKED, STUCK, ATTEMPT_BUDGET, NEEDS_HUMAN];
 
-export const MISSING = "missing"; // A history entry for a NOT_VISIBLE choice: nothing ran, but Jev must see it.
+export const MISSING = "missing"; // A history entry for a missing/unobserved choice: nothing ran, but perception must see it.
 export const STALE = "stale"; // A history entry for a choice the browser refused as stale: nothing ran.
 
 /** Per attempt. A replan starts a new attempt with a fresh budget. */
@@ -63,8 +71,34 @@ export interface Actor {
   takeDownloads?(): Downloaded[] | Promise<Downloaded[]>;
 }
 
+export interface AgentOptions {
+  history?: HistoryEntry[];
+  page?: Page | null;
+  decisions?: number;
+  onChange?: (page: Page) => void;
+  onDecision?: (decisions: number) => void;
+  memory?: {
+    record(step: {
+      from: unknown;
+      to: unknown;
+      kind: string;
+      label: unknown;
+      changed: boolean;
+      inItem?: boolean;
+    }): unknown;
+    landmarks?(url: unknown): { intent: string; box: NormalizedBox; hits: number }[];
+    recordLandmark?(url: unknown, intent: unknown, box: NormalizedBox): unknown;
+  };
+  readOnly?: { allow: string[] } | null;
+  screenshots?: boolean;
+  signal?: AbortSignal;
+  helper?: HelperPolicy | null;
+  /** Optional URL/DOM/visual checks evaluated before accepting GOAL_REPORTED. */
+  verifyChecks?: (page: Page) => Promise<{ ok: boolean; failed: string[] }>;
+}
+
 export interface AgentResult {
-  outcome: string;
+  outcome: AgentOutcomeCode | string;
   detail: string | null;
   page: Page;
   actions: number;
@@ -72,10 +106,8 @@ export interface AgentResult {
   elapsed_ms: number;
   field?: Record<string, unknown>;
   fields?: Record<string, unknown>[];
-  /** The checklist's done and open items, when the plan had items. */
-  checklist?: ChecklistReport;
-  /** Checklist items handed to a person or host agent for work outside the Jev loop. */
-  pending_items?: string[];
+  /** Structured data extracted by Layer 4 when applicable (e.g. RETRIEVE tasks). */
+  extracted?: unknown[] | null;
   /** Why Jev refused (JEV_FAILED), for the run log only. */
   jev?: Record<string, unknown>;
 }

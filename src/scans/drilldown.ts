@@ -10,24 +10,33 @@ import { hostAllowed } from "../core/hosts.ts";
 import type { Recorder } from "../core/metrics.ts";
 import type { Page, Plan } from "../core/types.ts";
 import * as extract from "../extract/index.ts";
-import type { Collector } from "./collect.ts";
 import { detailExtractExpression } from "./drilldown/detail-extract.ts";
 import { fieldPicker } from "./drilldown/field-picker.ts";
 import { linkPicker } from "./drilldown/link-picker.ts";
 import { listLinksExpression } from "./drilldown/list-links.ts";
 import { type NextControl, nextControlExpression } from "./drilldown/next-control.ts";
-import type {
-  Detail,
-  DetailTables,
-  DrilldownItem,
-  DrilldownResult,
-  FieldJudge,
-  LinkChooser,
-  ListRow,
+import {
+  type Detail,
+  type DetailTables,
+  type DrilldownItem,
+  type DrilldownResult,
+  type FieldJudge,
+  type LinkChooser,
+  type ListRow,
+  NOUL_YES,
+  type RowFilter,
 } from "./drilldown/types.ts";
 import { type LoadMore, MAX_PAGES } from "./list-scanner.ts";
 
-export type { DrilldownResult, FieldJudge, FieldMatch, LabelView, LinkChooser, LinkView } from "./drilldown/types.ts";
+export type {
+  DrilldownResult,
+  FieldJudge,
+  FieldMatch,
+  LabelView,
+  LinkChooser,
+  LinkView,
+  RowFilter,
+} from "./drilldown/types.ts";
 
 const BATCH = 40;
 export const DEFAULT_MAX_ITEMS = 20;
@@ -128,20 +137,36 @@ function mainRows(rows: ListRow[], linkText: string | null): ListRow[] {
 
 /** The rows Jev says meet the condition. */
 async function matchingRows(
-  collector: Collector,
+  rowFilter: RowFilter,
   page: Page,
   plan: Plan,
   match: string,
   rows: ListRow[],
   recorder: Recorder,
 ): Promise<ListRow[]> {
+  if (!rowFilter.scoreNoul) {
+    throw new Error("A Jev chooser with scoreNoul is required to filter drilldown rows with --match");
+  }
   const kept: ListRow[] = [];
   for (let start = 0; start < rows.length; start += BATCH) {
     const chunk = rows.slice(start, start + BATCH);
-    const asked = chunk.map((c, i) => ({ key: String(start + i + 1), text: c.row }));
-    const keys = await collector.collect(page, plan, match, asked);
-    recorder.flushCalls(collector);
-    kept.push(...chunk.filter((_, i) => keys.has(String(start + i + 1))));
+    const items = chunk.map((c, i) => ({
+      key: String(start + i + 1),
+      instructions: {
+        question: "Does this list row match the criterion?",
+        criterion: match,
+        row: c.row,
+      },
+    }));
+    const state = {
+      goal: plan.goal,
+      url: page.url,
+      title: page.title,
+      criterion: match,
+    };
+    const scores = await rowFilter.scoreNoul(state, items, "drilldown_match");
+    recorder.flushCalls(rowFilter);
+    kept.push(...chunk.filter((_, i) => (scores.get(String(start + i + 1)) ?? 0) >= NOUL_YES));
   }
   return kept;
 }
@@ -188,7 +213,7 @@ async function visitDetails(
 /** Collects candidate links across the current list (and optional --more pages), filters via Jev, and visits detail pages read-only. */
 export async function drilldownScan(
   browser: Driver,
-  collector: Collector | null,
+  rowFilter: RowFilter | null,
   plan: Plan,
   options: DrilldownOptions,
   recorder: Recorder,
@@ -226,8 +251,10 @@ export async function drilldownScan(
 
     let kept = fresh;
     if (match) {
-      if (!collector) throw new Error("A Jev chooser is required to filter drilldown rows with --match");
-      kept = await matchingRows(collector, page, plan, match, fresh, recorder);
+      if (!rowFilter?.scoreNoul) {
+        throw new Error("A Jev chooser is required to filter drilldown rows with --match");
+      }
+      kept = await matchingRows(rowFilter, page, plan, match, fresh, recorder);
     }
     matched += kept.length;
     pending.push(...kept);

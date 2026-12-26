@@ -1,7 +1,7 @@
 /** What every command shares: exit codes, CliExit, the test seams, and what a command prints. */
 
 import type { Browser } from "../browser/index.ts";
-import type { Policy, Verdict } from "../core/types.ts";
+import type { HelperPolicy, Policy, Verdict } from "../core/types.ts";
 import type { StorageState } from "../storage/auth.ts";
 import type * as session from "../storage/session.ts";
 
@@ -28,14 +28,18 @@ export class CliExit extends Error {
 }
 
 type PolicyFactory = (options?: { signal?: AbortSignal }) => Policy & { close?(): Promise<void> };
+export type HelperFactory = (options?: { signal?: AbortSignal }) => HelperPolicy | null;
 
 const unsetPolicy: PolicyFactory = () => {
   throw new Error("JevPolicy is not loaded");
 };
 
-/** What tests replace: Jev, and how Chrome starts. */
+const unsetHelper: HelperFactory = () => null;
+
+/** What tests replace: Jev, Helper, and how Chrome starts. */
 export const deps = {
   policy: unsetPolicy,
+  helper: unsetHelper,
   startChrome: async (...args: Parameters<typeof session.startChrome>) =>
     (await import("../storage/session.ts")).startChrome(...args),
 };
@@ -43,6 +47,11 @@ export const deps = {
 /** Registers the real JevPolicy factory once a module that needs Jev is loaded (keeps `wiz-browser mcp` lean). */
 export function initDefaultPolicy(factory: PolicyFactory): void {
   if (deps.policy === unsetPolicy) deps.policy = factory;
+}
+
+/** Registers the default HelperPolicy factory once runtime loads (never overwrites a test stub). */
+export function initDefaultHelper(factory: HelperFactory): void {
+  if (deps.helper === unsetHelper) deps.helper = factory;
 }
 
 /**

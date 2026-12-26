@@ -4,592 +4,158 @@
 
 ## 目的と範囲
 
-ユーザーの指示を、順序を固定した手順ではなく、達成条件と前提を持つチェックリストに分ける。ホストが画面を見て書き、Jev が進められる項目を選んで操作し、コードが済みを記録する。
+`browser_do` は 1 回の呼び出しで即座にセッションを開き（または継続し）、4 層アーキテクチャのエージェントループ（`src/agent/loop.ts`）で目標状態まで進める。ホストは `goal`・`url`（または `playbook`）・必要な `values` / `checks` を渡すだけでよく、画面ごとの操作選択・決定論走査・知覚・調停・（設定時の）軽量補助を内部ループが担う。
 
-この文書は、`browser_do` の呼び出し、1回の試行のループ、停止条件を扱う。引数と返り値は [ツールのリファレンス](../reference/tools.ja.md)、facts と手順書の渡し方は [学習](learning.md) を参照。
+この文書は、`browser_do` の入口処理、4 層ループのステップ順序、各層の判断ロジック、停止条件を扱う。引数と返り値は [ツールのリファレンス](../reference/tools.ja.md)、facts と手順書の渡し方は [学習](learning.md) を参照。
 
 ## 設計（今の実装）
 
-### チェック項目
-
-1項目は、何をするか（`what`）、どうなったら済みか（`done_when`）、何の後か（`requires`）を持つ。
-
-- `requires: ["c1", ["c2", "c3"]]` は「c1 かつ（c2 または c3）」。循環は、どちらの枝にあっても受け付けない。
-- `type: "state"` は画面で見える状態、`"event"` は一度起きた事実。出来事は、済みになったら消さない。
-- `collect` と `compare`（走査）は、一覧の最後まで読んだら済みになり、次の呼び出しにも引き継ぐ。項目の `kind`・`kind_args`・`requires` が変わったとき、前提の項目が追加または変更されたとき、`restart` や別の URL への移動のときは、読み直す。
-- `more` のない `compare` が、`more` のある `collect` を `requires` に持つときは、その `more`（と `max_pages`）で同じページを読む。ないと、表示中のページだけを比べてしまう。
-- `actor` は実施する人。`agent` は Jev、`host` はホスト、`human` はユーザー。
-- `done_when` が述語（`url:`、`text:` など）ならコードが判定し、自然文なら Jev が判定する。
-- 項目は30件まで。1回の質問で Jev に判定させる自然文は8件まで。
-
-### 長いページの検索
-
-観測に入る画面外の要素には上限があるので、長いページでは Jev に目的の要素が見えず、1画面ずつのスクロールになる。Jev が下へのスクロールを選び、画面より下の操作対象(名前と周囲の文字で1件)が200件を超えるときは、着手できる項目の文と共通する単語が多い順にコードで並べ(少数の行にしかない単語ほど重い)、1位の場所へスクロールする(`src/agent/flow/find.ts`)。同じ点の行が1画面より離れているときや、共通する単語がないときは、選ばれたスクロールをそのまま行う。Jev には聞かず、行うのはスクロールだけで、押すかどうかは Jev が選ぶ。同じ試行・URL・目的では1回だけ。
-
-### 入力の直後にボタンを押すとき
-
-欄を離れたときに値を戻すページでは、押す直前まで入力値が表示され、確認を通ったまま古い値が送られる。入力の直後にボタンを押すときは、先にその欄からフォーカスを外し、値が変わったら押さずに、その事実を Jev に伝えて選び直す(`src/agent/flow/leave.ts`)。候補一覧やポップアップを持つ欄は外さない。
-
-### 全体の流れ
-
-3段に分けて描く。破線の角丸は飛び先で、「①へ」は「①から」に続く。青は Jev、橙はホスト、黄はブラウザ、灰はコード。
-
-1段目: プランニングとプラン実行
+### 呼び出しからループ開始まで
 
 ```mermaid
----
-config:
-  layout: elk
----
 flowchart TD
-    U([ユーザの指示]) --> PH1["PH1 ホスト: browser_do goal url"]
-    F6([⑤ 再プランニングから]) --> PH2["PH2 ホスト: チェックリストを書く / 編集する<br/>completed_items values"]
-    F2([① プラン実行から]) --> ERB{"ERB 次の動作を決める（ステップの前）<br/>述語のチェック項目を評価 → 全チェック項目済みか → チェックリストの停止条件 → 共通の停止条件"}
-    PH1 --> PB1["PB1 ページを開く"]
-    PB1 --> PRN{"PRN 次の動作を決める<br/>チェックリストが必要か（MCPの新規セッション初回 / チェック項目なし / チェック項目が不正）<br/>数値の欄に value があるか"}
-    PRN --> Enp([needs_plan]) --> PR1["PR1 画面の概要と書式を返す needs_plan"]
-    PR1 --> T6a([⑤ 再プランニングへ])
-    PH2 --> PBA
-    PRN -- 不正が3回目 --> PI([plan_invalid])
-    PRN --> Env([needs_value]) --> T6b([⑤ 再プランニングへ])
-    PRN --> Epe([plan_exec]) --> T2i([① プラン実行へ])
-    ERB --> Ebd([done]) --> T7a([⑥ DONEへ])
-    ERB --> Ebc([stop_checklist]) --> T5a([④ 免除提案へ])
-    ERB --> Eba([stop_attempt]) --> EJV["EJV STUCKのとき Jev: Vision と回復"]
-    EJV -- 続行 --> T2a([① プラン実行へ])
-    EJV -- 停止 --> T5b([④ 免除提案へ])
-    ERB --> Ebs([step]) --> T3b([② ステップ実行へ])
-    PBA["PBA 同じページのまま計画を更新<br/>url が今と違うか restart なら開き直す"] --> PRN
-    subgraph SG1["プラン実行"]
-        F2
-        ERB
-        EJV
-        Ebd
-        Ebc
-        Eba
-        Ebs
-        T7a
-        T5a
-        T5b
-        T2a
-        T3b
-    end
-    subgraph SG0["プランニング"]
-        U
-        F6
-        PH1
-        PH2
-        PB1
-        PRN
-        PR1
-        PBA
-        PI
-        Enp
-        Env
-        Epe
-        T6a
-        T6b
-        T2i
-    end
+    U([ホスト: browser_do]) --> E{"session あり？"}
+    E -- なし --> FC["firstCall: Playbook / SiteProfile 照合<br/>openNewSession: ブラウザ起動・開始 URL 開く<br/>facts と steps（notes）・checks を Plan に注入"]
+    E -- あり --> LC["laterCall: applySessionUpdates<br/>values / files / goal / checks / note / restart / human_done を反映"]
+    FC --> DS["driveSession: ドライバ接続・Policy/Helper 準備"]
+    LC --> DS
+    DS --> RA["runAgent: 4層ループ（最大 30 操作 / 60 判断 / 180 秒）"]
+    RA --> RF["replyFor: facts 更新・delta 生成・返答構築"]
+    RF --> CL{"close: true かつ status == done？"}
+    CL -- はい --> SC["executeSession close（unconfirmed: true）"]
+    CL -- いいえ --> RET([DoResult をホストへ返す])
+    SC --> RET
+    classDef host fill:#ffe0b2,stroke:#e65100,color:#000
+    classDef browser fill:#fff9c4,stroke:#f9a825,color:#000
+    classDef logic fill:#eceff1,stroke:#607d8b,color:#000
+    class U,RET host
+    class FC,DS browser
+    class E,LC,RA,RF,CL,SC logic
+```
+
+- `firstCall` / `laterCall`（`src/service/do-entry.ts`）は即座に `Plan` を確定し、ループを起動する。
+- `restart: true` は試行（`attempt`）を 1 つ進め（最大 3 試行）、`decisions` を 0 に戻す。同じページに留まった `note` 付き再呼び出しでは `whole_urls` に現在 URL を記録する。
+
+### 4 層エージェントループの全体像
+
+1 ステップの実行順は `runAgent`（`src/agent/loop.ts`）に固定されている。
+
+```mermaid
+flowchart TD
+    S0["0. 中断確認・180秒上限・stopReason（guards.ts）"] -->|"停止（STUCK以外）"| END_G([finish])
+    S0 -->|"STUCK"| REC["recoverStuck（Layer 4 診断/再計画 → Vision）"]
+    REC -->|"回復"| S0
+    REC -->|"不能"| END_S([STUCK])
+    S0 -->|"続行"| OBS["1. 鮮度確認・必要時 observe()・証拠収集"]
+    OBS --> L1["2. Layer 1: diff・候補構築（最大34）・extractDomFacts"]
+    L1 --> DE{"操作可能要素 0 件<br/>かつ未実行？"}
+    DE -- はい --> LDE["DeadEnd.leaves(): 同オリジンのホーム/親へ退避"]
+    LDE --> S0
+    DE -- いいえ --> L3A["3. Layer 3a: evaluateFastPath（0-Jev 決定論規則）"]
+    L3A -->|"確定停止 / 再観測 / 単発操作"| S0
+    L3A -->|"未処理"| L3S["4. Layer 3a: runDeterministicScans<br/>（auto-scan / paginated-section）"]
+    L3S -->|"完了 / 再観測"| S0
+    L3S -->|"未適用"| L4R{"5. Layer 4 設定あり？<br/>step 5/10・停滞2回・URL再訪3回"}
+    L4R -- "already_has_answer"| FIN([finalizeDone + extractStructured])
+    L4R -- "続行 / 未設定"| L2Z{"6. usable > 34 かつ<br/>scoreZones あり？"}
+    L2Z -- はい --> SZ["Layer 2 Stage-1: scoreZones → 候補再選定"]
+    L2Z -- いいえ --> L2P
+    SZ --> L2P["7. Layer 2: policy.perceive（1回並列 Jev 呼出）"]
+    L2P --> L3B["8. Layer 3b: decideWithArbiter"]
+    L3B -->|"done"| VC{"verifyChecks あり？"}
+    VC -- "PASS / なし" --> FIN
+    VC -- "FAIL（2回まで再試行）" --> S0
+    L3B -->|"vision_fallback"| VF["VisionFallback.recover（最大2回/URL）"]
+    L3B -->|"decline"| DEC["Decline.choose → 実行 / 停止"]
+    L3B -->|"needs_value"| NV["Layer 4 synthesizeValues → 不可なら NEEDS_VALUE"]
+    L3B -->|"stuck"| REC
+    L3B -->|"act"| EX["9. 実行: readOnly検査 → intoView → Browser.act → blur検証 → state更新"]
+    EX --> S0
+
     classDef jev fill:#cfe2ff,stroke:#1f6feb,color:#000
     classDef host fill:#ffe0b2,stroke:#e65100,color:#000
     classDef browser fill:#fff9c4,stroke:#f9a825,color:#000
     classDef logic fill:#eceff1,stroke:#607d8b,color:#000
-    class PH1,PH2 host
-    class EJV jev
-    class PRN,PR1 logic
-    class PB1,PBA browser
-    class ERB logic
-    classDef jump fill:none,stroke:#888,stroke-dasharray:4 3
-    classDef event fill:#fff,stroke:#333,stroke-width:2px
-    class Enp,Env,Epe,Ebd,Ebc,Eba,Ebs,PI event
-    class F2,F6,T7a,T2a,T3b,T5a,T5b,T6a,T6b jump
+    class SZ,L2P,VF,DEC jev
+    class NV host
+    class OBS,LDE,EX browser
+    class S0,REC,L1,DE,L3A,L3S,L4R,L2Z,L3B,VC,FIN,END_G,END_S logic
 ```
 
-2段目: ステップ実行
+### Layer 1: 決定論 Pre-Facts・差分・候補選定・`blur` 検証
 
-```mermaid
----
-config:
-  layout: elk
----
-flowchart TD
-    F3([② ステップ実行から]) --> SRF{"SRF 次の動作を決める（チェック項目）<br/>host / human のチェック項目 → 着手可の数 → compare / collect か"}
-    SRF --> Efh([hand_to_host read_ready read_focus]) --> SHR["SHR ホストが実施する"]
-    SRF --> Efu([hand_to_human]) --- Sp1[" "] --> T4g([③ 中断報告へ])
-    SRF --> Efp([pick_item]) --> SJK["SJK Jev: チェック項目の質問"]
-    SJK --> T3([② ステップ実行へ])
-    SRF --> Efa([ask_jev 全チェック項目済みで数値が食い違う場合を含む]) --> SJJ["SJJ Jev: 操作 対象 値 done_ID 確定ボタンか<br/>リクエストは最大2回"]
-    SRF --> Efs([stop]) --- Sp2[" "] --> T5c([④ 免除提案へ])
-    SRF --> Efr([restart ページが変わった]) --- Sp3[" "] --> T2b([① プラン実行へ])
-    SJS -- 底まで到達 --> T2c([① プラン実行へ])
-    SJS -- 途中で停止 --> T4a([③ 中断報告へ])
-    SRF --> Efc([scan]) --> SJS["SJS Jev: スキャン"]
-    SJJ --> SRD{"SRD 選んだもの"}
-    SRD --> Ecd([chose_done]) --> SRV["SRV 未完了のチェック項目か数値の食い違いが残るか<br/>本文由来は Jev Vision で確認"]
-    SRV -- 残らない --> T7b([⑥ DONEへ])
-    SRV -- 残る 2回まで --> T2d([① プラン実行へ])
-    SRV -- 残る 3回目 --> T5d([④ 免除提案へ])
-    SRD --> Ecn([chose_not_visible]) --> SJZ["SJZ Jev: Vision で探して実行"]
-    SJZ --> T2e([① プラン実行へ])
-    SRD --> Eco([chose_operate CLICK TYPE_TEXT SELECT HOVER UPLOAD_FILE スクロールなど]) --> SRG["SRG ガード: 値の不足 読み取り専用 繰り返し<br/>値の食い違い（本文由来は Jev Vision で確認） 資格情報 列挙中の確定操作"]
-    SBE -- 開いた --> T2f([① プラン実行へ])
-    SBE -- 開けない --> T4b([③ 中断報告へ])
-    SRD --> Ece([chose_escalate]) --> SJC["SJC Jev: 断るボタンを探す"]
-    SRD --> Ecb([chose_blocked]) --> SBE["SBE 行き止まりなら別の入口を開く"]
-    SJC -- ある --> SRG
-    SJC -- ない --> T4c([③ 中断報告へ])
-    SRD --> Ech([chose_needs_human]) --- Sp4[" "] --> T4d([③ 中断報告へ])
-    SRG -- この操作だけ拒否 --> T2g([① プラン実行へ])
-    SRG -- 通す --> SBX["SBX ブラウザ操作を実行"]
-    SRG -- 停止 --> T4e([③ 中断報告へ])
-    SBX -- 成功 または画面が変わって未実行 --> T2h([① プラン実行へ])
-    SBX -- 不確実 --> SRU["SRU ホストへ返す uncertain<br/>再試行も再計画もしない"]
-    SRU --> SHU["SHU ホスト: abandoned で閉じて報告"]
-    SHU --> END2([終了 abandoned])
-    SHR --> T6d([⑤ 再プランニングへ])
-    subgraph SG2["ステップ実行"]
-        F3
-        SRF
-        Efh
-        Efu
-        Sp1
-        Efp
-        Efs
-        Sp2
-        Efr
-        Sp3
-        Efc
-        Efa
-        Ecd
-        Ecn
-        Ecb
-        Eco
-        Ece
-        Ech
-        Sp4
-        SHR
-        SJK
-        SJS
-        SJJ
-        SRD
-        SRV
-        SJZ
-        SBE
-        SJC
-        SRG
-        SBX
-        SRU
-        SHU
-        END2
-        T4g
-        T3
-        T5c
-        T2b
-        T2c
-        T4a
-        T7b
-        T2d
-        T5d
-        T2e
-        T2f
-        T4b
-        T4c
-        T4d
-        T2g
-        T4e
-        T2h
-        T6d
-    end
-    classDef jev fill:#cfe2ff,stroke:#1f6feb,color:#000
-    classDef host fill:#ffe0b2,stroke:#e65100,color:#000
-    classDef browser fill:#fff9c4,stroke:#f9a825,color:#000
-    classDef logic fill:#eceff1,stroke:#607d8b,color:#000
-    class SHU,SHR host
-    class SJK,SJS,SJJ,SJZ,SJC jev
-    class SRU logic
-    class SBX,SBE browser
-    class SRF,SRD,SRV,SRG logic
-    classDef jump fill:none,stroke:#888,stroke-dasharray:4 3
-    classDef event fill:#fff,stroke:#333,stroke-width:2px
-    classDef spacer fill:none,stroke:none,color:transparent
-    class Sp1,Sp2,Sp3,Sp4 spacer
-    class Ecd,Ecn,Ecb,Eco,Ece,Ech,Efh,Efu,Efp,Efs,Efr,Efc,Efa event
-    class F3,T7b,T2b,T2c,T2d,T2e,T2f,T2g,T2h,T3,T4a,T4b,T4c,T4d,T4e,T4g,T5c,T5d,T6d jump
-```
+- **前後差分（`src/agent/facts/diff.ts`）**: `computeLastActionDiff` が直前の観察と現在のページを比べ、`urlChanged`・`titleChanged`・`pageChanged`・`tabsDelta`・`newlyAppearedSigs`（`HOVER` 等で新しく現れた要素）・`disappearedSigs` を算出する。
+- **状態スコープ記憶（`src/agent/state.ts`）**: `AgentState.noteStepDiff` は、操作で画面が変わらないか新要素が出ない限り `noEffectCount[sig]` と `consecutiveNoChange` を増やす。画面変化または新要素出現があった瞬間に `noEffectCount` と `consecutiveNoChange` と `stuckHint` をリセットし、別画面の失敗を引きずらない。
+- **9 ゾーン分類と候補選定（`src/agent/facts/candidates.ts`）**: `buildAllUsableCandidates` は `wait` と `Skip to ...` リンクを除き、巨大な `<select>` の選択肢を目標語・構造語・最大 2 件の代表例に圧縮する。`classifyZone` は全操作を `HEADER_SEARCH`・`CATEGORY_MENU`・`SIDEBAR_FILTERS`・`TOOLBAR_SORT`・`ACCOUNT_ORDERS`・`FORMS_INPUTS`・`PAGINATION_TABS`・`MAIN_CONTENT`・`FOOTER` の 9 ゾーンに分類し、`selectBalancedCandidates` がフォーム欄・新出要素（`newlyRevealed`）・ソート部品・目標語一致・ゾーン重みに基づいて最大 34 候補を選ぶ。
+- **事前事実抽出（`src/agent/facts/dom-facts.ts`）**: `extractDomFacts` が以下を `StepFacts` として構築し、Layer 2（Jev）と Layer 3（Arbiter）の双方へ渡す。
+  - `numericTarget`: 温度（`°C`）・重量（`kg`）・人数（`guests`）・数量（`quantity`）・スライド番号（`Photo X of Y`）の現在値と目標値の差分・到達判定（`targetReached`）。
+  - `dateFacts`: 入力欄の `placeholder` / `pattern` から書式（`YYYY-MM-DD`・`DD/MM/YYYY`・`MM/DD/YYYY`・日本語日付）を検出し、目標日付の整形例（`formattedTarget`）と現在値との一致を提示する。
+  - `scrollRegions` / `disabledSubmitWithScroll`: 無効化された送信ボタンと内側スクロール領域の残り量（`remainingBelowPx`）。
+  - `unsubmittedSearch`: 検索欄への入力後、検索ボタン押下前であることを示す。
+  - `activeDialog` / `signInGate` / `unseenCanvases` / `unseenFrames` / `tabsCount` / `documentBottomExcerpt`（`scrollHeight >= 4000` かつゴールが末尾・Appendix に言及する場合）。
+  - `needsReviewsTab` / `needsAscendingToggle`: ゴールがレビューや昇順を求めるのに未達成のとき true。
+- **入力後 `blur` 検証（`src/agent/blur-verify.ts`）**: `FILL` 実行直後に `blurVerifyAfterFill` を走らせ、入力がページ側スクリプトで元に戻る（ステッパー連動欄など）場合にすぐ検知する。
+  - `combobox`・`aria-autocomplete`・`aria-haspopup`・`aria-controls`・`aria-expanded`・`datalist` 付き欄はポップアップが閉じないよう `blur()` をスキップする。
+  - パスワード欄の値は読まない。
+  - 値が元に戻っていた場合、`revertedFillLabels` に登録し、メトリクス `blur_revert` を記録する。以後、Arbiter が当該欄への再入力に `-6.0` を課し、増減ボタン等へ切り替わる。
 
-`SRD` で、操作を伴わない想定外の答えが返ったときは、`blocked` として止まる。
+### Layer 2: Jev 並列 `score`/`noul` 知覚・2 段階ゾーンルーティング・Vision
 
-3段目: フォールバックと完了処理
+- **2 段階ゾーンルーティング（`scoreZones`、`routeZonesIfLarge`）**: 利用可能な候補が 34 件を超える場合、`buildZoneQuestions` で 9 ゾーンの要約に対する `type: "score"` 質問（0〜4 点）を Jev に送り、ゾーン重み（Layer 4 の `recommended_zone` があれば +1.5 加算）を使って上位 34 候補を再選定する。`zone_route` メトリクスを記録する。
+- **1 回の並列知覚（`perceive`、`src/policies/perception.ts`）**: `buildPerceptionRequest` が 1 回のリクエストに以下の質問を束ねる。
+  - `goal_done`（`noul`）: 現在の画面がゴールの全要件をすでに満たしているか。
+  - `has_blocker`（`noul`）: ダイアログ・CAPTCHA・サインイン障壁等が進捗を止めているか。
+  - `sc_<key>`（`score`、0〜4 点）: 各候補が今の最適な一手かどうか。
+  - `dest_<key>`（`noul`、条件付き）: ゴールが破壊的操作を許していないのに削除・サインイン系の語を含む候補、または `doNotSubmit` 指定時に送信系語を含む候補にだけ付与する。
+  - `fill_value` / `upload_file`（`choice`、条件付き）: 候補に `fill` / `upload` があり、対応する `values` / `files` があるときだけ付与する。
+- **トークン予算制御（`src/policies/jev-fit.ts`）**: `TOKEN_BUDGET = 24,000` トークン（および Jev 側の質問要素上限）を超える場合は、末尾の低優先度候補の削除と本文の短縮を行って収める。Jev がサイズ超過エラーを返した場合は予算を縮小して再計算する。
+- **オンデマンド Vision（`src/agent/vision-fallback.ts`）**: `unseenCanvases > 0` かつ DOM 候補スコアが低い（`< 2.2`）場合、または `STUCK` 回復時にのみ、表示範囲の JPEG を 1 枚 Jev Vision（`locateBox`）へ送る（同一 URL あたり最大 2 回）。受け取った正規化座標の中心を `inspectPoint` で調べてから `Browser.act` に渡し、`read_only` 検査もそのまま適用する。
 
-```mermaid
----
-config:
-  layout: elk
----
-flowchart TD
-    F5([④ 免除提案から]) --> FJX["FJX Jev: 免除の提案"]
-    FJX --> FR2
-    F4([③ 中断報告から]) --- Sp5[" "] --> FR2["FR2 止まってホストへ返す"]
-    DRR --> DHJ{"DHJ ホスト: 最終判断"}
-    DHJ -- 満たしている --> END([終了 完了])
-    DHJ -- 不足 --> T6c([⑤ 再プランニングへ])
-    FR2 --> T6e([⑤ 再プランニングへ])
-    F7([⑥ DONEから]) --> DRR["DRR ホストへ返す done"]
-    subgraph SG3["フォールバック"]
-        F4
-        Sp5
-        F5
-        FJX
-        FR2
-        T6e
-    end
-    subgraph SG4["完了処理"]
-        F7
-        DRR
-        DHJ
-        END
-        T6c
-    end
-    classDef jev fill:#cfe2ff,stroke:#1f6feb,color:#000
-    classDef host fill:#ffe0b2,stroke:#e65100,color:#000
-    classDef browser fill:#fff9c4,stroke:#f9a825,color:#000
-    classDef logic fill:#eceff1,stroke:#607d8b,color:#000
-    class DHJ host
-    class FJX jev
-    class DRR,FR2 logic
-    classDef jump fill:none,stroke:#888,stroke-dasharray:4 3
-    classDef event fill:#fff,stroke:#333,stroke-width:2px
-    classDef spacer fill:none,stroke:none,color:transparent
-    class Sp5 spacer
-    class F4,F5,F7,T6c,T6e jump
-```
+### Layer 3: Fast-Path・決定論スキャナ・Arbiter
 
-### 枠とコードの対応
+- **Fast-Path（`src/agent/fast-path.ts`）**: Jev 呼び出し前に 0-Jev で以下を判定する。
+  1. **明示停止条件**: ゴール内の `Stop when ... is shown` が 2 ステップ目以降で画面本文に一致したら即 `GOAL_REPORTED`。
+  2. **サインイン障壁**: `facts.signInGate` が真なら、複合タスクで別 URL に逸れた場合は開始 URL へ戻し、それ以外は即 `NEEDS_HUMAN` で返す。
+  3. **新規タブ自動切替**: 直前よりタブ数が増え、`tab` 操作が存在する場合は自動で最新タブへ切り替える（`read_only` 確認付き）。
+  4. **画面外の一致項目ジャンプ（`tryJumpToExactItem`）**: 特定パターンに一致する項目名が画面外にある場合、読取専用の `scrollIntoView` を 1 回だけ行って再観測する。
+  5. **無効送信ボタン用スクロール**: `disabledSubmitWithScroll` かつ残りスクロール可能な単一領域がある場合、その `scroll_element` を実行する。
+- **0-Jev 決定論スキャナ（`src/scans/auto-scan.ts`、`paginated-section.ts`）**:
+  - `auto-scan.ts`: 最安プラン選択や条件付き一覧収集のゴールでリスト/テーブルを検知した際、Jev を呼ばずに `observe → refuse → fresh → act` 経路でスクロール・`Show more`・ページ送りを走査し、対象選択または収集結果入力まで完了させる。`read_only` 拒否があれば即 `READ_ONLY` で停止する。
+  - `paginated-section.ts`: レビュー一覧（`.review-item` と星評価 CSS `%` の数値化）または注文履歴（`.table-wrapper.orders-history`）をページ送りしながら全件収集し、注文履歴では複数ページ走査後に必ず 1 ページ目へ戻す。すべてのページ送り操作は `page.actions` から見つけたアクションを `observe → refuse → fresh → act` で実行する。レビュー目的のゴールでは走査完了時に即 `finalizeDone` へ進む。
+- **Policy Arbiter（`src/agent/arbiter.ts`）**: `decideWithArbiter` が Layer 2 の知覚と Layer 1 の `StepFacts` / `AgentState` を統合して最終判断（`done` / `act` / `vision_fallback` / `decline` / `needs_value` / `stuck`）を下す。
+  - **完了ゲート**: `numericTarget.targetReached`、未送信検索なし、`needsReviewsTab` / `needsAscendingToggle` 偽の前提が揃い、`goalDone >= 0.85`（`numericTarget` ありは `0.88`）なら `done`。
+  - **スコア補正**: `doNotSubmit` 違反（`-8.0`）、破壊的リスク `dest >= 0.6`（`-5.0`）、`blur` リバート済み入力（`-6.0`）、同一画面での失敗回数（`-2.5 * failCount`）、既に入力/選択済みの値（`-4.0`）、未送信検索時の検索ボタン加点（`+2.5`）/ 結果リンク減点（`-3.0`）、`needsAscendingToggle` 時の昇順ボタン加点（`+2.5`）、数値目標未達時の確定ボタン減点（`-3.5`）、サインイン遮断 URL 関連リンク減点（`-5.0`）、同一 URL での非反復クリック重複減点（`-1.8`）。
+  - **下限と欠損値**: 最高スコア `< 0.5` の場合、`activeDialog` または `hasBlocker >= 0.6` なら `decline`、それ以外は `stuck`。最善候補が `fill` / `upload` で値が解決できない場合は `needs_value` を返す。
 
-| 枠 | 関数 | 場所 |
+### Layer 4: 軽量補助 LLM（`HelperPolicy`）
+
+`src/policies/helper.ts` の `FetchHelperPolicy` は、`WIZ_BROWSER_HELPER_API_KEY`（または `OPENAI_API_KEY`）が環境変数にある場合のみ有効化され、MCP ホストへの往復なしに自律補完する。
+
+| メソッド | 呼び出し条件 | 役割 |
 | --- | --- | --- |
-| PB1 | `firstCall`（`openFirstCall`） | `src/service/do-entry.ts` |
-| PBA | `laterCall`（`updateFromHost` → `applySessionUpdates`）、`attemptHandlers.open_page` | `src/service/do-entry.ts`、`do-session.ts`、`do.ts` |
-| PRN | `decidePlan`、`decideNextAction` | `src/service/do-entry.ts`、`do-next-action.ts` |
-| PR1 | `pauseForPlan`、`planRequest` | `src/service/do-plan-request.ts` |
-| ERB | `decideBeforeStep` | `src/agent/flow/stops.ts` |
-| EJV | `recoverFromStop` | `src/agent/flow/stops.ts` |
-| FJX | `stopWithExemptions`、`suggestExemptions` | `src/agent/flow/stops.ts` |
-| SRF、SHR | `decideFocus`、`handOver` | `src/agent/flow/focus.ts` |
-| SJK | `pickByJev` | `src/agent/flow/focus.ts` |
-| SJS | `runScan` | `src/agent/flow/ask.ts` |
-| SJJ | `askJev` | `src/agent/flow/ask.ts` |
-| SRD | `decideChoice`、`settleNoAction` | `src/agent/flow/decide.ts` |
-| SRV | `concludeDone`（`verifyDone`） | `src/agent/flow/decide.ts`、`src/agent/self-verify.ts` |
-| SJZ | `locateByVision` | `src/agent/flow/decide.ts`、`src/agent/vision-fallback.ts` |
-| SBE | `concludeBlocked`（`leaveDeadEnd`） | `src/agent/flow/decide.ts`、`src/agent/dead-end.ts` |
-| SJC | `concludeEscalate`（`findDecline`） | `src/agent/flow/decide.ts`、`src/agent/decline.ts` |
-| SRG、SBX | `perform`（`guardAction`、`executeAction`） | `src/agent/flow/perform.ts` |
-| FR2、DRR、SRU | `replyFor` | `src/service/do.ts`、`do-result.ts` |
+| `synthesizeValues` | `Arbiter` が `needs_value` を返したとき（`password` 欄は除外） | 画面文脈・`placeholder`・`pattern`・`dateFacts` から正確な入力値を合成。合成できなければ MCP ホストへ `NEEDS_VALUE` を返す |
+| `diagnoseStall` | `consecutiveNoChange === 2` または `STUCK` 回復時 | 停滞理由を 1 文で診断し、`recoveryHint` / `STALL_DIAGNOSIS` として次ステップへ渡す |
+| `replanMidRun` | ステップ 5 / 10、連続無変化 >= 2、同一 URL 3 回訪問（`step >= 4`）、または `STUCK` 時（1 試行最大 2 回） | 軌道修正戦略と推奨ゾーン（`recommended_zone`）を返す。`already_has_answer: true` なら即 `finalizeDone` へ移行 |
+| `extractStructured` | 取得系ゴール・レビュー/注文走査・`already_has_answer` の完了時（収集証拠がある場合） | 訪問済みページと走査証拠だけに基づき、`DoResult.extracted`（スカラー配列、またはキー指定時のみオブジェクト配列）を生成する |
 
-分岐はすべて「次の出来事」を返す関数と、出来事ごとの処理の表で書いてある。呼び出し全体の表は `src/service/do.ts` の `callHandlers` と `attemptHandlers`、ループの表は `src/agent/flow/events.ts` の `handlers` にある。
+### 実行前ガード・`verifyChecks`・安全原則
 
-### PRN: 次の動作を決める
-
-```mermaid
-flowchart TD
-    IN([PRN へ入る]) --> S0["S0 編集を適用してチェック項目を検査する"]
-    S0 --> S1{"S1 チェック項目が不正<br/>または MCP の新規セッション初回<br/>またはチェック項目がない"}
-    S1 -- いいえ --> S4{"S4 目標かチェック項目に数字がある"}
-    S1 -- はい --> S2{"S2 チェック項目が不正か"}
-    S2 -- いいえ --> OUT1([needs_plan])
-    S2 -- はい --> S3{"S3 差し戻しの回数を数えて 3回目か"}
-    S3 -- 1・2回目 --> OUT1
-    S3 -- 3回目 --> OUT2([plan_invalid])
-    S4 -- いいえ --> OUT4([plan_exec])
-    S4 -- はい --> S5{"S5 画面に数値の欄があり<br/>その欄の数値の value が plan にない"}
-    S5 -- ある --> OUT3([needs_value])
-    S5 -- ない --> OUT4
-
-    classDef logic fill:#eceff1,stroke:#607d8b,color:#000
-    classDef jump fill:none,stroke:#888,stroke-dasharray:4 3
-    class S0,S1,S2,S3,S4,S5 logic
-    class IN,OUT1,OUT2,OUT3,OUT4 jump
-```
-
-- MCP の新しいセッションの初回は、必ず `needs_plan` を返す。初回に渡したチェックリストは使わず、ホストは画面の概要を見てから送り直す。
-- 承認済みの Playbook が一致しても `needs_plan` を返す。手順は `suggested_items` に下書きとして入る。
-- 数値の欄を先に確かめるのは、増減ボタンだけで数を変える画面では、入力の時点で値の不足に気づけないため。
-
-### PH2: 2回目以降の呼び出しを受ける
-
-```mermaid
-flowchart TD
-    H["PH2 ホスト: checklist / checklist_edits / completed_items / values / restart などを送る"] --> L0["L0 編集を適用してチェック項目を検査する"]
-    L0 --> L1{"L1 チェック項目が不正か"}
-    L1 -- はい --> L1b["L1b チェック項目は取り込まない 今のチェックリストを残す"]
-    L1 -- いいえ --> L2["L2 チェックリストを置き換える 済みの出来事型と host / human は引き継ぐ 差し戻しの回数を0にする"]
-    L1b --> L3
-    L2 --> L3["L3 values / files / goal / note / allow_controls を更新する"]
-    L3 --> L4{"L4 restart か"}
-    L4 -- はい --> L5["L5 試行を1つ進める 最大3回を超えるとエラー 判断回数を0にする"]
-    L4 -- いいえ --> L6
-    L5 --> L6["L6 human_done と completed_items を反映する"]
-    L6 --> L7["L7 画面の設定と表示の設定を更新する"]
-    L7 --> OUT([PRN へ])
-
-    classDef host fill:#ffe0b2,stroke:#e65100,color:#000
-    classDef logic fill:#eceff1,stroke:#607d8b,color:#000
-    classDef jump fill:none,stroke:#888,stroke-dasharray:4 3
-    class H host
-    class L0,L1,L1b,L2,L3,L4,L5,L6,L7 logic
-    class OUT jump
-```
-
-`checklist_edits` は、編集を適用した後の全体を検査する。不正なら、前のチェックリストを残して理由を返す。
-
-### ERB: ステップの前に決める
-
-```mermaid
-flowchart TD
-    IN([ERB へ入る]) --> B0{"B0 チェックリストがある"}
-    B0 -- いいえ --> B4
-    B0 -- はい --> B1["B1 述語のチェック項目を評価する"]
-    B1 --> B2{"B2 全チェック項目済み かつ 数値の食い違いなし"}
-    B2 -- はい --> OUTa([done])
-    B2 -- いいえ --> B3{"B3 チェックリストの停止条件<br/>済みが8手増えない / 同じチェック項目を3回選んだ / 着手可がなくなった"}
-    B3 -- 当たる --> OUTb([stop_checklist])
-    B3 -- 当たらない --> B3b["B3b 反復を数える"]
-    B3b --> B4{"B4 共通の停止条件<br/>画面が3回変わらない / スクロールや操作の繰り返し / 予算"}
-    B4 -- 当たる --> OUTc([stop_attempt])
-    B4 -- 当たらない --> OUTd([step])
-
-    classDef logic fill:#eceff1,stroke:#607d8b,color:#000
-    classDef jump fill:none,stroke:#888,stroke-dasharray:4 3
-    class B0,B1,B2,B3,B3b,B4 logic
-    class IN,OUTa,OUTb,OUTc,OUTd jump
-```
-
-### SRF: 進める項目を決める
-
-```mermaid
-flowchart TD
-    IN([SRF へ入る]) --> F1{"F1 Jev のチェック項目の答えを受けたか"}
-    F1 -- ページが変わっていた --> OUTr([restart])
-    F1 -- はい --> F6
-    F1 -- いいえ --> F2{"F2 チェックリストがあり 未完了のチェック項目がある"}
-    F2 -- いいえ --> OUTa([ask_jev チェック項目なし])
-    F2 -- はい --> F3{"F3 着手可のチェック項目に host / human / read がある"}
-    F3 -- host --> OUTh([hand_to_host])
-    F3 -- human --> OUTu([hand_to_human])
-    F3 -- read --> OUTd([read_ready])
-    F3 -- なし --> F4{"F4 着手可の数と Jev に聞けるか"}
-    F4 -- 1つ --> F7
-    F4 -- 2つ以上で聞ける --> OUTp([pick_item])
-    F4 -- 聞けない --> F6
-    F6{"F6 チェック項目を整える<br/>着手可でなければ最初の着手可 / 選べなければ停止"} -- 選べない --> OUTs([stop])
-    F6 -- 選べた --> F7{"F7 チェック項目の種類"}
-    F7 -- read --> OUTf([read_focus])
-    F7 -- compare / collect --> OUTc([scan])
-    F7 -- それ以外 --> OUTj([ask_jev チェック項目つき])
-
-    classDef logic fill:#eceff1,stroke:#607d8b,color:#000
-    classDef jump fill:none,stroke:#888,stroke-dasharray:4 3
-    class F1,F2,F3,F4,F6,F7 logic
-    class IN,OUTr,OUTa,OUTh,OUTu,OUTd,OUTp,OUTs,OUTf,OUTc,OUTj jump
-```
-
-着手可の項目が1つなら、Jev への項目の質問を省く。2つ以上のときだけ、操作の質問の前に「どの項目を進めるか」を聞く。項目の質問の間にページが変わったら、答えを捨てて最初からやり直す。
-
-### 呼び出しの順序
-
-```mermaid
-sequenceDiagram
-    participant Host as ホスト LLM
-    participant Wh as wiz-browser コード
-    participant Jev as Jev
-    participant Br as ブラウザ
-
-    rect rgb(255, 224, 178)
-        Host->>Wh: S1 do goal url
-    end
-    Wh->>Br: S2 ページを開く
-    rect rgb(255, 224, 178)
-        Wh-->>Host: S3 needs_plan 画面の概要と書式
-        Host->>Wh: S4 do checklist values
-    end
-    loop 未完了のチェック項目か数値の食い違いがある間 ホストは介さない
-        Wh->>Wh: S5 述語で評価 停止条件を確認
-        Note over Wh: 着手可に host / human のチェック項目があればここで返す
-        opt 着手可が2つ以上
-            rect rgb(207, 226, 255)
-                Wh->>Jev: S6 チェック項目の質問
-                Jev-->>Wh: 選んだチェック項目
-            end
-        end
-        alt チェック項目が compare / collect
-            rect rgb(207, 226, 255)
-                Wh->>Jev: S7 スキャンの質問を繰り返す
-                Jev-->>Wh: 候補の番号
-            end
-            Wh->>Br: S7b スクロール もっと見るを押す
-        else それ以外
-            rect rgb(207, 226, 255)
-                Wh->>Jev: S8 操作 対象 値 done_ID 最大2回
-                Jev-->>Wh: 番号と確率
-            end
-            Wh->>Wh: S9 ガード
-            opt 本文由来の数値不一致を止めるとき（未確認の画面状態だけ）
-                rect rgb(207, 226, 255)
-                    Wh->>Jev: S9b Vision で視覚上の一致を確認
-                    Jev-->>Wh: MET / NOT_MET / UNKNOWN
-                end
-            end
-            Wh->>Br: S10 操作を実行
-            Br-->>Wh: 新しいページ
-        end
-    end
-    rect rgb(255, 224, 178)
-        Wh-->>Host: S11 結果 済みと未完了のチェック項目 画面の本文
-        Host->>Host: S12 最終判断
-    end
-```
-
-### 項目の状態
-
-```mermaid
-stateDiagram-v2
-    [*] --> 待ち: 前提が未充足
-    [*] --> 着手可: 前提が充足
-    [*] --> 済み: 開始時に述語が成立 または引き継ぎ
-    待ち --> 着手可: 前提が済みになった
-    待ち --> 済み: 達成条件が成立 前提は見ない
-    着手可 --> 待ち: 前提の状態型が戻った
-    着手可 --> 済み: 達成条件が成立
-    済み --> 着手可: 状態型が未達に戻った
-    済み --> 待ち: 状態型が戻り前提も未充足
-    着手可 --> [*]: ホストがチェック項目を外す
-    待ち --> [*]: ホストがチェック項目を外す
-    済み --> [*]
-```
-
-済みの扱いは次のとおり。
-
-| 種類 | 判定 | 済みの後 |
-| --- | --- | --- |
-| 述語の状態型 | 毎回コードが評価 | 画面が戻れば未完了に戻る |
-| 自然文の状態型 | Jev が次のステップの質問で答える | ページが変わると、もう一度判定する |
-| 出来事型 | 一度達成と判定されたら固定 | チェックリストを書き直しても、同じ ID なら持ち越す |
-| `actor: host` / `human` | ホストが `completed_items` で知らせる | 持ち越す。知らせられるのは、着手可になって返された項目だけ |
-
-### 入力値
-
-```mermaid
-flowchart TD
-    A["needs_plan: 画面の入力欄の一覧を返す"] --> B["ホスト: ユーザの指示から values を作る 足りない値はユーザに質問"]
-    B --> C["Jev: 入力欄ごとに values から番号を選ぶ"]
-    C --> D{"合う値がある"}
-    D -- ある --> E["ホストの文字列を入力"]
-    D -- NONE --> F["NEEDS_VALUE: 今の画面で足りない欄をすべて返す"]
-    F --> G["ホスト: values をまとめて更新 足りない値はユーザに質問"]
-    G --> C
-```
-
-値はホストが `values`（ラベルと文字列）で渡し、Jev は欄に合う値の番号だけを選ぶ。2回目以降は、同じラベルの値を上書きし、新しいラベルを足す。指示に根拠のない値は推測せず、ユーザーに聞く。パスワードは `values` に入れない。
+- **鮮度確認と非リトライ**: `Browser.act` 実行直前に `fresh()` を確認する。変更操作の結果が曖昧な `MutationUncertain` ではリトライも再計画も行わず即 `UNCERTAIN` で停止する。
+- **`read_only` モード**: `src/agent/readonly.ts` がフォーム送信（非 GET）、アップロード、フォーム外ボタン、視覚クリック（`allow_controls` 許可分を除く）を実行前に拒否する。Fast-Path や 0-Jev スキャナ内でも同じ検査を通す。
+- **`checks` ゲート（`verifyChecks`）**: `browser_do(checks)` が指定された場合、Arbiter が `done` を返しても `GOAL_REPORTED` を確定する前に DOM 期待値と `visual:` 検証を実行する。失敗時は戦術ヒント（`tacticalHints`）へ理由を積んでループを続行する（2 回連続拒否で `STUCK`）。
 
 ### 停止条件
 
-ループは、コードの条件で必ず終わる。
+ループは `src/agent/guards.ts` の `stopReason` と各層の結果によって必ず停止する。
 
-| 条件 | 値 | 結果 |
+| 条件 | 閾値 | 結果 |
 | --- | --- | --- |
-| 実行した操作 / Jev の判断 | 1回の試行で30 / 60 | `budget` |
-| 続けて画面が変わらない操作 | 3回 | `stuck` |
-| 上下のスクロールの往復、同じ操作の反復 | コードで検出 | `stuck` |
-| 済みの項目が増えないステップ | 8回 | `stuck`、免除の提案 |
-| 同じ項目を選んでも済まない | 3回 | `stuck`、免除の提案 |
-| 着手可の項目がない | 2回 | `stuck`、免除の提案 |
-| 未完了があるのに `DONE` を選ぶ | 2回まで差し戻し、3回目 | `stuck`、免除の提案 |
-| 不正なチェックリスト | 3回目 | `plan_invalid` |
-| 試行（`restart`） | 3回 | エラー。セッションを `blocked` で閉じる |
-
-`stuck` で止まる前に、条件が合えば視覚フォールバックを試す。同じ URL では2回まで。
-
-## 設計の判断
-
-### 初回は必ず `needs_plan` を返す
-
-| 案 | 内容 | 結果 |
-| --- | --- | --- |
-| A | チェックリストを任意の引数にする | 不採用。任意の手順を渡したホストは41回中1回だけだった |
-| **B** | 画面の概要と書式を返して止まり、ホストに書かせる | **採用**。1往復増えるが、画面を見て書ける |
-| C | 必要そうなときだけ差し戻す | 不採用。複数の条件を持つ GOAL を機械的に判定できない |
-
-### 項目の質問は、2つ以上あるときだけ先に聞く
-
-1つのリクエスト内の質問は並行に答えられ、ほかの質問の答えを見られない。項目の答えを操作の選択に効かせるには、先に分けて聞く必要がある。
-
-| 案 | 聞き方 | 結果 |
-| --- | --- | --- |
-| X | 項目と操作を同じリクエストで聞く | 不採用。操作の答えが項目の答えを前提にできない |
-| **Y** | 着手可が2つ以上のときだけ、項目を先に聞く | **採用**。1つのときは呼び出しが増えない |
-| Z | 項目を聞かず、操作の質問だけにする | 不採用。どの項目を進めた操作か分からない |
-
-### Jev に最終確認を聞かない
-
-未完了の項目が残るとき、「指示全体を満たしているか」を Jev に聞き直す案は採らない。
-
-- `DONE` を選んだ時点で、Jev はすでにそう判断している。同じモデルに同じ画面を見せても、独立した確認にならない。
-- 未完了の項目を述語と項目ごとの質問で評価し直せば、満たされている項目は済みになる。
-- 残った項目が不要かどうかを決められるのはホストだけなので、Jev の答えがあっても返す先は変わらない。
-
-代わりに、停止時に「免除してよさそうな項目」を Jev に聞き、助言として返答に付ける。外すかどうかはホストが決める。
-
-### 済みの出来事を実行し直さない
-
-出来事型の項目は、画面から証拠が消えても済みのまま残す。「実行して画面が変われば済み」とはしない。1項目に複数の操作が要ることがあり、最初の操作で済みにすると誤るためである。
-
-### 計画の見直しは差分で送る
-
-再計画のたびに全文を送る方式では、ホストの出力が増えた（下の測定）。そのため `checklist_edits`（`upsert`、`remove`、`exempt`）を用意し、返答も変化した分を中心にした。
-
-### 入力値は呼び出しで渡し、セッションが持つ
-
-| 案 | 内容 | 結果 |
-| --- | --- | --- |
-| **A** | 呼び出しで渡し、差分で更新する | **採用** |
-| B | CSV や JSON のファイルを読む | 不採用。ファイルに個人情報が残り、置き場所と寿命の規則が要る |
-| C | ユーザーごとの台帳を保存する | 不採用。個人情報を持たない方針に反する |
-| D | 値の更新専用の呼び出しを足す | 不採用。A の差分で足りる |
-
-### 数値不一致の確認はフォーム欄と本文を分け、本文由来は Vision を使う
-
-入力欄（`TYPE_TEXT` / `SELECT`）の `value` はコードで確実に比較できるが、星評価やスライダーのように選択状態を色やアイコンで表す UI では、ページ本文から拾った数値が実際の選択値と食い違うことがある。単語リスト（増減ボタンの語や記号）で例外を並べる方式は、サイトや言語・UI の種類が変わると外れやすい。
-
-そのため数値ガードでは、次の2段に分ける。
-
-- フォーム欄由来の不一致は、DOM の値で決定的に比較する（Vision は呼ばない）。
-- 本文由来の不一致で操作や `DONE` を止める直前だけ、表示範囲の JPEG を Jev Vision（`verifyVisualClaims`）に渡し、`MET` なら誤検出として通す。結果は同じ画面状態の間だけキャッシュし、繰り返し呼ばない。
-
-### 集計はホストが行う
-
-ホストはページを操作しない。操作するのは Jev（と `human` の項目のユーザー）だけで、ホストがするのは計画、読み取り、集計、完了確認である。
-
-合計や比較の計算は `actor: host` の項目にする。wiz-browser は一覧を集めて返し、計算結果は `values` で受け取る。一覧の完全性は、スキャンの読み込み件数と停止理由で判断し、底まで着かなかったスキャンでは項目を済みにしない。
-
-## 根拠になった測定
-
-成功は、どれもタスクの `verify()` で数えた。
-
-| 比べたもの | 条件 | 結果 |
-| --- | --- | --- |
-| 任意の手順をホストが渡すか | 41回 | 渡したのは1回 |
-| 手順の分割を強制する | 41タスク、各1回 | Sonnet 39 → 35、Haiku 38 → 37。悪化 |
-| 値と繰り返しのガードを足す | 41タスク、各1回 | Haiku 33 → 37、Sonnet 37 → 39 |
-| 再計画で全文を送る | 41タスク | 編集を伴う再呼び出し 8 → 75回、ホストの思考トークン 74,788 → 113,360（+52%） |
-| `checklist_edits` の利用 | `browser_do` 64回 | 31回で使われた。入力トークンの削減は確認できていない |
-
-1タスクの結果は、同じ条件でも ±0.48 ほどばらつく。各1回の比較では、1〜2件の差を改善や悪化と見なさない。
-
-## 制限と未確認の点
-
-- 8ステップ、3回、2回という停止の値は仮置きで、値を変えた比較はしていない。
-- 自然文の達成条件は、操作の次のステップで判定するため、1ステップ遅れる。述語で書ける条件は述語で書くほうが速く確か。
-- 項目の質問を省いた場合（案 Z）との成功率の比較は、していない。
-- `exempt_items` は記録するだけで、未完了の項目があっても `done` で閉じられる。止めるのは研究用のガードだけである。
+| 実行操作数 / Jev 判断回数 / 経過時間 | 1 試行 30 操作 / 60 判断 / 180 秒 | `budget` |
+| 連続して画面が変わらない操作（`sinceAnswer(history, attempt).slice(-3)`） | 3 回（`recovery` / `answer` 後または画面変化でリセット） | `stuck`（回復試み後） |
+| 上下スクロールの往復、または同一クリック/ホバーの反復 | 6 手（3 往復） | `stuck`（回復試み後） |
+| 無変化 `hover` / `scroll` / `scroll_element` の連続 | 2 回 | `stuck`（回復試み後） |
+| 不可視要素（canvas/frame）ありの状態で要素未提示が連続 | 2 回 | `stuck`（回復試み後） |
+| Arbiter 最高スコアが下限未満 | `< 0.5` | `decline`（解決不可なら `blocked`）または `stuck` |
+| `verifyChecks` の連続失敗 | 2 回拒否後の 3 回目 | `stuck` |
+| `MutationUncertain` | 発生時即座に停止 | `uncertain` |
+| 試行回数上限（`restart: true`） | 3 試行超 | エラー（`blocked` での終了を案内） |

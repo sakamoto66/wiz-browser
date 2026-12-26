@@ -1,8 +1,9 @@
 import { join } from "node:path";
 import { describe, expect, test, vi } from "vitest";
+import type { Driver } from "../src/browser/driver.ts";
 import { Recorder } from "../src/core/metrics.ts";
-import type { Page, Plan } from "../src/core/types.ts";
-import { collectScan, type RowReader } from "../src/scans/collect.ts";
+import type { Page } from "../src/core/types.ts";
+import { drilldownScan } from "../src/scans/drilldown.ts";
 import { scanList } from "../src/scans/list-scanner.ts";
 import { tmpPath } from "./helpers.ts";
 
@@ -118,50 +119,65 @@ describe("scanList visited-page guard", () => {
   });
 });
 
-describe("collectScan main list signature continuity", () => {
-  test("passes page 0 mainListSigs to rows() only on subsequent pages", async () => {
-    let current = makePage({ text: "page 1", scroll: { y: 0, height: 600 } });
-    const rowCalls: (string[] | undefined)[] = [];
-    const browser: RowReader & { pageContent(): Promise<string> } = {
-      observe: async () => current,
-      fresh: async () => true,
-      act: vi.fn(async () => {}),
-      mainListSigs: vi.fn(async () => ["LI|review|<OL|reviews|"]),
-      pageContent: async () => current.text,
-      rows: vi.fn(async (knownSigs?: string[]) => {
-        rowCalls.push(knownSigs);
-        if (current.text === "page 1") return ["r1", "r2", "r3"];
-        return knownSigs?.includes("LI|review|<OL|reviews|") ? ["r4"] : [];
+describe("drilldownScan row filtering via RowFilter.scoreNoul", () => {
+  test("filters matched rows across pages and visits only matching detail URLs", async () => {
+    let at = "https://example.test/list";
+    let pageNum = 1;
+    const browser = {
+      observe: async () => makePage({ url: at }),
+      goto: async (url: string) => {
+        at = url;
+      },
+      evaluate: async () => {
+        if (at === "https://example.test/list") {
+          return pageNum === 1
+            ? [
+                { row: "Tuff 200 GB €11", links: [{ href: "https://example.test/tuff", name: "Tuff", at: "a:1" }] },
+                { row: "Shale 200 GB €95", links: [{ href: "https://example.test/shale", name: "Shale", at: "a:1" }] },
+              ]
+            : [{ row: "Flax 200 GB €12", links: [{ href: "https://example.test/flax", name: "Flax", at: "a:1" }] }];
+        }
+        return { url: at, title: at.split("/").pop(), fields: { price: at.endsWith("tuff") ? "€11" : "€12" } };
+      },
+    } as unknown as Driver;
+
+    const loadMore = vi.fn(async (p: Page) => {
+      if (pageNum > 1) return null;
+      pageNum = 2;
+      return p;
+    });
+
+    const rowFilter = {
+      calls: [],
+      scoreNoul: vi.fn(async (_state: Record<string, unknown>, items: { key: string; instructions: unknown }[]) => {
+        const scores = new Map<string, number>();
+        for (const item of items) {
+          const rowText = String((item.instructions as { row?: string }).row ?? "");
+          scores.set(item.key, rowText.includes("€11") || rowText.includes("€12") ? 0.95 : 0.05);
+        }
+        return scores;
       }),
     };
-    let paged = false;
-    const loadMore = vi.fn(async () => {
-      if (paged) return null;
-      paged = true;
-      current = makePage({ text: "page 2", scroll: { y: 0, height: 600 } });
-      return current;
-    });
-    const collector = {
-      calls: [],
-      collect: async (_p: Page, _plan: Plan, _c: string, rows: { key: string; text: string }[]) =>
-        new Set(rows.map((r) => r.key)),
-    };
+
     const recorder = new Recorder(join(tmpPath(), "run.jsonl"));
-    const { collected } = await collectScan(
+    const result = await drilldownScan(
       browser,
-      collector,
-      { goal: "g", values: [], attempt: 1 },
-      "all",
-      recorder,
+      rowFilter,
+      { goal: "Find plans under €40", values: [], attempt: 1 },
       {
+        match: "under €40",
         loadMore,
+        linkChooser: {
+          calls: [],
+          detailLink: async (_row, links) => ({ key: links[0].key, noul: 0.95 }),
+        },
       },
+      recorder,
     );
     recorder.close();
 
-    expect(rowCalls[0]).toBeUndefined();
-    expect(rowCalls[1]).toEqual(["LI|review|<OL|reviews|"]);
-    expect(collected.seenRows).toEqual(["r1", "r2", "r3", "r4"]);
-    expect(collected.matched).toBe(4);
+    expect(result.seen).toBe(3);
+    expect(result.matched).toBe(2);
+    expect(result.items.map((i) => i.url)).toEqual(["https://example.test/tuff", "https://example.test/flax"]);
   });
 });

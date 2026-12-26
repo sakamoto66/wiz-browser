@@ -9,8 +9,6 @@ import { OK } from "../../src/commands/context.ts";
 import { command, tmpPath } from "../helpers.ts";
 import { isolate, ScriptedJev } from "../jev.ts";
 
-const ITEMS_ARG = '[{"id":"goal","what":"Achieve the goal","done_when":"The goal is achieved."}]';
-
 const PAGE_HTML = `<!doctype html>
 <html>
 <head><title>Safety Test</title></head>
@@ -54,9 +52,7 @@ test("mode=read_only refuses unapproved buttons and permits explicitly allowed c
     ["CLICK", "Show More", null],
     ["DONE", null, null],
   ];
-  const refused = JSON.parse(
-    (await command("do", "--checklist", ITEMS_ARG, "--url", baseUrl, "--goal", "Show more", "--mode", "read_only")).out,
-  );
+  const refused = JSON.parse((await command("do", "--url", baseUrl, "--goal", "Show more", "--mode", "read_only")).out);
   expect(refused.status).toBe("read_only");
   expect(refused.text).toContain("Initial");
 
@@ -76,7 +72,7 @@ test("HAR recording writes valid HAR 1.2 on close", async () => {
     ["CLICK", "Show More", null],
     ["DONE", null, null],
   ];
-  const ran = await command("do", "--checklist", ITEMS_ARG, "--url", baseUrl, "--goal", "Show more", "--har", harPath);
+  const ran = await command("do", "--url", baseUrl, "--goal", "Show more", "--har", harPath);
   expect(ran.code).toBe(OK);
 
   expect((await command("session", "close", "--status", "done")).code).toBe(OK);

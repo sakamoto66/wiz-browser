@@ -29,6 +29,7 @@ const blockAcpx = () => {
 for (const name of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"]) delete process.env[name];
 
 deps.policy = blockJev;
+deps.helper = () => null;
 // The batch's real deps: a test that forgets to pass its own would start a host on the person's subscription.
 defaults.acpx = blockAcpx;
 defaults.acpxVersion = blockAcpx;
@@ -43,6 +44,7 @@ beforeEach(() => {
   vi.stubEnv("WIZ_BROWSER_HAR", ""); // Same for HAR capture: opt-in per test.
   vi.stubEnv("WIZ_BROWSER_RESEARCH_BATCHES", join(mkdtempSync(join(tmpdir(), "wiz-browser-test-")), "batches.db"));
   deps.policy = blockJev;
+  deps.helper = () => null;
 });
 
 afterEach(() => {

@@ -1,24 +1,11 @@
 /** `do` of the research CLIs (not shipped): unified goal-driven Jev execution (auto-session, auto-playbook, DOM + Vision fallback). */
 
-import { CliExit, OK, print } from "../../src/commands/context.ts";
+import { OK, print } from "../../src/commands/context.ts";
 import type { CommandDef } from "../../src/commands/types.ts";
-import type { Item } from "../../src/core/types.ts";
 import { compactJson } from "../../src/mcp/format.ts";
 import { executeDo } from "../../src/service/do.ts";
 import type { DoInput, SessionMode } from "../../src/service/types.ts";
 import { parseKv } from "./kv.ts";
-
-function parseItems(raw: unknown): Item[] | undefined {
-  if (typeof raw !== "string" || !raw.trim()) return undefined;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch (error) {
-    throw new CliExit(`--checklist must be a JSON array: ${error instanceof Error ? error.message : String(error)}`);
-  }
-  if (!Array.isArray(parsed)) throw new CliExit("--checklist must be a JSON array of item objects");
-  return parsed as Item[];
-}
 
 export const doCommand: CommandDef = {
   name: "do",
@@ -29,15 +16,10 @@ export const doCommand: CommandDef = {
       { name: "goal", type: "string", help: "Goal ending in a visible stopping state" },
       { name: "url", type: "string", help: "URL to open" },
       {
-        name: "checklist",
-        type: "string",
-        help: "Checklist items as JSON (id, what, done_when, requires, kind, kind_args, actor, type)",
-      },
-      {
-        name: "completed-item",
+        name: "check",
         type: "string",
         multiple: true,
-        help: "Checklist item id completed by a human or host",
+        help: "Optional DOM or visual: check verified before reporting done",
       },
       { name: "value", type: "string", multiple: true, metavar: "LABEL=VALUE", help: "Typed value for Jev" },
       { name: "file", type: "string", multiple: true, metavar: "LABEL=PATH", help: "Upload file for Jev" },
@@ -71,8 +53,7 @@ export const doCommand: CommandDef = {
       session: args.id,
       goal: args.goal,
       url: args.url,
-      checklist: parseItems(args.checklist),
-      completed_items: args.completed_item?.length ? args.completed_item : undefined,
+      checks: args.check?.length ? args.check : undefined,
       values: parseKv(args.value, "value"),
       files: parseKv(args.file, "file"),
       playbook: args.playbook,

@@ -4,7 +4,6 @@
  * Adapted from jev-ultrafast (MIT); see THIRD_PARTY_LICENSE_jev-ultrafast.txt.
  */
 
-import { describeItem, unmetRequires } from "../core/checklist.ts";
 import { optionLabel, quote } from "../core/format.ts";
 import {
   type Action,
@@ -15,10 +14,16 @@ import {
   PolicyError,
   type Value,
 } from "../core/types.ts";
-import { ESCALATE, OPERATIONS, TERMINAL_HELP } from "./prompts.ts";
 
-export { OPERATIONS };
+export const OPERATIONS: Record<string, string> = {
+  click: "CLICK",
+  hover: "HOVER",
+  fill: "TYPE_TEXT",
+  upload: "UPLOAD_FILE",
+  select: "SELECT",
+};
 
+const TERMINAL_OPERATIONS = new Set(["DONE", "NEEDS_HUMAN", "BLOCKED", "ESCALATE"]);
 const HISTORY_LIMIT = 40;
 
 // biome-ignore lint/suspicious/noExplicitAny: elements mirror the observed actions' fields.
@@ -82,34 +87,6 @@ export function actionSpace(actions: Action[]): [Element[], Targets, Controls] {
   return [elements, targets, controls];
 }
 
-/** The host agent's checklist, one line per item, with its mark and its prerequisites. */
-export function checklistText(plan: Plan): string[] {
-  const done = new Set([
-    ...(plan.checklist?.done ?? []),
-    ...(plan.items ?? []).filter((item) => plan.marks?.[item.id] === "done").map((item) => item.id),
-  ]);
-  return (plan.items ?? []).map((item) => {
-    const mark = plan.marks?.[item.id] ?? (done.has(item.id) ? "done" : "open");
-    const unmet = unmetRequires(item, done);
-    const after = item.requires?.length
-      ? ` (after: ${(item.requires ?? []).map((entry) => (Array.isArray(entry) ? entry.join(" or ") : entry)).join(", ")}${
-          unmet.length ? `; waiting on: ${unmet.join(", ")}` : ""
-        })`
-      : "";
-    return `[${mark}] ${describeItem(item)} — done when: ${item.done_when}${after}`;
-  });
-}
-
-/** Claude's values, numbered. Jev chooses a number; the text is always Claude's. */
-export function valueChoices(plan: Pick<Plan, "values">): Map<string, Value> {
-  return new Map((plan.values ?? []).map((value, i) => [String(i + 1), value]));
-}
-
-/** Claude's files, numbered. Jev chooses a number; the path is always Claude's. */
-export function fileChoices(plan: Pick<Plan, "files">): Map<string, Value> {
-  return new Map((plan.files ?? []).map((file, i) => [String(i + 1), file]));
-}
-
 /** Pixels of page outside the viewport. Only visible elements are offered, so this says more exists. */
 export function offscreen(page: Page): { above_px: number; below_px: number } {
   const scroll = page.scroll || {};
@@ -152,14 +129,35 @@ function compactElement(element: Element): string {
   return parts.join(" ");
 }
 
-/**
- * The goal Jev works toward. After a comparison, act on the item it found.
- */
-export function jevGoal(plan: Plan): string {
-  if (plan.compared?.best) {
-    return `Act on the item found by comparing the whole list for "${plan.compared.criterion}": ${plan.compared.best}.`;
-  }
+/** The goal Jev works toward. */
+function jevGoal(plan: Plan): string {
   return plan.goal;
+}
+
+const PASSWORD_ACTION_RE = /password|passwd|パスワード/i;
+
+/**
+ * The history as a model sees it. An upload's text is the file's path: the model gets the label only, or nothing
+ * when the plan no longer names it. Text typed into a password field is never included.
+ */
+export function shownHistory(
+  history: HistoryEntry[],
+  files: Value[] | undefined,
+  pageUrl: unknown,
+): Record<string, unknown>[] {
+  return history.slice(-HISTORY_LIMIT).map((h) => {
+    const entry: Record<string, unknown> = {
+      attempt: h.attempt ?? null,
+      action: h.action ?? null,
+      kind: h.kind ?? null,
+      page_changed: h.page_changed ?? null,
+    };
+    let text = h.kind === "upload" ? (files?.find((file) => file.value === h.text)?.label ?? null) : (h.text ?? null);
+    if (h.kind === "fill" && PASSWORD_ACTION_RE.test(String(h.action ?? ""))) text = null;
+    if (text !== null) entry.text = text;
+    if (h.url != null && h.url !== pageUrl) entry.url = h.url;
+    return entry;
+  });
 }
 
 /** `elements` is the page's action space, for a caller that has already built it. */
@@ -170,12 +168,10 @@ export function modelState(
   elements: Element[] = actionSpace(page.actions)[0],
 ): Record<string, unknown> {
   const state: Record<string, unknown> = {};
-  const service = plan.service || ({} as { description?: string; facts?: string[] });
-  const hints: string[] = [];
-  if (Object.keys(service).length || hints.length) {
+  if (plan.service) {
     state.service = {
-      description: service.description ?? "",
-      facts: [...(service.facts ?? []), ...hints],
+      description: plan.service.description ?? "",
+      facts: [...(plan.service.facts ?? [])],
     };
   }
   state.plan = {
@@ -183,14 +179,6 @@ export function modelState(
     attempt: plan.attempt ?? 1,
     notes_from_earlier_attempts: plan.notes ?? [],
   };
-  if (plan.items?.length) {
-    (state.plan as Record<string, unknown>).checklist = checklistText(plan);
-    const focused = plan.items.find((item) => item.id === plan.focus);
-    if (focused) {
-      (state.plan as Record<string, unknown>).now = `${describeItem(focused)} — done when: ${focused.done_when}`;
-    }
-  }
-  if (plan.compared) (state.plan as Record<string, unknown>).compared = plan.compared;
   if (plan.instructions?.length) (state.plan as Record<string, unknown>).host_agent_instructions = plan.instructions;
   const shown: Record<string, unknown> = { url: page.url, title: page.title, text: page.text };
   shown.offscreen = offscreen(page);
@@ -204,26 +192,13 @@ export function modelState(
   if (page.hidden_elements) shown.hidden_elements = page.hidden_elements;
   state.page = shown;
   state.elements = elements.map(compactElement);
-  state.action_history = history.slice(-HISTORY_LIMIT).map((h) => {
-    const entry: Record<string, unknown> = {
-      attempt: h.attempt ?? null,
-      action: h.action ?? null,
-      kind: h.kind ?? null,
-      page_changed: h.page_changed ?? null,
-    };
-    // An upload's text is the file's path: Jev gets the label only, or nothing when the plan no longer names it.
-    const text =
-      h.kind === "upload" ? (plan.files?.find((file) => file.value === h.text)?.label ?? null) : (h.text ?? null);
-    if (text !== null) entry.text = text;
-    if (h.url != null && h.url !== page.url) entry.url = h.url;
-    return entry;
-  });
+  state.action_history = shownHistory(history, plan.files, page.url);
   return state;
 }
 
 /** Map a model's choice to an observed action. Anything else is rejected, not repaired. */
 export function resolve(page: Page, operation: string, target: string | null | undefined): Decision {
-  if (operation in TERMINAL_HELP || operation === ESCALATE) return new Decision(operation);
+  if (TERMINAL_OPERATIONS.has(operation)) return new Decision(operation);
   const [, targets, controls] = actionSpace(page.actions);
   const control = controls.get(operation);
   if (control) return new Decision(operation, control);

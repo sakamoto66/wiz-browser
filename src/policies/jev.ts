@@ -1,55 +1,43 @@
 /**
- * Jev's role: choose the next operation, target, and value toward Claude's goal, one page at a time.
+ * Jev's v3 role: Layer 2 parallel perception (`perceive` + `scoreZones`), plus Vision, Read,
+ * Decline, and Drilldown support.
  *
  * Adapted from jev-ultrafast (MIT); see THIRD_PARTY_LICENSE_jev-ultrafast.txt.
  */
 
 import { Agent, fetch as undiciFetch } from "undici";
 import {
-  type ClaimVerdict,
-  type Decision,
-  type ExemptionSuggestion,
-  type HistoryEntry,
+  type HelperReplanAdvice,
   type ModelCall,
   modelCall,
   type Page,
+  type PerceptionRequest,
+  type PerceptionResult,
   type Plan,
   type Policy,
   PolicyError,
   type VisualClaimVerdict,
   type VisualLocateResult,
   type VisualQueryResult,
+  type ZoneKind,
 } from "../core/types.ts";
-import type { Row } from "../scans/collect.ts";
-import type { Best, Candidate } from "../scans/compare.ts";
-import type { FieldMatch, LabelView, LinkView } from "../scans/drilldown.ts";
-import { fileChoices, modelState, valueChoices } from "./base.ts";
+import type { FieldMatch, LabelView, LinkView } from "../scans/drilldown/types.ts";
+import { modelState } from "./base.ts";
 import { type BinaryPart, type Fetch, type Json, postJson, postMultipart, validateChoice } from "./jev-client.ts";
 import {
   estimateTokens,
   FIT_TRIES,
-  fitChoose,
+  fitPerception,
   OVER_LIMIT,
   requestJson,
   requestSize,
   SHRINK,
   TOKEN_BUDGET,
 } from "./jev-fit.ts";
-import { buildVerifyClaims, parseVerifyClaims } from "./tasks/attempt.ts";
-import { ASK_WHOLE, chooseRequest, parseChoice, viewportSkipReason, visibleOnly } from "./tasks/choose.ts";
+import { buildPerceptionRequest, buildZoneQuestions, parsePerceptionResult, parseZoneScores } from "./perception.ts";
 import { buildDecline, type DeclineAnswer, parseDecline } from "./tasks/decline.ts";
 import { buildDetailLink, buildFieldMatch, parseDetailLink, parseFieldMatch } from "./tasks/drilldown.ts";
-import { buildExemptionSuggestions, buildPickItem, parseExemptionSuggestions, parsePickItem } from "./tasks/items.ts";
-import {
-  buildCollect,
-  buildCompare,
-  buildMore,
-  compareState,
-  parseCompare,
-  parseMatches,
-  parseMore,
-} from "./tasks/list.ts";
-import { buildBlockSelect, buildNoulQuestions, parseNouls } from "./tasks/read.ts";
+import { buildBlockSelect, buildNoulQuestions, parseBlockSelect, parseNouls } from "./tasks/read.ts";
 import {
   buildLocateBox,
   buildVisualChecks,
@@ -61,6 +49,11 @@ import {
 
 export { type Fetch, validateChoice };
 
+function planOnlyState(page: Page, plan: Plan): Record<string, unknown> {
+  const { page: _page, elements: _elements, action_history: _history, ...state } = modelState(page, [], plan);
+  return state;
+}
+
 export class JevPolicy implements Policy {
   name = "jev";
   calls: ModelCall[] = [];
@@ -71,8 +64,6 @@ export class JevPolicy implements Policy {
   private readonly fetchJson: Fetch;
   private readonly agent: Agent | null;
   private readonly signal?: AbortSignal;
-  /** Addresses where the viewport alone did not serve, asked about whole from then on. */
-  private readonly missedViewport = new Set<unknown>();
   /** Lowered for the rest of the run when Jev refuses a request over its limit. */
   private budget = TOKEN_BUDGET;
 
@@ -107,26 +98,23 @@ export class JevPolicy implements Policy {
     await this.agent?.close();
   }
 
-  async compare(
-    page: Page,
-    plan: Plan,
-    criterion: string,
-    best: Best | null,
-    candidates: Candidate[],
-  ): Promise<string> {
-    const questions = buildCompare(plan, criterion, best, candidates);
-    const answers = await this.ask(compareState(page, plan), questions, "compare");
-    return parseCompare(answers, best, candidates);
+  /** Layer 2 parallel perception: goal_done, has_blocker, per-candidate score (0..4), conditional dest & values. */
+  async perceive(request: PerceptionRequest): Promise<PerceptionResult> {
+    const { result, fitted } = await this.postPerceptionFitted(request);
+    return parsePerceptionResult(result.answers ?? {}, fitted);
   }
 
-  async more(page: Page, plan: Plan, control: string, candidates: Candidate[]): Promise<string> {
-    const answers = await this.ask(modelState(page, [], plan), buildMore(control, candidates), "more");
-    return parseMore(answers, candidates);
-  }
-
-  async collect(page: Page, plan: Plan, criterion: string, rows: Row[]): Promise<Set<string>> {
-    const answers = await this.ask(compareState(page, plan), buildCollect(criterion, rows), "collect");
-    return parseMatches(answers, "item", rows);
+  /** Stage-1 zone routing when usable actions exceed 34. */
+  async scoreZones(
+    goal: string,
+    page: { url: string; title: string },
+    zoneSummaries: Partial<Record<ZoneKind, string>>,
+    replan?: HelperReplanAdvice | null,
+  ): Promise<Partial<Record<ZoneKind, number>>> {
+    const built = buildZoneQuestions(goal, page, zoneSummaries, replan, this.model);
+    if (Object.keys(built.questions).length === 0) return {};
+    const answers = await this.ask(built.state, built.questions, "score_zones");
+    return parseZoneScores(answers, zoneSummaries);
   }
 
   async decline(page: Page, plan: Plan, controls: { key: string; label: string }[]): Promise<DeclineAnswer> {
@@ -145,35 +133,14 @@ export class JevPolicy implements Policy {
     return parseFieldMatch(answers, wanted, labels);
   }
 
-  async verifyClaims(page: Page, plan: Plan, claims: string[]): Promise<Map<string, ClaimVerdict>> {
-    const state = modelState(page, [], plan);
-    delete state.elements; // Verification inspects URL, title, text, read layer, and regions only.
-    const answers = await this.ask(state, buildVerifyClaims(plan, claims), "verify");
-    return parseVerifyClaims(answers, claims);
-  }
-
-  async pickItem(page: Page, plan: Plan): Promise<{ id: string | null; confidence: number }> {
-    const state = modelState(page, [], plan);
-    delete state.elements;
-    delete state.action_history;
-    const answers = await this.ask(state, buildPickItem(plan), "pick_item");
-    return parsePickItem(answers, plan);
-  }
-
-  async suggestExemptions(page: Page, plan: Plan, ids: string[]): Promise<ExemptionSuggestion[]> {
-    if (!ids.length) return [];
-    const answers = await this.ask(modelState(page, [], plan), buildExemptionSuggestions(plan, ids), "exemptions");
-    return parseExemptionSuggestions(answers, ids);
-  }
-
   async selectBlocks(
     page: Page,
     plan: Plan,
     query: string,
     blocks: { key: string; text: string }[],
   ): Promise<Set<string>> {
-    const answers = await this.ask(compareState(page, plan), buildBlockSelect(query, blocks), "select_blocks");
-    return parseMatches(answers, "block", blocks);
+    const answers = await this.ask(planOnlyState(page, plan), buildBlockSelect(query, blocks), "select_blocks");
+    return parseBlockSelect(answers, blocks);
   }
 
   async scoreNoul(
@@ -209,13 +176,11 @@ export class JevPolicy implements Policy {
     return parseVisualChecks(answers, claims);
   }
 
-  /** One request over a state, and its answers. */
   private async ask(state: unknown, questions: Record<string, unknown>, purpose: string): Promise<Json> {
     const body = { model: this.model, state, questions };
     return (await this.post(body, purpose)).answers ?? {};
   }
 
-  /** One multipart request with image assets (automatically sends TypeSafe-Danger-Zone-Images: true). */
   private async askWithAssets(
     state: unknown,
     assets: Record<string, { type: "image"; part: string }>,
@@ -254,63 +219,18 @@ export class JevPolicy implements Policy {
     return isObject ? result : {};
   }
 
-  /**
-   * Viewport-first: asks about the elements in the viewport, and about the whole page only when the answer says
-   * nothing listed serves. A page with few elements beyond the viewport, an address where that happened before,
-   * or an address where a previous attempt replanned without navigating away is asked about whole at once.
-   */
-  async choose(whole: Page, plan: Plan, history: HistoryEntry[]): Promise<Decision> {
-    const first = visibleOnly(whole);
-    const hidden = first.hidden_elements ?? 0;
-    const skipReason = viewportSkipReason(whole, plan, hidden, this.missedViewport);
-    if (skipReason) {
-      this.events.push({
-        type: "context_visible",
-        fields: { hidden_elements: hidden, skipped: true, skip_reason: skipReason, fallback: false },
-      });
-      return this.chooseFrom(whole, plan, history);
-    }
-    let decision = await this.chooseFrom(first, plan, history);
-    const reason = ASK_WHOLE.includes(decision.operation) ? decision.operation.toLowerCase() : null;
-    if (reason) {
-      this.missedViewport.add(whole.url);
-      if (typeof whole.url === "string" && !plan.missed_viewport_urls?.includes(whole.url)) {
-        plan.missed_viewport_urls = [...(plan.missed_viewport_urls ?? []), whole.url];
-      }
-      decision = await this.chooseFrom(whole, plan, history);
-    }
-    this.events.push({
-      type: "context_visible",
-      fields: {
-        hidden_elements: hidden,
-        skipped: false,
-        fallback: Boolean(reason),
-        ...(reason ? { fallback_reason: reason } : {}),
-      },
-    });
-    return decision;
-  }
-
-  private async chooseFrom(whole: Page, plan: Plan, history: HistoryEntry[]): Promise<Decision> {
-    const values = valueChoices(plan);
-    const files = fileChoices(plan);
-    const { result, fitted } = await this.postFitted(whole, chooseRequest(this.model, plan, history, values, files));
-    return parseChoice(result.answers || {}, fitted, values, files, plan.ask_done ?? []);
-  }
-
-  /** Posts a choose request fitted to the budget; one Jev refuses as over its limit is fitted again, smaller. */
-  private async postFitted(whole: Page, build: ReturnType<typeof chooseRequest>) {
-    let fitted = fitChoose(whole, build, this.budget);
+  /** Posts a `perceive` request fitted to the token budget; retries smaller if Jev refuses over limit. */
+  private async postPerceptionFitted(request: PerceptionRequest) {
+    const build = (req: PerceptionRequest) => buildPerceptionRequest(this.model, req);
+    let fitted = fitPerception(request, build, this.budget);
     const refused: NonNullable<ModelCall["refused"]> = [];
     for (let tries = 1; ; tries++) {
-      const extra: Partial<ModelCall> = fitted.dropped
-        ? { dropped_elements: fitted.dropped, dropped_breakdown: fitted.breakdown }
-        : {};
+      const extra: Partial<ModelCall> = fitted.dropped ? { dropped_elements: fitted.dropped } : {};
       if (this.budget !== TOKEN_BUDGET) extra.token_budget = this.budget;
       if (refused.length) extra.refused = refused;
       extra.request = requestSize(fitted);
       try {
-        const result: Json = await this.post(fitted.body, "choose", extra);
+        const result: Json = await this.post(fitted.body, "perceive", extra);
         return { result, fitted };
       } catch (error) {
         const over = error instanceof PolicyError && String(error.diagnostic?.error ?? "").includes(OVER_LIMIT);
@@ -320,7 +240,7 @@ export class JevPolicy implements Policy {
           throw new PolicyError(error.message, { ...error.diagnostic, refused });
         }
         this.budget = Math.floor(estimateTokens(requestJson(fitted.body)) * SHRINK);
-        fitted = fitChoose(whole, build, this.budget);
+        fitted = fitPerception(request, build, this.budget);
       }
     }
   }

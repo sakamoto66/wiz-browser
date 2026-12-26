@@ -8,7 +8,7 @@ What the six MCP tools take, do and return. The exact input schema of each tool 
 
 | Tool | Purpose |
 | --- | --- |
-| [`browser_do`](#browser_do) | Work toward a goal: Jev chooses each operation until your checklist is done |
+| [`browser_do`](#browser_do) | Execute a goal immediately in 1 call via the 4-layer Jev + deterministic engine |
 | [`browser_read`](#browser_read) | Read the page: summary, elements, extraction, list-to-detail, visual question |
 | [`browser_verify`](#browser_verify) | Check the page against expectations, or a playbook's checks for regressions |
 | [`browser_inspect`](#browser_inspect) | Tabs, console, network, downloads |
@@ -21,33 +21,28 @@ Omitting `session` on `browser_do` with `url` or `playbook` opens a new session 
 
 | Who | Role |
 | --- | --- |
-| Host agent (your coding agent) | Writes the goal, the checklist and the values; confirms real-service changes with the user; checks the result; replans; closes the session |
-| Jev (TypeSafe API) | Picks, by number, an observed element and one of the host's values; answers Vision questions about a viewport JPEG |
-| wiz-browser | Offers only observed elements and the host's values, checks freshness right before each action, enforces `read_only` and `allow_domains`, and never repeats a change whose result is unclear |
+| Host agent (your coding agent) | Sets the `goal`, starting `url` (or `playbook`), `values`, and `checks`; confirms real-service changes with the user; intervenes on `needs_value` / `stuck` / `needs_human` when needed; verifies and closes the session |
+| Jev (TypeSafe API, Layer 2) | Evaluates `goal_done`, `has_blocker`, per-candidate `score` (0–4), and value choices in 1 parallel call (plus 2-stage zone routing when usable controls exceed 34); answers Vision `locateBox` / `askVisual` / `verifyVisualClaims` on viewport JPEGs |
+| Helper LLM (Layer 4, optional) | Pure-`fetch` OpenAI-compatible helper enabled by `WIZ_BROWSER_HELPER_API_KEY` or `OPENAI_API_KEY`: synthesizes missing non-password field values, diagnoses stalls, replans mid-run, and extracts `extracted` structured answers. When unset, control falls back cleanly to the host agent |
+| wiz-browser (Layers 1 & 3) | Computes deterministic DOM pre-facts (`StepFacts`), diffs, 9-zone candidate filtering, blur-revert verification, 0-Jev fast-paths and list/section scans, policy arbitration, freshness checks, `read_only`, and `allow_domains` |
 
 ## `browser_do`
 
 ### The calls
 
-1. **First call**: `goal` and `url` (or `playbook`). It opens a session and the page, and always returns `needs_plan` with the page's fields and evidence. A `checklist` sent on this call is dropped.
-2. **Second call**: `checklist` and `values`. Jev works until every item is done or something stops it.
-3. **After a stop**: call again with what changes (`checklist_edits`, `values`, `note`, `human_done`, `completed_items`, `restart`).
-4. **End**: `close: true` closes as soon as the status is `done`. Otherwise close with `browser_session`.
+1. **Single call**: pass `goal` and `url` (or `playbook`), optionally with `values`, `files`, `checks`, and `close: true`. wiz-browser opens the session and page, injects any matching approved playbook facts and steps, and starts executing immediately.
+2. **After a stop** (if the run pauses with `needs_value`, `needs_human`, `stuck`, `escalate`, `blocked`, or `budget`): call again with `session` and only what changes (`values`, `files`, `note`, `human_done`, `restart`, or updated `checks`).
+3. **End**: `close: true` closes the session automatically as soon as `status` is `done`. Otherwise close with `browser_session`.
 
 ```text
-browser_do(goal: "Show hotel plans for 2 guests, cheapest first", url: "https://example.com/plans")
-→ status: "needs_plan", plan_request: { fields, page_evidence, suggested_items?, site_knowledge?, format }
-
 browser_do(
-  checklist: [
-    { id: "guests", what: "The guest count is 2", done_when: "field:Guests=2" },
-    { id: "sorted", what: "Plans are sorted by price, lowest first",
-      done_when: "The plan list is sorted from the lowest price", requires: ["guests"] }
-  ],
+  goal: "Show hotel plans for 2 guests, cheapest first",
+  url: "https://example.com/plans",
   values: { "Guests": "2" },
+  checks: ["field:Guests=2"],
   close: true
 )
-→ status: "done", checklist: { done: ["guests", "sorted"], open: [] }
+→ status: "done", actions: [...], closed: true
 ```
 
 ### Inputs
@@ -56,97 +51,63 @@ browser_do(
 | --- | --- |
 | `goal` | What to reach, ending in a visible state. Required on a new session unless `playbook` is given |
 | `url` | Page to open. Required on a new session unless the playbook has `start_url`; on a later call, opens another page |
-| `checklist` | The items, in no particular order. Replaces the session's checklist |
-| `checklist_edits` | Changes by id: `upsert` replaces or appends, `remove` and `exempt` delete |
-| `completed_items` | Ids of `host` or `human` items that were handed over and are now done |
-| `values` | Text Jev may type, by field label. A repeated label replaces the earlier value |
+| `checks` | Optional DOM [expectations](#expectations) or `visual:...` checks verified before reporting `done` |
+| `values` | Text Jev may type, by field label. Include numeric fields set by the goal or values named by `needs_value`. A repeated label replaces the earlier value |
 | `files` | Files Jev may upload, by field label; see [Files](#files) |
-| `note` | A hint for the rest of the run |
+| `note` | A hint for the rest of the run (used on `stuck` / `escalate` or `restart`) |
 | `lesson` | A fact about the site, kept as a [candidate](playbooks.md#candidate-lessons) until the user approves it |
 | `human_done` | The person finished the step a `needs_human` asked for |
-| `restart` | Start a new attempt from the start page (at most 3 attempts per session) |
-| `close` | Close the session when the status is `done` |
+| `restart` | Start a new attempt from `start_url` (at most 3 attempts per session) |
+| `close` | Auto-close the session and confirm site memory when `status` is `done` |
 | `playbook`, `params`, `allow_draft` | Run a named [playbook](playbooks.md) |
 | `mode`, `allow_controls` | `read_only` refuses what may change something; `allow_controls` names buttons the user approved |
 | `allow_domains` | Hosts the run may load pages from; see [Allowed domains](browsers.md#allowed-domains) |
-| `profile`, `auth`, `headed`, `browser` | How the session starts; see [Sessions and sign-in](configuration.md#sessions-and-sign-in) and [Browsers](browsers.md) |
+| `session`, `profile`, `auth`, `headed`, `browser` | Session targeting and startup; see [Sessions and sign-in](configuration.md#sessions-and-sign-in) and [Browsers](browsers.md) |
 | `download_dir`, `screenshots`, `har` | What is saved: see [Files](#files) and [Logs](configuration.md#logs) |
-
-### Checklist
-
-| Key | Required | Meaning |
-| --- | --- | --- |
-| `id` | yes | 1–32 letters, digits, `_` or `-`; other items refer to it |
-| `what` | yes | What must become true, in words. Not how to do it |
-| `done_when` | yes | An [expectation](#expectations) that code judges, or a sentence that Jev judges |
-| `requires` | no | Ids that must be done first (AND). An entry that is an array is an OR: `["login", ["card", "bank"]]` |
-| `kind` | no | `act` (default), `condition`, `compare`, `collect`, or `read` (the host reads the page; needs `actor: "host"`) |
-| `kind_args` | for `compare` and `collect` | `criterion` (required), `more`, `max_pages`, `max_scrolls`; see [Long lists](#long-lists) |
-| `actor` | no | `agent` (default), `human` (a person acts in the window), or `host` (work outside the browser) |
-| `type` | no | `state` (default): judged again on every page. `event`: stays done once seen done |
-
-- At most 30 items. Unknown or repeated ids, missing keys and cycles in `requires` are rejected with the reasons, as `needs_plan`. After a third rejected checklist the status is `plan_invalid`.
-- Use an expectation for `done_when` whenever the goal names a visible state or value. A sentence is judged one step later, together with Jev's next choice.
-- Use `type: "event"` for what cannot be seen afterwards ("added to the cart"), so that a later page does not undo it. Event items, and items done by a person or the host, stay done across calls and attempts.
-- When one item is ready, Jev works on it. When several are, Jev is asked which one first.
-- A ready `host` or `human` item, or a `read` item, ends the call with `needs.pending_items`. Do the work, then report the ids in `completed_items` (or `human_done: true`).
-- If the goal or an item contains a number and the page has a numeric field without a value for its label, the status is `needs_value` before Jev starts. Give the wanted value, or the shown one to accept it.
-
-### What `needs_plan` returns
-
-| Key of `plan_request` | Content |
-| --- | --- |
-| `fields` | Fields on the page with label, kind, current value and options. Password fields are left out |
-| `page_evidence` | Whether the page scrolls, its paging controls and end-of-list text |
-| `suggested_items` | A matching approved playbook's steps, or a starting checklist for whole-list and search goals. Adjust it to the page |
-| `site_knowledge` | The approved [facts](playbooks.md) for this page |
-| `format` | The checklist format in short |
 
 ### Status
 
 | Status | Meaning | What to do next |
 | --- | --- | --- |
-| `done` | Every item is done, or Jev reported the goal reached and nothing contradicts it | Check the page, then close |
-| `needs_plan` | No usable checklist yet | Write `checklist` from `plan_request` and call again |
-| `plan_invalid` | The checklist was rejected three times | Close, correct the items, start a new session |
-| `needs_value` | A field needs a value that was not given | Add it to `values`; ask the user if it is unknown |
-| `needs_human` | Sign-in, a code, a CAPTCHA, or a `human` item | Have the person act in a `headed: true` window, then `human_done: true` |
-| `escalate` | A `host` or `read` item is ready, or Jev met a step the goal did not ask for | Do the item and report it, or read `needs.why` and replan |
-| `stuck` | No progress: see [When a run stops](#when-a-run-stops) | Edit the checklist or add `note` |
-| `blocked` | Nothing on the page leads further | Replan with another `url` or `restart`, or close as `blocked` |
+| `done` | Goal reported reached (and `checks`, if given, all passed) | Verify the result if needed, then close (unless `close: true`) |
+| `needs_value` | A field needs a value that neither `values` nor Layer 4 Helper could supply | Add it to `values`; ask the user if it is unknown |
+| `needs_human` | Sign-in gate, 2FA code, or CAPTCHA | Have the person act in a `headed: true` window, then `human_done: true` |
+| `escalate` | Jev met a step or confirmation the goal did not ask for | Read `needs.why` and replan or clarify with `note` |
+| `stuck` | No progress: see [When a run stops](#when-a-run-stops) | Add a `note` or `values`, or `restart: true` |
+| `blocked` | Nothing on the page leads further (e.g. an unresolvable blocking dialog) | Replan with another `url` or `restart`, or close as `blocked` |
 | `read_only` | `read_only` refused the action | Report it, or ask the user to approve the button for `allow_controls` |
-| `uncertain` | A change may or may not have happened | **Never repeat it.** Look at the page, close as `abandoned`, report |
-| `budget` | 30 actions or 60 decisions in this attempt | `restart: true`, or close as `budget` |
+| `uncertain` | A change may or may not have happened (`MutationUncertain`) | **Never repeat it.** Look at the page, close as `abandoned`, report |
+| `budget` | 30 actions, 60 decisions, or 180 seconds in this attempt | `restart: true`, or close as `budget` |
 | `jev_failed` | Jev gave no usable answer; nothing was executed | Call again |
 | `error` | An outcome without a status of its own | Read `needs.why` and close |
 
-`done` is a claim, not proof. A failed call (a bad argument, a lost browser) is an MCP error, not a status.
+`done` without `checks` is a model/arbiter claim, not proof. A failed call (a bad argument, a lost browser) is an MCP error, not a status.
 
-The reply also has `actions` (what was done in this call), `text` and `elements` of the page, `checklist` (done and open items, with `exemption_suggestions` after a stop), `delta` (what changed since the last call; unchanged page text is not sent again), `collected` / `compared`, and after a stop `site_knowledge`.
+The reply also includes `actions` (what ran in this call), `text`, `elements` (omitted when `status` is `done`), `extracted` (structured array produced by Layer 4 `extractStructured` for retrieve/review/order goals when the helper LLM is configured), `delta` (what changed since the previous call on this session; unchanged page text is omitted), `matched_playbook` / `matched_site`, and after a stop `site_knowledge` (approved facts for the current URL).
 
 ### When a run stops
 
-Besides the budget, an attempt stops as `stuck` when:
+Besides the 30-action / 60-decision / 180-second budget, an attempt stops as `stuck` (after trying Layer 4 stall diagnosis/replanning if configured, and Vision fallback if applicable) when:
 
-- three operations in a row did not change the page, or scrolling, clicking or hovering goes back and forth;
-- eight steps passed without an item becoming done, or one item was chosen three times without becoming done;
-- Jev reported done three times while items or numbers were still open;
-- a `compare` or `collect` scan ended before the end of the list (call again to resume it);
-- a click that sent a request other than `GET`, `HEAD` or `OPTIONS` and changed nothing was chosen again. It is not pressed twice.
+- three operations in a row since the last recovery/answer did not change the page, or scrolling, clicking, or hovering loops back and forth across six steps;
+- the same `hover`, `scroll`, or `scroll_element` runs twice in a row with no page change;
+- the needed element was missing twice in a row on a page with unseen canvases/frames;
+- the policy arbiter finds no candidate above its viability score floor (`0.5`);
+- inline `checks` rejected completion three times (`verifyChecks` rejects premature `done` twice before stopping).
 
 ### Guards before an action
 
-| Guard | What it refuses |
+| Guard | What it refuses or prevents |
 | --- | --- |
-| Freshness | Any action when the page changed after it was read |
-| `read_only` | Non-`GET` submits, uploads, buttons outside a form, and unapproved visual clicks |
-| Numbers | A button that finalizes while a field shows another number than `values` says. After two refusals: `escalate` |
-| Sign-in | A sign-in button of a form with a password field, when no item has `actor: "human"` |
-| Open scan | Committing buttons (buy, submit, delete and the like) while a `compare` or `collect` item is open |
+| Freshness | Any action when the page changed after it was observed (`StalePage`) |
+| `read_only` | Non-`GET` form submits, uploads, buttons outside a form, and unapproved visual clicks (`click_box`) — including inside fast-path rules and deterministic scanners |
+| Blur-revert check | After a `fill`, blurs plain text/number/tel inputs (skipping combobox/autocomplete fields) and re-observes; if the page reverted the value, marks the field so the arbiter switches away from typing |
+| Arbiter vetoes | Penalizes destructive/sign-in actions not in the goal, submit buttons when the goal says not to submit, premature finalize clicks while numeric targets (`°C`, `kg`, guests, quantity, photo index) or unsubmitted searches are incomplete, and repeated no-effect actions in the same page state |
+| Sign-in gate | Fast-path stops with `NEEDS_HUMAN` (or returns to `start_url` on multi-part goals) when a strict sign-in gate is detected |
 
 ### Vision fallback
 
-Normal steps use the page's structure and send no image. When the needed control is not among the observed elements, or the run is about to stop as `stuck`, wiz-browser sends one viewport JPEG to Jev Vision to locate it, at most twice per URL. The element at that point is inspected before the click, so `read_only` still holds. Before a numeric guard blocks on a page-text mismatch, wiz-browser may also send one viewport JPEG to Jev Vision to confirm. No image reaches the host.
+Normal steps use structured DOM observation and send no image. When the page has unseen canvases with low DOM confidence (`score < 2.2`) or the run is about to stop as `stuck`, wiz-browser sends one compressed viewport JPEG to Jev Vision (`locateBox`) to locate the target, at most twice per URL. The element at the returned `box` center is inspected via `inspectPoint` before clicking, so `read_only` still holds. No image reaches the host LLM.
 
 ## `browser_read`
 
@@ -160,7 +121,7 @@ Reads without changing the page.
 | `drilldown` | Fields from the detail page of each matching list row, saved to a file | `match`, `link_text`, `fields`, `max_items` (default 20, at most 100), `more`, `within`, `columns`, `table`, `rows`, `out` |
 | `visual` | Jev Vision's answer about what the viewport shows | `question`, `choices` |
 
-`drilldown` opens detail pages by `GET`, on the same origin (or the session's allowed domains) only, and returns to the list. Without `more`, it follows the list's next-page link by `GET` until `max_items`; a load-more button is not pressed. When part of the list remains, `notes` says so. `match` is judged on each list row's own text, not on its detail page. Without `link_text`, rows in side columns (menus, related lists) are left out. `fields` takes name and value pairs; the detail page's tables are always read too, for values that sit in a table of several columns (order lines, for one). The rows are not returned inline: they are written as tab-separated lines, one per table row with its item's list row and URL, to a file in a temporary folder private to the user, which is removed when the session is closed. A folder left by a process that was killed is removed when a later session makes its own, once nothing has been written to it for a day. The reply holds `file`, `columns`, `lines` and `preview` (the first rows, up to about 2,000 characters; `notes` says when that is all of them). `out` names the file; only the name is used. `read_kinds` adds a whole-page layer; see [What is observed](#what-is-observed).
+`drilldown` opens detail pages by `GET`, on the same origin (or the session's allowed domains) only, and returns to the list. Without `more`, it follows the list's next-page link by `GET` until `max_items`; a load-more button is not pressed. When part of the list remains, `notes` says so. `match` is judged in parallel via Jev `scoreNoul` on each list row's own text, not on its detail page. Without `link_text`, rows in side columns (menus, related lists) are left out. `fields` takes name and value pairs; the detail page's tables are always read too, for values that sit in a table of several columns (order lines, for one). The rows are not returned inline: they are written as tab-separated lines, one per table row with its item's list row and URL, to a file in a temporary folder private to the user, which is removed when the session is closed. A folder left by a process that was killed is removed when a later session makes its own, once nothing has been written to it for a day. The reply holds `file`, `columns`, `lines` and `preview` (the first rows, up to about 2,000 characters; `notes` says when that is all of them). `out` names the file; only the name is used. `read_kinds` adds a whole-page layer; see [What is observed](#what-is-observed).
 
 When `summary` leaves out part of the page, it says so in `hint`: `extract` reads the whole page without scrolling.
 
@@ -179,7 +140,7 @@ Pass `checks`, or `playbook` (with `params`) to run its checks. `read_whole: tru
 | `count:ROLE=N` | Exactly N elements have this role, and the whole page was seen |
 | `url:URL` or `url:/path` | The address, or only its path, is equal. Spaces after `:` are ignored |
 | `title:TITLE` | The title is equal. Spaces after `:` are ignored |
-| `visual:CLAIM` | Jev Vision judges the claim true on a viewport JPEG. In `checks` only, not in `done_when` |
+| `visual:CLAIM` | Jev Vision judges the claim true on a viewport JPEG |
 
 A check that could not be judged, for example because part of the page was not seen, is `INCONCLUSIVE`, not `FAIL`.
 
@@ -215,7 +176,7 @@ See [Playbooks and site memory](playbooks.md).
 
 | `action` | Does |
 | --- | --- |
-| `close` | Ends the session and its browser. `status`: `done` (default), `blocked`, `budget`, `error`, `abandoned`; also `reason`, `lesson`, and `exempt_items` (items you excuse, kept in the log) |
+| `close` | Ends the session and its browser. `status`: `done` (default), `blocked`, `budget`, `error`, `abandoned`; also `reason` and `lesson` |
 | `list` | Open sessions |
 | `profile_login`, `profile_list`, `profile_delete` | Saved profiles |
 | `auth_save`, `auth_list`, `auth_delete` | Saved logins |
@@ -226,24 +187,20 @@ Closing does not press any button on the page. Always close a session you opened
 
 One observation holds up to 6,000 characters of visible text, 250 operations (off-screen ones nearest first, up to 200) and 40 regions such as `main/form:Reservation` or `nav#2`.
 
+- Inside `browser_do`, Layer 1 selects up to 34 balanced candidates per step (and uses 2-stage Jev zone routing across 9 UI zones when usable candidates exceed 34).
 - A playbook's `focus` regions come first, with text from the whole page. `skip` regions appear only in the summary, and their operations are not offered for selection. Operations beyond the viewport are also offered, up to the limit. The freshness check is the same whatever `focus` and `skip` say.
 - `read_kinds` adds a whole-page layer of up to 12,000 characters: `outline`, `text`, `table`, `list`, `link`, `control`, `media`; `none` turns it off. Field values are not in it.
 
-## Long lists
+## Automatic scans
 
-| `kind` | What it does | Result |
-| --- | --- | --- |
-| `compare` | Scrolls from the top and keeps the item that best meets `criterion` | `compared.best` |
-| `collect` | Scrolls from the top and keeps every item that meets `criterion`, up to 100 | `collected.items`, with `seen` and `matched` |
+Layer 3 runs deterministic 0-Jev scans automatically when the page and goal match:
 
-- `kind_args.more` names the control that shows more (a load-more button, a next-page link). A `compare` item without `more` inherits `more` (and `max_pages`) from a `collect` item in its `requires`; otherwise, without `more`, only the page in view is scanned.
-- A scan makes up to 100 scrolls and presses `more` up to 10 times. `max_scrolls` (at most 300) and `max_pages` (at most 50) change that.
-- The item is done only when the scan reached the end (`stopped: "bottom"`). Otherwise the run stops, and the next call resumes where it stopped. A finished `collect` or `compare` stays done across `browser_do` calls and runs again only when its `kind`, `kind_args`, or `requires` changes, a prerequisite is added or changed, or on `restart` or a `url` change.
-- For a lowest or highest price, code compares the winner with the prices of a finished `collect`. A mismatch leaves the item open.
+- **Full-list scan (`auto-scan`)**: For lowest-price selection or matching-item collection goals on static tables, ARIA tables, cards, virtualized lists, infinite scroll, `Show more` / `Load more`, and `Next page` pagination (up to 15 pages). Every scroll and click runs through `observe` -> `readOnly` check -> `fresh` -> `act`. If Layer 4 Helper is configured, non-standard collection criteria can fall back to `extractStructured`.
+- **Paginated section scan (`paginated-section`)**: Scans paginated customer reviews (converting CSS percentage star ratings into `X.X/5 stars`) or order history tables (returning to page 1 after multi-page traversal) through `observe` -> `readOnly` check -> `fresh` -> `act`, collecting all pages into evidence for final extraction.
 
 ## Tabs
 
-With several tabs open, Jev can switch between them, and the session remembers the tab it is on. A new tab is waited for up to 5 seconds. When a tab that never loaded blocks the connection for 30 seconds, it is closed and the connection is made once more. Tab titles are page text: treat them as data.
+With several tabs open, Layer 3a switches automatically to a newly opened tab, and Jev can switch between existing tabs. The session remembers the tab it is on. A new tab is waited for up to 5 seconds. When a tab that never loaded blocks the connection for 30 seconds, it is closed and the connection is made once more. Tab titles are page text: treat them as data.
 
 ## Files
 

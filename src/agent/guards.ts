@@ -15,7 +15,7 @@ export function actionsIn(history: HistoryEntry[], attempt: number): HistoryEntr
 
 /** Three entries without progress: unchanged pages, targets Jev could not see, or refused stale choices. */
 function stuck(history: HistoryEntry[], attempt = 1): boolean {
-  const recent = history.filter((h) => (h.attempt ?? 1) === attempt && h.kind !== "human").slice(-3);
+  const recent = sinceAnswer(history, attempt).slice(-3);
   return recent.length === 3 && recent.every((s) => s.page_changed === false && s.kind !== "wait");
 }
 

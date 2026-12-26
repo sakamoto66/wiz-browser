@@ -173,6 +173,41 @@ export function validateNoul(answer: Json): number {
   return n;
 }
 
+/**
+ * Validates a Jev `score` answer in `[0, maxScore]`.
+ * Validates `confidence` in `[0, 1]` ONLY if present, else falls back to max of valid `probabilities`,
+ * else `score / maxScore`. Throws `PolicyError` on malformed output.
+ */
+export function validateScore(answer: Json, maxScore: number): { score: number; confidence: number } {
+  if (!answer || typeof answer !== "object" || Array.isArray(answer)) {
+    throw new PolicyError("Invalid Jev score response; no action executed.");
+  }
+  const score = answer.score;
+  if (typeof score !== "number" || !Number.isFinite(score) || score < 0 || score > maxScore) {
+    throw new PolicyError("Invalid Jev score response; no action executed.");
+  }
+  let confidence: number;
+  if (answer.confidence !== undefined) {
+    if (!isProbability(answer.confidence)) {
+      throw new PolicyError("Invalid Jev score response; no action executed.");
+    }
+    confidence = answer.confidence;
+  } else if (answer.probabilities !== undefined) {
+    const probs = answer.probabilities;
+    if (!probs || typeof probs !== "object" || Array.isArray(probs)) {
+      throw new PolicyError("Invalid Jev score response; no action executed.");
+    }
+    const vals = Object.values(probs);
+    if (!vals.length || !vals.every(isProbability)) {
+      throw new PolicyError("Invalid Jev score response; no action executed.");
+    }
+    confidence = Math.max(...vals);
+  } else {
+    confidence = maxScore > 0 ? score / maxScore : 0;
+  }
+  return { score, confidence };
+}
+
 /** Validates a Jev Vision `box` answer: 0..1 normalized bounds with top < bottom, left < right, and confidence. */
 export function validateBox(answer: Json): { box: NormalizedBox; confidence: number } {
   const b = answer && typeof answer === "object" && !Array.isArray(answer) ? answer.box : null;
