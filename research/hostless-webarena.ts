@@ -109,7 +109,7 @@ async function run(id: number, folder: string, state: StorageState) {
     taskType: type,
     status,
     retrievedDataRaw: type === "RETRIEVE" && status === "SUCCESS" ? JSON.stringify(extracted) : null,
-    errorDetails: status === "SUCCESS" ? null : "Not completed",
+    errorDetails: status === "UNKNOWN_ERROR" ? "Not completed" : null,
   });
   writeFileSync(join(dir, config.agent_response_file_name), `${JSON.stringify(answer, null, 2)}\n`, { mode: 0o600 });
   const usage = summarize(recorder.calls);
