@@ -58,7 +58,7 @@
   // accountNoConfirm: here the capital ends 'no'. This needs a pattern without the i flag.
   const camelNo = new RegExp(`(?:[Aa]ccount|[Rr]outing)${latinGap}[Nn]o(?=[A-Z])`);
   const secretName = (text) => secretWords.test(text) || camelNo.test(text);
-  const secretAutocomplete = /(^|\s)(current-password|new-password|one-time-code|cc-[a-z-]+)(\s|$)/;
+  const secretAutocomplete = /(^|\s)(current-password|new-password|one-time-code|cc-[a-z-]+)(\s|$)/i;
   const hasMaskedTextSecurity = (e) => {
     if (typeof getComputedStyle !== "function") return false;
     const style = getComputedStyle(e);

@@ -232,4 +232,14 @@ describe("snapshot secret masking", () => {
     const guardFn = next.state.guard as (el: FakeInput) => unknown[];
     expect(guardFn(pw)[3]).toBe("<redacted>");
   });
+
+  test("matches secret autocomplete tokens case-insensitively", () => {
+    const upperCard = makeInput({ attrs: { autocomplete: "CC-NUMBER" }, label: "Number", value: "4111-1111" });
+    const { actions, freshness, state } = loadSecretHarness([upperCard]);
+
+    expect(actions.collectActions().map((a) => a.value)).toEqual(["<redacted>", "<redacted>"]);
+    expect(freshness.formFieldsKey().map((row) => row[1])).toEqual(["<redacted>"]);
+    const guardFn = state.guard as (el: FakeInput) => unknown[];
+    expect(guardFn(upperCard)[3]).toBe("<redacted>");
+  });
 });
