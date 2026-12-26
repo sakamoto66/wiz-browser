@@ -56,8 +56,18 @@ export interface HelperOptions {
   signal?: AbortSignal;
 }
 
-function readEnvApiKey(): string {
-  return process.env.WIZ_BROWSER_HELPER_API_KEY?.trim() || process.env.OPENAI_API_KEY?.trim() || "";
+const OPENAI_URL_RE = /^https:\/\/api\.openai\.com(\/|$)/i;
+
+export function helperBaseUrl(given?: string): string {
+  const base = given?.trim() || process.env.WIZ_BROWSER_HELPER_BASE_URL?.trim() || DEFAULT_BASE_URL;
+  return base.replace(/\/+$/, "");
+}
+
+/** The key for `baseUrl`. OPENAI_API_KEY is sent to OpenAI only: any other address has to bring its own key. */
+export function helperApiKey(baseUrl: string): string {
+  const own = process.env.WIZ_BROWSER_HELPER_API_KEY?.trim();
+  if (own) return own;
+  return OPENAI_URL_RE.test(baseUrl) ? (process.env.OPENAI_API_KEY?.trim() ?? "") : "";
 }
 
 function isPasswordField(field: { label: string; role?: string }): boolean {
@@ -90,11 +100,10 @@ export class FetchHelperPolicy implements HelperPolicy {
   private readonly signal?: AbortSignal;
 
   constructor(options: HelperOptions = {}) {
-    const apiKey = options.apiKey?.trim() || readEnvApiKey();
+    this.baseUrl = helperBaseUrl(options.baseUrl);
+    const apiKey = options.apiKey?.trim() || helperApiKey(this.baseUrl);
     if (!apiKey) throw new PolicyError("Helper API key is not set.");
     this.apiKey = apiKey;
-    const rawBase = options.baseUrl?.trim() || process.env.WIZ_BROWSER_HELPER_BASE_URL?.trim() || DEFAULT_BASE_URL;
-    this.baseUrl = rawBase.replace(/\/+$/, "");
     this.model = options.model?.trim() || process.env.WIZ_BROWSER_HELPER_MODEL?.trim() || DEFAULT_MODEL;
     this.signal = options.signal;
 
@@ -321,6 +330,6 @@ STRICT SCHEMA RULES:
 }
 
 export function createHelperFromEnv(options: { signal?: AbortSignal } = {}): HelperPolicy | null {
-  if (!readEnvApiKey()) return null;
+  if (!helperApiKey(helperBaseUrl())) return null;
   return new FetchHelperPolicy(options);
 }

@@ -49,8 +49,8 @@ browser_do(auth: "work", goal: "...", url: "https://example.com/")
 | --- | --- | --- |
 | `TYPESAFE_API_KEY` | *(`browser_do`、`browser_read` の `visual`、`visual:` 検証、`doctor --vision` で必須)* | Jev（TypeSafe API）のキー。環境変数のみから読み、`.env` からは読まない |
 | `TYPESAFE_MODEL` | `jev-1.16.0` | TypeSafe API に送るモデル名 |
-| `WIZ_BROWSER_HELPER_API_KEY` | *(任意。未設定時は `OPENAI_API_KEY` にフォールバック)* | Layer 4 自律 Helper LLM（`src/policies/helper.ts`、純粋 `fetch`）用 API キー。未設定時は MCP ホスト制御へフォールバック。`.env` からは読まない |
-| `OPENAI_API_KEY` | *(任意。`WIZ_BROWSER_HELPER_API_KEY` 未設定時のフォールバック)* | `WIZ_BROWSER_HELPER_API_KEY` 未設定時に Layer 4 Helper LLM が使う OpenAI 互換 API キー |
+| `WIZ_BROWSER_HELPER_API_KEY` | *(任意。未設定時は、送り先が `api.openai.com` の場合だけ `OPENAI_API_KEY` を使う)* | Layer 4 自律 Helper LLM（`src/policies/helper.ts`、純粋 `fetch`）用 API キー。未設定時は MCP ホスト制御へフォールバック。`.env` からは読まない |
+| `OPENAI_API_KEY` | *(任意。`WIZ_BROWSER_HELPER_API_KEY` 未設定時のフォールバック)* | `WIZ_BROWSER_HELPER_API_KEY` 未設定時に Layer 4 Helper LLM が使う API キー。`https://api.openai.com` にだけ送る。`WIZ_BROWSER_HELPER_BASE_URL` を別の送り先にする場合は `WIZ_BROWSER_HELPER_API_KEY` を設定する |
 | `WIZ_BROWSER_HELPER_BASE_URL` | `https://api.openai.com/v1` | Layer 4 の OpenAI 互換 `/chat/completions` リクエスト先ベース URL |
 | `WIZ_BROWSER_HELPER_MODEL` | `gpt-4o-mini` | Layer 4 Helper LLM に送るモデル名 |
 | `WIZ_BROWSER_HOME` | `~/.wiz-browser` | ユーザーデータ保存先（`playbooks/`, `playbooks-state/`, `memory/`, `runs/`, `state/`） |

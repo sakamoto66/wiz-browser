@@ -14,6 +14,7 @@ import { checkWindowsChrome, probes as chromeProbes, listProfiles } from "../eng
 import { shellProbe } from "../engines/headless-shell.ts";
 import { defaultChromeEngine } from "../engines/index.ts";
 import { which } from "../engines/process.ts";
+import { helperApiKey, helperBaseUrl } from "../policies/helper.ts";
 import { JevPolicy } from "../policies/jev.ts";
 import * as auth from "../storage/auth.ts";
 import { SiteMemory } from "../storage/memory.ts";
@@ -123,12 +124,14 @@ function checkApiKey(): DoctorCheck {
 }
 
 function checkHelperApi(): DoctorCheck {
-  const key = process.env.WIZ_BROWSER_HELPER_API_KEY?.trim() || process.env.OPENAI_API_KEY?.trim() || "";
-  if (!key) {
-    return { name: "helper_llm", status: "INFO", detail: "not set (MCP host fallback mode)" };
+  const baseUrl = helperBaseUrl();
+  if (!helperApiKey(baseUrl)) {
+    const unused = process.env.OPENAI_API_KEY?.trim()
+      ? `; OPENAI_API_KEY is not sent to ${baseUrl}, set WIZ_BROWSER_HELPER_API_KEY`
+      : "";
+    return { name: "helper_llm", status: "INFO", detail: `not set (MCP host fallback mode)${unused}` };
   }
   const model = process.env.WIZ_BROWSER_HELPER_MODEL?.trim() || "gpt-4o-mini";
-  const baseUrl = (process.env.WIZ_BROWSER_HELPER_BASE_URL?.trim() || "https://api.openai.com/v1").replace(/\/+$/, "");
   return { name: "helper_llm", status: "OK", detail: `set (model: ${model}, base_url: ${baseUrl})` };
 }
 

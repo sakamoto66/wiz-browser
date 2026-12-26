@@ -40,6 +40,27 @@ describe("HelperPolicy guard and factory", () => {
     ).toThrow(/API key is not set/);
   });
 
+  test("the OpenAI key is not sent to another address", () => {
+    vi.stubEnv("OPENAI_API_KEY", "sk-openai");
+    const fetch: HelperFetch = async () => ({ status: 200, json: async () => ({}) });
+    const elsewhere = [
+      "https://proxy.example/v1",
+      "https://api.openai.com.evil.example/v1",
+      "https://api.openai.com@evil.example/v1",
+      "http://api.openai.com/v1",
+    ];
+    for (const url of elsewhere) {
+      vi.stubEnv("WIZ_BROWSER_HELPER_BASE_URL", url);
+      expect(createHelperFromEnv()).toBeNull();
+      expect(() => new FetchHelperPolicy({ fetch })).toThrow(/API key is not set/);
+    }
+    vi.stubEnv("WIZ_BROWSER_HELPER_API_KEY", "sk-own");
+    expect(new FetchHelperPolicy({ fetch }).apiKey).toBe("sk-own");
+    vi.unstubAllEnvs();
+    vi.stubEnv("OPENAI_API_KEY", "sk-openai");
+    expect(new FetchHelperPolicy({ fetch }).apiKey).toBe("sk-openai");
+  });
+
   test("config() normalizes trailing slash and respects env overrides", () => {
     vi.stubEnv("WIZ_BROWSER_HELPER_BASE_URL", "https://proxy.example/v1///");
     vi.stubEnv("WIZ_BROWSER_HELPER_MODEL", "gpt-5-mini");

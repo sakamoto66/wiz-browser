@@ -49,8 +49,8 @@ Calling `browser_do` with `url` or `playbook` and without `session` opens a new 
 | --- | --- | --- |
 | `TYPESAFE_API_KEY` | *(required for `browser_do`, `visual` mode of `browser_read`, `visual:` checks, and `doctor --vision`)* | Jev (TypeSafe API) key. Read only from the environment, never from `.env` |
 | `TYPESAFE_MODEL` | `jev-1.16.0` | Model name sent to the TypeSafe API |
-| `WIZ_BROWSER_HELPER_API_KEY` | *(optional; falls back to `OPENAI_API_KEY`)* | API key for Layer 4 autonomous Helper LLM (`src/policies/helper.ts` via pure `fetch`). When unset, falls back to MCP host control. Never read from `.env` |
-| `OPENAI_API_KEY` | *(optional fallback if `WIZ_BROWSER_HELPER_API_KEY` is unset)* | OpenAI-compatible API key used by Layer 4 Helper LLM when `WIZ_BROWSER_HELPER_API_KEY` is not set |
+| `WIZ_BROWSER_HELPER_API_KEY` | *(optional; falls back to `OPENAI_API_KEY` for `api.openai.com` only)* | API key for Layer 4 autonomous Helper LLM (`src/policies/helper.ts` via pure `fetch`). When unset, falls back to MCP host control. Never read from `.env` |
+| `OPENAI_API_KEY` | *(optional fallback if `WIZ_BROWSER_HELPER_API_KEY` is unset)* | API key used by Layer 4 Helper LLM when `WIZ_BROWSER_HELPER_API_KEY` is not set. Sent to `https://api.openai.com` only: with another `WIZ_BROWSER_HELPER_BASE_URL`, set `WIZ_BROWSER_HELPER_API_KEY` |
 | `WIZ_BROWSER_HELPER_BASE_URL` | `https://api.openai.com/v1` | Base URL for Layer 4 OpenAI-compatible `/chat/completions` requests |
 | `WIZ_BROWSER_HELPER_MODEL` | `gpt-4o-mini` | Model name sent to the Layer 4 Helper LLM endpoint |
 | `WIZ_BROWSER_HOME` | `~/.wiz-browser` | User data root (`playbooks/`, `playbooks-state/`, `memory/`, `runs/`, `state/`) |

@@ -31,7 +31,7 @@ Your agent supplies the `goal`, starting `url` (or `playbook`), optional `values
 ## Key features
 
 - **1-call execution, 4-layer control.** No mandatory planning round-trip or manual checklist authoring. Jev selects only from observed candidate keys and host/helper values; code enforces safety guards, freshness, and stopping conditions.
-- **Hostless autonomy or MCP fallback.** Configure an OpenAI-compatible endpoint via `WIZ_BROWSER_HELPER_API_KEY` / `OPENAI_API_KEY` for autonomous Layer 4 recovery and structured extraction, or omit it to keep full control in your coding agent.
+- **Hostless autonomy or MCP fallback.** Set `OPENAI_API_KEY`, or `WIZ_BROWSER_HELPER_API_KEY` with `WIZ_BROWSER_HELPER_BASE_URL` for another OpenAI-compatible endpoint, for autonomous Layer 4 recovery and structured extraction, or omit it to keep full control in your coding agent.
 - **DOM first, Vision when needed.** Normal steps use structured DOM observation. If an element is on a canvas or unlabeled, Jev Vision locates it from a viewport JPEG. No images go to your agent's LLM.
 - **Approved playbooks.** Save steps and facts about a site as TOML, approve them, and share them through Git. Drafts are not used in normal runs.
 - **Your choice of browser.** Chrome works out of the box. Add other local or cloud browsers in `browsers.json`.
