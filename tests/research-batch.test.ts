@@ -379,6 +379,9 @@ describe("research/batch.ts", () => {
   });
 
   it("gives the child every *_API_KEY and the Jev key, and no license key or caller session marker", async () => {
+    // The batch passes every *_API_KEY on, so the ones of the shell that runs the tests are dropped first.
+    for (const key of Object.keys(process.env)) if (key.endsWith("_API_KEY")) vi.stubEnv(key, undefined);
+    vi.stubEnv("WIZ_BROWSER_HELPER_API_KEY", "");
     vi.stubEnv("ANTHROPIC_API_KEY", "key-value-anthropic");
     vi.stubEnv("OPENAI_API_KEY", "key-value-openai");
     vi.stubEnv("GEMINI_API_KEY", "key-value-gemini");
