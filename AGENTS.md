@@ -9,7 +9,8 @@
 - GOAL・入力値・任意の完了検証（`checks`）・最終判断はホストエージェント、並列知覚（`score` / `noul`）と Vision は Jev（Layer 2）、決定論の事前事実抽出・Fast-Path・一覧走査・調停はコード（Layer 1・3）が担う。wiz-browser 自身は LLM を持たず、MCP サーバーとして Jev と決定論コードだけで動く。
 - 変える変数は実験ごとに1つ。
 - 失敗実行もログから除外しない。
-- ホスト側の計画・介入は作業中のコーディングエージェント（Claude Code・Antigravity・Codex など）が MCP 経由で担う。`src/` のコードは LLM API や重量プロバイダ SDK（`openai`、`@anthropic-ai/sdk`、`@google/genai` 等）、ホスト CLI（`claude -p`・`codex exec`・`agy -p`・`acpx`）を直接呼ばない。
+- ホスト側の計画・介入は作業中のコーディングエージェント（Claude Code・Antigravity・Codex など）が MCP 経由で担う。`src/` のコードは重量プロバイダ SDK（`openai`、`@anthropic-ai/sdk`、`@google/genai` 等）やホスト CLI（`claude -p`・`codex exec`・`agy -p`・`acpx`）を直接呼ばない。
+- 補助 LLM（`src/agent/aux-luna.ts`）は既定オフのオプトイン機能（`WIZ_BROWSER_AUX_LLM=1` と環境変数の `OPENAI_API_KEY` の両方があるときだけ有効）とし、用途を `aux_value`（不足入力値の生成）と `aux_extract`（走査済みテキストの抽出）だけに限定する。計画・ナビゲーションのループは持たせず、`fetch` で OpenAI Responses API を呼ぶ。
 - 例外は研究検証に限る。`research/batch.ts` がホストエージェントを `acpx`（`npx acpx@X.Y.Z` で exact 固定）経由で起動することだけを許可する（`--arms` では、acpx のアダプタが `CLAUDE_CODE_EXECUTABLE` のラッパーから `claude` を起動する）。ホストの認証方式（ログインか API キーか）は AI ツール側に一任し、wiz-browser は制御・検査・記録しない。配布するサーバーと、研究以外では許可しない。保存する acpx のログからはアカウントのメールアドレスと組織名を除いてからコミット対象外の場所に置く。テストから acpx を実起動しない（deps をスタブ化する）。
 - 検証に失敗した方式に合わせてタスクや検証を緩めない。
 - ブラウザツールの比較（`research/batch.ts --arms`）は研究検証に限る。変えるのはブラウザツールだけにし、指示文、ホスト、モデル、専用 Chrome、`verify()` を揃える。比較用の Chrome は専用プロファイルで、普段使いのプロファイルは終了させてから実行する。

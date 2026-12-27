@@ -66,7 +66,7 @@ flowchart LR
 | `src/mcp/` | MCP サーバー、ツール定義（`schemas.ts`、`tools.ts`）、セッション用プロセス（`worker.ts`） |
 | `src/commands/` | CLI（`mcp`、`doctor`）と依存注入コンテキスト（`context.ts`） |
 | `src/service/` | ツールごとの処理（`do*.ts`、`read.ts`、`verify.ts`、`inspect.ts`、`playbook.ts`、`session*.ts`）、知識注入 |
-| `src/agent/` | 3 層ループ（`loop.ts`、`attempt.ts`、`execute.ts`）、Layer 1（`facts/`、`state.ts`、`blur-verify.ts`）、Layer 3（`fast-path.ts`、`arbiter.ts`）、ガード・Vision・回復 |
+| `src/agent/` | 3 層ループ（`loop.ts`、`attempt.ts`、`execute.ts`）、Layer 1（`facts/`、`state.ts`、`blur-verify.ts`）、Layer 3（`fast-path.ts`、`arbiter.ts`）、ガード・Vision・回復、既定オフの補助 LLM（`aux-luna.ts`） |
 | `src/policies/` | Jev 並列知覚（`perception.ts`、`jev.ts`、`jev-fit.ts`、`jev-client.ts`）、読み取り/詳細巡回/辞退の質問定義 |
 | `src/scans/` | 0-Jev 一覧走査（`auto-scan.ts`）、ページネーション付きセクション走査（`paginated-section.ts`）、一覧→詳細巡回（`drilldown*.ts`） |
 | `src/browser/`、`src/engines/`、`src/ipc/` | 観測と操作、ブラウザの起動と接続、CDP の中継 |
@@ -92,7 +92,7 @@ flowchart LR
 | 1 コール即実行の 3 層ループ | ホストとの往復を削減し、Layer 1/3 で決定論処理できる操作を Jev なしで完結させるため | 毎回の計画往復必須化と項目リスト手書き |
 | 並列 `score`/`noul` 知覚＋2 段階ゾーンルーティング | 1 回の Jev 通信で完了判定・妨害判定・候補採点・危険操作リスク・入力値選択を同時に得られ、要素数が多いページも 34 候補へ絞れるため | 単一 `choice` 質問と候補全件の順次送信 |
 | Jev には候補キーとホスト値の番号のみ選ばせる | 観測外の要素や未承認の文字列を実行させないため | セレクタや自由文字列を生成させる |
-| wiz-browser に LLM を持たせない | 計画・値の生成・回答の組み立てはホスト（またはそのサブエージェント）に任せ、LLM API の保守と権限防御をサーバーに抱えないため | ループ内の補助 LLM や内蔵の代理ホスト |
+| wiz-browser は既定で LLM を持たない | 計画・回答組み立てはホストに任せ、サーバーは Jev と決定論コードだけで動く。`aux-luna.ts`（`aux_value`・`aux_extract`）は `WIZ_BROWSER_AUX_LLM=1` と `OPENAI_API_KEY` があるときだけのオプトインとする | 既定有効の補助 LLM や内蔵の代理ホスト |
 | 変更操作を再試行しない | 二重の予約や送信を防ぐ。結果が不確かなら `uncertain` で止める | 失敗時の自動リトライ |
 | `DONE` を成功の証拠にしない | モデル自身の申告だから。`checks`（コード/`visual:`）、ホスト判断、研究の `verify()` で確かめる | `DONE` だけで成功とみなす |
 | 接続を子プロセス（`worker.ts`）で持つ | ブラウザ用ライブラリの内部エラーがサーバーごと落とすのを防ぐ（[理由](browsers.md#設計の判断)） | サーバーが直接持つ |

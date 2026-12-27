@@ -109,6 +109,8 @@ export interface DoResult {
   site_knowledge?: SiteKnowledge;
   /** Full deduplicated items from a read-only Layer 3 list scan (across scrolls, virtual rows, load-more, or pages). */
   list?: ScannedListSummary;
+  /** Extracted answer produced by the optional opt-in auxiliary LLM after a scan. */
+  extracted?: string;
   matched_playbook?: string;
   matched_site?: string;
   signals_count?: number;

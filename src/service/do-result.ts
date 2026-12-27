@@ -45,7 +45,7 @@ export function buildDoResult(
     title: String(state.page?.title ?? ""),
     attempt: state.plan.attempt ?? 1,
     actions: summarizeActions(state.history, beforeCount),
-    text: compactPageText(state.page),
+    ...(agentResult.extracted ? { extracted: agentResult.extracted } : { text: compactPageText(state.page) }),
     ...(needElements ? { elements: compactElements(state.page).items } : {}),
     ...(status !== "done" && hasNeeds
       ? {

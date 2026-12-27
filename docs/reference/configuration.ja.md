@@ -49,6 +49,10 @@ browser_do(auth: "work", goal: "...", url: "https://example.com/")
 | --- | --- | --- |
 | `TYPESAFE_API_KEY` | *(`browser_do`、`browser_read` の `visual`、`visual:` 検証、`doctor --vision` で必須)* | Jev（TypeSafe API）のキー。環境変数のみから読み、`.env` からは読まない |
 | `TYPESAFE_MODEL` | `jev-1.16.0` | TypeSafe API に送るモデル名 |
+| `WIZ_BROWSER_AUX_LLM` | *(無効)* | 任意の補助 LLM（`1` または `true` で `aux_value`・`aux_extract` のみ有効化。`OPENAI_API_KEY` が必須） |
+| `OPENAI_API_KEY` | *(`WIZ_BROWSER_AUX_LLM` 無効時は未使用)* | 補助 LLM（OpenAI Responses API）のキー。環境変数のみから読み、`.env` からは読まない |
+| `WIZ_BROWSER_AUX_MODEL` | `gpt-6-luna` | `WIZ_BROWSER_AUX_LLM` 有効時に OpenAI Responses API へ送るモデル名 |
+| `WIZ_BROWSER_AUX_EFFORT` | `medium` | 補助 LLM の推論強度（`low`・`medium`・`high`） |
 | `WIZ_BROWSER_HOME` | `~/.wiz-browser` | ユーザーデータ保存先（`playbooks/`, `playbooks-state/`, `memory/`, `runs/`, `state/`） |
 | `WIZ_BROWSER_LOG` | `~/.wiz-browser/runs/<stamp>/<name>.jsonl` | 実行ログ（JSONL）の出力先ファイルパスを上書き（既定は `runs/` 配下に実行ごとのフォルダを作成） |
 | `WIZ_BROWSER_RUNS_KEEP_DAYS` | `30` | 新規 `browser_do` 時にこの日数より古いログフォルダを 1 日 1 回自動削除（`0` で無期限保持） |

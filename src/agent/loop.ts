@@ -4,6 +4,7 @@ import type { Recorder } from "../core/metrics.ts";
 import { type Action, type Page, type Plan, type Policy, StalePage } from "../core/types.ts";
 import { decideWithArbiter } from "./arbiter.ts";
 import { Attempt, finalizeDone, needsValue, routeZonesIfLarge, throwIfAborted } from "./attempt.ts";
+import { generateValueWithAuxLuna, isAuxEnabled } from "./aux-luna.ts";
 import { DeadEnd } from "./dead-end.ts";
 import { Decline } from "./decline.ts";
 import { type ExecuteChoice, noteDropped, noteRefused, runDeterministicScans, runStepExecution } from "./execute.ts";
@@ -57,6 +58,7 @@ export async function runAgent(
     signal: options.signal,
   });
   const [state, runDecline, runDeadEnd] = [new AgentState(), new Decline(run), new DeadEnd(run)];
+  const auxTriedFields = new Set<string>();
   const [vision, ro] = [new VisionFallback(), options.readOnly ?? null];
   const [allValues, startUrl] = [[...(plan.values ?? []), ...(plan.files ?? [])], String(initialPage.url ?? "")];
   const refuse = ro ? (a: Action) => refusal(a, ro) : null;
@@ -249,7 +251,29 @@ export async function runAgent(
           return run.finish(facts.activeDialog || perception.hasBlocker >= 0.6 ? BLOCKED : STUCK, decision.reason);
         attemptedChoice = declined;
       } else if (decision.kind === "needs_value" && chosenCandidate?.raw) {
-        return needsValue(run, chosenCandidate.raw, allActions);
+        const raw = chosenCandidate.raw;
+        const fieldKey = `${pageUrl}|${raw.kind}|${raw.label ?? raw.name ?? ""}`;
+        if (isAuxEnabled() && !auxTriedFields.has(fieldKey)) {
+          auxTriedFields.add(fieldKey);
+          const pageText = String((run.page as { text?: string }).text ?? "");
+          const generated = await generateValueWithAuxLuna(plan.goal, pageUrl, pageText, raw, recorder, {
+            signal: options.signal,
+          });
+          run.throwIfAborted();
+          if (generated) {
+            plan.values = [...(plan.values ?? []), { value: generated, label: String(raw.label ?? raw.name ?? "aux") }];
+            attemptedChoice = {
+              operation: String(raw.kind ?? "FILL").toUpperCase(),
+              action: raw,
+              text: generated,
+              confidence: Number((decision.score / 4).toFixed(3)),
+            };
+          } else {
+            return needsValue(run, raw, allActions);
+          }
+        } else {
+          return needsValue(run, raw, allActions);
+        }
       } else if (decision.kind === "stuck") {
         const rec = await recoverStuck(decision.reason);
         if (rec !== "retry") return rec;

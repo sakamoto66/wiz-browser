@@ -109,4 +109,6 @@ export interface AgentResult {
   jev?: Record<string, unknown>;
   /** Full list items collected by a read-only Layer 3 list scan. */
   list?: ScannedListSummary;
+  /** Extracted answer produced by the optional opt-in auxiliary LLM after a scan. */
+  extracted?: string;
 }

@@ -6,11 +6,11 @@ import { type Action, type HistoryEntry, type Page, StalePage, type Value } from
 import { dateShape } from "../core/value-shape.ts";
 import { hasScannableList, readEntireList, solveCollectList, solveLowestPrice } from "../scans/auto-scan.ts";
 import { formatScannedList } from "../scans/auto-scan-rows.ts";
-import { type SectionKind, scanPaginatedSectionIfPresent } from "../scans/paginated-section.ts";
 import { type Attempt, finalizeDone } from "./attempt.ts";
+import { runSectionScansWithAux, withAuxListExtract } from "./aux-luna.ts";
 import { blurVerifyAfterFill } from "./blur-verify.ts";
 import { computeLastActionDiff } from "./facts/diff.ts";
-import { askedScan, listOnThisPage, readsReviews } from "./goal-intent.ts";
+import { askedScan, listOnThisPage } from "./goal-intent.ts";
 import { actionsIn, samePage } from "./guards.ts";
 import { type Actor, type AgentOptions, type AgentResult, STALE } from "./outcomes.ts";
 import { refusal } from "./readonly.ts";
@@ -312,30 +312,27 @@ export async function runDeterministicScans(
           ? res.list
           : formatScannedList(res.scan.rows, res.scan.complete, res.scan.pagesVisited);
       const chosen = "chosen" in res && res.chosen ? `; selected ${res.chosen.name}` : "";
-      const detail = `scanned ${list.count} items across ${list.pages} page(s)${chosen}`;
-      run.pushNote("recovery", `AUTO_SCAN_${mode.toUpperCase()}`, detail);
-      return { done: finalizeDone(run, state, detail, { list }) };
+      const summary = `scanned ${list.count} items across ${list.pages} page(s)${chosen}`;
+      const out = await withAuxListExtract(
+        summary,
+        mode,
+        plan.goal,
+        list.items,
+        recorder,
+        { signal: run.signal },
+        list.complete,
+      );
+      run.throwIfAborted();
+      run.pushNote("recovery", `AUTO_SCAN_${mode.toUpperCase()}`, out.detail);
+      return {
+        done: finalizeDone(run, state, out.detail, { list, ...(out.extracted ? { extracted: out.extracted } : {}) }),
+      };
     }
   }
-  const checks: [SectionKind, boolean, boolean][] = [
-    ["reviews", !state.reviewsScanned && readsReviews(plan.goal), true],
-    ["orders", !state.ordersScanned && /\border/i.test(plan.goal) && /order/i.test(pageUrl), false],
-  ];
-  for (const [kind, runIt, doneAfter] of checks) {
-    const scanKey = `${kind}\n${pageUrl}`;
-    if (!runIt || plan.scanned?.includes(scanKey)) continue;
-    const sec = await scanPaginatedSectionIfPresent(browser, kind, refuse);
-    run.throwIfAborted();
-    if (sec.readOnlyDetail) return { done: run.refuseReadOnly("auto_scan", kind, sec.readOnlyDetail) };
-    if (!sec.scanned) continue;
-    plan.scanned = [...(plan.scanned ?? []), scanKey];
-    if (kind === "reviews") state.reviewsScanned = true;
-    else state.ordersScanned = true;
-    const m = { type: "auto_scan" as const, attempt: run.number, step, mode: kind };
-    recorder.metric({ ...m, rows: sec.rows, pages: sec.pages, scrolls: 0 });
-    const note = `Scanned ${sec.rows} ${kind} across ${sec.pages} pages`;
-    run.pushNote("recovery", `AUTO_SCAN_${kind.toUpperCase()}`, note);
-    return doneAfter ? { done: finalizeDone(run, state, `scanned ${sec.rows} ${kind}`) } : { reobserve: true };
-  }
-  return null;
+  const sec = await runSectionScansWithAux(run, state, browser, refuse, pageUrl, step);
+  if (!sec) return null;
+  if (sec.readOnly) return { done: run.refuseReadOnly("auto_scan", sec.readOnly.kind, sec.readOnly.detail) };
+  return sec.doneAfter
+    ? { done: finalizeDone(run, state, sec.detail ?? "", sec.extracted ? { extracted: sec.extracted } : undefined) }
+    : { reobserve: true };
 }

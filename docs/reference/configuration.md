@@ -49,6 +49,10 @@ Calling `browser_do` with `url` or `playbook` and without `session` opens a new 
 | --- | --- | --- |
 | `TYPESAFE_API_KEY` | *(required for `browser_do`, `visual` mode of `browser_read`, `visual:` checks, and `doctor --vision`)* | Jev (TypeSafe API) key. Read only from the environment, never from `.env` |
 | `TYPESAFE_MODEL` | `jev-1.16.0` | Model name sent to the TypeSafe API |
+| `WIZ_BROWSER_AUX_LLM` | *(off)* | Optional opt-in auxiliary LLM (`1` or `true` enables `aux_value` and `aux_extract` only; requires `OPENAI_API_KEY`) |
+| `OPENAI_API_KEY` | *(unused unless `WIZ_BROWSER_AUX_LLM` is set)* | OpenAI Responses API key for the opt-in auxiliary LLM. Read only from the environment, never from `.env` |
+| `WIZ_BROWSER_AUX_MODEL` | `gpt-6-luna` | Model name sent to the OpenAI Responses API when `WIZ_BROWSER_AUX_LLM` is enabled |
+| `WIZ_BROWSER_AUX_EFFORT` | `medium` | Reasoning effort (`low`, `medium`, or `high`) for the opt-in auxiliary LLM |
 | `WIZ_BROWSER_HOME` | `~/.wiz-browser` | User data root (`playbooks/`, `playbooks-state/`, `memory/`, `runs/`, `state/`) |
 | `WIZ_BROWSER_LOG` | `~/.wiz-browser/runs/<stamp>/<name>.jsonl` | Override the JSONL run log file path (default creates a timestamped folder under `runs/`) |
 | `WIZ_BROWSER_RUNS_KEEP_DAYS` | `30` | New sessions remove run folders older than this many days (at most once a day; `0` keeps all) |
