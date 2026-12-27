@@ -8,6 +8,8 @@ import type { ScanMode } from "./goal-intent.ts";
 export class AgentState {
   readonly noEffectCount = new Map<string, number>();
   readonly clickedOnce = new Map<string, number>();
+  /** Click controls that only changed on-page content without changing URL, title, tabs, or visible controls. */
+  readonly inPlaceRepeatable = new Set<string>();
   /** Presses the goal asks of a control, by label (goal-intent.ts), and every click made, by signature. */
   readonly pressCounts = new Map<string, number>();
   readonly presses = new Map<string, number>();
@@ -37,7 +39,8 @@ export class AgentState {
     url: string,
     sig: string,
     kind: string,
-    diff: Pick<LastActionDiff, "pageChanged" | "newlyAppearedSigs">,
+    diff: Pick<LastActionDiff, "pageChanged" | "newlyAppearedSigs"> &
+      Partial<Pick<LastActionDiff, "disappearedSigs" | "urlChanged" | "titleChanged" | "tabsDelta">>,
   ): void {
     this.lastSig = sig;
     // A press the Vision fallback made counts as a press of the control it landed on.
@@ -55,6 +58,14 @@ export class AgentState {
     if (kind === "click") {
       const clickKey = `${url}|${sig}`;
       this.clickedOnce.set(clickKey, (this.clickedOnce.get(clickKey) ?? 0) + 1);
+      const inPlaceTextUpdate =
+        diff.pageChanged &&
+        diff.urlChanged === false &&
+        diff.titleChanged === false &&
+        diff.tabsDelta === 0 &&
+        diff.newlyAppearedSigs.length === 0 &&
+        diff.disappearedSigs?.length === 0;
+      if (inPlaceTextUpdate) this.inPlaceRepeatable.add(clickKey);
     }
   }
 

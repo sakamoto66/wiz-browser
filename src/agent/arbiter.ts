@@ -12,6 +12,7 @@ export interface ArbiterStateView {
   valueCache: ReadonlyMap<string, string>;
   revertedFillLabels: ReadonlySet<string>;
   clickedOnce: ReadonlyMap<string, number>;
+  inPlaceRepeatable?: ReadonlySet<string>;
   noEffectCount: ReadonlyMap<string, number>;
   walledSigs?: ReadonlySet<string>;
   pressCounts?: ReadonlyMap<string, number>;
@@ -120,10 +121,14 @@ function adjustedScore(
     score -= 3.5;
   }
   const isScroll = kind === "scroll" || kind === "scroll_element";
+  const clickKey = `${pageUrl}|${candidate.sig}`;
   const isRepeatable =
-    isScroll || /^\s*[+−-]\s*$/.test(label) || /\+|increase|decrease|next|prev|scroll/i.test(candidate.summary);
+    isScroll ||
+    /^\s*[+−-]\s*$/.test(label) ||
+    /\+|increase|decrease|next|prev|scroll/i.test(candidate.summary) ||
+    Boolean(state.inPlaceRepeatable?.has(clickKey));
   if (!isRepeatable && !counting && kind === "click" && raw.role !== "checkbox") {
-    if ((state.clickedOnce.get(`${pageUrl}|${candidate.sig}`) ?? 0) >= 1 && !hasEmptyFill) score -= 1.8;
+    if ((state.clickedOnce.get(clickKey) ?? 0) >= 1 && !hasEmptyFill) score -= 1.8;
   }
   return score;
 }

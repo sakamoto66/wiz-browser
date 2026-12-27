@@ -253,6 +253,44 @@ describe("Layer 3b decideWithArbiter", () => {
     expect(await facts()).not.toHaveProperty("askedPresses");
   });
 
+  test("does not penalize repeating a click whose last press only changed on-page text", () => {
+    const actions: Action[] = [
+      { id: "warm", kind: "click", node: 1, label: "Warmer" },
+      { id: "save", kind: "click", node: 2, label: "Save" },
+    ];
+    const candidates = buildAllUsableCandidates(actions, "Set to 22 °C and save");
+    const [warm, save] = candidates.map((c) => c.key);
+    const perception: PerceptionResult = {
+      goalDone: 0,
+      hasBlocker: 0,
+      scores: new Map([
+        [warm, 2.1],
+        [save, 1.9],
+      ]),
+      destructive: new Map(),
+      fillValue: null,
+      confidence: 0.5,
+    };
+    const state = new AgentState();
+    state.noteStepDiff("https://a.test/", "click:Warmer", "click", {
+      urlChanged: false,
+      titleChanged: false,
+      pageChanged: true,
+      tabsDelta: 0,
+      newlyAppearedSigs: [],
+      disappearedSigs: [],
+    });
+    const decision = decideWithArbiter(
+      perception,
+      baseFacts,
+      candidates,
+      state,
+      { goal: "Set to 22 °C and save", values: [] },
+      { pageUrl: "https://a.test/" },
+    );
+    expect(decision.candidate?.raw.label).toBe("Warmer");
+  });
+
   test("does not press again the control that led to a sign-in wall the run went back from", () => {
     const actions: Action[] = [
       { id: "bill", kind: "click", node: 1, label: "Billing" },
