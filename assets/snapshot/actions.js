@@ -16,12 +16,21 @@
     return !(role === "gridcell" && element.querySelector('button,[role="button"]'));
   };
 
-  // What a read-only session needs to refuse: non-GET form submits, or buttons outside forms.
+  // What a read-only session needs to refuse: non-GET form submits (including methodless JS forms with no action
+  // and no search role/input), or buttons outside forms.
   const changeOf = (element, role) => {
     const form = element.form || null;
     if (form && element.matches(C.SUBMIT_SELECTOR)) {
-      const method = String(element.getAttribute("formmethod") || form.getAttribute("method") || "get").toLowerCase();
-      return method === "get" ? null : "form";
+      const rawMethod = element.getAttribute("formmethod") || form.getAttribute("method");
+      if (rawMethod) return rawMethod.toLowerCase() === "get" ? null : "form";
+      const hasAction = Boolean(element.getAttribute("formaction") || form.getAttribute("action"));
+      const hasOnSubmit = form.hasAttribute("onsubmit");
+      const isSearch = Boolean(
+        form.matches("[role='search'],search") ||
+          form.closest("[role='search'],search") ||
+          form.querySelector('input[type="search"]'),
+      );
+      return (hasAction && !hasOnSubmit) || isSearch ? null : "form";
     }
     if (role === "button" && !element.matches("summary,a[href]")) return "control";
     return null;
