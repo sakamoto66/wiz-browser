@@ -117,7 +117,7 @@ test("executeDo asks for the helper LLM on a hostless call only", async () => {
   expect(factory).not.toHaveBeenCalled();
 
   observe.mockClear();
-  await expect(executeDo({ session: "hosted", hostless: true })).rejects.toThrow("WIZ_BROWSER_HELPER_API_KEY");
+  await expect(executeDo({ session: "hosted", hostless: true })).rejects.toThrow("OPENAI_API_KEY");
   expect(factory).toHaveBeenCalledOnce();
   expect(observe).not.toHaveBeenCalled();
 });

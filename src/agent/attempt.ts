@@ -187,7 +187,7 @@ export async function finalizeDone(
   const [goal, said] = [run.plan.goal, withSkipped(detail, state.signInBlockedUrls)];
   const want =
     forceExtract || state.reviewsScanned || state.ordersScanned || RETRIEVE_RE.test(goal) || OBJECT_KEYS_RE.test(goal);
-  if (helper && want && state.collectedEvidence.length > 0) {
+  if (helper && helper.jobs?.answer !== "host" && want && state.collectedEvidence.length > 0) {
     const collectedEvidence = state.collectedEvidence.map((e) => ({ url: e.url, title: e.title, text: e.text }));
     const res = await runHelperOp(run, helper, step, "extract_structured", () =>
       helper.extractStructured({ goal, asksForObjectKeys: OBJECT_KEYS_RE.test(goal), collectedEvidence }),
@@ -315,7 +315,7 @@ export async function resolveOrMissingValue(
   facts: StepFacts,
 ): Promise<{ text: string } | { result: AgentResult }> {
   const pageUrl = String(run.page.url ?? "");
-  if (helper && target.kind === "fill" && !isPwd(target)) {
+  if (helper && helper.jobs?.values !== "host" && target.kind === "fill" && !isPwd(target)) {
     const fields = allActions
       .filter((a) => a.kind === "fill" && !isPwd(a))
       .map((a) => ({

@@ -1,8 +1,12 @@
-/** Unit tests for Layer 4 `FetchHelperPolicy` & `createHelperFromEnv`. Zero live API calls. */
+/** Unit tests for Layer 4 `FetchHelperPolicy`, `createHelper` and hostless.toml. Zero live API calls. */
 
-import { describe, expect, test, vi } from "vitest";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { PolicyError } from "../src/core/types.ts";
-import { createHelperFromEnv, FetchHelperPolicy, type HelperFetch } from "../src/policies/helper.ts";
+import { createHelper, FetchHelperPolicy, type HelperFetch } from "../src/policies/helper.ts";
+import { loadHelperConfig } from "../src/policies/helper-config.ts";
 
 function mockHelperFetch(responses: Array<{ status: number; body?: unknown; error?: Error }>): {
   fetch: HelperFetch;
@@ -29,44 +33,80 @@ const okJson = (content: unknown, model = "gpt-4o-mini") => ({
 });
 
 describe("HelperPolicy guard and factory", () => {
-  test("createHelperFromEnv returns null when no helper API key is set, and rejects live client under VITEST", () => {
-    expect(createHelperFromEnv()).toBeNull();
+  const stub: HelperFetch = async () => ({ status: 200, json: async () => ({}) });
+  let dir: string;
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "hostless-toml-"));
+    vi.stubEnv("WIZ_BROWSER_HOME", dir);
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const write = (text: string, folder = dir) => {
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "hostless.toml"), text);
+  };
+  const SERVICE = '[services.proxy]\nbase_url = "https://proxy.example/v1///"\napi_key_env = "PROXY_KEY"\n';
+
+  test("createHelper returns null without the key, and rejects a live client under VITEST", () => {
+    expect(createHelper()).toBeNull();
     vi.stubEnv("OPENAI_API_KEY", "sk-test");
-    expect(() => createHelperFromEnv()).toThrow(PolicyError);
-    expect(() => createHelperFromEnv()).toThrow(/Vitest.*fetch/i);
-    vi.unstubAllEnvs();
-    expect(
-      () => new FetchHelperPolicy({ apiKey: "", fetch: async () => ({ status: 200, json: async () => ({}) }) }),
-    ).toThrow(/API key is not set/);
+    expect(() => createHelper()).toThrow(PolicyError);
+    expect(() => createHelper()).toThrow(/Vitest.*fetch/i);
+    expect(() => new FetchHelperPolicy({ apiKey: "", fetch: stub })).toThrow(/API key is not set/);
   });
 
-  test("the OpenAI key is not sent to another address", () => {
-    vi.stubEnv("OPENAI_API_KEY", "sk-openai");
-    const fetch: HelperFetch = async () => ({ status: 200, json: async () => ({}) });
-    const elsewhere = [
-      "https://proxy.example/v1",
-      "https://api.openai.com.evil.example/v1",
-      "https://api.openai.com@evil.example/v1",
-      "http://api.openai.com/v1",
-    ];
-    for (const url of elsewhere) {
-      vi.stubEnv("WIZ_BROWSER_HELPER_BASE_URL", url);
-      expect(createHelperFromEnv()).toBeNull();
-      expect(() => new FetchHelperPolicy({ fetch })).toThrow(/API key is not set/);
-    }
-    vi.stubEnv("WIZ_BROWSER_HELPER_API_KEY", "sk-own");
-    expect(new FetchHelperPolicy({ fetch }).apiKey).toBe("sk-own");
-    vi.unstubAllEnvs();
-    vi.stubEnv("OPENAI_API_KEY", "sk-openai");
-    expect(new FetchHelperPolicy({ fetch }).apiKey).toBe("sk-openai");
+  test("without a file: OpenAI, its key and every job for the stand-in", () => {
+    expect(loadHelperConfig()).toMatchObject({
+      baseUrl: "https://api.openai.com/v1",
+      apiKeyEnv: "OPENAI_API_KEY",
+      model: "gpt-4o-mini",
+      effort: "medium",
+      jobs: { firstStep: "none", values: "stand-in", continue: "stand-in", answer: "stand-in" },
+    });
   });
 
-  test("config() normalizes trailing slash and respects env overrides", () => {
-    vi.stubEnv("WIZ_BROWSER_HELPER_BASE_URL", "https://proxy.example/v1///");
-    vi.stubEnv("WIZ_BROWSER_HELPER_MODEL", "gpt-5-mini");
-    const { fetch } = mockHelperFetch([]);
-    const helper = new FetchHelperPolicy({ apiKey: "k", fetch });
-    expect(helper.config()).toEqual({ provider: "helper", model: "gpt-5-mini", base_url: "https://proxy.example/v1" });
+  test("a project's keys win, but it cannot name where the key and the pages go", () => {
+    write(`${SERVICE}[stand_in]\nservice = "proxy"\nmodel = "user-model"\n[jobs]\nvalues = "host"\n`);
+    const project = join(dir, "repo");
+    write('[stand_in]\nmodel = "project-model"\nreasoning_effort = "low"\n', join(project, ".wiz-browser"));
+    vi.spyOn(process, "cwd").mockReturnValue(project);
+    expect(loadHelperConfig()).toMatchObject({
+      service: "proxy",
+      baseUrl: "https://proxy.example/v1",
+      apiKeyEnv: "PROXY_KEY",
+      model: "project-model",
+      effort: "low",
+      jobs: { values: "host", answer: "stand-in" },
+    });
+    write(SERVICE, join(project, ".wiz-browser"));
+    expect(() => loadHelperConfig()).toThrow(/user's hostless.toml only/);
+    vi.restoreAllMocks();
+  });
+
+  test("the OpenAI key goes to another address only when the user's file says so", () => {
+    vi.stubEnv("OPENAI_API_KEY", "sk-openai");
+    write(`${SERVICE}[stand_in]\nservice = "proxy"\n`);
+    expect(createHelper()).toBeNull();
+  });
+
+  test.each([
+    ['[stand_in]\nservice = "nowhere"\n', /not in \[services\]/],
+    ['[stand_in]\nreasoning_effort = "max"\n', /must be one of/],
+    ['[jobs]\nvalues = "none"\n', /must be one of/],
+    ['[jobs]\nother = "host"\n', /unknown key/],
+    ["[other]\n", /unknown key/],
+    ["jobs = 1\n", /must be a table/],
+    ['[services.a]\nbase_url = "https://a.test"\n', /needs base_url and api_key_env/],
+    ['[services.a]\nbase_url = "ftp://a.test"\napi_key_env = "A"\n', /base_url must be/],
+    ['[services.a]\nbase_url = "https://a.test"\napi_key_env = "sk-literal"\n', /api_key_env must be/],
+    ["[", /not valid TOML/],
+  ])("refuses %j", (text, message) => {
+    write(text);
+    expect(() => loadHelperConfig()).toThrow(message);
   });
 });
 
@@ -236,28 +276,48 @@ describe("FetchHelperPolicy operations", () => {
     await helper.close();
   });
 
-  test("lets the next step reason with its conversation and no output limit", async () => {
-    const { fetch, sent } = mockHelperFetch([okJson({ action: "read" }, "openai/gpt-6-luna")]);
-    const helper = new FetchHelperPolicy({ apiKey: "sk-1", model: "openai/gpt-6-luna", fetch });
-    const input = {
-      goal: "g",
-      stop: { status: "stuck" },
-      page: { url: "https://a.test", title: "A", text: "t", elements: [] },
-      happened: [],
-      attempts_left: 2,
-      finish_only: false,
-    };
-    const res = await helper.nextStep(input, [{ sent: input, reply: { action: "read" } }]);
-    expect(res).toMatchObject({ action: "read" });
-    expect(sent[0].body.reasoning_effort).toBe("low");
-    expect(sent[0].body.max_completion_tokens).toBeUndefined();
-    expect((sent[0].body.messages as { role: string }[]).map((m) => m.role)).toEqual([
-      "system",
-      "user",
-      "assistant",
-      "user",
+  const toolReply = (message: unknown) => ({
+    status: 200,
+    body: { usage: { prompt_tokens: 10, completion_tokens: 2 }, choices: [{ message }] },
+  });
+  const tools = [{ name: "finish", description: "d", parameters: { type: "object" } }];
+
+  test("calls tools with its conversation, reasoning and no output limit, and gives the message back whole", async () => {
+    const call = (args: string) => ({ id: "c1", type: "function", function: { name: "finish", arguments: args } });
+    const message = { role: "assistant", content: null, reasoning_details: [{ data: "x" }] };
+    const { fetch, sent } = mockHelperFetch([
+      toolReply({ ...message, tool_calls: [call('{"a":1} junk'), call("[1]"), call("")] }),
     ]);
+    const base = { apiKey: "sk-1", baseUrl: "https://openrouter.test/v1", model: "openai/gpt-6-luna", fetch };
+    const helper = new FetchHelperPolicy(base);
+    const messages = [
+      { role: "system", content: "s" },
+      { role: "user", content: "u" },
+    ];
+    const res = await helper.converse(messages, tools, "finish");
+    expect(res.message).toMatchObject(message);
+    expect(res.calls.map((c) => c.args)).toEqual([{ a: 1 }, null, {}]);
+    expect(sent[0].body).toMatchObject({
+      messages,
+      reasoning_effort: "medium",
+      tools: [{ type: "function", function: tools[0] }],
+      tool_choice: { type: "function", function: { name: "finish" } },
+    });
+    expect(sent[0].body.max_completion_tokens).toBeUndefined();
+    expect(sent[0].body.response_format).toBeUndefined();
+    expect(helper.calls).toHaveLength(1);
     await helper.close();
+  });
+
+  test("turns reasoning off for tools on OpenAI itself, and leaves other models their temperature", async () => {
+    const { fetch, sent } = mockHelperFetch([toolReply({ content: "text" })]);
+    await new FetchHelperPolicy({ apiKey: "k", model: "gpt-6-luna", fetch }).converse([], tools);
+    expect(sent[0].body.reasoning_effort).toBe("none");
+    expect(sent[0].body.tool_choice).toBeUndefined();
+    await new FetchHelperPolicy({ apiKey: "k", model: "other-model", fetch }).converse([], tools);
+    expect(sent[1].body.temperature).toBe(0);
+    const empty = mockHelperFetch([toolReply({ content: " " })]).fetch;
+    await expect(new FetchHelperPolicy({ apiKey: "k", fetch: empty }).converse([], tools)).rejects.toThrow(/empty/);
   });
 
   test("throws PolicyError on HTTP 400, empty/invalid JSON, connection failure, and AbortSignal", async () => {
@@ -303,7 +363,7 @@ describe("FetchHelperPolicy operations", () => {
         recentHistory: [],
         availableControls: [],
       }),
-    ).rejects.toThrow(/must be an object/);
+    ).rejects.toThrow(/Invalid Helper JSON/);
 
     await expect(
       new FetchHelperPolicy({

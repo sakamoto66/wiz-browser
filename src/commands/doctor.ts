@@ -14,7 +14,7 @@ import { checkWindowsChrome, probes as chromeProbes, listProfiles } from "../eng
 import { shellProbe } from "../engines/headless-shell.ts";
 import { defaultChromeEngine } from "../engines/index.ts";
 import { which } from "../engines/process.ts";
-import { helperApiKey, helperBaseUrl } from "../policies/helper.ts";
+import { loadHelperConfig } from "../policies/helper-config.ts";
 import { JevPolicy } from "../policies/jev.ts";
 import * as auth from "../storage/auth.ts";
 import { SiteMemory } from "../storage/memory.ts";
@@ -124,18 +124,22 @@ function checkApiKey(): DoctorCheck {
 }
 
 function checkHelperApi(): DoctorCheck {
-  const baseUrl = helperBaseUrl();
-  if (!helperApiKey(baseUrl)) {
-    const unused = process.env.OPENAI_API_KEY?.trim()
-      ? `; OPENAI_API_KEY is not sent to ${baseUrl}, set WIZ_BROWSER_HELPER_API_KEY`
-      : "";
-    return { name: "helper_llm", status: "INFO", detail: `not set (\`hostless\` is unavailable)${unused}` };
+  let config: ReturnType<typeof loadHelperConfig>;
+  try {
+    config = loadHelperConfig();
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    return { name: "helper_llm", status: "FAIL", detail, fix: "Fix hostless.toml." };
   }
-  const model = process.env.WIZ_BROWSER_HELPER_MODEL?.trim() || "gpt-4o-mini";
+  const { model, baseUrl, apiKeyEnv, jobs } = config;
+  if (!process.env[apiKeyEnv]?.trim()) {
+    return { name: "helper_llm", status: "INFO", detail: `${apiKeyEnv} is not set (\`hostless\` is unavailable)` };
+  }
+  const roles = `first_step=${jobs.firstStep}, values=${jobs.values}, continue=${jobs.continue}, answer=${jobs.answer}`;
   return {
     name: "helper_llm",
     status: "OK",
-    detail: `set (model: ${model}, base_url: ${baseUrl}); used by \`hostless\` calls only`,
+    detail: `${apiKeyEnv} set (model: ${model}, base_url: ${baseUrl}; ${roles}); used by \`hostless\` calls only`,
   };
 }
 

@@ -1,6 +1,7 @@
+import { tmpdir } from "node:os";
 /** Tests for `wiz-browser doctor`: environment diagnostics without network calls or secret leakage. */
 
-import { mkdirSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { deps, FAILED, OK } from "../src/commands/context.ts";
@@ -64,13 +65,21 @@ test("doctor --json returns structured checks without leaking secrets", async ()
   const apiCheck = report.checks.find((c) => c.name === "typesafe_api_key");
   expect(apiCheck?.detail).toBe("set (model: jev-custom)");
   const helperCheck = report.checks.find((c) => c.name === "helper_llm");
-  expect(helperCheck).toEqual({ name: "helper_llm", status: "INFO", detail: "not set (`hostless` is unavailable)" });
+  expect(helperCheck).toEqual({
+    name: "helper_llm",
+    status: "INFO",
+    detail: "OPENAI_API_KEY is not set (`hostless` is unavailable)",
+  });
 });
 
-test("doctor reports helper_llm OK when helper API key is set without leaking it", async () => {
-  vi.stubEnv("WIZ_BROWSER_HELPER_API_KEY", "sk-helper-secret-xyz");
-  vi.stubEnv("WIZ_BROWSER_HELPER_MODEL", "gpt-5-mini");
-  vi.stubEnv("WIZ_BROWSER_HELPER_BASE_URL", "https://proxy.example/v1/");
+test("doctor reports what hostless.toml says without leaking the key", async () => {
+  const home = mkdtempSync(join(tmpdir(), "doctor-hostless-"));
+  vi.stubEnv("WIZ_BROWSER_HOME", home);
+  vi.stubEnv("PROXY_KEY", "sk-helper-secret-xyz");
+  writeFileSync(
+    join(home, "hostless.toml"),
+    '[services.proxy]\nbase_url = "https://proxy.example/v1/"\napi_key_env = "PROXY_KEY"\n[stand_in]\nservice = "proxy"\nmodel = "gpt-5-mini"\n[jobs]\nanswer = "host"\n',
+  );
   const { code, out } = await cli("doctor", "--json");
   expect(code).toBe(OK);
   expect(out).not.toContain("sk-helper-secret-xyz");
@@ -78,8 +87,12 @@ test("doctor reports helper_llm OK when helper API key is set without leaking it
   expect(report.checks.find((c) => c.name === "helper_llm")).toEqual({
     name: "helper_llm",
     status: "OK",
-    detail: "set (model: gpt-5-mini, base_url: https://proxy.example/v1); used by `hostless` calls only",
+    detail:
+      "PROXY_KEY set (model: gpt-5-mini, base_url: https://proxy.example/v1; first_step=none, values=stand-in, continue=stand-in, answer=host); used by `hostless` calls only",
   });
+  writeFileSync(join(home, "hostless.toml"), "[jobs]\nanswer = 1\n");
+  const broken = await cli("doctor");
+  expect(broken.out).toContain("[FAIL] helper_llm");
 });
 
 test("doctor fails when Node.js is below 22 or TYPESAFE_API_KEY is missing", async () => {

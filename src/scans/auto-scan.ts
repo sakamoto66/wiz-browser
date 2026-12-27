@@ -289,7 +289,7 @@ async function filterCollectMatches(
       ...new Set(pool.filter((r) => r.storageGb === reqGb && r.price !== null && okPrice(r.price)).map((r) => r.name)),
     ];
   }
-  if (!helper) return [];
+  if (!helper || helper.jobs?.answer === "host") return [];
   const compact = pool.map((r) => `${r.name}: ${r.storageGb ?? "?"}GB, ${r.price ?? "?"}`).join("\n");
   const res = await helper.extractStructured({
     goal,

@@ -132,7 +132,7 @@ flowchart TD
 
 ### Layer 4: 軽量補助 LLM（`HelperPolicy`）
 
-`src/policies/helper.ts` の `FetchHelperPolicy` は、`browser_do` が `hostless: true` の呼び出しでだけ用意し（`executeDo`。`WIZ_BROWSER_HELPER_API_KEY` または `OPENAI_API_KEY` がなければ拒否）、MCP ホストへの往復なしに自律補完する。
+`src/policies/helper.ts` の `FetchHelperPolicy` は、`browser_do` が `hostless: true` の呼び出しでだけ用意し（`executeDo`。`hostless.toml` が指定するキー（既定は `OPENAI_API_KEY`）がなければ拒否）、MCP ホストへの往復なしに自律補完する。
 
 | メソッド | 呼び出し条件 | 役割 |
 | --- | --- | --- |

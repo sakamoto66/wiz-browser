@@ -17,7 +17,7 @@
 エージェントは `goal`、開始 `url`（または `playbook`）、必要に応じた `values` と `checks` を渡すだけです。`browser_do` は **1 回の呼び出し**で即座に **4 層エンジン**を動かします。決定論の事前事実抽出と `blur` 検証（Layer 1）、2 段階ゾーンルーティングと必要時 Vision を備えた Jev 並列知覚（Layer 2）、0-Jev の Fast-Path・一覧/レビュー/注文走査・Arbiter（Layer 3）、そして任意設定の純粋 `fetch` ベース OpenAI 互換 Helper LLM による入力値合成・停滞診断・中間再計画・構造化抽出（Layer 4）が協調します。Helper LLM を使うのは `hostless: true` の呼び出し（実験的）だけで、それ以外はホストエージェントに制御を返します。
 
 > [!NOTE]
-> **外部送信されるデータ:** wiz-browser が操作するページのテキスト・要素情報、および視覚フォールバック／視覚質問／`visual:` 検証時の viewport JPEG 画像は **Jev（TypeSafe API）** に送信されます（`profile` や `auth` でログイン済みのページも含みます）。`WIZ_BROWSER_HELPER_API_KEY` または `OPENAI_API_KEY` を設定した場合は、ページ本文の抜粋・URL・パスワード以外のフォームメタ情報もその OpenAI 互換 API に送信されます。詳細は[安全性とプライバシー](#安全性とプライバシー)を参照してください。
+> **外部送信されるデータ:** wiz-browser が操作するページのテキスト・要素情報、および視覚フォールバック／視覚質問／`visual:` 検証時の viewport JPEG 画像は **Jev（TypeSafe API）** に送信されます（`profile` や `auth` でログイン済みのページも含みます）。`hostless: true` の呼び出しでは、ページ本文の抜粋・URL・パスワード以外のフォームメタ情報が、代理ホストの LLM のサービス（OpenAI、または `hostless.toml` が指定する先）にも送信されます。詳細は[安全性とプライバシー](#安全性とプライバシー)を参照してください。
 
 ---
 
@@ -31,7 +31,7 @@
 ## 主な特徴
 
 - **1 コール実行、4 層制御。** 事前の計画往復やチェックリストの手書きは不要です。Jev が選べるのは観測済みの候補キーとホスト／Helper が渡した値だけで、コードが安全ガード・鮮度確認・停止条件を強制します。
-- **主導する側を呼び出しごとに選べる。** 既定はコーディングエージェント主導で、Helper LLM は呼びません。`hostless: true`（実験的）はその呼び出しを Layer 4 の Helper に任せます。`OPENAI_API_KEY`、またはほかの OpenAI 互換エンドポイントなら `WIZ_BROWSER_HELPER_BASE_URL` と `WIZ_BROWSER_HELPER_API_KEY` が必要です。
+- **主導する側を呼び出しごとに選べる。** 既定はコーディングエージェント主導で、Helper LLM は呼びません。`hostless: true`（実験的）は代理ホストの LLM がエージェントの代わりを務めます。`OPENAI_API_KEY` が必要で、ほかのサービスは [`hostless.toml`](docs/reference/configuration.ja.md#ホストなしの呼び出しhostlesstoml) で指定します。
 - **まず DOM、必要なときだけ Vision。** 通常の操作は DOM 構造だけで進みます。canvas や名前のないアイコンなど DOM に出ない要素は、Jev Vision が viewport JPEG から位置を探します。エージェントの LLM に画像は送りません。
 - **承認制の Playbook。** サイトの手順と facts を TOML で残し、承認して Git で共有できます。下書きは通常の実行に使いません。
 - **ブラウザを選べる。** Chrome はそのまま使えます。ほかの手元のブラウザやクラウドのブラウザは `browsers.json` で足します。
@@ -73,7 +73,7 @@ CLI は2つだけです。`wiz-browser mcp` がサーバーを起動し、`wiz-b
 - **Node.js 22** 以降
 - **Google Chrome**（または `chrome-headless-shell`。ほかは[ブラウザ](docs/reference/browsers.ja.md)を参照）
 - Jev（TypeSafe API）用の環境変数 **`TYPESAFE_API_KEY`**
-- 任意: `hostless` の呼び出し（実験的）用の環境変数 **`WIZ_BROWSER_HELPER_API_KEY`**（または **`OPENAI_API_KEY`**）
+- 任意: `hostless` の呼び出し（実験的）用の環境変数 **`OPENAI_API_KEY`**（または `hostless.toml` が指定するキー）
 
 ### 1. `TYPESAFE_API_KEY`（および任意の Helper LLM）を設定する
 
@@ -81,9 +81,7 @@ CLI は2つだけです。`wiz-browser mcp` がサーバーを起動し、`wiz-b
 echo 'export TYPESAFE_API_KEY=...' >> ~/.bashrc   # または ~/.zshrc
 # 任意: export TYPESAFE_MODEL=jev-1.16.0
 # 任意（`hostless: true` の呼び出し用）:
-# export WIZ_BROWSER_HELPER_API_KEY=...            # または OPENAI_API_KEY
-# export WIZ_BROWSER_HELPER_BASE_URL=https://api.openai.com/v1
-# export WIZ_BROWSER_HELPER_MODEL=gpt-4o-mini
+# export OPENAI_API_KEY=...   # ほかのサービスやモデルは ~/.wiz-browser/hostless.toml
 ```
 
 ### 2. `wiz-browser` を MCP サーバーとして追加する

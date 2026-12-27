@@ -17,7 +17,7 @@
 Your agent supplies the `goal`, starting `url` (or `playbook`), optional `values`, and optional `checks`. Inside `browser_do`, a **4-layer engine** runs immediately in **1 call**: deterministic pre-facts and `blur` verification (Layer 1), parallel Jev perception with 2-stage zone routing and on-demand Vision (Layer 2), zero-Jev fast-path rules, list/section scanners, and a deterministic arbiter (Layer 3), plus an optional `fetch`-based OpenAI-compatible Helper LLM for value synthesis, stall diagnosis, mid-run replanning, and structured extraction (Layer 4), used only by `hostless: true` calls (experimental). Otherwise control comes back to your host agent.
 
 > [!NOTE]
-> **Data sent externally:** The text, interactive elements, and (on visual fallback or `visual` Q&A/checks) viewport JPEG screenshots of operated pages are sent to **Jev (the TypeSafe API)**, including signed-in pages when using a saved `profile` or `auth`. If `WIZ_BROWSER_HELPER_API_KEY` or `OPENAI_API_KEY` is configured, page text excerpts, URLs, and non-password form metadata are also sent to that OpenAI-compatible endpoint. See [Safety and privacy](#safety-and-privacy).
+> **Data sent externally:** The text, interactive elements, and (on visual fallback or `visual` Q&A/checks) viewport JPEG screenshots of operated pages are sent to **Jev (the TypeSafe API)**, including signed-in pages when using a saved `profile` or `auth`. On `hostless: true` calls, page text excerpts, URLs, and non-password form metadata are also sent to the stand-in LLM's service (OpenAI, or what `hostless.toml` names). See [Safety and privacy](#safety-and-privacy).
 
 ---
 
@@ -31,7 +31,7 @@ Your agent supplies the `goal`, starting `url` (or `playbook`), optional `values
 ## Key features
 
 - **1-call execution, 4-layer control.** No mandatory planning round-trip or manual checklist authoring. Jev selects only from observed candidate keys and host/helper values; code enforces safety guards, freshness, and stopping conditions.
-- **You choose who is in charge, per call.** By default your coding agent is, and no helper LLM is called. `hostless: true` (experimental) hands the call to the Layer 4 helper; it needs `OPENAI_API_KEY`, or `WIZ_BROWSER_HELPER_API_KEY` with `WIZ_BROWSER_HELPER_BASE_URL` for another OpenAI-compatible endpoint.
+- **You choose who is in charge, per call.** By default your coding agent is, and no helper LLM is called. `hostless: true` (experimental) has a stand-in LLM do the agent's part; it needs `OPENAI_API_KEY`, or another service in [`hostless.toml`](docs/reference/configuration.md#hostless-calls-hostlesstoml).
 - **DOM first, Vision when needed.** Normal steps use structured DOM observation. If an element is on a canvas or unlabeled, Jev Vision locates it from a viewport JPEG. No images go to your agent's LLM.
 - **Approved playbooks.** Save steps and facts about a site as TOML, approve them, and share them through Git. Drafts are not used in normal runs.
 - **Your choice of browser.** Chrome works out of the box. Add other local or cloud browsers in `browsers.json`.
@@ -73,7 +73,7 @@ The CLI has two commands: `wiz-browser mcp` starts the server, and `wiz-browser 
 - **Node.js 22** or later
 - **Google Chrome** (or `chrome-headless-shell`; for others, see [Browsers](docs/reference/browsers.md))
 - **`TYPESAFE_API_KEY`** environment variable for Jev (TypeSafe API)
-- Optional: **`WIZ_BROWSER_HELPER_API_KEY`** (or **`OPENAI_API_KEY`**) for `hostless` calls (experimental)
+- Optional: **`OPENAI_API_KEY`** (or the key `hostless.toml` names) for `hostless` calls (experimental)
 
 ### 1. Set `TYPESAFE_API_KEY` (and optional Helper LLM)
 
@@ -81,9 +81,7 @@ The CLI has two commands: `wiz-browser mcp` starts the server, and `wiz-browser 
 echo 'export TYPESAFE_API_KEY=...' >> ~/.bashrc   # or ~/.zshrc
 # Optional: export TYPESAFE_MODEL=jev-1.16.0
 # Optional (for `hostless: true` calls):
-# export WIZ_BROWSER_HELPER_API_KEY=...            # or OPENAI_API_KEY
-# export WIZ_BROWSER_HELPER_BASE_URL=https://api.openai.com/v1
-# export WIZ_BROWSER_HELPER_MODEL=gpt-4o-mini
+# export OPENAI_API_KEY=...   # another service or model: ~/.wiz-browser/hostless.toml
 ```
 
 ### 2. Add `wiz-browser` as an MCP server

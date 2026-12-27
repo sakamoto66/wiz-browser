@@ -23,7 +23,7 @@
 | --- | --- |
 | ホストエージェント（コーディングエージェント） | `goal`、開始 `url`（または `playbook`）、`values`、`checks` を渡す。実サービスの変更をユーザーに確認する。`needs_value` / `stuck` / `needs_human` 時に介入し、結果を確かめてセッションを閉じる |
 | Jev（TypeSafe API、Layer 2） | 1回の並列呼び出しで `goal_done`・`has_blocker`・候補別 `score`（0〜4）・入力値の番号を選ぶ（操作候補が 34 件超のときは 2 段階ゾーンルーティングも実行）。画面の JPEG に対して `locateBox` / `askVisual` / `verifyVisualClaims` に答える |
-| Helper LLM（Layer 4、任意） | `hostless: true` の呼び出しが使う純粋 `fetch` の OpenAI 互換補助クライアント（`WIZ_BROWSER_HELPER_API_KEY` または `OPENAI_API_KEY` が必要）。不足値の合成、停滞診断、中間再計画、`extracted` 構造化抽出を担う。ほかの呼び出しでは使わず、ホストエージェントに制御を返す |
+| 代理ホストの LLM（Layer 4、任意） | `hostless: true` の呼び出しで、ホストエージェントと同じツールを使って代わりを務める OpenAI 互換の LLM。password 欄以外の不足値を入れ、次の一手を書き、`extracted` を返す。[`hostless.toml`](configuration.ja.md#ホストなしの呼び出しhostlesstoml) で設定する。ほかの呼び出しでは使わず、ホストエージェントに制御を返す |
 | wiz-browser（Layer 1・3） | 決定論 DOM 事前事実（`StepFacts`）、差分、9 ゾーン候補選定、入力後 `blur` 検証、0-Jev の Fast-Path・一覧/セクション走査、Arbiter、鮮度確認、`read_only`、`allow_domains` を担う |
 
 ## `browser_do`

@@ -239,34 +239,37 @@ export interface HelperExtractResult {
 
 export type HelperAnswerStatus = "success" | "not_found" | "not_allowed" | "failed";
 
-/** What the helper LLM sees when it stands in for the host after a stop (`hostless`). */
-export interface HelperStepInput {
-  /** The user's own goal, the same on every turn. */
-  goal: string;
-  stop: { status: string; why?: string; fields?: unknown };
-  page: { url: string; title: string; text: string; elements: string[] };
-  /** The whole page, when the last turn asked to read it. */
-  read?: { text: string; elements: string[]; links: string[] };
-  /** What happened since the last reply: the steps run, or why one was not. */
-  happened: string[];
-  attempts_left: number;
-  /** A guard was reached: no more steps or reads, the helper must answer now. */
-  finish_only: boolean;
+/** One chat message of the stand-in host's conversation (`hostless`), in the provider's own shape. */
+export type HelperMessage = Record<string, unknown>;
+
+export interface HelperToolDef {
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
 }
 
-export type HelperStep =
-  | { action: "do"; goal?: string; values?: Record<string, string>; url?: string; restart?: boolean }
-  | { action: "read" }
-  | { action: "finish"; status: HelperAnswerStatus; data: unknown[]; summary: string };
+export interface HelperReply {
+  /** The assistant message as it came, to be sent back with the next turn. */
+  message: HelperMessage;
+  /** `args` is null when the arguments were not a JSON object. */
+  calls: { id: string; name: string; args: Record<string, unknown> | null }[];
+}
 
-/** One earlier exchange of the same call; the helper keeps them all, as a host keeps its conversation. */
-export interface HelperTurn {
-  sent: HelperStepInput;
-  reply: HelperStep;
+/** Who does a job of a `hostless` call: the caller, or the stand-in host. */
+type JobOwner = "host" | "stand-in";
+
+export interface HelperJobs {
+  /** Who writes the first instruction; "none" runs the user's goal as it is. */
+  firstStep: JobOwner | "none";
+  values: JobOwner;
+  continue: JobOwner;
+  answer: JobOwner;
 }
 
 export interface HelperPolicy {
   readonly name: string;
+  /** Without it, the stand-in takes every job and the first instruction is the goal itself. */
+  readonly jobs?: HelperJobs;
   calls: ModelCall[];
   config(): Record<string, unknown>;
   synthesizeValues(input: HelperSynthesisInput): Promise<Record<string, string>>;
@@ -274,7 +277,7 @@ export interface HelperPolicy {
   replanMidRun(input: HelperReplanInput): Promise<HelperReplanAdvice>;
   extractStructured(input: HelperExtractInput): Promise<HelperExtractResult>;
   /** Without it, a `hostless` call ends at the loop's first stop. */
-  nextStep?(input: HelperStepInput, earlier: readonly HelperTurn[]): Promise<HelperStep>;
+  converse?(messages: readonly HelperMessage[], tools: readonly HelperToolDef[], only?: string): Promise<HelperReply>;
   close?(): Promise<void>;
 }
 

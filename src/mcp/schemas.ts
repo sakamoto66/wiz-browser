@@ -85,7 +85,12 @@ export const MCP_TOOLS: Tool[] = [
         hostless: {
           type: "boolean",
           description:
-            "Experimental, per call: a helper LLM supplies missing values, replans and returns `extracted` instead of you. Sends non-password page text to it; needs WIZ_BROWSER_HELPER_API_KEY or OPENAI_API_KEY.",
+            "Experimental, per call: a stand-in LLM does your part after a stop (values, next step, answer), as hostless.toml says. Sends non-password page text to it; needs its API key (default OPENAI_API_KEY).",
+        },
+        first_step: {
+          type: "string",
+          description:
+            'With `hostless` when hostless.toml sets jobs.first_step = "host": your own first instruction; `goal` stays the user\'s request.',
         },
       },
     },

@@ -12,14 +12,14 @@ import * as agent from "../agent/index.ts";
 import * as readonly from "../agent/readonly.ts";
 import type { Driver } from "../browser/driver.ts";
 import * as check from "../check/index.ts";
-import { CliExit, deps, type Hooks } from "../commands/context.ts";
+import type { Hooks } from "../commands/context.ts";
 import type { Recorder } from "../core/metrics.ts";
 import type { HelperPolicy, Page, Policy } from "../core/types.ts";
 import { memoryEnabled, memoryUseEnabled, SiteMemory } from "../storage/memory.ts";
-import { brokenPlaybooks, resolvePlaybookUrl } from "../storage/playbook.ts";
+import { brokenPlaybooks } from "../storage/playbook.ts";
 import * as session from "../storage/session.ts";
-import { firstCall, laterCall } from "./do-entry.ts";
-import { helperHost } from "./do-helper.ts";
+import { firstCall, laterCall, targetUrlFor } from "./do-entry.ts";
+import { helperFor, standInRun } from "./do-hostless.ts";
 import { recordHostInput, recordHostReply } from "./do-log.ts";
 import { addDelta, buildDoResult, snapshotSession } from "./do-result.ts";
 import { refreshFacts, siteKnowledge } from "./knowledge.ts";
@@ -38,14 +38,6 @@ import { executeSession } from "./session.ts";
 import type { DoInput, DoResult } from "./types.ts";
 
 const VISUAL_PREFIX = "visual:";
-
-/** The page this call opens before the loop: the start page on a restart, or a new `url`. */
-function targetUrlFor(input: DoInput, state: session.State): string | null {
-  const rawTargetUrl = input.restart ? state.start_url : input.url && input.url !== state.page?.url ? input.url : null;
-  return rawTargetUrl && !/^[A-Za-z][A-Za-z0-9+.-]*:/.test(rawTargetUrl)
-    ? resolvePlaybookUrl(rawTargetUrl, process.cwd(), { mustExist: true })
-    : rawTargetUrl;
-}
 
 /** What one attempt runs with. */
 interface AttemptDeps {
@@ -201,18 +193,6 @@ async function runAttempt(
   }
 }
 
-/** The helper LLM for a `hostless` call. A hosted call uses none: the caller plans and retries. */
-function helperFor(input: DoInput, signal: AbortSignal): HelperPolicy | null {
-  if (!input.hostless) return null;
-  const helper = deps.helper?.({ signal }) ?? null;
-  if (!helper) {
-    throw new CliExit(
-      "`hostless` needs WIZ_BROWSER_HELPER_API_KEY, or OPENAI_API_KEY for api.openai.com. Omit `hostless` to run without a helper LLM.",
-    );
-  }
-  return helper;
-}
-
 /** Attaches to the session's browser for one attempt and releases it, whatever happens. */
 async function driveSession(
   sid: string,
@@ -298,24 +278,19 @@ export async function executeDo(input: DoInput, hooksOverride?: Hooks, parentSig
         const loaded = session.load(sid);
         const state = loaded ? laterCall(loaded, input) : await firstCall(sid, input, hooks, signal);
         const before = snapshotSession(state);
-        const first = await driveSession(sid, input, state, signal, helper);
+        const drive = (next: DoInput, url?: string | null) => driveSession(sid, next, state, signal, helper, url);
         const hosted = helper
-          ? await helperHost(
-              {
-                sid,
-                state,
-                helper,
-                signal,
-                run: async (next) => {
-                  // The helper's `url` also holds on a restart: it opens that page with a fresh budget.
-                  const url = targetUrlFor(next.url ? { ...next, restart: false } : next, state);
-                  laterCall(state, next);
-                  return await driveSession(sid, next, state, signal, helper, url);
-                },
-              },
-              first,
-            )
-          : { result: first };
+          ? await standInRun({
+              sid,
+              input,
+              state,
+              helper,
+              signal,
+              drive,
+              report: (result, since) => replyFor(sid, state, since, result),
+              snapshot: () => snapshotSession(state),
+            })
+          : { result: await drive(input) };
         const agentResult = hosted.result;
         const result = replyFor(sid, state, before, agentResult);
         if (hosted.answer) result.answer = hosted.answer;

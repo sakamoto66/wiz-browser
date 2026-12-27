@@ -21,7 +21,6 @@ export default defineConfig({
       TYPESAFE_API_KEY: "",
       CLOUDFLARE_API_TOKEN: "",
       OPENAI_API_KEY: "",
-      WIZ_BROWSER_HELPER_API_KEY: "",
     },
     testTimeout: 60_000,
     hookTimeout: 60_000,

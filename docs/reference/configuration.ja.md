@@ -8,11 +8,11 @@
 
 | 範囲 | パス | 内容 |
 | --- | --- | --- |
-| ユーザー | `~/.wiz-browser/`（`WIZ_BROWSER_HOME` で変更） | `browsers.json`、`playbooks/`、`playbooks-state/`、`memory/`、`runs/`（ログ）、`state/`（開いているセッション、保存プロファイル、保存ログイン） |
+| ユーザー | `~/.wiz-browser/`（`WIZ_BROWSER_HOME` で変更） | `browsers.json`、`hostless.toml`、`playbooks/`、`playbooks-state/`、`memory/`、`runs/`（ログ）、`state/`（開いているセッション、保存プロファイル、保存ログイン） |
 | プロジェクト | 作業ディレクトリから上にたどって最も近い `.wiz-browser/` | Git で共有する `browsers.json` と `playbooks/`。Git の対象外にするプロジェクト分の `memory/` と `playbooks-state/` |
 
 - 保存プロファイル、保存ログイン、実行ログは、プロジェクトには書きません。
-- API キー（`TYPESAFE_API_KEY`、`WIZ_BROWSER_HELPER_API_KEY`、`OPENAI_API_KEY`）は環境変数からだけ読みます。保存せず、`.env` も読みません。
+- API キー（`TYPESAFE_API_KEY`、`OPENAI_API_KEY`、`hostless.toml` が指定する変数）は環境変数からだけ読みます。保存せず、`.env` も読みません。
 - 30日より古い実行フォルダは、セッションの開始時に1日1回まで消します（`WIZ_BROWSER_RUNS_KEEP_DAYS`）。対象は、名前が日時のフォルダだけです。
 
 ## セッションとログイン
@@ -43,16 +43,45 @@ browser_do(auth: "work", goal: "...", url: "https://example.com/")
 
 `browser_do` を `session` 省略かつ `url` または `playbook` 付きで呼ぶと、固有の ID を持つ新しいセッションを開いて返答の `session` で返します。以後の操作（同じセッション内での遷移・読み取り・操作・検証・調査・終了）ではその ID を渡してください。新規開始以外で `session` を省略するとエラーになります。明示的に `session` 名（英数字・`_`・`-` の1〜40文字）を付けることもできます。ブラウザ、状態、タブはセッションごとに分かれます。同じセッションへの呼び出しは1つずつ実行し、別プロセスがロック中のセッションは busy エラーになります。セッションは MCP サーバーと一緒に終わります。
 
+## ホストなしの呼び出し（`hostless.toml`）
+
+`hostless: true`（実験的）の呼び出しでは、停止のあと代理ホストの LLM がエージェントの代わりを務めます。使えるツールは同じで、足りない値と次の一手を書き、ページを読み、回答を `extracted` で返します。あなたの操作が要るもの（保存したログイン、ウィンドウの表示、承認、`allow_controls`）と、ほかのセッションやサイトに関わるものは拒否します。`needs_human` と `uncertain` は必ずあなたに返します。password 欄以外のページ本文が、代理ホストのサービスに送られます。
+
+ファイルがなければ、OpenAI の `gpt-4o-mini` を `OPENAI_API_KEY` で使います。`~/.wiz-browser/hostless.toml` とプロジェクトの `.wiz-browser/hostless.toml` で変えられ、同じ項目はプロジェクトが優先します。`[services]` はユーザー側のファイルからだけ読みます。リポジトリが API キーやページを別の宛先に送らせないためです。
+
+```toml
+[services.openrouter]
+base_url = "https://openrouter.ai/api/v1"
+api_key_env = "OPENROUTER_API_KEY"   # キーではなく環境変数の名前
+
+[stand_in]
+service = "openrouter"
+model = "openai/gpt-6-luna"
+reasoning_effort = "medium"          # none / low / medium / high
+
+[jobs]
+first_step = "none"                  # host / stand-in / none
+values     = "stand-in"              # host / stand-in
+continue   = "stand-in"
+answer     = "stand-in"
+```
+
+| 仕事 | 代理ホストがすること | `host` のとき |
+| --- | --- | --- |
+| `first_step` | `stand-in`：最初の指示を書く。`none`（既定）：goal をそのまま実行する | `browser_do` の `first_step` にあなたの指示を渡す。`goal` は依頼の原文 |
+| `values` | `needs_value` の値を入れる | `needs_value` を返す |
+| `continue` | `stuck`・`blocked`・`budget`・`escalate`・`read_only`・`jev_failed` のあとの一手を書く | その停止を返す |
+| `answer` | `done` のあとページを確かめ、状態とデータを返す | `done` を返すので、あなたが読む |
+
+OpenAI に直接送る場合は、tools と推論の併用を拒否されるため、代理ホストは推論なしで動きます。
+
 ## 環境変数
 
 | 変数 | 既定値 | 用途 |
 | --- | --- | --- |
 | `TYPESAFE_API_KEY` | *(`browser_do`、`browser_read` の `visual`、`visual:` 検証、`doctor --vision` で必須)* | Jev（TypeSafe API）のキー。環境変数のみから読み、`.env` からは読まない |
 | `TYPESAFE_MODEL` | `jev-1.16.0` | TypeSafe API に送るモデル名 |
-| `WIZ_BROWSER_HELPER_API_KEY` | *(任意。未設定時は、送り先が `api.openai.com` の場合だけ `OPENAI_API_KEY` を使う)* | Layer 4 Helper LLM（`src/policies/helper.ts`、純粋 `fetch`）用 API キー。使うのは `hostless: true` の呼び出しだけで、キーがなければその呼び出しは拒否する。`.env` からは読まない |
-| `OPENAI_API_KEY` | *(任意。`WIZ_BROWSER_HELPER_API_KEY` 未設定時のフォールバック)* | `WIZ_BROWSER_HELPER_API_KEY` 未設定時に Layer 4 Helper LLM が使う API キー。`https://api.openai.com` にだけ送る。`WIZ_BROWSER_HELPER_BASE_URL` を別の送り先にする場合は `WIZ_BROWSER_HELPER_API_KEY` を設定する |
-| `WIZ_BROWSER_HELPER_BASE_URL` | `https://api.openai.com/v1` | Layer 4 の OpenAI 互換 `/chat/completions` リクエスト先ベース URL |
-| `WIZ_BROWSER_HELPER_MODEL` | `gpt-4o-mini` | Layer 4 Helper LLM に送るモデル名 |
+| `OPENAI_API_KEY` | *(`hostless: true` の呼び出し用)* | [`hostless.toml`](#ホストなしの呼び出しhostlesstoml) の既定のサービス（OpenAI）の API キー。`.env` は読みません |
 | `WIZ_BROWSER_HOME` | `~/.wiz-browser` | ユーザーデータ保存先（`playbooks/`, `playbooks-state/`, `memory/`, `runs/`, `state/`） |
 | `WIZ_BROWSER_LOG` | `~/.wiz-browser/runs/<stamp>/<name>.jsonl` | 実行ログ（JSONL）の出力先ファイルパスを上書き（既定は `runs/` 配下に実行ごとのフォルダを作成） |
 | `WIZ_BROWSER_RUNS_KEEP_DAYS` | `30` | 新規 `browser_do` 時にこの日数より古いログフォルダを 1 日 1 回自動削除（`0` で無期限保持） |

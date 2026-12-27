@@ -97,7 +97,7 @@ export async function runAgent(
     visits: number,
     reason: string,
   ): Promise<AgentResult | "retry"> => {
-    if (helper) {
+    if (helper && helper.jobs?.continue !== "host") {
       const l4 = await maybeStallAndReplan(run, state, helper, step, acts, facts, visits, diagnosedThisStall, true);
       diagnosedThisStall = l4.diagnosed;
       if (l4.done) return l4.done;
@@ -199,7 +199,7 @@ export async function runAgent(
         continue;
       }
 
-      if (helper) {
+      if (helper && helper.jobs?.continue !== "host") {
         const l4 = await maybeStallAndReplan(
           run,
           state,

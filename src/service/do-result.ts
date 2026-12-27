@@ -20,7 +20,7 @@ export const OUTCOME_STATUS: Record<string, DoStatus> = {
   [agent.JEV_FAILED]: "jev_failed",
 };
 
-export function summarizeActions(history: HistoryEntry[], sinceIndex: number): string[] {
+function summarizeActions(history: HistoryEntry[], sinceIndex: number): string[] {
   return history.slice(sinceIndex).map((h) => {
     const label = h.action ? JSON.stringify(String(h.action).slice(0, 50)) : "";
     const op = String(h.operation ?? h.kind ?? "").toUpperCase();

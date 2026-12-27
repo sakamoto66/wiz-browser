@@ -64,6 +64,8 @@ export interface DoInput {
   close?: boolean;
   /** Experimental: this call uses the helper LLM instead of coming back to the caller. */
   hostless?: boolean;
+  /** `hostless` with jobs.first_step = "host": the caller's first instruction. `goal` stays the user's request. */
+  first_step?: string;
 }
 
 export type DoStatus =

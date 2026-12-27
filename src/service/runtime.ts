@@ -7,7 +7,7 @@
 import { CliExit, deps, getContext, type Hooks, initDefaultHelper, initDefaultPolicy } from "../commands/context.ts";
 import { Recorder } from "../core/metrics.ts";
 import { type Policy, PolicyError } from "../core/types.ts";
-import { createHelperFromEnv } from "../policies/helper.ts";
+import { createHelper } from "../policies/helper.ts";
 import { JevPolicy } from "../policies/jev.ts";
 import { loadPlaybook, notFoundMessage, type Playbook } from "../storage/playbook.ts";
 import { canWriteRecorder } from "./session-ops.ts";
@@ -48,7 +48,7 @@ export { requireActiveSession, saveActiveSession, useSession } from "./session-u
 export { validateUploadPath } from "./upload-path.ts";
 
 initDefaultPolicy((options) => new JevPolicy(options));
-initDefaultHelper((options) => createHelperFromEnv(options));
+initDefaultHelper((options) => createHelper(options));
 
 export function jevDiagnostic(error: Error): { jev?: Record<string, unknown> } {
   return error instanceof PolicyError && error.diagnostic ? { jev: error.diagnostic } : {};

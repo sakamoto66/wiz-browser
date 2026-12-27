@@ -1,16 +1,21 @@
 /** One `hostless` browser_do and its close, the way the shipped server runs them, for the research runners. */
 
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Hooks } from "../../src/commands/context.ts";
 import { describeError } from "../../src/core/format.ts";
 import { summarize } from "../../src/core/metrics.ts";
 import type { ModelCall } from "../../src/core/types.ts";
+import { home as userHome } from "../../src/core/workspace.ts";
+import { HOSTLESS_FILE } from "../../src/policies/helper-config.ts";
 import { executeDo } from "../../src/service/do.ts";
 import { enablePersistentMode } from "../../src/service/index.ts";
 import { executeSession } from "../../src/service/session.ts";
 import type { DoInput, DoResult } from "../../src/service/types.ts";
+
+/** The hostless.toml a measurement runs with; default: the user's. */
+const HOSTLESS_CONFIG = "WIZ_BROWSER_RESEARCH_HOSTLESS";
 
 /**
  * Sets the process up as the MCP server's session process: connections are kept between calls, so a session on a
@@ -19,7 +24,9 @@ import type { DoInput, DoResult } from "../../src/service/types.ts";
  */
 export function isolate(): void {
   enablePersistentMode(true);
+  const given = process.env[HOSTLESS_CONFIG] || join(userHome(), HOSTLESS_FILE);
   const home = mkdtempSync(join(tmpdir(), "wiz-hostless-"));
+  if (existsSync(given)) copyFileSync(given, join(home, HOSTLESS_FILE));
   process.env.WIZ_BROWSER_HOME = home;
   process.env.WIZ_BROWSER_MEMORY = "0";
   process.chdir(home);

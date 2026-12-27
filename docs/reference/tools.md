@@ -23,7 +23,7 @@ Omitting `session` on `browser_do` with `url` or `playbook` opens a new session 
 | --- | --- |
 | Host agent (your coding agent) | Sets the `goal`, starting `url` (or `playbook`), `values`, and `checks`; confirms real-service changes with the user; intervenes on `needs_value` / `stuck` / `needs_human` when needed; verifies and closes the session |
 | Jev (TypeSafe API, Layer 2) | Evaluates `goal_done`, `has_blocker`, per-candidate `score` (0–4), and value choices in 1 parallel call (plus 2-stage zone routing when usable controls exceed 34); answers Vision `locateBox` / `askVisual` / `verifyVisualClaims` on viewport JPEGs |
-| Helper LLM (Layer 4, optional) | Pure-`fetch` OpenAI-compatible helper used by `hostless: true` calls, with `WIZ_BROWSER_HELPER_API_KEY` or `OPENAI_API_KEY`: synthesizes missing non-password field values, diagnoses stalls, replans mid-run, and extracts `extracted` structured answers. Other calls do not use it and come back to the host agent |
+| Stand-in LLM (Layer 4, optional) | An OpenAI-compatible LLM that does the host agent's part on `hostless: true` calls, with the same tools: fills missing non-password values, writes the next step and returns `extracted`. Set up in [`hostless.toml`](configuration.md#hostless-calls-hostlesstoml). Other calls do not use it and come back to the host agent |
 | wiz-browser (Layers 1 & 3) | Computes deterministic DOM pre-facts (`StepFacts`), diffs, 9-zone candidate filtering, blur-revert verification, 0-Jev fast-paths and list/section scans, policy arbitration, freshness checks, `read_only`, and `allow_domains` |
 
 ## `browser_do`

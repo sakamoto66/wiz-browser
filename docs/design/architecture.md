@@ -108,4 +108,4 @@ flowchart LR
 
 - セッション用プロセスは 1 つなので、あるセッションでの異常終了が、ほかのセッションも終わらせる。
 - ページ本文は信頼しないデータとして渡すが、外部モデルがページ内の文に影響されないことまでは保証しない。
-- Layer 4（`FetchHelperPolicy`）は `browser_do` の `hostless: true` の呼び出しでだけ有効になる（`WIZ_BROWSER_HELPER_API_KEY` または `OPENAI_API_KEY` が必要）。ほかの呼び出しはホストエージェントに制御を返す（`needs_value` / `stuck`）。
+- Layer 4（`FetchHelperPolicy`）は `browser_do` の `hostless: true` の呼び出しでだけ有効になる（`hostless.toml` が指定するキー、既定は `OPENAI_API_KEY` が必要）。ほかの呼び出しはホストエージェントに制御を返す（`needs_value` / `stuck`）。

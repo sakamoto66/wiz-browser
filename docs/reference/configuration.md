@@ -8,11 +8,11 @@ Where wiz-browser keeps things, how sessions and sign-in work, environment varia
 
 | Scope | Path | Contents |
 | --- | --- | --- |
-| User | `~/.wiz-browser/` (or `WIZ_BROWSER_HOME`) | `browsers.json`, `playbooks/`, `playbooks-state/`, `memory/`, `runs/` (logs), `state/` (open sessions, saved profiles, saved logins) |
-| Project | The nearest `.wiz-browser/` from the working directory up | `browsers.json` and `playbooks/`, shared through Git; `memory/` and `playbooks-state/` of the project, kept out of Git |
+| User | `~/.wiz-browser/` (or `WIZ_BROWSER_HOME`) | `browsers.json`, `hostless.toml`, `playbooks/`, `playbooks-state/`, `memory/`, `runs/` (logs), `state/` (open sessions, saved profiles, saved logins) |
+| Project | The nearest `.wiz-browser/` from the working directory up | `browsers.json`, `hostless.toml` and `playbooks/`, shared through Git; `memory/` and `playbooks-state/` of the project, kept out of Git |
 
 - Saved profiles, saved logins and run logs are never written to the project.
-- API keys (`TYPESAFE_API_KEY`, `WIZ_BROWSER_HELPER_API_KEY`, `OPENAI_API_KEY`) are read from the environment only. They are never stored, and `.env` is not read.
+- API keys (`TYPESAFE_API_KEY`, `OPENAI_API_KEY`, and the variables `hostless.toml` names) are read from the environment only. They are never stored, and `.env` is not read.
 - Run folders older than 30 days are removed when a session starts, at most once a day (`WIZ_BROWSER_RUNS_KEEP_DAYS`). Only folders named by a timestamp are touched.
 
 ## Sessions and sign-in
@@ -43,16 +43,45 @@ browser_do(auth: "work", goal: "...", url: "https://example.com/")
 
 Calling `browser_do` with `url` or `playbook` and without `session` opens a new session with its own unique id and returns it in `session`. Pass that id on every follow-up call (including navigating in the same session, reading, acting, verifying, inspecting, and closing); omitting `session` without starting a new session returns an error. You can also give an explicit `session` name (1–40 letters, digits, `_` or `-`). Each has its own browser, state and tab. Calls on the same session run one at a time, and a session locked by another process fails with a busy error. Sessions end with the MCP server.
 
+## Hostless calls (`hostless.toml`)
+
+With `hostless: true` (experimental), a stand-in LLM takes your agent's part after a stop, with the same tools: it writes missing values and the next step, reads pages, and returns the answer in `extracted`. What needs you (a saved login, a shown window, approvals, `allow_controls`) and what concerns other sessions or sites is refused. `needs_human` and `uncertain` always come back to you. Non-password page text is sent to the stand-in's service.
+
+Without a file it uses OpenAI, `gpt-4o-mini` and `OPENAI_API_KEY`. `~/.wiz-browser/hostless.toml` and the project's `.wiz-browser/hostless.toml` change that, and the project's keys win. `[services]` is read from the user's file only, so a repository cannot send your key or your pages elsewhere.
+
+```toml
+[services.openrouter]
+base_url = "https://openrouter.ai/api/v1"
+api_key_env = "OPENROUTER_API_KEY"   # the variable's name, never the key
+
+[stand_in]
+service = "openrouter"
+model = "openai/gpt-6-luna"
+reasoning_effort = "medium"          # none, low, medium or high
+
+[jobs]
+first_step = "none"                  # host, stand-in or none
+values     = "stand-in"              # host or stand-in
+continue   = "stand-in"
+answer     = "stand-in"
+```
+
+| Job | What the stand-in does | With `host` |
+| --- | --- | --- |
+| `first_step` | `stand-in`: writes the first instruction. `none` (default): your goal runs as it is | `browser_do` takes your instruction in `first_step`; `goal` stays the request |
+| `values` | Fills the values of `needs_value` | `needs_value` comes back |
+| `continue` | Writes the next step after `stuck`, `blocked`, `budget`, `escalate`, `read_only` and `jev_failed` | The stop comes back |
+| `answer` | Checks the page after `done` and returns status and data | `done` comes back, and you read the answer |
+
+OpenAI's own address refuses tools together with reasoning, so there the stand-in's turns run without it.
+
 ## Environment variables
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `TYPESAFE_API_KEY` | *(required for `browser_do`, `visual` mode of `browser_read`, `visual:` checks, and `doctor --vision`)* | Jev (TypeSafe API) key. Read only from the environment, never from `.env` |
 | `TYPESAFE_MODEL` | `jev-1.16.0` | Model name sent to the TypeSafe API |
-| `WIZ_BROWSER_HELPER_API_KEY` | *(optional; falls back to `OPENAI_API_KEY` for `api.openai.com` only)* | API key for the Layer 4 Helper LLM (`src/policies/helper.ts` via pure `fetch`), used by `hostless: true` calls only. Without a key those calls are refused. Never read from `.env` |
-| `OPENAI_API_KEY` | *(optional fallback if `WIZ_BROWSER_HELPER_API_KEY` is unset)* | API key used by Layer 4 Helper LLM when `WIZ_BROWSER_HELPER_API_KEY` is not set. Sent to `https://api.openai.com` only: with another `WIZ_BROWSER_HELPER_BASE_URL`, set `WIZ_BROWSER_HELPER_API_KEY` |
-| `WIZ_BROWSER_HELPER_BASE_URL` | `https://api.openai.com/v1` | Base URL for Layer 4 OpenAI-compatible `/chat/completions` requests |
-| `WIZ_BROWSER_HELPER_MODEL` | `gpt-4o-mini` | Model name sent to the Layer 4 Helper LLM endpoint |
+| `OPENAI_API_KEY` | *(for `hostless: true` calls)* | API key of the default service of [`hostless.toml`](#hostless-calls-hostlesstoml), sent to OpenAI. Never read from `.env` |
 | `WIZ_BROWSER_HOME` | `~/.wiz-browser` | User data root (`playbooks/`, `playbooks-state/`, `memory/`, `runs/`, `state/`) |
 | `WIZ_BROWSER_LOG` | `~/.wiz-browser/runs/<stamp>/<name>.jsonl` | Override the JSONL run log file path (default creates a timestamped folder under `runs/`) |
 | `WIZ_BROWSER_RUNS_KEEP_DAYS` | `30` | New sessions remove run folders older than this many days (at most once a day; `0` keeps all) |

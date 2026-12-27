@@ -1,33 +1,35 @@
 /**
  * Layer 4 OpenAI-compatible pure-`fetch` helper client (`FetchHelperPolicy` & `createHelperFromEnv`).
- * Env-configured only (never reads `.env`), strips password fields, never sends cookies or StorageState,
+ * Configured by hostless.toml with the key from the environment (never `.env`), strips password fields, never sends
+ * cookies or StorageState,
  * and blocks live calls under `VITEST` unless an explicit `fetch` stub is provided.
  */
 
 import { Agent, fetch as undiciFetch } from "undici";
-import { sleepAbortable, toJson } from "../core/format.ts";
+import { toJson } from "../core/format.ts";
 import {
   type HelperExtractInput,
   type HelperExtractResult,
+  type HelperJobs,
+  type HelperMessage,
   type HelperPolicy,
   type HelperReplanAdvice,
   type HelperReplanInput,
+  type HelperReply,
   type HelperStallInput,
-  type HelperStep,
-  type HelperStepInput,
   type HelperSynthesisInput,
-  type HelperTurn,
+  type HelperToolDef,
   type ModelCall,
   modelCall,
   PolicyError,
   type ZoneKind,
 } from "../core/types.ts";
 import { groundedValues } from "./grounded.ts";
-import { firstObject, parseStep, STEP_PROMPT, stepMessages } from "./helper-step.ts";
+import { DEFAULT_BASE_URL, DEFAULT_EFFORT, DEFAULT_MODEL, loadHelperConfig } from "./helper-config.ts";
+import { type HelperFetch, jsonObject, postWithRetry } from "./helper-transport.ts";
 
-const DEFAULT_BASE_URL = "https://api.openai.com/v1";
-const DEFAULT_MODEL = "gpt-4o-mini";
-const TIMEOUT_MS = 30_000;
+/** A turn of the stand-in host reasons before it answers, so it may take longer than the other calls. */
+const CONVERSE_TIMEOUT_MS = 120_000;
 export const PASSWORD_FIELD_RE = /password|passwd|パスワード/i;
 
 const VALID_ZONES = new Set<ZoneKind>([
@@ -42,37 +44,19 @@ const VALID_ZONES = new Set<ZoneKind>([
   "FOOTER",
 ]);
 
-export type HelperFetch = (
-  url: string,
-  init: {
-    method: string;
-    headers: Record<string, string>;
-    body: string;
-    signal: AbortSignal;
-  },
-) => Promise<{ status: number; json(): Promise<unknown> }>;
+export type { HelperFetch };
 
 export interface HelperOptions {
-  apiKey?: string;
+  apiKey: string;
   baseUrl?: string;
   model?: string;
+  effort?: string;
+  jobs?: HelperJobs;
   fetch?: HelperFetch;
   signal?: AbortSignal;
 }
 
 const OPENAI_URL_RE = /^https:\/\/api\.openai\.com(\/|$)/i;
-
-export function helperBaseUrl(given?: string): string {
-  const base = given?.trim() || process.env.WIZ_BROWSER_HELPER_BASE_URL?.trim() || DEFAULT_BASE_URL;
-  return base.replace(/\/+$/, "");
-}
-
-/** The key for `baseUrl`. OPENAI_API_KEY is sent to OpenAI only: any other address has to bring its own key. */
-export function helperApiKey(baseUrl: string): string {
-  const own = process.env.WIZ_BROWSER_HELPER_API_KEY?.trim();
-  if (own) return own;
-  return OPENAI_URL_RE.test(baseUrl) ? (process.env.OPENAI_API_KEY?.trim() ?? "") : "";
-}
 
 function isPasswordField(field: { label: string; role?: string }): boolean {
   if (field.role === "password") return true;
@@ -89,26 +73,26 @@ function unwrapScalars(items: unknown[]): unknown[] {
   });
 }
 
-function abortError(signal: AbortSignal): Error {
-  return signal.reason instanceof Error ? signal.reason : new PolicyError("Helper request aborted by shutdown.");
-}
-
 export class FetchHelperPolicy implements HelperPolicy {
   readonly name = "helper";
   calls: ModelCall[] = [];
   readonly apiKey: string;
   readonly baseUrl: string;
   readonly model: string;
+  readonly effort: string;
+  readonly jobs?: HelperJobs;
   private readonly fetchJson: HelperFetch;
   private readonly agent: Agent | null;
   private readonly signal?: AbortSignal;
 
-  constructor(options: HelperOptions = {}) {
-    this.baseUrl = helperBaseUrl(options.baseUrl);
-    const apiKey = options.apiKey?.trim() || helperApiKey(this.baseUrl);
+  constructor(options: HelperOptions) {
+    const apiKey = options.apiKey.trim();
     if (!apiKey) throw new PolicyError("Helper API key is not set.");
     this.apiKey = apiKey;
-    this.model = options.model?.trim() || process.env.WIZ_BROWSER_HELPER_MODEL?.trim() || DEFAULT_MODEL;
+    this.baseUrl = (options.baseUrl?.trim() || DEFAULT_BASE_URL).replace(/\/+$/, "");
+    this.model = options.model?.trim() || DEFAULT_MODEL;
+    this.effort = options.effort ?? DEFAULT_EFFORT;
+    this.jobs = options.jobs;
     this.signal = options.signal;
 
     if (options.fetch) {
@@ -250,34 +234,72 @@ STRICT SCHEMA RULES:
     return { status, retrieved_data };
   }
 
-  async nextStep(input: HelperStepInput, earlier: readonly HelperTurn[]): Promise<HelperStep> {
-    // The stand-in host: it keeps the conversation, gets to reason and has no output limit of ours, as a host.
-    return parseStep(await this.jsonChat("next_step", STEP_PROMPT, stepMessages(input, earlier), null, "low"));
+  /**
+   * One turn of the stand-in host: it keeps the conversation, calls the host's tools, gets to reason and has no
+   * output limit of ours, as a host. `only` forces that tool.
+   */
+  async converse(
+    messages: readonly HelperMessage[],
+    tools: readonly HelperToolDef[],
+    only?: string,
+  ): Promise<HelperReply> {
+    // OpenAI's own chat completions refuses function tools together with reasoning.
+    const effort = OPENAI_URL_RE.test(this.baseUrl) ? "none" : this.effort;
+    const body = {
+      model: this.model,
+      messages,
+      tools: tools.map((tool) => ({ type: "function", function: tool })),
+      ...(only ? { tool_choice: { type: "function", function: { name: only } } } : {}),
+      ...(this.reasons() ? { reasoning_effort: effort } : { temperature: 0 }),
+    };
+    const message = await this.chat("next_step", body, CONVERSE_TIMEOUT_MS);
+    const raw = Array.isArray(message.tool_calls) ? (message.tool_calls as HelperMessage[]) : [];
+    const calls = raw.map((call) => {
+      const fn = (call.function ?? {}) as { name?: unknown; arguments?: unknown };
+      const args = typeof fn.arguments === "string" && fn.arguments.trim() ? jsonObject(fn.arguments) : {};
+      return { id: String(call.id ?? ""), name: String(fn.name ?? ""), args };
+    });
+    if (!calls.length && !String(message.content ?? "").trim()) {
+      throw new PolicyError("Helper returned an empty response.");
+    }
+    // Sent back as it came: a reasoning model continues from what its message carries.
+    return { message, calls };
+  }
+
+  /** GPT-5 and later, also under a provider prefix ("openai/…"): reasoning tokens would eat a small output limit. */
+  private reasons(): boolean {
+    return /(^|\/)gpt-[5-9]/i.test(this.model);
   }
 
   private async jsonChat(
     purpose: string,
     system: string,
-    user: string | { role: string; content: string }[],
-    maxTokens: number | null,
-    effort: "none" | "low" = "none",
+    user: string,
+    maxTokens: number,
   ): Promise<Record<string, unknown>> {
-    // GPT-5 and later, also under a provider prefix ("openai/…"): reasoning tokens would eat the small output limit.
-    const isReasoningGpt = /(^|\/)gpt-[5-9]/i.test(this.model);
-    const body: Record<string, unknown> = {
+    const message = await this.chat(purpose, {
       model: this.model,
       messages: [
         { role: "system", content: system },
-        ...(typeof user === "string" ? [{ role: "user", content: user }] : user),
+        { role: "user", content: user },
       ],
       response_format: { type: "json_object" },
-      ...(isReasoningGpt
-        ? { max_completion_tokens: maxTokens ?? undefined, reasoning_effort: effort }
-        : { max_tokens: maxTokens ?? undefined, temperature: 0 }),
-    };
+      ...(this.reasons()
+        ? { max_completion_tokens: maxTokens, reasoning_effort: "none" }
+        : { max_tokens: maxTokens, temperature: 0 }),
+    });
+    const content = typeof message.content === "string" ? message.content : "";
+    if (!content.trim()) throw new PolicyError("Helper returned an empty response.");
+    const parsed = jsonObject(content);
+    if (!parsed) throw new PolicyError("Invalid Helper JSON response.");
+    return parsed;
+  }
 
+  /** Posts one chat completion, counts its tokens and gives the assistant message. */
+  private async chat(purpose: string, body: Record<string, unknown>, timeoutMs?: number): Promise<HelperMessage> {
     const started = performance.now();
-    const json = await this.postWithRetry(`${this.baseUrl}/chat/completions`, toJson(body));
+    const url = `${this.baseUrl}/chat/completions`;
+    const json = await postWithRetry(this.fetchJson, url, this.apiKey, toJson(body), this.signal, timeoutMs);
     const latencyMs = Math.round(performance.now() - started);
     const obj = json && typeof json === "object" && !Array.isArray(json) ? (json as Record<string, unknown>) : {};
     const usage = (obj.usage && typeof obj.usage === "object" ? obj.usage : {}) as Record<string, unknown>;
@@ -287,60 +309,15 @@ STRICT SCHEMA RULES:
 
     const choices = Array.isArray(obj.choices) ? obj.choices : [];
     const first = choices[0] && typeof choices[0] === "object" ? (choices[0] as Record<string, unknown>) : {};
-    const message =
-      first.message && typeof first.message === "object" ? (first.message as Record<string, unknown>) : {};
-    const content = typeof message.content === "string" ? message.content : "";
-    if (!content.trim()) throw new PolicyError("Helper returned an empty response.");
-    try {
-      const parsed = JSON.parse(firstObject(content));
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-        throw new PolicyError("Helper JSON response must be an object.");
-      }
-      return parsed as Record<string, unknown>;
-    } catch (error) {
-      if (error instanceof PolicyError) throw error;
-      throw new PolicyError("Invalid Helper JSON response.");
-    }
-  }
-
-  private async postWithRetry(url: string, body: string): Promise<unknown> {
-    const headers: Record<string, string> = {
-      Authorization: `Bearer ${this.apiKey}`,
-      "Content-Type": "application/json",
-    };
-    for (let attempt = 0; attempt < 3; attempt++) {
-      if (this.signal?.aborted) throw abortError(this.signal);
-      const signal = this.signal
-        ? AbortSignal.any([AbortSignal.timeout(TIMEOUT_MS), this.signal])
-        : AbortSignal.timeout(TIMEOUT_MS);
-      let response: Awaited<ReturnType<HelperFetch>>;
-      try {
-        response = await this.fetchJson(url, { method: "POST", headers, body, signal });
-      } catch {
-        if (this.signal?.aborted) throw abortError(this.signal);
-        throw new PolicyError("Helper connection failed.");
-      }
-      if (this.signal?.aborted) throw abortError(this.signal);
-      if ([429, 503, 529].includes(response.status) && attempt < 2) {
-        await sleepAbortable(500 * 2 ** attempt, this.signal);
-        if (this.signal?.aborted) throw abortError(this.signal);
-        continue;
-      }
-      if (response.status >= 400) {
-        throw new PolicyError(`Helper returned HTTP ${response.status}.`, { http_status: response.status });
-      }
-      try {
-        return await response.json();
-      } catch {
-        if (this.signal?.aborted) throw abortError(this.signal);
-        throw new PolicyError("Invalid Helper response payload.");
-      }
-    }
-    throw new PolicyError("Helper unavailable.");
+    return first.message && typeof first.message === "object" ? (first.message as HelperMessage) : {};
   }
 }
 
-export function createHelperFromEnv(options: { signal?: AbortSignal } = {}): HelperPolicy | null {
-  if (!helperApiKey(helperBaseUrl())) return null;
-  return new FetchHelperPolicy(options);
+/** The helper hostless.toml describes, or null when the variable it names holds no key. */
+export function createHelper(options: { signal?: AbortSignal } = {}): HelperPolicy | null {
+  const config = loadHelperConfig();
+  const apiKey = process.env[config.apiKeyEnv]?.trim();
+  if (!apiKey) return null;
+  const { baseUrl, model, effort, jobs } = config;
+  return new FetchHelperPolicy({ ...options, apiKey, baseUrl, model, effort, jobs });
 }
