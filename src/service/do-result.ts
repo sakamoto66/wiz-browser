@@ -7,7 +7,7 @@ import type * as session from "../storage/session.ts";
 import { compactElements, compactPageText, sessionArtifacts } from "./runtime.ts";
 import type { DoResult, DoStatus } from "./types.ts";
 
-export const OUTCOME_STATUS: Record<string, DoStatus> = {
+const OUTCOME_STATUS: Record<string, DoStatus> = {
   [agent.GOAL_REPORTED]: "done",
   [agent.NEEDS_VALUE]: "needs_value",
   [agent.NEEDS_HUMAN]: "needs_human",
@@ -56,7 +56,6 @@ export function buildDoResult(
           },
         }
       : {}),
-    ...(agentResult.extracted !== undefined ? { extracted: agentResult.extracted } : {}),
     ...(state.playbook ? { matched_playbook: state.playbook } : {}),
     ...(state.site ? { matched_site: state.site } : {}),
     log: state.log,

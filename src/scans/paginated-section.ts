@@ -9,50 +9,27 @@ import { type Action, type Page, StalePage } from "../core/types.ts";
 
 export type SectionKind = "reviews" | "orders";
 
-export interface ScannedRow {
-  line: string;
-  author?: string;
-  title?: string;
-}
-
 export interface PaginatedSectionResult {
   scanned: boolean;
   kind: SectionKind;
   rows: number;
   pages: number;
-  evidenceText: string;
-  /** The scanned rows, one per review or order. */
-  items?: ScannedRow[];
   readOnlyDetail?: string;
 }
 
+// Each row's key tells rows apart, so a page that adds none ends the paging.
 const EXTRACT_REVIEWS_JS = `(() => {
-  const list = [...document.querySelectorAll('.review-item, li.item.review-item')];
-  return list.map((ri) => {
-    const title = (ri.querySelector('.review-title')?.innerText || '').trim();
-    const content = (ri.querySelector('.review-content')?.innerText || '').trim();
-    const author = (ri.querySelector('.review-author .review-details-value, .review-author')?.innerText || '')
-      .replace(/^Review by\\s*/i, '').trim();
-    const date = (ri.querySelector('.review-date time, .review-date')?.innerText || '').trim();
-    const ratingEl = ri.querySelector('.rating-result[title], [class*="rating-result"]');
-    const pctStr = ratingEl?.getAttribute('title') || ratingEl?.querySelector('span')?.innerText || '';
-    const pctM = /(\\d+)%/.exec(pctStr);
-    const stars = pctM ? (Number(pctM[1]) / 20).toFixed(1) + '/5 stars' : (pctStr || 'unknown');
-    return {
-      key: title + '|' + author + '|' + date,
-      author,
-      title,
-      line: 'stars=' + stars + ' | author=' + author + ' | title=' + JSON.stringify(title) + ' | date=' + date + ' | body=' + content,
-    };
+  return [...document.querySelectorAll('.review-item, li.item.review-item')].map((ri) => {
+    const text = (selector) => (ri.querySelector(selector)?.innerText || '').trim();
+    const author = text('.review-author .review-details-value, .review-author').replace(/^Review by\\s*/i, '').trim();
+    return { key: text('.review-title') + '|' + author + '|' + text('.review-date time, .review-date') };
   });
 })()`;
 
 const EXTRACT_ORDERS_JS = `(() => {
-  return [...document.querySelectorAll('.table-wrapper.orders-history tbody tr')].map((tr) => {
-    const text = (tr.innerText || '').replace(/\\s+/g, ' ').trim();
-    const link = tr.querySelector('a.action.view')?.getAttribute('href') || '';
-    return { key: text, line: text + (link ? ' [url=' + link + ']' : '') };
-  });
+  return [...document.querySelectorAll('.table-wrapper.orders-history tbody tr')].map((tr) => ({
+    key: (tr.innerText || '').replace(/\\s+/g, ' ').trim(),
+  }));
 })()`;
 
 function findNextSelectorJs(kind: SectionKind): string {
@@ -164,7 +141,7 @@ export async function scanPaginatedSectionIfPresent(
   refuse: ((action: Action) => string | null) | null = null,
 ): Promise<PaginatedSectionResult> {
   if (!browser.evaluate) {
-    return { scanned: false, kind, rows: 0, pages: 0, evidenceText: "" };
+    return { scanned: false, kind, rows: 0, pages: 0 };
   }
 
   const countSelector =
@@ -173,30 +150,24 @@ export async function scanPaginatedSectionIfPresent(
     await browser.evaluate(`document.querySelectorAll(${JSON.stringify(countSelector)}).length`).catch(() => 0),
   );
   if (initialCount === 0) {
-    return { scanned: false, kind, rows: 0, pages: 0, evidenceText: "" };
+    return { scanned: false, kind, rows: 0, pages: 0 };
   }
 
   const startPage = await browser.observe();
   const startUrl = String(startPage.url ?? "");
   const maxPages = kind === "reviews" ? 6 : 5;
   const extractJs = kind === "reviews" ? EXTRACT_REVIEWS_JS : EXTRACT_ORDERS_JS;
-  const items: ScannedRow[] = [];
   const seen = new Set<string>();
   let pages = 0;
 
   for (let p = 0; p < maxPages; p++) {
     pages += 1;
-    const extracted = (await browser.evaluate(extractJs)) as (ScannedRow & { key: string })[] | null;
-    let added = 0;
+    const extracted = (await browser.evaluate(extractJs)) as { key: string }[] | null;
+    const before = seen.size;
     for (const r of extracted ?? []) {
-      if (r.key && !seen.has(r.key)) {
-        seen.add(r.key);
-        const line = kind === "reviews" ? `Review #${items.length + 1} | ${r.line}` : r.line;
-        items.push({ line, author: r.author, title: r.title });
-        added += 1;
-      }
+      if (r.key) seen.add(r.key);
     }
-    if (p > 0 && added === 0) break;
+    if (p > 0 && seen.size === before) break;
 
     const nextHint = (await browser.evaluate(findNextSelectorJs(kind))) as { label: string; title: string } | null;
     if (!nextHint) break;
@@ -208,14 +179,7 @@ export async function scanPaginatedSectionIfPresent(
     const clicked = await actClickSafe(browser, page, nextAction, refuse);
     if (!clicked.ok) {
       if (clicked.readOnlyDetail) {
-        return {
-          scanned: false,
-          kind,
-          rows: items.length,
-          pages,
-          evidenceText: "",
-          readOnlyDetail: clicked.readOnlyDetail,
-        };
+        return { scanned: false, kind, rows: seen.size, pages, readOnlyDetail: clicked.readOnlyDetail };
       }
       break;
     }
@@ -226,17 +190,5 @@ export async function scanPaginatedSectionIfPresent(
     await returnToPageOne(browser, startUrl, kind, refuse);
   }
 
-  const header =
-    kind === "reviews"
-      ? `=== ALL CUSTOMER REVIEWS SCANNED (${items.length} total across ${pages} pages) ===`
-      : `=== ALL ORDER HISTORY SCANNED (${items.length} orders across ${pages} pages) ===`;
-
-  return {
-    scanned: true,
-    kind,
-    rows: items.length,
-    pages,
-    items,
-    evidenceText: `${header}\n${items.map((i) => i.line).join("\n")}`,
-  };
+  return { scanned: true, kind, rows: seen.size, pages };
 }

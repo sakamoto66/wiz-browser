@@ -71,7 +71,7 @@ flowchart TD
     U([ユーザの指示]) --> PH1["PH1 ホスト: browser_do goal url"]
     PH1 --> PB1["PB1 ページを開く<br/>開始 URL で照合し、facts と steps（notes）を Plan へ<br/>allowed_domains と read_only はここで固定"]
     PB[("承認済みの Playbook / Site Profile<br/>facts と steps")] --> PB1
-    PB1 --> T1b([① 4層ループへ])
+    PB1 --> T1b([① 3層ループへ])
     LOOP_STOP(["ループが停止<br/>（done / uncertain 以外）"]) --> PRK["PRK 今のページの URL で照合<br/>facts をセッションに追加"]
     PB2[("承認済みの Playbook / Site Profile<br/>facts")] --> PRK
     PRK --> FR2["FR2 停止をホストへ返す<br/>site_knowledge: facts"]
@@ -95,13 +95,13 @@ config:
   layout: elk
 ---
 flowchart TD
-    F1([① 4層ループから]) --> L2P["L2P Jev: 並列知覚（perceive）<br/>service_facts と notes（Playbook steps）を参照"]
+    F1([① 3層ループから]) --> L2P["L2P Jev: 並列知覚（perceive）<br/>service_facts と notes（Playbook steps）を参照"]
     L2P --> ARB{"Arbiter"}
     ARB -- "操作" --> SBX["SBX ブラウザ操作"]
     ARB -- "vision_fallback" --> SJZ["SJZ Jev: Vision で探して実行<br/>landmarks"]
     M2[("Site Memory")] -- "landmarks" --> SJZ
-    SBX --> T1c([① 4層ループへ])
-    SJZ --> T1d([① 4層ループへ])
+    SBX --> T1c([① 3層ループへ])
+    SJZ --> T1d([① 3層ループへ])
     ARB -- "停止" --> T5([停止・再介入へ])
     classDef jev fill:#cfe2ff,stroke:#1f6feb,color:#000
     classDef browser fill:#fff9c4,stroke:#f9a825,color:#000

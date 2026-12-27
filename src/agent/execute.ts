@@ -2,7 +2,7 @@
 
 import { quote } from "../core/format.ts";
 import { pageEvent, type Recorder, type ScreenshotAfter, safeUrl } from "../core/metrics.ts";
-import { type Action, type HelperPolicy, type HistoryEntry, type Page, StalePage, type Value } from "../core/types.ts";
+import { type Action, type HistoryEntry, type Page, StalePage, type Value } from "../core/types.ts";
 import { dateShape } from "../core/value-shape.ts";
 import { hasScannableList, solveCollectList, solveLowestPrice } from "../scans/auto-scan.ts";
 import { type SectionKind, scanPaginatedSectionIfPresent } from "../scans/paginated-section.ts";
@@ -11,9 +11,8 @@ import { blurVerifyAfterFill } from "./blur-verify.ts";
 import { computeLastActionDiff } from "./facts/diff.ts";
 import { askedScan, readsReviews } from "./goal-intent.ts";
 import { actionsIn, samePage } from "./guards.ts";
-import { type Actor, type AgentOptions, type AgentResult, GOAL_REPORTED, STALE } from "./outcomes.ts";
+import { type Actor, type AgentOptions, type AgentResult, STALE } from "./outcomes.ts";
 import { refusal } from "./readonly.ts";
-import { addScanEvidence } from "./scan-evidence.ts";
 import type { AgentState } from "./state.ts";
 
 export type OnChange = (page: Page) => void;
@@ -267,12 +266,11 @@ function hasAnswerForm(page: Page): boolean {
 export async function runDeterministicScans(
   run: Attempt,
   state: AgentState,
-  helper: HelperPolicy | null,
   step: number,
   refuse: ((a: Action) => string | null) | null,
 ): Promise<{ done: AgentResult } | { reobserve: true } | null> {
   const { browser, plan, recorder } = run;
-  const [pageUrl, pageTitle] = [String(run.page.url ?? ""), String(run.page.title ?? "")];
+  const pageUrl = String(run.page.url ?? "");
   const listed = () => hasScannableList(browser);
   const mode = state.listScanDone ? null : await askedScan(run.policy, plan.goal, state, listed);
   run.throwIfAborted();
@@ -282,9 +280,7 @@ export async function runDeterministicScans(
     state.listScanDone = true;
     plan.scanned = [...(plan.scanned ?? []), key]; // Before pressing: an uncertain press is never made again.
     const isLowest = mode === "lowest_price";
-    const res = isLowest
-      ? await solveLowestPrice(browser, refuse)
-      : await solveCollectList(browser, plan.goal, helper, refuse);
+    const res = isLowest ? await solveLowestPrice(browser, refuse) : await solveCollectList(browser, plan.goal, refuse);
     if (!res.ok) plan.scanned = plan.scanned.filter((done) => done !== key); // Nothing was pressed or sent.
     run.throwIfAborted();
     const matched = "matches" in res ? res.matches.length : undefined;
@@ -301,15 +297,7 @@ export async function runDeterministicScans(
     run.throwIfAborted();
     run.onChange(run.page);
     if (res.ok)
-      return {
-        done: await finalizeDone(
-          run,
-          state,
-          helper,
-          step,
-          isLowest ? "lowest price plan selected" : "collected matching rows",
-        ),
-      };
+      return { done: finalizeDone(run, state, isLowest ? "lowest price plan selected" : "collected matching rows") };
   }
   const checks: [SectionKind, boolean, boolean][] = [
     ["reviews", !state.reviewsScanned && readsReviews(plan.goal), true],
@@ -323,7 +311,6 @@ export async function runDeterministicScans(
     if (!sec.scanned) continue;
     if (kind === "reviews") state.reviewsScanned = true;
     else state.ordersScanned = true;
-    const scan = await addScanEvidence(run, state, helper, sec, { url: pageUrl, title: pageTitle });
     recorder.metric({
       type: "auto_scan",
       attempt: run.number,
@@ -338,11 +325,7 @@ export async function runDeterministicScans(
       `AUTO_SCAN_${kind.toUpperCase()}`,
       `Scanned ${sec.rows} ${kind} across ${sec.pages} pages`,
     );
-    if (scan.answer)
-      return { done: run.finish(GOAL_REPORTED, `scanned ${sec.rows} ${kind}`, { extracted: scan.answer }) };
-    return doneAfter || scan.complete
-      ? { done: await finalizeDone(run, state, helper, step, `scanned ${sec.rows} ${kind}`, true) }
-      : { reobserve: true };
+    return doneAfter ? { done: finalizeDone(run, state, `scanned ${sec.rows} ${kind}`) } : { reobserve: true };
   }
   return null;
 }

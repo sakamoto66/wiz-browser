@@ -1,17 +1,10 @@
 /** Attempt-local mutable agent state with state-scoped failure memory (Layer 1). */
 
-import type { HelperReplanAdvice, LastActionDiff } from "../core/types.ts";
+import type { LastActionDiff } from "../core/types.ts";
 import { CycleMemory } from "./cycles.ts";
 import type { ScanMode } from "./goal-intent.ts";
 
-export interface CollectedEvidence {
-  key?: string;
-  url: string;
-  title: string;
-  text: string;
-}
-
-/** Tracks per-attempt progress, state-scoped no-effect memory, blur reverts, and collected evidence. */
+/** Tracks per-attempt progress, state-scoped no-effect memory and blur reverts. */
 export class AgentState {
   readonly noEffectCount = new Map<string, number>();
   readonly clickedOnce = new Map<string, number>();
@@ -27,27 +20,16 @@ export class AgentState {
   /** Controls that led to a sign-in wall the run went back from; they are not used again. */
   readonly walledSigs = new Set<string>();
   private lastSig = "";
-  readonly urlVisits = new Map<string, number>();
   newlyAppearedSigs = new Set<string>();
   searchBoxFilled = false;
   searchSubmitted = false;
   consecutiveNoChange = 0;
-  stuckHint: string | null = null;
-  strategicReplan: HelperReplanAdvice | null = null;
-  replansUsed = 0;
   reviewsScanned = false;
   ordersScanned = false;
   listScanDone = false;
-  readonly collectedEvidence: CollectedEvidence[] = [];
   readonly cycles = new CycleMemory();
   /** Address and goal pairs already searched for the control the goal names. */
   readonly searched = new Set<string>();
-
-  recordUrlVisit(url: string): number {
-    const next = (this.urlVisits.get(url) ?? 0) + 1;
-    this.urlVisits.set(url, next);
-    return next;
-  }
 
   /** Updates state-scoped failure memory from an executed step's diff. */
   noteStepDiff(
@@ -69,7 +51,6 @@ export class AgentState {
     }
     this.noEffectCount.clear();
     this.consecutiveNoChange = 0;
-    this.stuckHint = null;
     if (kind === "click") {
       const clickKey = `${url}|${sig}`;
       this.clickedOnce.set(clickKey, (this.clickedOnce.get(clickKey) ?? 0) + 1);
@@ -134,19 +115,5 @@ export class AgentState {
     if (this.searchBoxFilled && /find|search/i.test(String(action.label ?? ""))) {
       this.searchSubmitted = true;
     }
-  }
-
-  addEvidence(entry: CollectedEvidence): boolean {
-    const key = entry.key ?? `${entry.url}|${entry.text.slice(0, 200)}|${entry.text.length}`;
-    if (this.collectedEvidence.some((item) => (item.key ?? "") === key)) return false;
-    this.collectedEvidence.push({ ...entry, key });
-    return true;
-  }
-
-  /** Puts `entry` in place of everything captured from its page. */
-  replaceEvidence(entry: CollectedEvidence): void {
-    const page = (url: string) => url.split("#")[0];
-    const others = this.collectedEvidence.filter((item) => page(item.url) !== page(entry.url));
-    this.collectedEvidence.splice(0, this.collectedEvidence.length, ...others, entry);
   }
 }

@@ -8,7 +8,7 @@
 
 | ツール | 用途 |
 | --- | --- |
-| [`browser_do`](#browser_do) | 4層 Jev＋決定論エンジンで、1回の呼び出しから即座に目的まで実行する |
+| [`browser_do`](#browser_do) | 3層 Jev＋決定論エンジンで、1回の呼び出しから即座に目的まで実行する |
 | [`browser_read`](#browser_read) | ページを読む。概要、要素、抽出、一覧から詳細、視覚の質問 |
 | [`browser_verify`](#browser_verify) | 期待どおりかを確かめる。Playbook の検査で回帰も見る |
 | [`browser_inspect`](#browser_inspect) | タブ、コンソール、ネットワーク、ダウンロード |
@@ -23,7 +23,6 @@
 | --- | --- |
 | ホストエージェント（コーディングエージェント） | `goal`、開始 `url`（または `playbook`）、`values`、`checks` を渡す。実サービスの変更をユーザーに確認する。`needs_value` / `stuck` / `needs_human` 時に介入し、結果を確かめてセッションを閉じる |
 | Jev（TypeSafe API、Layer 2） | 1回の並列呼び出しで `goal_done`・`has_blocker`・候補別 `score`（0〜4）・入力値の番号を選ぶ（操作候補が 34 件超のときは 2 段階ゾーンルーティングも実行）。画面の JPEG に対して `locateBox` / `askVisual` / `verifyVisualClaims` に答える |
-| 代理ホストの LLM（Layer 4、任意） | `hostless: true` の呼び出しで、ホストエージェントと同じツールを使って代わりを務める OpenAI 互換の LLM。password 欄以外の不足値を入れ、次の一手を書き、`extracted` を返す。[`hostless.toml`](configuration.ja.md#ホストなしの呼び出しhostlesstoml) で設定する。ほかの呼び出しでは使わず、ホストエージェントに制御を返す |
 | wiz-browser（Layer 1・3） | 決定論 DOM 事前事実（`StepFacts`）、差分、9 ゾーン候補選定、入力後 `blur` 検証、0-Jev の Fast-Path・一覧/セクション走査、Arbiter、鮮度確認、`read_only`、`allow_domains` を担う |
 
 ## `browser_do`
@@ -59,7 +58,6 @@ browser_do(
 | `human_done` | `needs_human` で頼まれた操作を人が終えた |
 | `restart` | `start_url` から新しい試行を始める（1セッション最大3試行） |
 | `close` | `done` ならセッションを自動的に閉じ、サイト記憶を確定する |
-| `hostless` | 実験的。呼び出しごとに指定する（既定は `false`）。ホストの代わりに Helper LLM が不足値の補完・再計画・`extracted` の抽出を行う。パスワード以外のページ本文を Helper LLM に送る。API キーがなければ拒否する |
 | `playbook`・`params`・`allow_draft` | 指定した [Playbook](playbooks.ja.md) を使う |
 | `mode`・`allow_controls` | `read_only` は何かを変えうる操作を拒否する。`allow_controls` はユーザーが承認したボタン名 |
 | `allow_domains` | ページを読み込んでよいホスト。[許可ドメイン](browsers.ja.md#許可ドメイン)を参照 |
@@ -71,9 +69,9 @@ browser_do(
 | ステータス | 意味 | 次にすること |
 | --- | --- | --- |
 | `done` | 目的達成と判断された（`checks` 指定時はすべて合格） | 必要なら結果を確かめ、閉じる（`close: true` 以外） |
-| `needs_value` | `values` にも Layer 4 Helper にも合わない入力欄がある | `values` に足す。分からなければユーザーに聞く |
+| `needs_value` | `values` にない値が必要な欄がある | `values` に足す。分からなければユーザーに聞く |
 | `needs_human` | サインイン障壁、確認コード、CAPTCHA | `headed: true` の窓で人が操作し、その後 `human_done: true` |
-| `escalate` | 目的にない手順や確認に Jev が出会った | `needs.why` を読んで計画を見直すか、`note` で補う |
+| `escalate` | ホストエージェントへ判断を委ねた | `needs.why` を読み、同じセッションで続ける |
 | `stuck` | 進んでいない。[止まる条件](#止まる条件)を参照 | `note` や `values` を足す、または `restart: true` |
 | `blocked` | 先に進む操作が画面にない（解消できないダイアログなど） | 別の `url` や `restart` でやり直す。または `blocked` で閉じる |
 | `read_only` | `read_only` が操作を拒否した | 報告する。またはユーザーの承認を得て `allow_controls` に入れる |
@@ -84,11 +82,11 @@ browser_do(
 
 `checks` なしの `done` はモデル／Arbiter の申告であり、証拠ではありません。呼び出しの失敗（引数の誤り、ブラウザの切断など）は、ステータスではなく MCP のエラーになります。
 
-返答にはほかに、`actions`（この呼び出しで行った操作）、ページの `text` と `elements`（`done` のときは省略）、`extracted`（`hostless` の呼び出しで取得・レビュー・注文ゴールで Layer 4 `extractStructured` が抽出した配列）、`delta`（前回からの変化。変わっていない本文は再送しない）、`matched_playbook`・`matched_site`、停止後の `site_knowledge`（現在ページの承認済み facts）が入ります。
+返答にはほかに、`actions`（この呼び出しで行った操作）、ページの `text` と `elements`（`done` のときは省略）、`delta`（このセッションの前回の呼び出しからの変化。変わらない本文は省く）、`matched_playbook` / `matched_site`、停止後は `site_knowledge`（今の URL に合う承認済みの事実）が入ります。
 
 ### 止まる条件
 
-30操作／60判断／180秒の上限に達したときのほか、次の場合に（設定時は Layer 4 の停滞診断・再計画、および該当時は Vision フォールバックを試みた上で）`stuck` で止まります。
+30操作／60判断／180秒の上限に達したときのほか、次の場合に（該当時は Vision フォールバックを試みた上で）`stuck` で止まります。
 
 - 直近の回復／回答以降、3回続けて操作しても画面が変わらない。または、スクロール、クリック、ホバーが6手にわたり往復している
 - 同じ `hover`、`scroll`、`scroll_element` が画面変化なしで2回連続した
@@ -196,8 +194,8 @@ browser_do(
 
 Layer 3 は、ページとゴールが条件に合う場合に 0-Jev で自動的に決定論走査を行います。
 
-- **一覧全体走査（`auto-scan`）**: 最安の項目を選ぶゴール（ほかの条件がないもの）か、条件に合う項目をすべて集めて回答を送るゴールかは、Jev が goal を読んで判断します（そういう一覧のあるページで、1 回の実行につき 1 回）。goal の言い回しには依存しません。ただし送信を禁じる goal では走査せず、空の回答は送りません。対象は静的テーブル・ARIA テーブル・カード・仮想スクロールリスト・無限スクロール・`Show more` / `Load more`・`Next page` ページネーション（最大 15 ページ）を走査します。すべてのスクロールとクリックは `observe` → `readOnly` 確認 → `fresh` → `act` を通ります。Layer 4 Helper が設定されていれば、定型外の一覧フィルタ条件にも `extractStructured` へフォールバックできます。
-- **ページ送り付きセクション走査（`paginated-section`）**: ページ送り付きのカスタマーレビュー（星評価の CSS `%` 表記を `X.X/5 stars` へ数値化）や注文履歴テーブル（複数ページ走査後に 1 ページ目へ戻る）を `observe` → `readOnly` 確認 → `fresh` → `act` で走査し、証拠として収集します。
+- **一覧全体走査（`auto-scan`）**: 最安の項目を選ぶゴール（ほかの条件がないもの）か、条件に合う項目をすべて集めて回答を送るゴールかは、Jev が goal を読んで判断します（そういう一覧のあるページで、1 回の実行につき 1 回）。goal の言い回しには依存しません。ただし送信を禁じる goal では走査せず、空の回答は送りません。対象は静的テーブル・ARIA テーブル・カード・仮想スクロールリスト・無限スクロール・`Show more` / `Load more`・`Next page` ページネーション（最大 15 ページ）を走査します。すべてのスクロールとクリックは `observe` → `readOnly` 確認 → `fresh` → `act` を通ります。
+- **ページ送り付きセクション走査（`paginated-section`）**: ページ送り付きのカスタマーレビューや注文履歴テーブル（複数ページ走査後に 1 ページ目へ戻る）を `observe` → `readOnly` 確認 → `fresh` → `act` で走査し、完了を報告する前にすべてのページを読みます。
 
 ## タブ
 

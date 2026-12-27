@@ -127,9 +127,6 @@ describe("diff & AgentState", () => {
     expect(st.getCachedValue("Search", "q", "https://a.test")).toBe("books");
     st.noteClick({ label: "Find stays" });
     expect(st.searchSubmitted).toBe(true);
-
-    expect(st.addEvidence({ url: "u1", title: "t", text: "body" })).toBe(true);
-    expect(st.addEvidence({ url: "u1", title: "t", text: "body" })).toBe(false);
   });
 });
 

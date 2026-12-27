@@ -8,11 +8,11 @@
 
 | 範囲 | パス | 内容 |
 | --- | --- | --- |
-| ユーザー | `~/.wiz-browser/`（`WIZ_BROWSER_HOME` で変更） | `browsers.json`、`hostless.toml`、`playbooks/`、`playbooks-state/`、`memory/`、`runs/`（ログ）、`state/`（開いているセッション、保存プロファイル、保存ログイン） |
+| ユーザー | `~/.wiz-browser/`（`WIZ_BROWSER_HOME` で変更） | `browsers.json`、`playbooks/`、`playbooks-state/`、`memory/`、`runs/`（ログ）、`state/`（開いているセッション、保存プロファイル、保存ログイン） |
 | プロジェクト | 作業ディレクトリから上にたどって最も近い `.wiz-browser/` | Git で共有する `browsers.json` と `playbooks/`。Git の対象外にするプロジェクト分の `memory/` と `playbooks-state/` |
 
 - 保存プロファイル、保存ログイン、実行ログは、プロジェクトには書きません。
-- API キー（`TYPESAFE_API_KEY`、`OPENAI_API_KEY`、`hostless.toml` が指定する変数）は環境変数からだけ読みます。保存せず、`.env` も読みません。
+- API キー（`TYPESAFE_API_KEY`）は環境変数からだけ読みます。保存せず、`.env` も読みません。
 - 30日より古い実行フォルダは、セッションの開始時に1日1回まで消します（`WIZ_BROWSER_RUNS_KEEP_DAYS`）。対象は、名前が日時のフォルダだけです。
 
 ## セッションとログイン
@@ -33,7 +33,7 @@ browser_session(action: "auth_save", name: "work")
 browser_do(auth: "work", goal: "...", url: "https://example.com/")
 ```
 
-- ログインした状態で見たページと、Vision を使ったときの画面の画像は、Jev（TypeSafe API）に送られます。`hostless: true` の呼び出しでは、パスワード以外のページ抜粋とフォームメタ情報も Helper LLM に送られます。`profile` や `auth` を使う前に、ユーザーに伝えてください。
+- ログインした状態で見たページと、Vision を使ったときの画面の画像は、Jev（TypeSafe API）に送られます。`profile` や `auth` を使う前に、ユーザーに伝えてください。
 - 資格情報は人が窓に直接入力します。wiz-browser は受け取らず、パスワード欄の値も読みません。
 - `auth` は新しいセッションでだけ使え、`profile` とは併用できません。保存ログインはログインそのものです。表示、共有、コミットをしないでください。
 - 普段使いの Chrome のプロファイルには接続しません。
@@ -43,45 +43,12 @@ browser_do(auth: "work", goal: "...", url: "https://example.com/")
 
 `browser_do` を `session` 省略かつ `url` または `playbook` 付きで呼ぶと、固有の ID を持つ新しいセッションを開いて返答の `session` で返します。以後の操作（同じセッション内での遷移・読み取り・操作・検証・調査・終了）ではその ID を渡してください。新規開始以外で `session` を省略するとエラーになります。明示的に `session` 名（英数字・`_`・`-` の1〜40文字）を付けることもできます。ブラウザ、状態、タブはセッションごとに分かれます。同じセッションへの呼び出しは1つずつ実行し、別プロセスがロック中のセッションは busy エラーになります。セッションは MCP サーバーと一緒に終わります。
 
-## ホストなしの呼び出し（`hostless.toml`）
-
-`hostless: true`（実験的）の呼び出しでは、停止のあと代理ホストの LLM がエージェントの代わりを務めます。使えるツールは同じで、足りない値と次の一手を書き、ページを読み、回答を `extracted` で返します。あなたの操作が要るもの（保存したログイン、ウィンドウの表示、承認、`allow_controls`）と、ほかのセッションやサイトに関わるものは拒否します。`needs_human` と `uncertain` は必ずあなたに返します。password 欄以外のページ本文が、代理ホストのサービスに送られます。
-
-ファイルがなければ、OpenAI の `gpt-4o-mini` を `OPENAI_API_KEY` で使います。`~/.wiz-browser/hostless.toml` とプロジェクトの `.wiz-browser/hostless.toml` で変えられ、同じ項目はプロジェクトが優先します。`[services]` はユーザー側のファイルからだけ読みます。リポジトリが API キーやページを別の宛先に送らせないためです。
-
-```toml
-[services.openrouter]
-base_url = "https://openrouter.ai/api/v1"
-api_key_env = "OPENROUTER_API_KEY"   # キーではなく環境変数の名前
-
-[stand_in]
-service = "openrouter"
-model = "openai/gpt-6-luna"
-reasoning_effort = "medium"          # none / low / medium / high
-
-[jobs]
-first_step = "none"                  # host / stand-in / none
-values     = "stand-in"              # host / stand-in
-continue   = "stand-in"
-answer     = "stand-in"
-```
-
-| 仕事 | 代理ホストがすること | `host` のとき |
-| --- | --- | --- |
-| `first_step` | `stand-in`：最初の指示を書く。`none`（既定）：goal をそのまま実行する | `browser_do` の `first_step` にあなたの指示を渡す。`goal` は依頼の原文 |
-| `values` | `needs_value` の値を入れる | `needs_value` を返す |
-| `continue` | `stuck`・`blocked`・`budget`・`escalate`・`read_only`・`jev_failed` のあとの一手を書く | その停止を返す |
-| `answer` | `done` のあとページを確かめ、状態とデータを返す | `done` を返すので、あなたが読む |
-
-OpenAI に直接送る場合は、tools と推論の併用を拒否されるため、代理ホストは推論なしで動きます。
-
 ## 環境変数
 
 | 変数 | 既定値 | 用途 |
 | --- | --- | --- |
 | `TYPESAFE_API_KEY` | *(`browser_do`、`browser_read` の `visual`、`visual:` 検証、`doctor --vision` で必須)* | Jev（TypeSafe API）のキー。環境変数のみから読み、`.env` からは読まない |
 | `TYPESAFE_MODEL` | `jev-1.16.0` | TypeSafe API に送るモデル名 |
-| `OPENAI_API_KEY` | *(`hostless: true` の呼び出し用)* | [`hostless.toml`](#ホストなしの呼び出しhostlesstoml) の既定のサービス（OpenAI）の API キー。`.env` は読みません |
 | `WIZ_BROWSER_HOME` | `~/.wiz-browser` | ユーザーデータ保存先（`playbooks/`, `playbooks-state/`, `memory/`, `runs/`, `state/`） |
 | `WIZ_BROWSER_LOG` | `~/.wiz-browser/runs/<stamp>/<name>.jsonl` | 実行ログ（JSONL）の出力先ファイルパスを上書き（既定は `runs/` 配下に実行ごとのフォルダを作成） |
 | `WIZ_BROWSER_RUNS_KEEP_DAYS` | `30` | 新規 `browser_do` 時にこの日数より古いログフォルダを 1 日 1 回自動削除（`0` で無期限保持） |
@@ -104,7 +71,7 @@ CLI のコマンドは2つです。ブラウザの操作はすべて MCP ツー�
 | コマンド | 動き |
 | --- | --- |
 | `wiz-browser mcp` | MCP サーバーを stdio で起動する |
-| `wiz-browser doctor` | Node.js、Chrome、`browsers.json`、`TYPESAFE_API_KEY`、`helper_llm`、Playbook、ワークスペースを調べる |
+| `wiz-browser doctor` | Node.js、Chrome、`browsers.json`、`TYPESAFE_API_KEY`、Playbook、ワークスペースを調べる |
 | `wiz-browser doctor --vision` | 加えて、試験用の画像を1枚 Jev Vision に送る |
 | `wiz-browser doctor --browser NAME` | そのブラウザを起動し、できることを試して停止する。Jev は呼ばない |
 
@@ -127,9 +94,9 @@ CLI のコマンドは2つです。ブラウザの操作はすべて MCP ツー�
 | `type` | 内容 |
 | --- | --- |
 | `run_start` | ゴール、マスク済み開始 URL、タスク名、Playbook、安全モード |
-| `host_input` / `host_reply` | `browser_do` の呼び出しごとにホストが渡した指示（`playbook`、値・引数・ファイルのラベル、`checks`、`note`、`human_done`、`restart`、`hostless`）と、呼び出しの終わり方（`outcome`、`detail`、`actions`）。2文字以上の値が文中にあれば `{ラベル}` に置き換える |
+| `host_input` / `host_reply` | `browser_do` の呼び出しごとにホストが渡した指示（`playbook`、値・引数・ファイルのラベル、`checks`、`note`、`human_done`、`restart`）と、呼び出しの終わり方（`outcome`、`detail`、`actions`）。2文字以上の値が文中にあれば `{ラベル}` に置き換える |
 | `page` | 開始時および画面変化後の領域サマリ（件数のみ、本文なし） |
-| `call` | Jev または Helper LLM API 呼び出しごとのトークン数とレイテンシ（`provider`: `"typesafe"` / `"helper"`） |
+| `call` | Jev 呼び出しごとのトークン数とレイテンシ（`provider`: `"typesafe"`） |
 | `step` / `step_result` | 実行操作、領域、入力値のラベルと `text_chars`（入力本文なし）、`decided_by`、確信度、`page_changed` |
 | `into_view` / `not_visible` / `stale` / `decision_dropped` | 要素へのスクロール、見つからない選択、鮮度切れ拒否（`changed` 箇所）、再取得による破棄 |
 | `zone_route` | 利用可能な操作が 34 件超のときの Layer 2 Stage-1 ゾーンルーティング（`total_usable`・`selected`・`routed`・`top_zones`） |
@@ -137,10 +104,7 @@ CLI のコマンドは2つです。ブラウザの操作はすべて MCP ツー�
 | `fast_path` | Layer 3a 決定論 Fast-Path の適用（`rule`・任意の `outcome`） |
 | `auto_scan` | Layer 3a 0-Jev 一覧・セクション走査（`mode`: `lowest_price`・`collect`・`reviews`・`orders`、`rows`・`pages`・`scrolls`・`matched`） |
 | `find` | 長いページの検索スクロール（`rows`、`by`: `words` か `jev`、`target`） |
-| `review_match` | 走査したレビューの該当判定（`reviews`、`matched`、`copied`: `author`・`title`・`null`） |
-| `latest_order` | 走査した注文履歴が最新の注文への質問かの判定（`orders`、`used`） |
 | `blur_revert` | Layer 1 の `fill` 後 `blur` 検証で入力値が戻ったことを検知（`label`・`reverted_to`） |
-| `helper` | Layer 4 Helper LLM の操作（`op`: `synthesize_values`・`diagnose_stall`・`replan_mid_run`・`extract_structured`、`model`・`latency_ms`・`ok`） |
 | `vision_fallback` | Jev Vision フォールバックの `attempt`・`visible`・`confidence`・`found` |
 | `vision_barred` | `attempt`・`target`: Vision フォールバックが、もう押さない操作（サインインの壁へ進んだもの、または goal の回数だけ押したもの）を指したので、何も押さなかった |
 | `needs_value` / `decline` / `dead_end` | 値不足の返却、妨害ダイアログの辞退、行き止まりからの復帰 |

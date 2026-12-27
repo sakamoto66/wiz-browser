@@ -4,7 +4,7 @@
  * plus Stage-1 `scoreZones` routing when usable controls exceed 34.
  */
 
-import type { HelperReplanAdvice, HistoryEntry, PerceptionRequest, PerceptionResult, ZoneKind } from "../core/types.ts";
+import type { HistoryEntry, PerceptionRequest, PerceptionResult, ZoneKind } from "../core/types.ts";
 import { offscreen, shownHistory } from "./base.ts";
 import { type Json, validateChoice, validateNoul, validateScore } from "./jev-client.ts";
 
@@ -45,7 +45,6 @@ export function buildZoneQuestions(
   goal: string,
   page: { url: string; title: string },
   zoneSummaries: Partial<Record<ZoneKind, string>>,
-  replan?: HelperReplanAdvice | null,
   model = "jev-1.16.0",
 ): BuiltZoneQuestions {
   const zones: ZoneKind[] = [];
@@ -62,7 +61,6 @@ export function buildZoneQuestions(
   }
   const state: Record<string, unknown> = {
     goal,
-    ...(replan ? { strategic_replan: replan } : {}),
     page: { url: page.url, title: page.title },
     zones: zoneSummaries,
   };

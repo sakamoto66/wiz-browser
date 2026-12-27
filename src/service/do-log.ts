@@ -68,7 +68,6 @@ export function recordHostInput(recorder: Recorder, attempt: number, input: DoIn
     note: masked(input.note, mask),
     human_done: input.human_done,
     restart: input.restart,
-    hostless: input.hostless,
   });
 }
 

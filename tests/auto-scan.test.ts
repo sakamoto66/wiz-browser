@@ -1,8 +1,8 @@
 /** Unit tests for `auto-scan.ts` and `paginated-section.ts` with fake Actor (0 Jev calls). */
 
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, test } from "vitest";
 import { type Actor, READ_ONLY } from "../src/agent/outcomes.ts";
-import type { Action, HelperPolicy, Page } from "../src/core/types.ts";
+import type { Action, Page } from "../src/core/types.ts";
 import { hasScannableList, scanEntireList, solveCollectList, solveLowestPrice } from "../src/scans/auto-scan.ts";
 import { scanPaginatedSectionIfPresent } from "../src/scans/paginated-section.ts";
 
@@ -185,31 +185,11 @@ describe("auto-scan unit tests", () => {
     expect(collect.matches).toEqual(["Tuff", "Dolomite"]);
     expect(submitted).toEqual({ fill: "Tuff, Dolomite", clicked: "Submit" });
 
-    // Non-standard criterion falls back to HelperPolicy.extractStructured
-    const helper = {
-      name: "h",
-      calls: [],
-      config: () => ({}),
-      synthesizeValues: async () => ({}),
-      diagnoseStall: async () => null,
-      replanMidRun: async () => ({
-        diagnosis: "",
-        next_strategy: "",
-        recommended_zone: null,
-        already_has_answer: false,
-      }),
-      extractStructured: vi.fn(async () => ({ status: "SUCCESS" as const, retrieved_data: ["Tuff"] })),
-    } satisfies HelperPolicy;
-    // Without a helper the condition is not understood; no answer is sent.
+    // A condition that is not understood matches nothing, and no answer is sent.
     submitted.clicked = "";
     const unread = await solveCollectList(browser, "List eco plans");
     expect(unread).toMatchObject({ ok: false, matches: [] });
     expect(submitted.clicked).toBe("");
-
-    const viaHelper = await solveCollectList(browser, "List eco plans", helper);
-    expect(viaHelper.ok).toBe(true);
-    expect(viaHelper.matches).toEqual(["Tuff"]);
-    expect(helper.extractStructured).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -246,8 +226,6 @@ describe("paginated-section unit tests", () => {
     expect(res.scanned).toBe(true);
     expect(res.rows).toBe(2);
     expect(res.pages).toBe(2);
-    expect(res.evidenceText).toContain("#0001");
-    expect(res.evidenceText).toContain("#0002");
     expect(gotos).toEqual(["https://shop.test/orders?p=1"]);
   });
 });

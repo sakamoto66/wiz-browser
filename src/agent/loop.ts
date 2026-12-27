@@ -1,16 +1,9 @@
-/** Integrated 4-layer agent loop: Layer 1 (facts/diff/candidates) -> Layer 2 (Jev) -> Layer 3 (fast-path/scans/arbiter) -> Layer 4 (helper). */
+/** The agent loop: Layer 1 (facts/diff/candidates) -> Layer 2 (Jev) -> Layer 3 (fast-path/scans/arbiter). */
 
 import type { Recorder } from "../core/metrics.ts";
-import { type Action, type Page, type Plan, type Policy, StalePage, type StepFacts } from "../core/types.ts";
+import { type Action, type Page, type Plan, type Policy, StalePage } from "../core/types.ts";
 import { decideWithArbiter } from "./arbiter.ts";
-import {
-  Attempt,
-  finalizeDone,
-  maybeStallAndReplan,
-  resolveOrMissingValue,
-  routeZonesIfLarge,
-  throwIfAborted,
-} from "./attempt.ts";
+import { Attempt, finalizeDone, needsValue, routeZonesIfLarge, throwIfAborted } from "./attempt.ts";
 import { DeadEnd } from "./dead-end.ts";
 import { Decline } from "./decline.ts";
 import { type ExecuteChoice, noteDropped, noteRefused, runDeterministicScans, runStepExecution } from "./execute.ts";
@@ -19,7 +12,7 @@ import { actionSig, computeLastActionDiff } from "./facts/diff.ts";
 import { extractDomFacts } from "./facts/dom-facts.ts";
 import { evaluateFastPath } from "./fast-path.ts";
 import { findOnLongPage } from "./find.ts";
-import { asksSeparateJobs, DO_NOT_SUBMIT_RE, messagesToLookUp, notePressCounts } from "./goal-intent.ts";
+import { asksSeparateJobs, DO_NOT_SUBMIT_RE, notePressCounts } from "./goal-intent.ts";
 import { executed, stopReason } from "./guards.ts";
 import {
   type Actor,
@@ -40,7 +33,7 @@ const MAX_WALL_MS = 180_000;
 const OPERABLE = new Set(["click", "hover", "fill", "select", "upload"]);
 const DESTRUCTIVE_RE = /\b(delete|erase|purge|remove|destroy|cancel|unsubscribe|sign\s*in|log\s*in)\b/i;
 
-/** Runs one 4-layer agent attempt until a terminal AgentResult is produced. */
+/** Runs one agent attempt until a terminal AgentResult is produced. */
 export async function runAgent(
   browser: Actor,
   policy: Policy,
@@ -64,10 +57,10 @@ export async function runAgent(
     signal: options.signal,
   });
   const [state, runDecline, runDeadEnd] = [new AgentState(), new Decline(run), new DeadEnd(run)];
-  const [vision, helper, ro] = [new VisionFallback(), options.helper ?? null, options.readOnly ?? null];
+  const [vision, ro] = [new VisionFallback(), options.readOnly ?? null];
   const [allValues, startUrl] = [[...(plan.values ?? []), ...(plan.files ?? [])], String(initialPage.url ?? "")];
   const refuse = ro ? (a: Action) => refusal(a, ro) : null;
-  let [prevPage, verifyRejections, diagnosedThisStall, step] = [null as Page | null, 0, false, 0];
+  let [prevPage, verifyRejections, step] = [null as Page | null, 0, 0];
 
   const reobserve = async () => {
     prevPage = run.page;
@@ -77,7 +70,7 @@ export async function runAgent(
   };
   const execStep = (c: ExecuteChoice, sig: string, by: string) =>
     runStepExecution(run, state, c, sig, step, by, allValues, options);
-  const tryVision = async (clearDiag = false): Promise<{ done?: AgentResult; ok?: boolean }> => {
+  const tryVision = async (): Promise<{ done?: AgentResult; ok?: boolean }> => {
     const v = await vision.recover(run, state, {
       readOnly: ro,
       memory: options.memory,
@@ -85,24 +78,12 @@ export async function runAgent(
     });
     if (v?.result) return { done: v.result };
     if (v?.beforePage) {
-      if (clearDiag) diagnosedThisStall = false;
       prevPage = v.beforePage;
       return { ok: true };
     }
     return {};
   };
-  const recoverStuck = async (
-    acts: Action[],
-    facts: StepFacts | undefined,
-    visits: number,
-    reason: string,
-  ): Promise<AgentResult | "retry"> => {
-    if (helper && helper.jobs?.continue !== "host") {
-      const l4 = await maybeStallAndReplan(run, state, helper, step, acts, facts, visits, diagnosedThisStall, true);
-      diagnosedThisStall = l4.diagnosed;
-      if (l4.done) return l4.done;
-      if (l4.recovered) return "retry";
-    }
+  const recoverStuck = async (reason: string): Promise<AgentResult | "retry"> => {
     const v = await tryVision();
     return v.done ? v.done : v.ok ? "retry" : run.finish(STUCK, reason);
   };
@@ -115,7 +96,7 @@ export async function runAgent(
     const stop = stopReason(run.history, run.page, run.number, budget, run.decisions);
     if (stop) {
       if (stop[0] !== STUCK) return run.finish(stop[0], stop[1]);
-      const rec = await recoverStuck((run.page.actions ?? []) as Action[], undefined, 0, stop[1]);
+      const rec = await recoverStuck(stop[1]);
       if (rec !== "retry") return rec;
       continue;
     }
@@ -127,14 +108,8 @@ export async function runAgent(
         run.throwIfAborted();
         run.onChange(run.page);
       }
-      const [pageUrl, pageTitle, pageText] = [
-        String(run.page.url ?? ""),
-        String(run.page.title ?? ""),
-        String(run.page.text ?? ""),
-      ];
-      const urlVisits = state.recordUrlVisit(pageUrl);
+      const pageUrl = String(run.page.url ?? "");
       state.cycles.observe(run.page);
-      state.addEvidence({ url: pageUrl, title: pageTitle, text: pageText.slice(0, 8500) });
 
       const [diff, allActions] = [computeLastActionDiff(prevPage, run.page), (run.page.actions ?? []) as Action[]];
       const { newlyAppearedSigs, noEffectCount, revertedFillLabels } = state;
@@ -175,7 +150,7 @@ export async function runAgent(
       if (fp.handled) {
         const m = { type: "fast_path" as const, attempt: run.number, step, rule: fp.rule ?? "unknown" };
         recorder.metric({ ...m, ...(fp.outcome ? { outcome: fp.outcome } : {}) });
-        if (fp.outcome === GOAL_REPORTED) return await finalizeDone(run, state, helper, step, fp.detail ?? null);
+        if (fp.outcome === GOAL_REPORTED) return finalizeDone(run, state, fp.detail ?? null);
         if (fp.outcome) return run.finish(fp.outcome, fp.detail ?? null);
         if (fp.reobserve) {
           if (fp.historyLabel) run.pushNote("recovery", "FAST_PATH", fp.historyLabel, fp.pageChanged ?? true);
@@ -192,30 +167,15 @@ export async function runAgent(
         }
       }
 
-      const scanOut = await runDeterministicScans(run, state, helper, step, refuse);
+      const scanOut = await runDeterministicScans(run, state, step, refuse);
       if (scanOut && "done" in scanOut) return scanOut.done;
       if (scanOut?.reobserve || (await findOnLongPage(run, state.searched))) {
         await reobserve();
         continue;
       }
 
-      if (helper && helper.jobs?.continue !== "host") {
-        const l4 = await maybeStallAndReplan(
-          run,
-          state,
-          helper,
-          step,
-          allActions,
-          facts,
-          urlVisits,
-          diagnosedThisStall,
-        );
-        diagnosedThisStall = l4.diagnosed;
-        if (l4.done) return l4.done;
-      }
-
       run.bumpDecisions();
-      if (usable.length > 34 && policy.scoreZones) candidates = await routeZonesIfLarge(run, usable, state, step);
+      if (usable.length > 34 && policy.scoreZones) candidates = await routeZonesIfLarge(run, usable, step);
       const doNotSubmit = DO_NOT_SUBMIT_RE.test(plan.goal);
       const reqA = {
         goal: plan.goal,
@@ -258,7 +218,7 @@ export async function runAgent(
       });
 
       const chosenCandidate = decision.candidate ?? null;
-      let fillText = decision.text ?? null;
+      const fillText = decision.text ?? null;
 
       if (decision.kind === "done") {
         if (options.verifyChecks) {
@@ -274,10 +234,10 @@ export async function runAgent(
             continue;
           }
         }
-        return await finalizeDone(run, state, helper, step, decision.reason);
+        return finalizeDone(run, state, decision.reason);
       }
       if (decision.kind === "vision_fallback") {
-        const v = await tryVision(true);
+        const v = await tryVision();
         if (v.done) return v.done;
         if (v.ok) continue;
         return run.finish(STUCK, decision.reason);
@@ -289,22 +249,9 @@ export async function runAgent(
           return run.finish(facts.activeDialog || perception.hasBlocker >= 0.6 ? BLOCKED : STUCK, decision.reason);
         attemptedChoice = declined;
       } else if (decision.kind === "needs_value" && chosenCandidate?.raw) {
-        if (helper && messagesToLookUp(run.plan.goal, allActions))
-          return await finalizeDone(run, state, helper, step, "a question needs no message sent", true);
-        const resolved = await resolveOrMissingValue(
-          run,
-          state,
-          helper,
-          step,
-          chosenCandidate.raw,
-          allActions,
-          pageText,
-          facts,
-        );
-        if ("result" in resolved) return resolved.result;
-        fillText = resolved.text;
+        return needsValue(run, chosenCandidate.raw, allActions);
       } else if (decision.kind === "stuck") {
-        const rec = await recoverStuck(allActions, facts, urlVisits, decision.reason);
+        const rec = await recoverStuck(decision.reason);
         if (rec !== "retry") return rec;
         continue;
       }
@@ -324,7 +271,6 @@ export async function runAgent(
       const res = await pressAsAsked(run, state, budget, attemptedChoice, sig, execStep);
       if (res.refusedResult) return res.refusedResult;
       run.page = res.page;
-      if (res.progressed) diagnosedThisStall = false;
       prevPage = res.before;
     } catch (error) {
       if (options.signal?.aborted) throw error;

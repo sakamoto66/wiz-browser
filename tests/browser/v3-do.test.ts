@@ -1,4 +1,4 @@
-/** Real headless Chrome E2E test for v3 1-call `browser_do` over MCP (auto-open, checks, helper extract, close: true). */
+/** Real headless Chrome E2E test for v3 1-call `browser_do` over MCP (auto-open, values, checks, close: true). */
 
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -6,7 +6,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "vitest";
 import { deps } from "../../src/commands/context.ts";
-import type { HelperPolicy, PerceptionRequest } from "../../src/core/types.ts";
+import type { PerceptionRequest } from "../../src/core/types.ts";
 import { createMcpServer } from "../../src/mcp/server.ts";
 import { closeAllPersistentSessions, enablePersistentMode } from "../../src/service/index.ts";
 import * as session from "../../src/storage/session.ts";
@@ -45,7 +45,7 @@ afterEach(async () => {
   await cleanup();
 });
 
-test("1-call browser_do executes, runs Helper synthesizeValues & extractStructured, verifies checks, and closes session", async () => {
+test("1-call browser_do executes with host values, verifies checks, and closes session", async () => {
   deps.policy = () =>
     ({
       name: "v3-stub",
@@ -61,23 +61,19 @@ test("1-call browser_do executes, runs Helper synthesizeValues & extractStructur
         const apply = req.candidates.find((c) => c.raw.label === "Apply");
         if (coupon && String(coupon.raw.value ?? "") !== "SAVE8") {
           scores.set(coupon.key, 4);
-        } else if (apply) {
-          scores.set(apply.key, 4);
+          return {
+            goalDone: 0,
+            hasBlocker: 0,
+            scores,
+            destructive: new Map(),
+            fillValue: req.values[0]?.value ?? null,
+            confidence: 0.9,
+          };
         }
+        if (apply) scores.set(apply.key, 4);
         return { goalDone: 0, hasBlocker: 0, scores, destructive: new Map(), fillValue: null, confidence: 0.9 };
       },
     }) as never;
-
-  const helperStub: HelperPolicy = {
-    name: "helper-stub",
-    calls: [],
-    config: () => ({ provider: "helper", model: "gpt-4o-mini" }),
-    synthesizeValues: async () => ({ Coupon: "SAVE8" }),
-    diagnoseStall: async () => null,
-    replanMidRun: async () => ({ diagnosis: "", next_strategy: "", recommended_zone: null, already_has_answer: false }),
-    extractStructured: async () => ({ status: "SUCCESS", retrieved_data: ["$42.00"] }),
-  };
-  deps.helper = () => helperStub;
 
   const serverMcp = createMcpServer();
   const client = new Client({ name: "v3-e2e", version: "1.0.0" });
@@ -89,17 +85,16 @@ test("1-call browser_do executes, runs Helper synthesizeValues & extractStructur
       name: "browser_do",
       arguments: {
         url: baseUrl,
-        goal: "What is the total after applying SAVE8?",
+        goal: "Apply the coupon SAVE8",
+        values: { Coupon: "SAVE8" },
         checks: ["text:Total $42.00"],
         close: true,
-        hostless: true,
       },
     });
     expect(res.isError).not.toBe(true);
     const payload = JSON.parse((res.content as { text: string }[])[0].text);
     expect(payload.status).toBe("done");
     expect(payload.closed).toBe(true);
-    expect(payload.extracted).toEqual(["$42.00"]);
     expect(session.load(payload.session)).toBeNull();
   } finally {
     await client.close();

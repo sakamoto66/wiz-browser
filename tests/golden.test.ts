@@ -148,7 +148,7 @@ test("stage-1 zone routing request for dense page is as recorded", async () => {
   const page = pages.dense;
   const usable = buildAllUsableCandidates((page.actions ?? []) as Action[], plan.goal);
   const summaries = summarizeZones(usable);
-  const built = buildZoneQuestions(plan.goal, { url: page.url, title: page.title }, summaries, null, "jev-1.16.0");
+  const built = buildZoneQuestions(plan.goal, { url: page.url, title: page.title }, summaries, "jev-1.16.0");
   golden(toJson(built.state), "zone_route", "state");
   golden(toJson(built.questions), "zone_route", "questions");
   let body = "";

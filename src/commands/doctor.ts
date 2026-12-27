@@ -14,7 +14,6 @@ import { checkWindowsChrome, probes as chromeProbes, listProfiles } from "../eng
 import { shellProbe } from "../engines/headless-shell.ts";
 import { defaultChromeEngine } from "../engines/index.ts";
 import { which } from "../engines/process.ts";
-import { loadHelperConfig } from "../policies/helper-config.ts";
 import { JevPolicy } from "../policies/jev.ts";
 import * as auth from "../storage/auth.ts";
 import { SiteMemory } from "../storage/memory.ts";
@@ -120,26 +119,6 @@ function checkApiKey(): DoctorCheck {
     status: "FAIL",
     detail: "not set",
     fix: "Export TYPESAFE_API_KEY in your shell profile (e.g. export TYPESAFE_API_KEY=...) and restart your coding agent.",
-  };
-}
-
-function checkHelperApi(): DoctorCheck {
-  let config: ReturnType<typeof loadHelperConfig>;
-  try {
-    config = loadHelperConfig();
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    return { name: "helper_llm", status: "FAIL", detail, fix: "Fix hostless.toml." };
-  }
-  const { model, baseUrl, apiKeyEnv, jobs } = config;
-  if (!process.env[apiKeyEnv]?.trim()) {
-    return { name: "helper_llm", status: "INFO", detail: `${apiKeyEnv} is not set (\`hostless\` is unavailable)` };
-  }
-  const roles = `first_step=${jobs.firstStep}, values=${jobs.values}, continue=${jobs.continue}, answer=${jobs.answer}`;
-  return {
-    name: "helper_llm",
-    status: "OK",
-    detail: `${apiKeyEnv} set (model: ${model}, base_url: ${baseUrl}; ${roles}); used by \`hostless\` calls only`,
   };
 }
 
@@ -279,7 +258,6 @@ async function runDoctor(vision = false): Promise<DoctorReport> {
     checkHeadlessShell(),
     checkBrowsers(),
     checkApiKey(),
-    checkHelperApi(),
     checkWorkspace(chrome.resolved),
   ];
   const legacy = checkLegacy();

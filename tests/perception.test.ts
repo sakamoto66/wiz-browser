@@ -141,16 +141,10 @@ describe("perception request & response builders", () => {
   test("zone routing builds z_<ZONE> score questions and parses zone scores", async () => {
     vi.stubEnv("TYPESAFE_API_KEY", "test");
     const summaries = { HEADER_SEARCH: "2 controls", TOOLBAR_SORT: "1 controls" };
-    const built = buildZoneQuestions("Sort ascending", { url: "https://shop.test", title: "Shop" }, summaries, {
-      diagnosis: "wrong zone",
-      next_strategy: "use sort",
-      recommended_zone: "TOOLBAR_SORT",
-      already_has_answer: false,
-    });
+    const built = buildZoneQuestions("Sort ascending", { url: "https://shop.test", title: "Shop" }, summaries);
     expect(built.zones).toEqual(["HEADER_SEARCH", "TOOLBAR_SORT"]);
     expect(built.questions).toHaveProperty("z_HEADER_SEARCH");
     expect(built.questions).toHaveProperty("z_TOOLBAR_SORT");
-    expect(built.state.strategic_replan).toBeDefined();
 
     const parsed = parseZoneScores(
       { z_HEADER_SEARCH: { score: 1 }, z_TOOLBAR_SORT: { score: 4, confidence: 0.9 } },

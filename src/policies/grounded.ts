@@ -1,9 +1,15 @@
 /**
- * Drops helper-made contact and identity values that nothing the run was given contains, so that an invented
+ * Drops model-made contact and identity values that nothing the run was given contains, so that an invented
  * email address or name is never typed. Other values (queries, comments, reformatted dates) pass.
  */
 
-import type { HelperSynthesisInput } from "../core/types.ts";
+/** What the run was given, which a contact or identity value must come from. */
+interface Given {
+  goal: string;
+  fields: { label: string; role?: string; placeholder?: string; currentValue?: string }[];
+  pageSnippet: string;
+  existingValues: { label: string; value: string }[];
+}
 
 const EMAIL_RE = /[^\s@]+@[^\s@]+\.[^\s@]+/;
 const PHONE_FIELD_RE = /phone|\btel\b|telephone|mobile|電話/i;
@@ -13,7 +19,7 @@ const IDENTITY_FIELD_RE =
 const normalize = (text: string) => text.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
 const digits = (text: string) => text.normalize("NFKC").replace(/(?<=\d)[\s\-().]+(?=\d)/g, "");
 
-export function groundedValues(values: Record<string, string>, input: HelperSynthesisInput): Record<string, string> {
+export function groundedValues(values: Record<string, string>, input: Given): Record<string, string> {
   const given = [
     input.goal,
     input.pageSnippet,

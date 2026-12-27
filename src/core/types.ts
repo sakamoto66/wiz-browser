@@ -1,6 +1,6 @@
 /** Shared data shapes. Pages and actions are the plain objects produced by assets/snapshot/. */
 
-import type { HelperReplanAdvice, ModelCall, PerceptionRequest, PerceptionResult, ZoneKind } from "./types-v3.ts";
+import type { ModelCall, PerceptionRequest, PerceptionResult, ZoneKind } from "./types-v3.ts";
 
 export * from "./types-v3.ts";
 
@@ -141,7 +141,6 @@ export interface Policy {
     goal: string,
     page: { url: string; title: string },
     zoneSummaries: Partial<Record<ZoneKind, string>>,
-    replan?: HelperReplanAdvice | null,
   ): Promise<Partial<Record<ZoneKind, number>>>;
   /** Kept for Decline / Read / Drilldown / Verify subsystems. */
   decline?(page: Page, plan: Plan, controls: { key: string; label: string }[]): Promise<{ key: string; noul: number }>;

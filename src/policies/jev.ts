@@ -7,7 +7,6 @@
 
 import { Agent, fetch as undiciFetch } from "undici";
 import {
-  type HelperReplanAdvice,
   type ModelCall,
   modelCall,
   type Page,
@@ -109,9 +108,8 @@ export class JevPolicy implements Policy {
     goal: string,
     page: { url: string; title: string },
     zoneSummaries: Partial<Record<ZoneKind, string>>,
-    replan?: HelperReplanAdvice | null,
   ): Promise<Partial<Record<ZoneKind, number>>> {
-    const built = buildZoneQuestions(goal, page, zoneSummaries, replan, this.model);
+    const built = buildZoneQuestions(goal, page, zoneSummaries, this.model);
     if (Object.keys(built.questions).length === 0) return {};
     const answers = await this.ask(built.state, built.questions, "score_zones");
     return parseZoneScores(answers, zoneSummaries);

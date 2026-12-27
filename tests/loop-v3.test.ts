@@ -1,4 +1,4 @@
-/** Unit tests for the v3 4-layer `runAgent` loop, `blur-verify`, `intoView`, Layer 4 Helper integration, and `drilldownLoadMore`. */
+/** Unit tests for the v3 4-layer `runAgent` loop, `blur-verify`, `intoView`, the deterministic scans, and `drilldownLoadMore`. */
 
 import { join } from "node:path";
 import { describe, expect, test, vi } from "vitest";
@@ -7,29 +7,9 @@ import { intoView } from "../src/agent/execute.ts";
 import { type Actor, Budget, GOAL_REPORTED, NEEDS_VALUE, READ_ONLY, runAgent, STUCK } from "../src/agent/index.ts";
 import { CliExit } from "../src/commands/context.ts";
 import { Recorder } from "../src/core/metrics.ts";
-import {
-  type Action,
-  type HelperPolicy,
-  type Page,
-  type PerceptionRequest,
-  type Policy,
-  StalePage,
-} from "../src/core/types.ts";
+import { type Action, type Page, type PerceptionRequest, type Policy, StalePage } from "../src/core/types.ts";
 import { drilldownLoadMore } from "../src/scans/drilldown/more.ts";
 import { readEvents, tmpPath } from "./helpers.ts";
-
-function fakeHelper(overrides: Partial<HelperPolicy> = {}): HelperPolicy {
-  return {
-    name: "fake-helper",
-    calls: [],
-    config: () => ({ provider: "helper", model: "gpt-4o-mini" }),
-    synthesizeValues: async () => ({}),
-    diagnoseStall: async () => null,
-    replanMidRun: async () => ({ diagnosis: "", next_strategy: "", recommended_zone: null, already_has_answer: false }),
-    extractStructured: async () => ({ status: "SUCCESS", retrieved_data: [] }),
-    ...overrides,
-  };
-}
 
 describe("blur-verify & intoView", () => {
   test("blurVerifyAfterFill detects blur revert on non-combobox inputs and skips combobox/password fields", async () => {
@@ -151,7 +131,7 @@ describe("loop.ts integrated 4-layer flows", () => {
     expect(res.detail).toContain("verification checks failed");
   });
 
-  test("HelperPolicy synthesizeValues resolves missing fill value, while null helper returns NEEDS_VALUE", async () => {
+  test("a field the plan holds no value for stops with NEEDS_VALUE", async () => {
     const qty: Action = { id: "q", kind: "fill", node: 1, role: "textbox", label: "Coupon", value: "" };
     let typed: string | null = null;
     const browser: Actor = {
@@ -185,82 +165,10 @@ describe("loop.ts integrated 4-layer flows", () => {
     const noHelper = await runAgent(browser, policy, { goal: "Apply coupon SAVE10", values: [] }, rec1);
     rec1.close();
     expect(noHelper.outcome).toBe(NEEDS_VALUE);
-
-    const log2 = join(tmpPath(), "with-helper.jsonl");
-    const rec2 = new Recorder(log2);
-    const helper = fakeHelper({ synthesizeValues: async () => ({ Coupon: "SAVE10" }) });
-    const withHelper = await runAgent(
-      browser,
-      policy,
-      { goal: "Apply coupon SAVE10", values: [] },
-      rec2,
-      new Budget(),
-      { helper },
-    );
-    rec2.close();
-    expect(withHelper.outcome).toBe(GOAL_REPORTED);
-    expect(typed).toBe("SAVE10");
-    expect(readEvents(log2).some((e) => e.type === "helper" && e.op === "synthesize_values" && e.ok === true)).toBe(
-      true,
-    );
+    expect(typed).toBeNull();
   });
 
-  test("replanMidRun already_has_answer finishes immediately and runs extractStructured", async () => {
-    const log = join(tmpPath(), "retrieve.jsonl");
-    const recorder = new Recorder(log);
-    const btn: Action = { id: "b1", kind: "click", node: 1, role: "button", label: "Next" };
-    let stepCount = 0;
-    const browser: Actor = {
-      observe: async () => ({
-        url: `https://shop.test/page-${stepCount}`,
-        title: "Orders",
-        text: "Total spent: $365.42",
-        actions: [btn],
-      }),
-      fresh: async () => true,
-      act: async () => {
-        stepCount += 1;
-      },
-    };
-    const policy: Policy = {
-      name: "stub",
-      calls: [],
-      config: () => ({}),
-      perceive: async (req: PerceptionRequest) => ({
-        goalDone: 0,
-        hasBlocker: 0,
-        scores: new Map(req.candidates.map((c) => [c.key, 4])),
-        destructive: new Map(),
-        fillValue: null,
-        confidence: 0.9,
-      }),
-    };
-    const helper = fakeHelper({
-      replanMidRun: async () => ({
-        diagnosis: "Total visible",
-        next_strategy: "Done",
-        recommended_zone: null,
-        already_has_answer: true,
-      }),
-      extractStructured: async () => ({ status: "SUCCESS", retrieved_data: [365.42] }),
-    });
-
-    const res = await runAgent(
-      browser,
-      policy,
-      { goal: "What is the total spent?", values: [] },
-      recorder,
-      new Budget(),
-      { helper },
-    );
-    recorder.close();
-    expect(res.outcome).toBe(GOAL_REPORTED);
-    expect(res.extracted).toEqual([365.42]);
-    expect(readEvents(log).some((e) => e.type === "helper" && e.op === "replan_mid_run")).toBe(true);
-    expect(readEvents(log).some((e) => e.type === "helper" && e.op === "extract_structured")).toBe(true);
-  });
-
-  test("blur-revert inside runAgent pivots to stepper without incrementing consecutiveNoChange or triggering 2-stall helper", async () => {
+  test("blur-revert inside runAgent pivots to stepper without incrementing consecutiveNoChange", async () => {
     const log = join(tmpPath(), "blur-loop.jsonl");
     const recorder = new Recorder(log);
     let qty = 1;
@@ -282,8 +190,6 @@ describe("loop.ts integrated 4-layer flows", () => {
         // Fill deliberately fails to stick when blurred (stays at qty=1)
       },
     };
-    const diagnoseSpy = vi.fn(async () => null);
-    const helper = fakeHelper({ diagnoseStall: diagnoseSpy });
     const policy: Policy = {
       name: "stub",
       calls: [],
@@ -310,13 +216,10 @@ describe("loop.ts integrated 4-layer flows", () => {
       policy,
       { goal: "Set quantity to 2", values: [{ label: "Quantity", value: "2" }] },
       recorder,
-      new Budget(),
-      { helper },
     );
     recorder.close();
     expect(res.outcome).toBe(GOAL_REPORTED);
     expect(qty).toBe(2);
-    expect(diagnoseSpy).not.toHaveBeenCalled();
     expect(readEvents(log).some((e) => e.type === "blur_revert" && e.label === "Quantity")).toBe(true);
   });
 
@@ -340,9 +243,6 @@ describe("loop.ts integrated 4-layer flows", () => {
       fresh: async () => true,
       act: async () => {},
     };
-    const helper = fakeHelper({
-      extractStructured: async () => ({ status: "SUCCESS", retrieved_data: ["Bob"] }),
-    });
     const policy: Policy = {
       name: "stub",
       calls: [],
@@ -352,19 +252,9 @@ describe("loop.ts integrated 4-layer flows", () => {
       },
     };
 
-    const res = await runAgent(
-      browser,
-      policy,
-      { goal: "Who left the 2 star review?", values: [] },
-      recorder,
-      new Budget(),
-      {
-        helper,
-      },
-    );
+    const res = await runAgent(browser, policy, { goal: "Who left the 2 star review?", values: [] }, recorder);
     recorder.close();
     expect(res.outcome).toBe(GOAL_REPORTED);
-    expect(res.extracted).toEqual(["Bob"]);
     expect(readEvents(log).some((e) => e.type === "auto_scan" && e.mode === "reviews")).toBe(true);
 
     // READ_ONLY propagation when auto-scan tries to click Next page

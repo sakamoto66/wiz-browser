@@ -3,10 +3,8 @@ import { shownDiff } from "../src/agent/facts/diff.ts";
 import {
   askedPresses,
   askedScan,
-  asksForAnswerOnly,
   asksSeparateJobs,
   countsIn,
-  messagesToLookUp,
   notePressCounts,
   readsReviews,
   scanMode,
@@ -84,11 +82,6 @@ test("a model sees no password text and no upload path in the history", () => {
   expect(shown).toContain("my resume");
 });
 
-test("only a question is completed by already having the answer", () => {
-  expect(asksForAnswerOnly("Which reviewers mention the price?")).toBe(true);
-  expect(asksForAnswerOnly("Show the fourth photo and press Use this photo.")).toBe(false);
-});
-
 test("a model sees only the first controls a long page changed", () => {
   const sigs = Array.from({ length: 420 }, (_, i) => `click:Item ${i}`);
   const diff = { urlChanged: false, titleChanged: false, pageChanged: true, tabsDelta: 0 };
@@ -128,13 +121,4 @@ test("a count is asked once, and only for a click already made", async () => {
   await note();
   expect(policy.asked).toEqual(["press_count"]);
   expect([...known.pressCounts]).toEqual([["Add guest", 3]]);
-});
-
-test("a question that reaches a write-to-us form composes no message", () => {
-  const contact = [{ kind: "fill", label: "What’s on your mind?" }];
-  expect(messagesToLookUp("Get the customer service phone number", contact)).toBe(true);
-  expect(messagesToLookUp("営業時間を教えてください。", [{ kind: "fill", label: "お問い合わせ内容" }])).toBe(true);
-  expect(messagesToLookUp("Get my order status", [{ kind: "fill", label: "Email" }])).toBe(false);
-  expect(messagesToLookUp("Send the shop a question about shipping", contact)).toBe(false);
-  expect(messagesToLookUp("Ask the shop for a coupon", contact)).toBe(false);
 });

@@ -6,7 +6,7 @@
 
 import { type Actor, READ_ONLY } from "../agent/outcomes.ts";
 import { sleep } from "../core/format.ts";
-import type { Action, HelperPolicy, Page } from "../core/types.ts";
+import type { Action, Page } from "../core/types.ts";
 import { StalePage } from "../core/types.ts";
 import { EXTRACT_ROWS_JS } from "./auto-scan-rows.ts";
 
@@ -272,12 +272,7 @@ export async function solveLowestPrice(browser: Actor, refuse: RefuseFn | null =
   return actRes.ok ? { ok: true, chosen: best, scan } : { ok: false, chosen: best, scan, ...roExtra(actRes) };
 }
 
-async function filterCollectMatches(
-  pool: ScannedRow[],
-  goal: string,
-  helper: HelperPolicy | null,
-  startUrl: string,
-): Promise<string[]> {
+function filterCollectMatches(pool: ScannedRow[], goal: string): string[] {
   const storageReq = /\b(\d+(?:\.\d+)?)\s*(GB|TB)\b/i.exec(goal);
   const ltPriceReq = /\b(?:less than|under|below)\s*[€$£]\s*(\d+(?:\.\d+)?)/i.exec(goal);
   const ltePriceReq = /\b(?:at most|up to|<=)\s*[€$£]\s*(\d+(?:\.\d+)?)/i.exec(goal);
@@ -289,28 +284,20 @@ async function filterCollectMatches(
       ...new Set(pool.filter((r) => r.storageGb === reqGb && r.price !== null && okPrice(r.price)).map((r) => r.name)),
     ];
   }
-  if (!helper || helper.jobs?.answer === "host") return [];
-  const compact = pool.map((r) => `${r.name}: ${r.storageGb ?? "?"}GB, ${r.price ?? "?"}`).join("\n");
-  const res = await helper.extractStructured({
-    goal,
-    asksForObjectKeys: false,
-    collectedEvidence: [{ url: startUrl, title: "", text: compact }],
-  });
-  return res.status === "SUCCESS" ? [...new Set(res.retrieved_data.map((x) => String(x).trim()).filter(Boolean))] : [];
+  return [];
 }
 
-/** Deterministically filters collected rows based on storage + price criteria, or falls back to 1 Helper call. */
+/** Deterministically filters collected rows based on storage + price criteria; other conditions match nothing. */
 export async function solveCollectList(
   browser: Actor,
   goal: string,
-  helper: HelperPolicy | null = null,
   refuse: RefuseFn | null = null,
 ): Promise<SolveCollectResult> {
   const scan = await scanEntireList(browser, 15, refuse);
   if (scan.outcome === READ_ONLY) return { ok: false, matches: [], scan, outcome: READ_ONLY, detail: scan.detail };
   if (!scan.complete) return { ok: false, matches: [], scan };
   const nonFeatured = scan.rows.filter((r) => !r.inFeatured);
-  const matches = await filterCollectMatches(nonFeatured.length ? nonFeatured : scan.rows, goal, helper, scan.startUrl);
+  const matches = filterCollectMatches(nonFeatured.length ? nonFeatured : scan.rows, goal);
   const topRes = await goAndScroll(browser, scan.startUrl, 0, refuse);
   if (!topRes.ok && topRes.outcome === READ_ONLY) return { ok: false, matches, scan, ...roExtra(topRes) };
 

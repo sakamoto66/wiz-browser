@@ -3,8 +3,7 @@
  *
  * - Auto-opens an isolated session if none is active
  * - Auto-matches approved Playbooks & Site Profiles directly into Jev (no `needs_plan` round-trip)
- * - Runs the 4-layer agent loop with inline `checks` verification; the Layer 4 helper (`deps.helper`) joins only
- *   a `hostless` call
+ * - Runs the 3-layer agent loop with inline `checks` verification (calls Jev only, no LLM)
  * - Supports `close: true` for 1-turn one-shot completion
  */
 
@@ -14,12 +13,11 @@ import type { Driver } from "../browser/driver.ts";
 import * as check from "../check/index.ts";
 import type { Hooks } from "../commands/context.ts";
 import type { Recorder } from "../core/metrics.ts";
-import type { HelperPolicy, Page, Policy } from "../core/types.ts";
+import type { Page, Policy } from "../core/types.ts";
 import { memoryEnabled, memoryUseEnabled, SiteMemory } from "../storage/memory.ts";
 import { brokenPlaybooks } from "../storage/playbook.ts";
 import * as session from "../storage/session.ts";
 import { firstCall, laterCall, targetUrlFor } from "./do-entry.ts";
-import { helperFor, standInRun } from "./do-hostless.ts";
 import { recordHostInput, recordHostReply } from "./do-log.ts";
 import { addDelta, buildDoResult, snapshotSession } from "./do-result.ts";
 import { refreshFacts, siteKnowledge } from "./knowledge.ts";
@@ -43,7 +41,6 @@ const VISUAL_PREFIX = "visual:";
 interface AttemptDeps {
   driver: Driver;
   policy: Policy;
-  helper: HelperPolicy | null;
   recorder: Recorder;
   signal: AbortSignal;
   memory: SiteMemory | undefined;
@@ -100,7 +97,7 @@ async function evaluateInlineChecks(
 
 /** Runs Jev's loop on the plan. */
 async function runJevLoop(state: session.State, attemptDeps: AttemptDeps): Promise<agent.AgentResult> {
-  const { driver, policy, helper, recorder, signal, memory, captureShots } = attemptDeps;
+  const { driver, policy, recorder, signal, memory, captureShots } = attemptDeps;
   const checks = state.plan.checks;
   return await agent.runAgent(
     driver,
@@ -122,7 +119,6 @@ async function runJevLoop(state: session.State, attemptDeps: AttemptDeps): Promi
       readOnly: readonly.inForce(state),
       screenshots: captureShots,
       signal,
-      helper,
       ...(checks?.length
         ? {
             verifyChecks: async (page: Page) => {
@@ -199,9 +195,8 @@ async function driveSession(
   input: DoInput,
   state: session.State,
   signal: AbortSignal,
-  helper: HelperPolicy | null,
-  targetUrl = targetUrlFor(input, state),
 ): Promise<agent.AgentResult> {
+  const targetUrl = targetUrlFor(input, state);
   const { driver, release } = await attachDriver(state, targetUrl, state.view, sid);
   const memory = memoryEnabled() ? new SiteMemory(undefined, memoryUseEnabled()) : undefined;
   const captureShots =
@@ -211,19 +206,14 @@ async function driveSession(
     return await withPolicyRecorder(
       state.log,
       async (policy, recorder) => {
-        try {
-          return await runAttempt(sid, input, state, targetUrl, {
-            driver,
-            policy,
-            helper,
-            recorder,
-            signal,
-            memory,
-            captureShots,
-          });
-        } finally {
-          if (helper?.calls.length) recorder.flushCalls(helper);
-        }
+        return await runAttempt(sid, input, state, targetUrl, {
+          driver,
+          policy,
+          recorder,
+          signal,
+          memory,
+          captureShots,
+        });
       },
       { signal, sessionId: sid },
     );
@@ -272,38 +262,18 @@ export async function executeDo(input: DoInput, hooksOverride?: Hooks, parentSig
   return await runSessionOp(
     sid,
     async ({ signal, markClosing }) => {
-      // Before the session opens, so a `hostless` call without a key leaves nothing behind.
-      const helper = helperFor(input, signal);
-      try {
-        const loaded = session.load(sid);
-        const state = loaded ? laterCall(loaded, input) : await firstCall(sid, input, hooks, signal);
-        const before = snapshotSession(state);
-        const drive = (next: DoInput, url?: string | null) => driveSession(sid, next, state, signal, helper, url);
-        const hosted = helper
-          ? await standInRun({
-              sid,
-              input,
-              state,
-              helper,
-              signal,
-              drive,
-              report: (result, since) => replyFor(sid, state, since, result),
-              snapshot: () => snapshotSession(state),
-            })
-          : { result: await drive(input) };
-        const agentResult = hosted.result;
-        const result = replyFor(sid, state, before, agentResult);
-        if (hosted.answer) result.answer = hosted.answer;
-        if (input.close && result.status === "done" && !signal.aborted && !isSessionClosing(sid)) {
-          markClosing();
-          await closeSession(result, sid, agentResult.detail ?? "Goal completed", hooks);
-        }
-        // A broken playbook is otherwise silent: the run goes on without its steps, facts and allowed_domains.
-        const broken = brokenPlaybooks();
-        return broken.length ? { ...result, broken_files: broken } : result;
-      } finally {
-        await helper?.close?.();
+      const loaded = session.load(sid);
+      const state = loaded ? laterCall(loaded, input) : await firstCall(sid, input, hooks, signal);
+      const before = snapshotSession(state);
+      const agentResult = await driveSession(sid, input, state, signal);
+      const result = replyFor(sid, state, before, agentResult);
+      if (input.close && result.status === "done" && !signal.aborted && !isSessionClosing(sid)) {
+        markClosing();
+        await closeSession(result, sid, agentResult.detail ?? "Goal completed", hooks);
       }
+      // A broken playbook is otherwise silent: the run goes on without its steps, facts and allowed_domains.
+      const broken = brokenPlaybooks();
+      return broken.length ? { ...result, broken_files: broken } : result;
     },
     parentSignal,
   );

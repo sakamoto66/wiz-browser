@@ -67,12 +67,6 @@ export async function dispatchMcpTool(
     if (args.screenshots !== undefined && typeof args.screenshots !== "boolean") {
       throw new CliExit("`screenshots` must be a boolean.");
     }
-    if (args.hostless !== undefined && typeof args.hostless !== "boolean") {
-      throw new CliExit("`hostless` must be a boolean.");
-    }
-    if (args.first_step !== undefined && typeof args.first_step !== "string") {
-      throw new CliExit("`first_step` must be a string.");
-    }
   }
   if (!toolHooks?.beforeTool) {
     if (options?.isAbortingShutdown?.()) throw new Error("MCP server is shutting down");

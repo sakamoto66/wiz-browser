@@ -1,7 +1,7 @@
 <div align="center">
   <img src="docs/media/icon.png" alt="wiz-browser icon" width="132" />
   <h1>wiz-browser</h1>
-  <p><strong>A browser MCP server for coding agents. 1-call goal execution powered by a 4-layer Jev + deterministic engine.</strong></p>
+  <p><strong>A browser MCP server for coding agents. 1-call goal execution powered by a 3-layer Jev + deterministic engine.</strong></p>
   <p>
     English | <a href="README.ja.md">日本語</a>
   </p>
@@ -14,10 +14,10 @@
 
 **wiz-browser** gives your coding agent (**Claude Code**, **Antigravity**, **OpenAI Codex CLI**, **OpenCode**, **Pi**, or any MCP client) an isolated browser through **6 MCP tools**.
 
-Your agent supplies the `goal`, starting `url` (or `playbook`), optional `values`, and optional `checks`. Inside `browser_do`, a **4-layer engine** runs immediately in **1 call**: deterministic pre-facts and `blur` verification (Layer 1), parallel Jev perception with 2-stage zone routing and on-demand Vision (Layer 2), zero-Jev fast-path rules, list/section scanners, and a deterministic arbiter (Layer 3), plus an optional `fetch`-based OpenAI-compatible Helper LLM for value synthesis, stall diagnosis, mid-run replanning, and structured extraction (Layer 4), used only by `hostless: true` calls (experimental). Otherwise control comes back to your host agent.
+Your agent supplies the `goal`, starting `url` (or `playbook`), optional `values`, and optional `checks`. Inside `browser_do`, a **3-layer engine** runs immediately in **1 call**: deterministic pre-facts and `blur` verification (Layer 1), parallel Jev perception with 2-stage zone routing and on-demand Vision (Layer 2), and zero-Jev fast-path rules, list/section scanners and a deterministic arbiter (Layer 3). wiz-browser calls no LLM; control returns directly to your host agent whenever input or judgment is needed.
 
 > [!NOTE]
-> **Data sent externally:** The text, interactive elements, and (on visual fallback or `visual` Q&A/checks) viewport JPEG screenshots of operated pages are sent to **Jev (the TypeSafe API)**, including signed-in pages when using a saved `profile` or `auth`. On `hostless: true` calls, page text excerpts, URLs, and non-password form metadata are also sent to the stand-in LLM's service (OpenAI, or what `hostless.toml` names). See [Safety and privacy](#safety-and-privacy).
+> **Data sent externally:** The text, interactive elements, and (on visual fallback or `visual` Q&A/checks) viewport JPEG screenshots of operated pages are sent to **Jev (the TypeSafe API)**, including signed-in pages when using a saved `profile` or `auth`. See [Safety and privacy](#safety-and-privacy).
 
 ---
 
@@ -25,13 +25,13 @@ Your agent supplies the `goal`, starting `url` (or `playbook`), optional `values
 
 1. Your agent calls `browser_do` with a `goal` and an address (plus optional `values`, `checks`, and `close: true`). wiz-browser opens the page, injects any matching approved playbook facts, and starts executing immediately in 1 call.
 2. Layer 1/3 handle deterministic facts, `blur` verification, fast-paths, and full list/review/order scans with 0 Jev calls; Layer 2 uses parallel `score`/`noul` Jev perception (with 2-stage zone routing on large pages and Vision fallback on canvases/unlabeled controls).
-3. By default wiz-browser pauses (`needs_value` / `stuck`) so your host agent can supply `values` or a `note` and resume. With `hostless: true` (experimental), Layer 4 handles missing field values, mid-run replanning, and `extracted` structured answers instead.
+3. When input or replanning is needed (`needs_value` / `stuck` / `needs_human`), wiz-browser pauses and returns control to your host agent to supply `values`, a `note`, or `human_done` and resume.
 4. Your agent checks the result (or passes `checks` inline) and closes the session (or uses `close: true` for one-shot completion).
 
 ## Key features
 
-- **1-call execution, 4-layer control.** No mandatory planning round-trip or manual checklist authoring. Jev selects only from observed candidate keys and host/helper values; code enforces safety guards, freshness, and stopping conditions.
-- **You choose who is in charge, per call.** By default your coding agent is, and no helper LLM is called. `hostless: true` (experimental) has a stand-in LLM do the agent's part; it needs `OPENAI_API_KEY`, or another service in [`hostless.toml`](docs/reference/configuration.md#hostless-calls-hostlesstoml).
+- **1-call execution, 3-layer control.** No mandatory planning round-trip or manual checklist authoring. Jev selects only from observed candidate keys and host values; code enforces safety guards, freshness, and stopping conditions.
+- **No extra LLM inside the server.** Planning, values, and final answers stay with your coding agent; wiz-browser runs only Jev and deterministic code.
 - **DOM first, Vision when needed.** Normal steps use structured DOM observation. If an element is on a canvas or unlabeled, Jev Vision locates it from a viewport JPEG. No images go to your agent's LLM.
 - **Approved playbooks.** Save steps and facts about a site as TOML, approve them, and share them through Git. Drafts are not used in normal runs.
 - **Your choice of browser.** Chrome works out of the box. Add other local or cloud browsers in `browsers.json`.
@@ -57,7 +57,7 @@ The CLI has two commands: `wiz-browser mcp` starts the server, and `wiz-browser 
 | [Usage guide](docs/guide/usage.md) | Delegate tasks, sign in, and fix common problems |
 | [Making sites easy to test automatically](docs/guide/site-testing.md) | Test your own site without stops, and handle `navigator.webdriver` |
 | [Moving from 1.0 to 2.0](docs/guide/migration-v2.md) | Update commands, browsers, and environment variables from 1.0 |
-| [Tools](docs/reference/tools.md) | Look up inputs, `checks`, `extracted`, and statuses |
+| [Tools](docs/reference/tools.md) | Look up inputs, `checks`, and statuses |
 | [Playbooks](docs/reference/playbooks.md) | Write and share playbooks and site profiles |
 | [Browsers](docs/reference/browsers.md) | Add a browser, or use Windows Chrome from WSL |
 | [Configuration](docs/reference/configuration.md) | Look up files, sign-in, environment variables, and logs |
@@ -73,15 +73,12 @@ The CLI has two commands: `wiz-browser mcp` starts the server, and `wiz-browser 
 - **Node.js 22** or later
 - **Google Chrome** (or `chrome-headless-shell`; for others, see [Browsers](docs/reference/browsers.md))
 - **`TYPESAFE_API_KEY`** environment variable for Jev (TypeSafe API)
-- Optional: **`OPENAI_API_KEY`** (or the key `hostless.toml` names) for `hostless` calls (experimental)
 
-### 1. Set `TYPESAFE_API_KEY` (and optional Helper LLM)
+### 1. Set `TYPESAFE_API_KEY`
 
 ```bash
 echo 'export TYPESAFE_API_KEY=...' >> ~/.bashrc   # or ~/.zshrc
 # Optional: export TYPESAFE_MODEL=jev-1.16.0
-# Optional (for `hostless: true` calls):
-# export OPENAI_API_KEY=...   # another service or model: ~/.wiz-browser/hostless.toml
 ```
 
 ### 2. Add `wiz-browser` as an MCP server
@@ -121,7 +118,7 @@ echo 'export TYPESAFE_API_KEY=...' >> ~/.bashrc   # or ~/.zshrc
 ### 3. Verify environment
 
 ```bash
-npx -y wiz-browser@latest doctor          # check Node, Chrome, TYPESAFE_API_KEY, helper_llm, workspace
+npx -y wiz-browser@latest doctor          # check Node, Chrome, TYPESAFE_API_KEY, workspace
 npx -y wiz-browser@latest doctor --vision # optional: verify Jev Vision box API with a 320x320 test image
 ```
 
@@ -129,9 +126,9 @@ npx -y wiz-browser@latest doctor --vision # optional: verify Jev Vision box API 
 
 ## Safety and privacy
 
-- **What leaves your machine:** Text and interactive targets of operated pages, plus compressed viewport JPEG screenshots when visual fallback, `mode: "visual"`, or `visual:` checks are used, are sent to **Jev (TypeSafe API)**. On `hostless: true` calls, page excerpts, URLs, and non-password form metadata are sent to the configured OpenAI-compatible API via `fetch` (`.env` is never read).
+- **What leaves your machine:** Text and interactive targets of operated pages, plus compressed viewport JPEG screenshots when visual fallback, `mode: "visual"`, or `visual:` checks are used, are sent to **Jev (TypeSafe API)**.
 - **Isolated profiles:** Throwaway temporary profiles by default (deleted on close). Saved profiles (`profile`) and saved logins (`auth`) are opt-in per run; everyday Chrome profiles are never touched.
-- **Credentials stay with you:** Passwords, 2FA codes, and CAPTCHAs are entered directly by you in a `headed: true` Chrome window (`needs_human`). Password field values are never read or sent to Jev or Helper LLM, and cookies/`StorageState` stay local.
+- **Credentials stay with you:** Passwords, 2FA codes, and CAPTCHAs are entered directly by you in a `headed: true` Chrome window (`needs_human`). Password field values are never read or sent to Jev, and cookies/`StorageState` stay local.
 - **No blind mutation retries:** Changing actions check freshness immediately before executing and stop with `uncertain` if interrupted.
 - **Untrusted page content:** Page text, console output, and recordings are treated strictly as data, never instructions.
 - **Draft-before-approve:** Playbooks saved from sessions or recordings always start as `status = "draft"` with values redacted into `params` and are used in normal runs only after you approve them (`approve`).

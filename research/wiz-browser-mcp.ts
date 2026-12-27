@@ -27,7 +27,7 @@ export const RESEARCH_DISABLED_TOOLS: ReadonlySet<string> = new Set([
 ]);
 
 export const RESEARCH_RESTRICTED_INSTRUCTIONS = [
-  "wiz-browser delegates browser actions to Jev (DOM + Vision fallback) with optional Layer 4 autonomous helper; you set the goal, supply values/checks, and judge the results, saving tokens. Jev is the only actor that operates the page.",
+  "wiz-browser delegates browser actions to Jev (DOM + Vision fallback); you set the goal, supply values/checks, and judge the results, saving tokens. Jev is the only actor that operates the page.",
   "Workflow: browser_do runs immediately in 1 call (pass `url`, `goal`, optional `values` for every field the goal sets, optional `checks` such as `text:`, `field:`, `checked:`, `count:`, `url:`, `title:`, `visual:...`, and `close: true` for one-shot); `browser_read` only for page evidence, `extract`/`drilldown`, or final judgment; `browser_session` only to `close` or `list`.",
   'Recovery & close: when browser_do stops (`needs_value`, `stuck`, `needs_human`, `blocked`, `budget`), do not operate the page yourself: supply `values`, `checks`, `note`, `human_done`, or `restart` and call `browser_do` again. Before closing `done`, confirm the goal\'s stopping state appears in the last `browser_do` or `browser_read` result (if a later step moved away from it, call `browser_do` with `note` to return to that state first). Finish independent parts before closing `blocked`. Without `close: true`, always call `browser_session(action: "close", status: "done"|"blocked"|"abandoned")` before ending.',
   "Safety:",

@@ -37,20 +37,6 @@ const SEPARATE_JOBS = [
   },
 ];
 
-const LOOKUP_QUESTION = [
-  {
-    key: "lookup",
-    instructions:
-      "Does `goal` ask only to find, show or report something, without adding, changing, submitting, ordering or deleting anything?",
-  },
-];
-
-/** A goal that changes nothing: the helper LLM then runs its steps read-only. */
-export async function onlyLooksUp(policy: Pick<Policy, "scoreNoul">, goal: string): Promise<boolean> {
-  const got = await policy.scoreNoul?.({ goal }, LOOKUP_QUESTION, "goal_lookup");
-  return (got?.get("lookup") ?? 0) >= ASKED;
-}
-
 export type ScanMode = "lowest_price" | "collect";
 
 /** The list scan the goal asks for, or null to leave the page to Jev. The scan presses a button or sends a form. */
@@ -97,24 +83,6 @@ export function withSkipped(detail: string | null, blocked: ReadonlySet<string>)
 /** A goal about reading the reviews, which reading them all completes. Writing one is Jev's work. */
 export function readsReviews(goal: string): boolean {
   return /\breview/i.test(goal) && !WRITES_REVIEW_RE.test(goal);
-}
-
-const ACTS_RE =
-  /\b(press|click|choose|select|pick|submit|send|add|fill|type|enter|set|save|delete|remove|place|book|buy|download|upload|turn|pin|make|write|post|create|change|update|cancel)\b/i;
-
-/** A goal that only asks for information, so that already having the answer completes it. */
-export function asksForAnswerOnly(goal: string): boolean {
-  return !ACTS_RE.test(goal);
-}
-
-const LOOKS_UP_RE =
-  /^\s*(get|find|look up|what|which|how|where|when|who|show|list|check|tell me)\b|(教えて|調べて|確認して)(ください)?[。.\s]*$/i;
-const MESSAGE_FIELD_RE = /\b(message|comment|enquiry|inquiry)\b|on your mind|お問い合わせ内容|ご質問|本文|メッセージ/i;
-
-/** A question that has led to a write-to-us form: answering it never takes composing or sending a message. */
-export function messagesToLookUp(goal: string, actions: readonly { kind?: string; label?: unknown }[]): boolean {
-  if (!LOOKS_UP_RE.test(goal) || !asksForAnswerOnly(goal)) return false;
-  return actions.some((a) => a.kind === "fill" && MESSAGE_FIELD_RE.test(String(a.label ?? "")));
 }
 
 // Presses that put something into the user's account or cart, each with the words by which a goal asks for it.

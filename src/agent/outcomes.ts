@@ -1,7 +1,7 @@
 /** Agent loop outcomes, budget, actor interface, options, and result types. */
 
 import type { PageCheck, PointInfo } from "../browser/index.ts";
-import type { Downloaded, HelperPolicy, HistoryEntry, NormalizedBox, Page } from "../core/types.ts";
+import type { Downloaded, HistoryEntry, NormalizedBox, Page } from "../core/types.ts";
 
 // Why the loop handed control back to the host agent.
 export const GOAL_REPORTED = "GOAL_REPORTED"; // Layer 2/3 reported goal done. Host checks the page; finish verifies.
@@ -9,7 +9,7 @@ export const BLOCKED = "BLOCKED";
 export const STUCK = "STUCK"; // Actions in a row did not change the page.
 export const ATTEMPT_BUDGET = "ATTEMPT_BUDGET";
 export const NEEDS_HUMAN = "NEEDS_HUMAN"; // A person acts in the window: sign-in, codes, CAPTCHA.
-export const NEEDS_VALUE = "NEEDS_VALUE"; // A field needs text and neither values nor helper could supply one.
+export const NEEDS_VALUE = "NEEDS_VALUE"; // A field needs text and the plan holds no value for it.
 export const ESCALATE = "ESCALATE"; // Control handed back to the host agent. `answer` continues the same attempt.
 export const JEV_FAILED = "JEV_FAILED"; // No usable decision. Nothing was executed.
 export const UNCERTAIN = "UNCERTAIN"; // A mutation may have happened. Never retried, never replanned.
@@ -92,7 +92,6 @@ export interface AgentOptions {
   readOnly?: { allow: string[] } | null;
   screenshots?: boolean;
   signal?: AbortSignal;
-  helper?: HelperPolicy | null;
   /** Optional URL/DOM/visual checks evaluated before accepting GOAL_REPORTED. */
   verifyChecks?: (page: Page) => Promise<{ ok: boolean; failed: string[] }>;
 }
@@ -106,8 +105,6 @@ export interface AgentResult {
   elapsed_ms: number;
   field?: Record<string, unknown>;
   fields?: Record<string, unknown>[];
-  /** Structured data extracted by Layer 4 when applicable (e.g. RETRIEVE tasks). */
-  extracted?: unknown[] | null;
   /** Why Jev refused (JEV_FAILED), for the run log only. */
   jev?: Record<string, unknown>;
 }

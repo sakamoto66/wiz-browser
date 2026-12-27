@@ -117,8 +117,6 @@ export interface StepFacts {
   documentBottomExcerpt?: string;
   signInBlockedUrls?: string[];
   lastActionDiff?: LastActionDiff;
-  recoveryHint?: string | null;
-  strategicReplan?: HelperReplanAdvice | null;
   allSectionPagesScanned?: boolean;
   needsReviewsTab?: boolean;
   needsAscendingToggle?: boolean;
@@ -183,104 +181,6 @@ export interface FastPathResult {
   reobserve?: boolean;
 }
 
-export interface HelperSynthesisInput {
-  goal: string;
-  fields: {
-    label: string;
-    role?: string;
-    placeholder?: string;
-    pattern?: string;
-    currentValue?: string;
-    context?: string;
-  }[];
-  pageSnippet: string;
-  existingValues: { label: string; value: string }[];
-  facts?: StepFacts;
-}
-
-export interface HelperStallInput {
-  goal: string;
-  url: string;
-  title: string;
-  pageSnippet: string;
-  recentHistory: Record<string, unknown>[];
-  availableControls: string[];
-  facts?: StepFacts;
-}
-
-export interface HelperReplanInput {
-  goal: string;
-  url: string;
-  title: string;
-  history: Record<string, unknown>[];
-  pageSnippet: string;
-  availableControls: string[];
-  evidenceUrls: string[];
-  facts?: StepFacts;
-}
-
-export interface HelperReplanAdvice {
-  diagnosis: string;
-  next_strategy: string;
-  recommended_zone: ZoneKind | null;
-  already_has_answer: boolean;
-}
-
-export interface HelperExtractInput {
-  goal: string;
-  asksForObjectKeys: boolean;
-  collectedEvidence: { url: string; title: string; text: string }[];
-}
-
-export interface HelperExtractResult {
-  status: "SUCCESS" | "NOT_FOUND_ERROR";
-  retrieved_data: unknown[];
-}
-
-export type HelperAnswerStatus = "success" | "not_found" | "not_allowed" | "failed";
-
-/** One chat message of the stand-in host's conversation (`hostless`), in the provider's own shape. */
-export type HelperMessage = Record<string, unknown>;
-
-export interface HelperToolDef {
-  name: string;
-  description: string;
-  parameters: Record<string, unknown>;
-}
-
-export interface HelperReply {
-  /** The assistant message as it came, to be sent back with the next turn. */
-  message: HelperMessage;
-  /** `args` is null when the arguments were not a JSON object. */
-  calls: { id: string; name: string; args: Record<string, unknown> | null }[];
-}
-
-/** Who does a job of a `hostless` call: the caller, or the stand-in host. */
-type JobOwner = "host" | "stand-in";
-
-export interface HelperJobs {
-  /** Who writes the first instruction; "none" runs the user's goal as it is. */
-  firstStep: JobOwner | "none";
-  values: JobOwner;
-  continue: JobOwner;
-  answer: JobOwner;
-}
-
-export interface HelperPolicy {
-  readonly name: string;
-  /** Without it, the stand-in takes every job and the first instruction is the goal itself. */
-  readonly jobs?: HelperJobs;
-  calls: ModelCall[];
-  config(): Record<string, unknown>;
-  synthesizeValues(input: HelperSynthesisInput): Promise<Record<string, string>>;
-  diagnoseStall(input: HelperStallInput): Promise<string | null>;
-  replanMidRun(input: HelperReplanInput): Promise<HelperReplanAdvice>;
-  extractStructured(input: HelperExtractInput): Promise<HelperExtractResult>;
-  /** Without it, a `hostless` call ends at the loop's first stop. */
-  converse?(messages: readonly HelperMessage[], tools: readonly HelperToolDef[], only?: string): Promise<HelperReply>;
-  close?(): Promise<void>;
-}
-
 export type RunLogEntry =
   | {
       type: "zone_route";
@@ -325,13 +225,4 @@ export type RunLogEntry =
       step: number;
       label: string;
       reverted_to: string;
-    }
-  | {
-      type: "helper";
-      attempt: number;
-      step: number;
-      op: "synthesize_values" | "diagnose_stall" | "replan_mid_run" | "extract_structured" | "next_step";
-      model: string;
-      latency_ms: number;
-      ok: boolean;
     };

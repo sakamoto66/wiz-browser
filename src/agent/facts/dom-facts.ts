@@ -300,8 +300,6 @@ export async function extractDomFacts(options: ExtractDomFactsOptions): Promise<
     ...(documentBottomExcerpt ? { documentBottomExcerpt } : {}),
     ...(state.signInBlockedUrls.size > 0 ? { signInBlockedUrls: [...state.signInBlockedUrls] } : {}),
     ...(lastActionDiff ? { lastActionDiff: shownDiff(lastActionDiff) } : {}),
-    ...(state.stuckHint ? { recoveryHint: state.stuckHint } : {}),
-    ...(state.strategicReplan ? { strategicReplan: state.strategicReplan } : {}),
     ...(state.reviewsScanned || state.ordersScanned ? { allSectionPagesScanned: true } : {}),
     ...(needsReviewsTab ? { needsReviewsTab } : {}),
     ...(needsAscendingToggle ? { needsAscendingToggle } : {}),

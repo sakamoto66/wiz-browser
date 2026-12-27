@@ -1,6 +1,6 @@
 /**
- * Jev's v3 4-layer execution loop: Layer 1 (facts/diff/candidates) -> Layer 2 (Jev perception) ->
- * Layer 3 (fast-path/scanners/arbiter) -> Layer 4 (optional helper).
+ * The v3 3-layer execution loop: Layer 1 (facts/diff/candidates) -> Layer 2 (Jev perception) ->
+ * Layer 3 (fast-path/scanners/arbiter).
  */
 
 import { captureScreenshot, checkPage } from "./execute.ts";

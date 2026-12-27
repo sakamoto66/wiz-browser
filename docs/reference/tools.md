@@ -8,7 +8,7 @@ What the six MCP tools take, do and return. The exact input schema of each tool 
 
 | Tool | Purpose |
 | --- | --- |
-| [`browser_do`](#browser_do) | Execute a goal immediately in 1 call via the 4-layer Jev + deterministic engine |
+| [`browser_do`](#browser_do) | Execute a goal immediately in 1 call via the 3-layer Jev + deterministic engine |
 | [`browser_read`](#browser_read) | Read the page: summary, elements, extraction, list-to-detail, visual question |
 | [`browser_verify`](#browser_verify) | Check the page against expectations, or a playbook's checks for regressions |
 | [`browser_inspect`](#browser_inspect) | Tabs, console, network, downloads |
@@ -23,7 +23,6 @@ Omitting `session` on `browser_do` with `url` or `playbook` opens a new session 
 | --- | --- |
 | Host agent (your coding agent) | Sets the `goal`, starting `url` (or `playbook`), `values`, and `checks`; confirms real-service changes with the user; intervenes on `needs_value` / `stuck` / `needs_human` when needed; verifies and closes the session |
 | Jev (TypeSafe API, Layer 2) | Evaluates `goal_done`, `has_blocker`, per-candidate `score` (0–4), and value choices in 1 parallel call (plus 2-stage zone routing when usable controls exceed 34); answers Vision `locateBox` / `askVisual` / `verifyVisualClaims` on viewport JPEGs |
-| Stand-in LLM (Layer 4, optional) | An OpenAI-compatible LLM that does the host agent's part on `hostless: true` calls, with the same tools: fills missing non-password values, writes the next step and returns `extracted`. Set up in [`hostless.toml`](configuration.md#hostless-calls-hostlesstoml). Other calls do not use it and come back to the host agent |
 | wiz-browser (Layers 1 & 3) | Computes deterministic DOM pre-facts (`StepFacts`), diffs, 9-zone candidate filtering, blur-revert verification, 0-Jev fast-paths and list/section scans, policy arbitration, freshness checks, `read_only`, and `allow_domains` |
 
 ## `browser_do`
@@ -59,7 +58,6 @@ browser_do(
 | `human_done` | The person finished the step a `needs_human` asked for |
 | `restart` | Start a new attempt from `start_url` (at most 3 attempts per session) |
 | `close` | Auto-close the session and confirm site memory when `status` is `done` |
-| `hostless` | Experimental, per call (default `false`): the helper LLM supplies missing values, replans and returns `extracted` instead of the host. Sends non-password page text to it; refused without its API key |
 | `playbook`, `params`, `allow_draft` | Run a named [playbook](playbooks.md) |
 | `mode`, `allow_controls` | `read_only` refuses what may change something; `allow_controls` names buttons the user approved |
 | `allow_domains` | Hosts the run may load pages from; see [Allowed domains](browsers.md#allowed-domains) |
@@ -71,9 +69,9 @@ browser_do(
 | Status | Meaning | What to do next |
 | --- | --- | --- |
 | `done` | Goal reported reached (and `checks`, if given, all passed) | Verify the result if needed, then close (unless `close: true`) |
-| `needs_value` | A field needs a value that neither `values` nor Layer 4 Helper could supply | Add it to `values`; ask the user if it is unknown |
+| `needs_value` | A field needs a value that `values` does not give | Add it to `values`; ask the user if it is unknown |
 | `needs_human` | Sign-in gate, 2FA code, or CAPTCHA | Have the person act in a `headed: true` window, then `human_done: true` |
-| `escalate` | Jev met a step or confirmation the goal did not ask for | Read `needs.why` and replan or clarify with `note` |
+| `escalate` | Escalated to the host agent | Read `needs.why`, then continue in the same session |
 | `stuck` | No progress: see [When a run stops](#when-a-run-stops) | Add a `note` or `values`, or `restart: true` |
 | `blocked` | Nothing on the page leads further (e.g. an unresolvable blocking dialog) | Replan with another `url` or `restart`, or close as `blocked` |
 | `read_only` | `read_only` refused the action | Report it, or ask the user to approve the button for `allow_controls` |
@@ -84,11 +82,11 @@ browser_do(
 
 `done` without `checks` is a model/arbiter claim, not proof. A failed call (a bad argument, a lost browser) is an MCP error, not a status.
 
-The reply also includes `actions` (what ran in this call), `text`, `elements` (omitted when `status` is `done`), `extracted` (structured array produced by Layer 4 `extractStructured` for retrieve/review/order goals on `hostless` calls), `delta` (what changed since the previous call on this session; unchanged page text is omitted), `matched_playbook` / `matched_site`, and after a stop `site_knowledge` (approved facts for the current URL).
+The reply also includes `actions` (what ran in this call), `text`, `elements` (omitted when `status` is `done`), `delta` (what changed since the previous call on this session; unchanged page text is omitted), `matched_playbook` / `matched_site`, and after a stop `site_knowledge` (approved facts for the current URL).
 
 ### When a run stops
 
-Besides the 30-action / 60-decision / 180-second budget, an attempt stops as `stuck` (after trying Layer 4 stall diagnosis/replanning if configured, and Vision fallback if applicable) when:
+Besides the 30-action / 60-decision / 180-second budget, an attempt stops as `stuck` (after trying the Vision fallback if applicable) when:
 
 - three operations in a row since the last recovery/answer did not change the page, or scrolling, clicking, or hovering loops back and forth across six steps;
 - the same `hover`, `scroll`, or `scroll_element` runs twice in a row with no page change;
@@ -196,8 +194,8 @@ One observation holds up to 6,000 characters of visible text, 250 operations (of
 
 Layer 3 runs deterministic 0-Jev scans automatically when the page and goal match:
 
-- **Full-list scan (`auto-scan`)**: Jev reads the goal, once per run and only on a page with such a list, to tell whether it asks to pick the cheapest item (with no other condition) or to collect every matching item and send the answer. The words of the goal do not matter, but a goal not to submit never starts the scan, and an empty answer is never sent. It works on static tables, ARIA tables, cards, virtualized lists, infinite scroll, `Show more` / `Load more`, and `Next page` pagination (up to 15 pages). Every scroll and click runs through `observe` -> `readOnly` check -> `fresh` -> `act`. If Layer 4 Helper is configured, non-standard collection criteria can fall back to `extractStructured`.
-- **Paginated section scan (`paginated-section`)**: Scans paginated customer reviews (converting CSS percentage star ratings into `X.X/5 stars`) or order history tables (returning to page 1 after multi-page traversal) through `observe` -> `readOnly` check -> `fresh` -> `act`, collecting all pages into evidence for final extraction.
+- **Full-list scan (`auto-scan`)**: Jev reads the goal, once per run and only on a page with such a list, to tell whether it asks to pick the cheapest item (with no other condition) or to collect every matching item and send the answer. The words of the goal do not matter, but a goal not to submit never starts the scan, and an empty answer is never sent. It works on static tables, ARIA tables, cards, virtualized lists, infinite scroll, `Show more` / `Load more`, and `Next page` pagination (up to 15 pages). Every scroll and click runs through `observe` -> `readOnly` check -> `fresh` -> `act`.
+- **Paginated section scan (`paginated-section`)**: Scans paginated customer reviews or order history tables (returning to page 1 after multi-page traversal) through `observe` -> `readOnly` check -> `fresh` -> `act`, so every page is read before the run goes on.
 
 ## Tabs
 
