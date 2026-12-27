@@ -49,7 +49,7 @@ browser_do(auth: "work", goal: "...", url: "https://example.com/")
 | --- | --- | --- |
 | `TYPESAFE_API_KEY` | *(`browser_do`、`browser_read` の `visual`、`visual:` 検証、`doctor --vision` で必須)* | Jev（TypeSafe API）のキー。環境変数のみから読み、`.env` からは読まない |
 | `TYPESAFE_MODEL` | `jev-1.16.0` | TypeSafe API に送るモデル名 |
-| `WIZ_BROWSER_AUX_LLM` | *(無効)* | 任意の補助 LLM（`1` または `true` で `aux_value`・`aux_extract` のみ有効化。`OPENAI_API_KEY` が必須） |
+| `WIZ_BROWSER_AUX_LLM` | *(無効)* | 任意の補助 LLM（`1` または `true` で `aux_value`・`aux_extract`・停滞時のみの `aux_replan` を有効化。`OPENAI_API_KEY` が必須） |
 | `OPENAI_API_KEY` | *(`WIZ_BROWSER_AUX_LLM` 無効時は未使用)* | 補助 LLM（OpenAI Responses API）のキー。環境変数のみから読み、`.env` からは読まない |
 | `WIZ_BROWSER_AUX_MODEL` | `gpt-6-luna` | `WIZ_BROWSER_AUX_LLM` 有効時に OpenAI Responses API へ送るモデル名 |
 | `WIZ_BROWSER_AUX_EFFORT` | `medium` | 補助 LLM の推論強度（`low`・`medium`・`high`） |

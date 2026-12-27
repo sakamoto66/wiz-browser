@@ -49,7 +49,7 @@ Calling `browser_do` with `url` or `playbook` and without `session` opens a new 
 | --- | --- | --- |
 | `TYPESAFE_API_KEY` | *(required for `browser_do`, `visual` mode of `browser_read`, `visual:` checks, and `doctor --vision`)* | Jev (TypeSafe API) key. Read only from the environment, never from `.env` |
 | `TYPESAFE_MODEL` | `jev-1.16.0` | Model name sent to the TypeSafe API |
-| `WIZ_BROWSER_AUX_LLM` | *(off)* | Optional opt-in auxiliary LLM (`1` or `true` enables `aux_value` and `aux_extract` only; requires `OPENAI_API_KEY`) |
+| `WIZ_BROWSER_AUX_LLM` | *(off)* | Optional opt-in auxiliary LLM (`1` or `true` enables `aux_value`, `aux_extract`, and stall-only `aux_replan`; requires `OPENAI_API_KEY`) |
 | `OPENAI_API_KEY` | *(unused unless `WIZ_BROWSER_AUX_LLM` is set)* | OpenAI Responses API key for the opt-in auxiliary LLM. Read only from the environment, never from `.env` |
 | `WIZ_BROWSER_AUX_MODEL` | `gpt-6-luna` | Model name sent to the OpenAI Responses API when `WIZ_BROWSER_AUX_LLM` is enabled |
 | `WIZ_BROWSER_AUX_EFFORT` | `medium` | Reasoning effort (`low`, `medium`, or `high`) for the opt-in auxiliary LLM |
