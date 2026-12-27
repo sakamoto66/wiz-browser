@@ -322,27 +322,19 @@ export async function runDeterministicScans(
     ["orders", !state.ordersScanned && /\border/i.test(plan.goal) && /order/i.test(pageUrl), false],
   ];
   for (const [kind, runIt, doneAfter] of checks) {
-    if (!runIt) continue;
+    const scanKey = `${kind}\n${pageUrl}`;
+    if (!runIt || plan.scanned?.includes(scanKey)) continue;
     const sec = await scanPaginatedSectionIfPresent(browser, kind, refuse);
     run.throwIfAborted();
     if (sec.readOnlyDetail) return { done: run.refuseReadOnly("auto_scan", kind, sec.readOnlyDetail) };
     if (!sec.scanned) continue;
+    plan.scanned = [...(plan.scanned ?? []), scanKey];
     if (kind === "reviews") state.reviewsScanned = true;
     else state.ordersScanned = true;
-    recorder.metric({
-      type: "auto_scan",
-      attempt: run.number,
-      step,
-      mode: kind,
-      rows: sec.rows,
-      pages: sec.pages,
-      scrolls: 0,
-    });
-    run.pushNote(
-      "recovery",
-      `AUTO_SCAN_${kind.toUpperCase()}`,
-      `Scanned ${sec.rows} ${kind} across ${sec.pages} pages`,
-    );
+    const m = { type: "auto_scan" as const, attempt: run.number, step, mode: kind };
+    recorder.metric({ ...m, rows: sec.rows, pages: sec.pages, scrolls: 0 });
+    const note = `Scanned ${sec.rows} ${kind} across ${sec.pages} pages`;
+    run.pushNote("recovery", `AUTO_SCAN_${kind.toUpperCase()}`, note);
     return doneAfter ? { done: finalizeDone(run, state, `scanned ${sec.rows} ${kind}`) } : { reobserve: true };
   }
   return null;

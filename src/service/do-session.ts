@@ -326,7 +326,7 @@ export function applySessionUpdates(state: session.State, input: DoInput): void 
       throw new CliExit(`Attempt limit (${state.max_attempts}) reached. Close session as blocked.`);
     }
     plan.attempt = nextAttempt;
-    delete plan.scanned;
+    plan.scanned = plan.scanned?.filter((k) => k.startsWith("reviews\n") || k.startsWith("orders\n"));
     if (input.note) plan.notes = [...(plan.notes ?? []), input.note];
     state.decisions = 0;
   }
