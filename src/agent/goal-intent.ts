@@ -26,7 +26,7 @@ const SCAN_QUESTIONS = [
   {
     key: "every",
     instructions:
-      "Does `goal` ask to read, report, or find all the items of a list (either the whole list or every item meeting a condition), rather than just one item?",
+      "Does `goal` ask to read, report, find, reveal, expand, or make visible all the items or rows of a list (either the whole list or every item meeting a condition), rather than just one item?",
   },
   { key: "send", instructions: "Does `goal` ask to submit or send an answer through a form on the page?" },
 ];
