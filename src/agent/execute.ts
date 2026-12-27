@@ -4,12 +4,12 @@ import { quote } from "../core/format.ts";
 import { pageEvent, type Recorder, type ScreenshotAfter, safeUrl } from "../core/metrics.ts";
 import { type Action, type HistoryEntry, type Page, StalePage, type Value } from "../core/types.ts";
 import { dateShape } from "../core/value-shape.ts";
-import { hasScannableList, solveCollectList, solveLowestPrice } from "../scans/auto-scan.ts";
+import { hasScannableList, readEntireList, solveCollectList, solveLowestPrice } from "../scans/auto-scan.ts";
 import { type SectionKind, scanPaginatedSectionIfPresent } from "../scans/paginated-section.ts";
 import { type Attempt, finalizeDone } from "./attempt.ts";
 import { blurVerifyAfterFill } from "./blur-verify.ts";
 import { computeLastActionDiff } from "./facts/diff.ts";
-import { askedScan, readsReviews } from "./goal-intent.ts";
+import { askedScan, listOnThisPage, readsReviews } from "./goal-intent.ts";
 import { actionsIn, samePage } from "./guards.ts";
 import { type Actor, type AgentOptions, type AgentResult, STALE } from "./outcomes.ts";
 import { refusal } from "./readonly.ts";
@@ -274,13 +274,22 @@ export async function runDeterministicScans(
   const listed = () => hasScannableList(browser);
   const mode = state.listScanDone ? null : await askedScan(run.policy, plan.goal, state, listed);
   run.throwIfAborted();
-  const actionable = mode === "lowest_price" || (mode === "collect" && hasAnswerForm(run.page));
-  const key = `${mode}\n${plan.goal}`;
+  let actionable = mode === "lowest_price" || (mode === "collect" && hasAnswerForm(run.page));
+  if (mode === "read_list" && !state.listCheckedUrls.has(pageUrl)) {
+    state.listCheckedUrls.add(pageUrl);
+    actionable = await listOnThisPage(run.policy, plan.goal, run.page);
+    run.throwIfAborted();
+  }
+  const key = mode === "read_list" ? `${mode}\n${pageUrl}` : `${mode}\n${plan.goal}`;
   if (mode && actionable && !plan.scanned?.includes(key)) {
     state.listScanDone = true;
     plan.scanned = [...(plan.scanned ?? []), key]; // Before pressing: an uncertain press is never made again.
-    const isLowest = mode === "lowest_price";
-    const res = isLowest ? await solveLowestPrice(browser, refuse) : await solveCollectList(browser, plan.goal, refuse);
+    const res =
+      mode === "lowest_price"
+        ? await solveLowestPrice(browser, refuse)
+        : mode === "collect"
+          ? await solveCollectList(browser, plan.goal, refuse)
+          : await readEntireList(browser, refuse);
     if (!res.ok) plan.scanned = plan.scanned.filter((done) => done !== key); // Nothing was pressed or sent.
     run.throwIfAborted();
     const matched = "matches" in res ? res.matches.length : undefined;
@@ -296,8 +305,15 @@ export async function runDeterministicScans(
     run.page = await browser.observe();
     run.throwIfAborted();
     run.onChange(run.page);
-    if (res.ok)
-      return { done: finalizeDone(run, state, isLowest ? "lowest price plan selected" : "collected matching rows") };
+    if (res.ok) {
+      const list = "list" in res && res.list ? res.list : undefined;
+      const detail = list
+        ? `scanned ${list.count} items across ${list.pages} page(s)`
+        : mode === "lowest_price"
+          ? "lowest price plan selected"
+          : "collected matching rows";
+      return { done: finalizeDone(run, state, detail, list ? { list } : {}) };
+    }
   }
   const checks: [SectionKind, boolean, boolean][] = [
     ["reviews", !state.reviewsScanned && readsReviews(plan.goal), true],

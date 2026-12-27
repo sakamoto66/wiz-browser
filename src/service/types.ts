@@ -3,6 +3,7 @@
  * Both the MCP server (`src/mcp/`) and the 9-command CLI (`src/commands/`) call directly into `src/service/`.
  */
 
+import type { ScannedListSummary } from "../core/types.ts";
 import type { Format as ExtractFormat, Kind as ExtractKind, Rows as ExtractRows } from "../extract/index.ts";
 
 export type {
@@ -106,6 +107,8 @@ export interface DoResult {
   };
   /** After a stop: the facts for the page it stopped on. */
   site_knowledge?: SiteKnowledge;
+  /** Full deduplicated items from a read-only Layer 3 list scan (across scrolls, virtual rows, load-more, or pages). */
+  list?: ScannedListSummary;
   matched_playbook?: string;
   matched_site?: string;
   signals_count?: number;

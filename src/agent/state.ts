@@ -27,6 +27,7 @@ export class AgentState {
   reviewsScanned = false;
   ordersScanned = false;
   listScanDone = false;
+  readonly listCheckedUrls = new Set<string>();
   readonly cycles = new CycleMemory();
   /** Address and goal pairs already searched for the control the goal names. */
   readonly searched = new Set<string>();

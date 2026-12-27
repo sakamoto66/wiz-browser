@@ -5,6 +5,7 @@ import {
   askedScan,
   asksSeparateJobs,
   countsIn,
+  listOnThisPage,
   notePressCounts,
   readsReviews,
   scanMode,
@@ -29,14 +30,16 @@ test("the list scan follows Jev's reading of the goal, not its words", async () 
   expect(await scanMode(jev({ cheapest: 0.9, narrowed: 0.8 }), goal)).toBeNull();
   expect(await scanMode(jev({ cheapest: 0.6 }), goal)).toBeNull();
   expect(await scanMode(jev({ every: 0.9, send: 0.9 }), goal)).toBe("collect");
-  expect(await scanMode(jev({ every: 0.9, send: 0.3 }), goal)).toBeNull();
+  expect(await scanMode(jev({ every: 0.9, send: 0.3 }), goal)).toBe("read_list");
   expect(await scanMode({}, goal)).toBeNull();
 });
 
-test("a goal not to submit starts no scan and asks nothing", async () => {
-  const policy = jev({ cheapest: 1 });
-  expect(await scanMode(policy, "Choose the cheapest plan but do not submit.")).toBeNull();
-  expect(policy.asked).toEqual([]);
+test("a goal not to submit disables mutating scans but allows read_list", async () => {
+  expect(await scanMode(jev({ cheapest: 1 }), "Choose the cheapest plan but do not submit.")).toBeNull();
+  expect(await scanMode(jev({ every: 0.9, send: 0.9 }), "Read all plans, do not submit yet.")).toBe("read_list");
+  expect(await listOnThisPage(jev({ is_preview_page: 0.1 }), "Read all plans", { title: "All plans" })).toBe(true);
+  expect(await listOnThisPage(jev({ is_preview_page: 0.9 }), "Read all plans", { title: "Home" })).toBe(false);
+  expect(await listOnThisPage({}, "Read all plans", { title: "All plans" })).toBe(false);
 });
 
 test("Jev reads the goal once, and only for a page with a list", async () => {

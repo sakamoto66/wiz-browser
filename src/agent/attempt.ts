@@ -132,8 +132,13 @@ export class Attempt {
   }
 }
 
-export function finalizeDone(run: Attempt, state: AgentState, detail: string | null): AgentResult {
-  return run.finish(GOAL_REPORTED, withSkipped(detail, state.signInBlockedUrls));
+export function finalizeDone(
+  run: Attempt,
+  state: AgentState,
+  detail: string | null,
+  extra: Partial<AgentResult> = {},
+): AgentResult {
+  return run.finish(GOAL_REPORTED, withSkipped(detail, state.signInBlockedUrls), extra);
 }
 
 export async function routeZonesIfLarge(

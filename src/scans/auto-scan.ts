@@ -6,9 +6,9 @@
 
 import { type Actor, READ_ONLY } from "../agent/outcomes.ts";
 import { sleep } from "../core/format.ts";
-import type { Action, Page } from "../core/types.ts";
+import type { Action, Page, ScannedListSummary } from "../core/types.ts";
 import { StalePage } from "../core/types.ts";
-import { EXTRACT_ROWS_JS } from "./auto-scan-rows.ts";
+import { EXTRACT_ROWS_JS, formatScannedList } from "./auto-scan-rows.ts";
 
 export type RefuseFn = (action: Action) => string | null;
 
@@ -48,6 +48,12 @@ export interface SolveLowestResult extends ReadOnlyOutcome {
 export interface SolveCollectResult extends ReadOnlyOutcome {
   ok: boolean;
   matches: string[];
+  scan: ScanResult;
+}
+
+export interface ReadListResult extends ReadOnlyOutcome {
+  ok: boolean;
+  list: ScannedListSummary | null;
   scan: ScanResult;
 }
 
@@ -314,4 +320,14 @@ export async function solveCollectList(
   if (!submit) return { ok: false, matches, scan };
   const submitRes = await safeAct(browser, page2, submit, null, refuse);
   return submitRes.ok ? { ok: true, matches, scan } : { ok: false, matches, scan, ...roExtra(submitRes) };
+}
+
+/** Traverses an entire list without submitting or selecting anything, returning all deduplicated items. */
+export async function readEntireList(browser: Actor, refuse: RefuseFn | null = null): Promise<ReadListResult> {
+  const scan = await scanEntireList(browser, 15, refuse);
+  if (scan.outcome === READ_ONLY) return { ok: false, list: null, scan, outcome: READ_ONLY, detail: scan.detail };
+  const topRes = await goAndScroll(browser, scan.startUrl, 0, refuse);
+  if (!topRes.ok && topRes.outcome === READ_ONLY) return { ok: false, list: null, scan, ...roExtra(topRes) };
+  if (!scan.rows.length) return { ok: false, list: null, scan };
+  return { ok: true, list: formatScannedList(scan.rows, scan.complete, scan.pagesVisited), scan };
 }

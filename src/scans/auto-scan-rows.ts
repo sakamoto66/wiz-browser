@@ -1,5 +1,34 @@
 /** In-page script that reads the rows of a list: tables, ARIA rows, cards and list items. */
 
+import type { ScannedListSummary } from "../core/types.ts";
+
+const MAX_READ_ITEMS = 500;
+const MAX_READ_CHARS = 40_000;
+
+/** Formats scanned rows into a bounded list payload for `DoResult.list`. */
+export function formatScannedList(
+  rows: readonly { text: string; inFeatured: boolean }[],
+  complete: boolean,
+  pages: number,
+): ScannedListSummary {
+  const nonFeatured = rows.filter((r) => !r.inFeatured);
+  const pool = nonFeatured.length ? nonFeatured : rows;
+  const items: string[] = [];
+  let chars = 0;
+  let truncated = false;
+  for (const row of pool) {
+    const line = row.text.trim();
+    if (!line) continue;
+    if (items.length >= MAX_READ_ITEMS || chars + line.length > MAX_READ_CHARS) {
+      truncated = true;
+      break;
+    }
+    items.push(line);
+    chars += line.length + 1;
+  }
+  return { complete, pages, count: pool.length, items, ...(truncated ? { truncated } : {}) };
+}
+
 export const EXTRACT_ROWS_JS = `(() => {
   const out = [], seen = new Set(), scrollY = Math.round(window.scrollY || 0), url = location.href;
   const parseRow = (el) => {

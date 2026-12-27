@@ -1,7 +1,7 @@
 /** Agent loop outcomes, budget, actor interface, options, and result types. */
 
 import type { PageCheck, PointInfo } from "../browser/index.ts";
-import type { Downloaded, HistoryEntry, NormalizedBox, Page } from "../core/types.ts";
+import type { Downloaded, HistoryEntry, NormalizedBox, Page, ScannedListSummary } from "../core/types.ts";
 
 // Why the loop handed control back to the host agent.
 export const GOAL_REPORTED = "GOAL_REPORTED"; // Layer 2/3 reported goal done. Host checks the page; finish verifies.
@@ -107,4 +107,6 @@ export interface AgentResult {
   fields?: Record<string, unknown>[];
   /** Why Jev refused (JEV_FAILED), for the run log only. */
   jev?: Record<string, unknown>;
+  /** Full list items collected by a read-only Layer 3 list scan. */
+  list?: ScannedListSummary;
 }

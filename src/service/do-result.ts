@@ -56,6 +56,7 @@ export function buildDoResult(
           },
         }
       : {}),
+    ...(agentResult.list ? { list: agentResult.list } : {}),
     ...(state.playbook ? { matched_playbook: state.playbook } : {}),
     ...(state.site ? { matched_site: state.site } : {}),
     log: state.log,

@@ -181,6 +181,14 @@ export interface FastPathResult {
   reobserve?: boolean;
 }
 
+export interface ScannedListSummary {
+  complete: boolean;
+  pages: number;
+  count: number;
+  items: string[];
+  truncated?: boolean;
+}
+
 export type RunLogEntry =
   | {
       type: "zone_route";
@@ -213,7 +221,7 @@ export type RunLogEntry =
       type: "auto_scan";
       attempt: number;
       step: number;
-      mode: "lowest_price" | "collect" | "reviews" | "orders";
+      mode: "lowest_price" | "collect" | "read_list" | "reviews" | "orders";
       rows: number;
       pages: number;
       scrolls: number;

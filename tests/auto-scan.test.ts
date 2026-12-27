@@ -3,7 +3,13 @@
 import { describe, expect, test } from "vitest";
 import { type Actor, READ_ONLY } from "../src/agent/outcomes.ts";
 import type { Action, Page } from "../src/core/types.ts";
-import { hasScannableList, scanEntireList, solveCollectList, solveLowestPrice } from "../src/scans/auto-scan.ts";
+import {
+  hasScannableList,
+  readEntireList,
+  scanEntireList,
+  solveCollectList,
+  solveLowestPrice,
+} from "../src/scans/auto-scan.ts";
 import { scanPaginatedSectionIfPresent } from "../src/scans/paginated-section.ts";
 
 describe("auto-scan unit tests", () => {
@@ -104,6 +110,17 @@ describe("auto-scan unit tests", () => {
     expect(scan.rows.map((r) => r.name)).toEqual(["Alpha", "Tuff", "Basalt"]);
     expect(scan.loadMoreClicks).toBe(1);
     expect(scan.pagesVisited).toBe(2);
+
+    pageNum = 1;
+    loadedMore = false;
+    const read = await readEntireList(browser);
+    expect(read.ok).toBe(true);
+    expect(read.list).toEqual({
+      complete: true,
+      pages: 2,
+      count: 3,
+      items: ["Alpha 200 GB €30", "Tuff 200 GB €11", "Basalt 50 GB €27"],
+    });
 
     // Read-only refusal when clicking Load more
     pageNum = 1;
