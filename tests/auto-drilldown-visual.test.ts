@@ -1,0 +1,509 @@
+/**
+ * Unit tests for built-in drilldown, visual Q&A/done-gate, page_extract, aux-drilldown/aux-visual,
+ * and the 5 guard/priority fixes (all stubbed; zero live browser or external API calls).
+ */
+
+import { existsSync, readFileSync } from "node:fs";
+import { afterEach, describe, expect, test } from "vitest";
+import { Attempt } from "../src/agent/attempt.ts";
+import { isRootHomepageWithSearch, runJevAutoDrilldown, shouldDeferForSort } from "../src/agent/auto-drilldown.ts";
+import { answerVisualQuestion, detectVisualIntent, verifyVisualGoalDone } from "../src/agent/auto-visual.ts";
+import { isAuxVisionEnabled } from "../src/agent/aux-client.ts";
+import { runAuxAutoDrilldown } from "../src/agent/aux-drilldown.ts";
+import { runAuxReplanStep, runAuxVisualDoneCheck, runAuxVisualStuck } from "../src/agent/aux-visual.ts";
+import { runAgent } from "../src/agent/loop.ts";
+import { type Actor, Budget, GOAL_REPORTED } from "../src/agent/outcomes.ts";
+import { AgentState } from "../src/agent/state.ts";
+import { VisionFallback } from "../src/agent/vision-fallback.ts";
+import { Recorder } from "../src/core/metrics.ts";
+import type { Page, Plan, Policy } from "../src/core/types.ts";
+import { buildDeterministicPageExtract, isAutoPageExtractEnabled, saveDoDrilldown } from "../src/service/do-extract.ts";
+import type * as session from "../src/storage/session.ts";
+import { tmpPath } from "./helpers.ts";
+
+const savedEnv = {
+  WIZ_BROWSER_AUX_LLM: process.env.WIZ_BROWSER_AUX_LLM,
+  WIZ_BROWSER_AUX_VISION: process.env.WIZ_BROWSER_AUX_VISION,
+  WIZ_BROWSER_PAGE_EXTRACT: process.env.WIZ_BROWSER_PAGE_EXTRACT,
+  OPENAI_API_KEY: process.env.OPENAI_API_KEY,
+};
+
+afterEach(() => {
+  for (const [k, v] of Object.entries(savedEnv)) {
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
+});
+
+function stubFetch(replies: string[]): typeof fetch {
+  let idx = 0;
+  return (async () => {
+    const text = replies[Math.min(idx++, replies.length - 1)] ?? "";
+    return new Response(
+      JSON.stringify({
+        output_text: text,
+        usage: { input_tokens: 100, output_tokens: 20 },
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    );
+  }) as typeof fetch;
+}
+
+function makeAttempt(page: Page, plan: Plan, browser: Actor, policy: Policy): Attempt {
+  return new Attempt({
+    browser,
+    policy,
+    plan,
+    recorder: new Recorder("/dev/null", () => false),
+    history: [],
+    onChange: () => {},
+    page,
+    decisions: 0,
+    started: performance.now(),
+  });
+}
+
+describe("auto-drilldown guards (Fix #1 & Fix #3)", () => {
+  test("isRootHomepageWithSearch blocks root HTTP(S) homepages with a search input, allows search results & file://", () => {
+    const searchPage: Page = {
+      url: "http://localhost:7770/",
+      title: "One Stop Market",
+      actions: [{ kind: "fill", role: "searchbox", label: "Search" }],
+    };
+    expect(isRootHomepageWithSearch("http://localhost:7770/", searchPage)).toBe(true);
+    expect(isRootHomepageWithSearch("http://localhost:7770/catalogsearch/result/?q=shoes", searchPage)).toBe(false);
+    expect(isRootHomepageWithSearch("file:///tmp/list.html", searchPage)).toBe(false);
+    expect(isRootHomepageWithSearch("http://localhost:7770/", { url: "http://localhost:7770/", actions: [] })).toBe(
+      false,
+    );
+  });
+
+  test("shouldDeferForSort defers unsorted cheapest/latest lists up to 4 times, stops once sorted", () => {
+    const state = new AgentState();
+    const unsortedUrl = "http://localhost:7770/catalogsearch/result/?q=shoe+rack";
+    const sortedUrl = "http://localhost:7770/catalogsearch/result/?q=shoe+rack&product_list_order=price";
+    const page: Page = {
+      url: unsortedUrl,
+      actions: [{ kind: "select", label: "Sort By → Price" }],
+    };
+    for (let i = 0; i < 4; i++) {
+      expect(shouldDeferForSort("Find the least expensive shoe rack with 12 pairs", unsortedUrl, page, state)).toBe(
+        true,
+      );
+    }
+    expect(shouldDeferForSort("Find the least expensive shoe rack with 12 pairs", unsortedUrl, page, state)).toBe(
+      false,
+    );
+    expect(
+      shouldDeferForSort("Find the least expensive shoe rack with 12 pairs", sortedUrl, page, new AgentState()),
+    ).toBe(false);
+    // Ascending toggle button still defers cheapest goals even when order=price is set.
+    const descPage: Page = {
+      url: sortedUrl,
+      actions: [{ kind: "click", label: "Set Ascending Direction" }],
+    };
+    expect(shouldDeferForSort("Find the cheapest shoe rack", sortedUrl, descPage, new AgentState())).toBe(true);
+  });
+
+  test("runJevAutoDrilldown skips root homepage and runs on search results when Jev approves", async () => {
+    const visited: string[] = [];
+    const listPage: Page = { url: "http://shop.test/search?q=rack", title: "Search", actions: [] };
+    const browser: Actor = {
+      observe: async () => listPage,
+      fresh: async () => true,
+      act: async () => {},
+      goto: async (u) => {
+        visited.push(u);
+      },
+      evaluate: async (expr) => {
+        if (expr.includes("listOf")) {
+          return [
+            {
+              row: "Rack A $20",
+              list: "ul",
+              bare: false,
+              links: [{ href: "http://shop.test/p/1", name: "Rack A", at: "a:1" }],
+            },
+            {
+              row: "Rack B $25",
+              list: "ul",
+              bare: false,
+              links: [{ href: "http://shop.test/p/2", name: "Rack B", at: "a:1" }],
+            },
+          ];
+        }
+        if (expr.includes("nextControl") || expr.includes("rel=next")) return null;
+        if (expr.includes("rawFields")) {
+          return { url: visited[visited.length - 1], title: "Detail", fields: { Capacity: "12 pairs" } };
+        }
+        return { tables: [] };
+      },
+    };
+    const policy = {
+      name: "stub",
+      calls: [],
+      config: () => ({}),
+      perceive: async () => ({
+        goalDone: 0,
+        hasBlocker: 0,
+        scores: new Map(),
+        destructive: new Map(),
+        fillValue: null,
+        confidence: 0.9,
+      }),
+      scoreNoul: async (_s: Record<string, unknown>, items: { key: string }[]) =>
+        new Map(items.map((it) => [it.key, it.key === "needs_detail_pages" ? 0.9 : 0.1])),
+      detailLink: async (_row: string, links: { key: string }[]) => ({ key: links[0].key, noul: 0.95 }),
+    } as unknown as Policy;
+
+    const run = makeAttempt(listPage, { goal: "Compare rack capacities", values: [] }, browser, policy);
+    const out = await runJevAutoDrilldown(run, new AgentState(), 1, null, null);
+    expect(out?.done.outcome).toBe(GOAL_REPORTED);
+    expect(out?.done.drilldown?.visited).toBe(2);
+    expect(visited).toContain("http://shop.test/p/1");
+    expect(visited).toContain("http://shop.test/p/2");
+  });
+});
+
+describe("auto-visual & Fix #4/#5", () => {
+  test("detectVisualIntent skips decoded review star goals, triggers on canvas/color visual questions", async () => {
+    let noulCalls = 0;
+    const policy = {
+      name: "stub",
+      calls: [],
+      config: () => ({}),
+      perceive: async () => ({
+        goalDone: 0,
+        hasBlocker: 0,
+        scores: new Map(),
+        destructive: new Map(),
+        fillValue: null,
+        confidence: 0.9,
+      }),
+      scoreNoul: async () => {
+        noulCalls += 1;
+        return new Map([
+          ["needs_visual", 0.9],
+          ["visual_question", 0.95],
+        ]);
+      },
+    } as unknown as Policy;
+
+    const revIntent = await detectVisualIntent(
+      policy,
+      "Get all review titles with 2 stars or below",
+      new AgentState(),
+      0,
+    );
+    expect(revIntent).toEqual({ needsVisual: false, visualQuestion: false });
+    expect(noulCalls).toBe(0);
+
+    const visIntent = await detectVisualIntent(policy, "Is the badge on the canvas green?", new AgentState(), 1);
+    expect(visIntent).toEqual({ needsVisual: true, visualQuestion: true });
+    expect(noulCalls).toBe(1);
+  });
+
+  test("verifyVisualGoalDone rejects NOT_MET once, and answerVisualQuestion returns Jev noul verdict", async () => {
+    const page: Page = { url: "http://app.test/", title: "App", actions: [] };
+    const browser: Actor = {
+      observe: async () => page,
+      fresh: async () => true,
+      act: async () => {},
+      screenshotJpeg: async () => "AAAA",
+    };
+    const policy = {
+      name: "stub",
+      calls: [],
+      config: () => ({}),
+      perceive: async () => ({
+        goalDone: 1,
+        hasBlocker: 0,
+        scores: new Map(),
+        destructive: new Map(),
+        fillValue: null,
+        confidence: 0.9,
+      }),
+      verifyVisualClaims: async (_j: string, claims: string[]) =>
+        new Map(claims.map((c) => [c, { verdict: "NOT_MET" as const, confidence: 0.15 }])),
+      askVisual: async () => ({ noul: 0.96, confidence: 0.96 }),
+    } as unknown as Policy;
+    const state = new AgentState();
+    state.visualIntent = { needsVisual: true, visualQuestion: true };
+    const run = makeAttempt(page, { goal: "Is badge green?", values: [] }, browser, policy);
+
+    expect((await verifyVisualGoalDone(run, state, 1)).ok).toBe(false);
+    expect((await verifyVisualGoalDone(run, state, 1)).ok).toBe(true); // capped at 1 rejection
+    const ans = await answerVisualQuestion(run, state, page);
+    expect(ans).toEqual({ answer: true, confidence: 0.96, noul: 0.96 });
+  });
+
+  test("Fix #5: canvas-only page with 0 DOM controls skips DeadEnd and answers via visual question", async () => {
+    let gotoCalled = false;
+    const page: Page = {
+      url: "http://app.test/v1",
+      title: "Canvas",
+      text: "Status",
+      actions: [],
+      status: { kind: "ok", unseen: { canvases: 1 } },
+    };
+    const browser: Actor = {
+      observe: async () => page,
+      fresh: async () => true,
+      act: async () => {},
+      goto: async () => {
+        gotoCalled = true;
+      },
+      screenshotJpeg: async () => "AAAA",
+    };
+    const policy = {
+      name: "stub",
+      calls: [],
+      config: () => ({}),
+      scoreNoul: async () =>
+        new Map([
+          ["needs_visual", 0.95],
+          ["visual_question", 0.95],
+        ]),
+      perceive: async () => ({
+        goalDone: 0,
+        hasBlocker: 0,
+        scores: new Map(),
+        destructive: new Map(),
+        fillValue: null,
+        confidence: 0.2,
+      }),
+      askVisual: async () => ({ noul: 0.97, confidence: 0.97 }),
+    } as unknown as Policy;
+    const res = await runAgent(
+      browser,
+      policy,
+      { goal: "Is the status badge on the canvas green?", values: [] },
+      new Recorder("/dev/null", () => false),
+      new Budget(5, 5),
+      { page },
+    );
+    expect(gotoCalled).toBe(false);
+    expect(res.outcome).toBe(GOAL_REPORTED);
+    expect(res.visual?.answer).toBe(true);
+  });
+});
+
+describe("aux-drilldown, aux-visual, and do-extract (opt-in Aux LLM)", () => {
+  test("runAuxAutoDrilldown plans, crawls, and resolves grounded navigate_best URL", async () => {
+    process.env.WIZ_BROWSER_AUX_LLM = "1";
+    process.env.OPENAI_API_KEY = "sk-test-stub";
+    const visited: string[] = [];
+    let currentUrl = "http://shop.test/search?q=case";
+    const browser: Actor = {
+      observe: async () => ({ url: currentUrl, title: "Page", actions: [] }),
+      fresh: async () => true,
+      act: async () => {},
+      goto: async (u) => {
+        visited.push(u);
+        currentUrl = u;
+      },
+      evaluate: async (expr) => {
+        if (expr.includes("listOf")) {
+          return [
+            {
+              row: "Case A $10",
+              list: "ul",
+              bare: false,
+              links: [{ href: "http://shop.test/p/a", name: "Case A", at: "a:1" }],
+            },
+            {
+              row: "Case B $12",
+              list: "ul",
+              bare: false,
+              links: [{ href: "http://shop.test/p/b", name: "Case B", at: "a:1" }],
+            },
+          ];
+        }
+        if (expr.includes("rawFields")) {
+          return {
+            url: currentUrl,
+            title: currentUrl.endsWith("/b") ? "40-Card Case" : "10-Card Case",
+            fields: { Capacity: currentUrl.endsWith("/b") ? "40 cards" : "10 cards" },
+          };
+        }
+        return {
+          url: currentUrl,
+          title: "Detail",
+          ready: true,
+          busy: 0,
+          within_found: true,
+          unseen: { frames: 0, canvases: 0, objects: 0 },
+          notes: [],
+          items: [],
+        };
+      },
+    };
+    const policy = {
+      name: "stub",
+      calls: [],
+      config: () => ({}),
+      perceive: async () => ({
+        goalDone: 0,
+        hasBlocker: 0,
+        scores: new Map(),
+        destructive: new Map(),
+        fillValue: null,
+        confidence: 0.9,
+      }),
+      detailLink: async (_r: string, links: { key: string }[]) => ({ key: links[0].key, noul: 0.95 }),
+      matchFields: async (wanted: string[], labels: { key: string }[]) =>
+        new Map(wanted.map((w) => [w, { key: labels[0]?.key ?? "1", noul: 0.9 }])),
+      selectBlocks: async () => new Set<string>(),
+    } as unknown as Policy;
+
+    const fetchFn = stubFetch([
+      JSON.stringify({
+        should_drilldown: true,
+        reason: "need capacity",
+        row_filter_criteria: null,
+        fields: ["Capacity"],
+        max_items: 10,
+        after: "navigate_best",
+      }),
+      JSON.stringify({
+        found: true,
+        best_url: "http://shop.test/p/b",
+        reason: "Fits 40 cards",
+        more_steps_needed: false,
+      }),
+    ]);
+
+    const run = makeAttempt(
+      { url: currentUrl, title: "Search", actions: [] },
+      { goal: "Open the case that fits 40 cards", values: [] },
+      browser,
+      policy,
+    );
+    const out = await runAuxAutoDrilldown(run, new AgentState(), 1, null, null, { fetchFn });
+    expect(out && "done" in out).toBe(true);
+    expect(currentUrl).toBe("http://shop.test/p/b");
+    if (out && "done" in out) expect(out.done.extracted).toContain("Fits 40 cards");
+  });
+
+  test("aux-visual: AUX_VISION=0 directs Jev locateBox; AUX_VISION=1 reads canvas answer", async () => {
+    process.env.WIZ_BROWSER_AUX_LLM = "1";
+    process.env.OPENAI_API_KEY = "sk-test-stub";
+    process.env.WIZ_BROWSER_AUX_VISION = "0";
+    expect(isAuxVisionEnabled()).toBe(false);
+
+    const acted: unknown[] = [];
+    const page: Page = { url: "http://app.test/c", title: "Canvas", w: 1000, h: 500, actions: [] };
+    const browser: Actor = {
+      observe: async () => page,
+      fresh: async () => true,
+      act: async (a, _p, text) => {
+        acted.push({ kind: a.kind, text });
+      },
+      screenshotJpeg: async () => "AAAA",
+    };
+    const policy = {
+      name: "stub",
+      calls: [],
+      config: () => ({}),
+      perceive: async () => ({
+        goalDone: 0,
+        hasBlocker: 0,
+        scores: new Map(),
+        destructive: new Map(),
+        fillValue: null,
+        confidence: 0.5,
+      }),
+      locateBox: async () => ({
+        visible: 0.95,
+        box: { left: 0.2, right: 0.4, top: 0.2, bottom: 0.4 },
+        confidence: 0.9,
+      }),
+    } as unknown as Policy;
+    const visCtx = { vision: new VisionFallback(), readOnly: null };
+    const run = makeAttempt(page, { goal: "Type 42 into canvas box", values: [] }, browser, policy);
+    const replanState = { count: 0, lastStep: 0, sameUrlSteps: 5, lastUrl: page.url as string };
+
+    const rep = await runAuxReplanStep(run, new AgentState(), replanState, visCtx, String(page.url), 6, new Map(), {
+      fetchFn: stubFetch([
+        JSON.stringify({ action: "vision_locate", target: "Amount box", fill_text: "42", hint: "fill box" }),
+      ]),
+    });
+    expect(rep.retry).toBe(true);
+    expect(acted).toEqual([{ kind: "fill_box", text: "42" }]);
+
+    // Now enable WIZ_BROWSER_AUX_VISION=1 and verify answer + review-skipping guard
+    process.env.WIZ_BROWSER_AUX_VISION = "1";
+    expect(isAuxVisionEnabled()).toBe(true);
+    const st = new AgentState();
+    st.reviewsScanned = true;
+    const skipped = await runAuxVisualDoneCheck(run, st, visCtx, true, 0, {
+      fetchFn: stubFetch([JSON.stringify({ action: "answer", answer: "should not run" })]),
+    });
+    expect(skipped).toEqual({});
+
+    const stuckOut = await runAuxVisualStuck(run, new AgentState(), visCtx, {
+      fetchFn: stubFetch([JSON.stringify({ action: "answer", answer: "380", hint: "Q3 is 380" })]),
+    });
+    expect(stuckOut.done?.outcome).toBe(GOAL_REPORTED);
+    expect(stuckOut.done?.extracted).toContain("380");
+  });
+
+  test("do-extract saves page_extract + drilldown TSV and runs optional aux_extract", async () => {
+    expect(isAutoPageExtractEnabled({})).toBe(true);
+    expect(isAutoPageExtractEnabled({ WIZ_BROWSER_PAGE_EXTRACT: "0" })).toBe(false);
+
+    process.env.WIZ_BROWSER_AUX_LLM = "1";
+    process.env.OPENAI_API_KEY = "sk-test-stub";
+    const dir = tmpPath();
+    const state = { result_dir: dir, log: "/dev/null" } as unknown as session.State;
+    const ddSaved = saveDoDrilldown("s1", state, {
+      list_url: "http://shop.test/list",
+      match: null,
+      seen: 1,
+      matched: 1,
+      visited: 1,
+      truncated: false,
+      items: [{ row: "Item 1", url: "http://shop.test/1", title: "One", fields: { Price: "$10" } }],
+    });
+    expect(existsSync(ddSaved.file)).toBe(true);
+    expect(readFileSync(ddSaved.file, "utf8")).toContain("$10");
+
+    const driver = {
+      evaluate: async () => ({
+        url: "http://shop.test/order/1",
+        title: "Order",
+        ready: true,
+        busy: 0,
+        within_found: true,
+        unseen: { frames: 0, canvases: 0, objects: 0 },
+        notes: [],
+        items: [
+          {
+            kind: "table",
+            at: 1,
+            region: "main",
+            shown: true,
+            header: ["Item", "Total"],
+            rows: [["Order #1", "$42.50"]],
+            spanning: [false],
+            spans: false,
+            hidden_rows: 0,
+          },
+        ],
+      }),
+    } as unknown as Parameters<typeof buildDeterministicPageExtract>[2];
+    const ext = await buildDeterministicPageExtract(
+      "s1",
+      state,
+      driver,
+      { url: "http://shop.test/order/1", title: "Order", text: "Order #1 $42.50" },
+      {
+        goal: "What is the order total?",
+        recorder: new Recorder("/dev/null", () => false),
+        fetchFn: stubFetch(["$42.50"]),
+      },
+    );
+    expect(ext.page_extract?.tables_file && existsSync(ext.page_extract.tables_file)).toBe(true);
+    expect(ext.extracted).toContain("$42.50");
+  });
+});

@@ -2,20 +2,19 @@
 
 [English](tools.md) | 日本語
 
-6つの MCP ツールの入力、動き、返答をまとめます。各ツールの正確な入力スキーマは MCP クライアントに表示されるもので、このページはその説明です。仕事別の使い方は[利用ガイド](../guide/usage.ja.md)を参照してください。
+5つの MCP ツールの入力、動き、返答をまとめます。各ツールの正確な入力スキーマは MCP クライアントに表示されるもので、このページはその説明です。仕事別の使い方は[利用ガイド](../guide/usage.ja.md)を参照してください。
 
 ## 一覧
 
 | ツール | 用途 |
 | --- | --- |
-| [`browser_do`](#browser_do) | 3層 Jev＋決定論エンジンで、1回の呼び出しから即座に目的まで実行する |
-| [`browser_read`](#browser_read) | ページを読む。概要、要素、抽出、一覧から詳細、視覚の質問 |
+| [`browser_do`](#browser_do) | 3層 Jev＋決定論エンジンで、1回の呼び出しから即座に目的まで実行する（自動詳細巡回・表/長文抽出・Jev Vision 内蔵） |
 | [`browser_verify`](#browser_verify) | 期待どおりかを確かめる。Playbook の検査で回帰も見る |
 | [`browser_inspect`](#browser_inspect) | タブ、コンソール、ネットワーク、ダウンロード |
 | [`browser_playbook`](#browser_playbook) | サイトプロファイル、Playbook、録画、サイト記憶 |
 | [`browser_session`](#browser_session) | セッションの終了と一覧、保存プロファイル、保存ログイン |
 
-`browser_do` で `session` を省略して `url` または `playbook` を渡すと新しいセッションを開き、返答の `session` で ID を返します。継続・遷移・`read`/`verify`/`inspect`/`close`/`auth_save`/`save(from_session)` ではその `session` ID が必須で、省略するとエラーになります。別プロセスがロック中の名前を明示すると busy エラーです。[セッションとログイン](configuration.ja.md#セッションとログイン)を参照してください。
+`browser_do` で `session` を省略して `url` または `playbook` を渡すと新しいセッションを開き、返答の `session` で ID を返します。継続・遷移・`verify`/`inspect`/`close`/`auth_save`/`save(from_session)` ではその `session` ID が必須で、省略するとエラーになります。別プロセスがロック中の名前を明示すると busy エラーです。[セッションとログイン](configuration.ja.md#セッションとログイン)を参照してください。
 
 ### 役割分担
 
@@ -82,7 +81,7 @@ browser_do(
 
 `checks` なしの `done` はモデル／Arbiter の申告であり、証拠ではありません。呼び出しの失敗（引数の誤り、ブラウザの切断など）は、ステータスではなく MCP のエラーになります。
 
-返答にはほかに、`actions`（この呼び出しで行った操作）、ページの `text` と `elements`（`done` のときは省略）、`delta`（このセッションの前回の呼び出しからの変化。変わらない本文は省く）、`matched_playbook` / `matched_site`、停止後は `site_knowledge`（今の URL に合う承認済みの事実）が入ります。
+返答にはほかに、`actions`（この呼び出しで行った操作）、ページの `text`（オプトイン補助 LLM が走査・抽出・視覚回答を生成した場合は `extracted`）と `elements`（`done` のときは省略）、`delta`（このセッションの前回の呼び出しからの変化。変わらない本文は省く）、`drilldown`（自動一覧→詳細巡回時の TSV ファイルパスと先頭プレビュー）、`visual`（視覚 Yes/No 質問への Jev Vision 回答）、`page_extract`（長文省略時・表あり完了時の全文/Markdown 表ファイルとプレビュー）、`matched_playbook` / `matched_site`、停止後は `site_knowledge`（今の URL に合う承認済みの事実）が入ります。
 
 ### 止まる条件
 
@@ -106,23 +105,7 @@ browser_do(
 
 ### Vision への切り替え
 
-通常の操作は DOM 構造だけで進み、画像は送りません。ページに不可視 canvas があり DOM 候補スコアが低い（`< 2.2`）とき、または `stuck` で止まる直前に、画面の JPEG を1枚 Jev Vision（`locateBox`）に送って位置を探します（同じ URL で最大2回）。返された `box` 中心の DOM 要素を `inspectPoint` で調べてからクリックするため、`read_only` は守られます。ホスト LLM に画像は届きません。
-
-## `browser_read`
-
-ページを変えずに読みます。
-
-| `mode` | 返すもの | 入力 |
-| --- | --- | --- |
-| `summary`（既定） | 本文（4,000文字まで）と領域 | `read_kinds` |
-| `elements` | 画面内の要素。番号付き | `query`、`all`（画面外も含める） |
-| `extract` | コードがページから写したデータ。`COMPLETE` か `PARTIAL` と取得元 | `kind`（`table`・`list`・`link`・`fields`・`text`）、`within`、`columns`、`table`、`rows`（`raw`・`data`）、`expect_count`、`format`（`json`・`table`・`csv`・`markdown`）、`out` |
-| `drilldown` | 一致した一覧の行ごとに、詳細ページの項目（ファイルに保存） | `match`、`link_text`、`fields`、`max_items`（既定20、最大100）、`more`、`within`、`columns`、`table`、`rows`、`out` |
-| `visual` | 画面に見えるものについての Jev Vision の答え | `question`、`choices` |
-
-`drilldown` は同じオリジン（またはセッションの許可ドメイン）の詳細ページだけを `GET` で開き、最後に一覧へ戻ります。`more` がなければ、`max_items` まで一覧の次ページのリンクを `GET` でたどります。追加読み込みのボタンは押しません。一覧の残りがあるときは `notes` で知らせます。`match` は一覧の行の文字だけを使って Jev `scoreNoul` で並列判定し、詳細ページは見ません。`link_text` がないときは、サイドの列（メニューや関連一覧）の行を除きます。`fields` が取るのは項目名と値の組です。詳細ページの表も常に読むので、注文の明細のような複数列の表の値も取れます。行は返り値に直接入りません。表の1行を1行（その項目の一覧の行と URL 付き）にしたタブ区切りで、本人だけが読める一時フォルダのファイルに書き出し、セッションを閉じると削除します。強制終了で残ったフォルダは、最後の書き込みから1日たつと、後のセッションがフォルダを作るときに削除します。返るのは `file`、`columns`、`lines`、`preview`（先頭の約2,000文字までの行。全行が入ったときは `notes` で知らせます）です。`out` はファイル名の指定で、名前の部分だけを使います。`read_kinds` はページ全体の読み取りを足します。[観測の範囲](#観測の範囲)を参照してください。
-
-`summary` がページの一部を省いたときは `hint` で知らせます。`extract` はスクロールせずにページ全体を読みます。
+通常の操作は DOM 構造だけで進み、画像は送りません。ページに不可視 canvas があり DOM 候補スコアが低い（`< 2.2`）とき、視覚依存のゴールで DOM スコアが低い（`< 1.8`）とき、または `stuck` で止まる直前に、画面の JPEG を1枚 Jev Vision（`locateBox`）に送って位置を探し `click_box` / `fill_box` を実行します（同じ URL で最大2回）。返された `box` 中心の DOM 要素を `inspectPoint` で調べてから操作するため、`read_only` は守られます。視覚ゴールでは完了前の視覚検証（`verifyVisualClaims`）や Yes/No 視覚回答（`askVisual` → `DoResult.visual`）も行います。オプトインの `WIZ_BROWSER_AUX_LLM=1` + `WIZ_BROWSER_AUX_VISION=1` 併用時は、補助 LLM が viewport JPEG からグラフや Canvas 内文字を自由読み取りしたり、Jev `locateBox` 向けの短い対象説明を生成したりできます。ホスト LLM に画像は届きません。
 
 ## `browser_verify`
 
@@ -195,7 +178,9 @@ browser_do(
 Layer 3 は、ページとゴールが条件に合う場合に 0-Jev で自動的に決定論走査を行います。
 
 - **一覧全体走査（`auto-scan`）**: 最安の項目を選ぶゴール（ほかの条件がないもの）か、条件に合う項目をすべて集めて回答を送るゴールかは、Jev が goal を読んで判断します（そういう一覧のあるページで、1 回の実行につき 1 回）。goal の言い回しには依存しません。ただし送信を禁じる goal では走査せず、空の回答は送りません。対象は静的テーブル・ARIA テーブル・カード・仮想スクロールリスト・無限スクロール・`Show more` / `Load more`・`Next page` ページネーション（最大 15 ページ）を走査します。すべてのスクロールとクリックは `observe` → `readOnly` 確認 → `fresh` → `act` を通ります。
-- **ページ送り付きセクション走査（`paginated-section`）**: ページ送り付きのカスタマーレビューや注文履歴テーブル（複数ページ走査後に 1 ページ目へ戻る）を `observe` → `readOnly` 確認 → `fresh` → `act` で走査し、完了を報告する前にすべてのページを読みます。
+- **ページ送り付きセクション走査（`paginated-section`）**: ページ送り付きのカスタマーレビューや注文履歴テーブル（複数ページ走査後に 1 ページ目へ戻る）を `observe` → `readOnly` 確認 → `fresh` → `act` で走査します。汎用の `read_list` より優先して走るため、複数ページのレビューや注文が 1 ページ目で打ち切られません。
+- **自動一覧→詳細巡回（`auto-drilldown`）**: 詳細ページの参照が必要なリンク一覧（検索欄付きルートトップページは除外、最安/最新系でソート未適用時はソート後に先送り）に対し、同一オリジン（または `allow_domains`）の最大 20 件を読み取り専用 `GET` で巡回し、本人専用の一時フォルダへ TSV を書き出して `drilldown`（`file`・`columns`・`lines`・`preview`）を返します。オプトインの `WIZ_BROWSER_AUX_LLM=1` 有効時は、補助 LLM が `fields` や絞り込みを計画し、TSV から回答集約・訪問済み URL への自動遷移・次工程への事実注入まで完結します。
+- **自動ページ/表抽出（`page_extract`）**: `done` 時に本文が省略されているか構造化 `<table>` がある場合、全文テキスト／Markdown 表をセッション専用の一時フォルダへ保存し `page_extract` を返します（`WIZ_BROWSER_AUX_LLM=1` 有効時は `extracted` も生成。`WIZ_BROWSER_PAGE_EXTRACT=0` で無効化可）。
 
 ## タブ
 

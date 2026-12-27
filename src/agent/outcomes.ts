@@ -2,6 +2,7 @@
 
 import type { PageCheck, PointInfo } from "../browser/index.ts";
 import type { Downloaded, HistoryEntry, NormalizedBox, Page, ScannedListSummary } from "../core/types.ts";
+import type { DrilldownResult } from "../scans/drilldown/types.ts";
 
 // Why the loop handed control back to the host agent.
 export const GOAL_REPORTED = "GOAL_REPORTED"; // Layer 2/3 reported goal done. Host checks the page; finish verifies.
@@ -90,6 +91,7 @@ export interface AgentOptions {
     recordLandmark?(url: unknown, intent: unknown, box: NormalizedBox): unknown;
   };
   readOnly?: { allow: string[] } | null;
+  allowedDomains?: string[] | null;
   screenshots?: boolean;
   signal?: AbortSignal;
   /** Optional URL/DOM/visual checks evaluated before accepting GOAL_REPORTED. */
@@ -109,6 +111,10 @@ export interface AgentResult {
   jev?: Record<string, unknown>;
   /** Full list items collected by a read-only Layer 3 list scan. */
   list?: ScannedListSummary;
+  /** Raw list-to-detail drilldown result collected automatically inside `browser_do`. */
+  drilldown?: DrilldownResult;
+  /** Visual Yes/No answer from Jev Vision when the goal asks a visual question. */
+  visual?: { answer: boolean | string; confidence: number; noul?: number };
   /** Extracted answer produced by the optional opt-in auxiliary LLM after a scan. */
   extracted?: string;
 }

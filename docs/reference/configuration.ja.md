@@ -47,9 +47,11 @@ browser_do(auth: "work", goal: "...", url: "https://example.com/")
 
 | 変数 | 既定値 | 用途 |
 | --- | --- | --- |
-| `TYPESAFE_API_KEY` | *(`browser_do`、`browser_read` の `visual`、`visual:` 検証、`doctor --vision` で必須)* | Jev（TypeSafe API）のキー。環境変数のみから読み、`.env` からは読まない |
+| `TYPESAFE_API_KEY` | *(`browser_do`、`visual:` 検証、`doctor --vision` で必須)* | Jev（TypeSafe API）のキー。環境変数のみから読み、`.env` からは読まない |
 | `TYPESAFE_MODEL` | `jev-1.16.0` | TypeSafe API に送るモデル名 |
-| `WIZ_BROWSER_AUX_LLM` | *(無効)* | 任意の補助 LLM（`1` または `true` で `aux_value`・`aux_extract`・停滞時のみの `aux_replan` を有効化。`OPENAI_API_KEY` が必須） |
+| `WIZ_BROWSER_PAGE_EXTRACT` | `1` | `0` で `browser_do` 完了時の自動ページ/表ファイル抽出（`page_extract`）を無効化 |
+| `WIZ_BROWSER_AUX_LLM` | *(無効)* | 任意の補助 LLM（`1` または `true` で `aux_value`・`aux_extract`・停滞時のみの `aux_replan`・`aux_drilldown` を有効化。`OPENAI_API_KEY` が必須） |
+| `WIZ_BROWSER_AUX_VISION` | *(無効)* | 任意のマルチモーダル視覚読取（`1` または `true` で viewport JPEG を使う `aux_visual_read` を有効化。`WIZ_BROWSER_AUX_LLM=1` と画像対応モデルが必須） |
 | `OPENAI_API_KEY` | *(`WIZ_BROWSER_AUX_LLM` 無効時は未使用)* | 補助 LLM（OpenAI Responses API）のキー。環境変数のみから読み、`.env` からは読まない |
 | `WIZ_BROWSER_AUX_MODEL` | `gpt-6-luna` | `WIZ_BROWSER_AUX_LLM` 有効時に OpenAI Responses API へ送るモデル名 |
 | `WIZ_BROWSER_AUX_EFFORT` | `medium` | 補助 LLM の推論強度（`low`・`medium`・`high`） |

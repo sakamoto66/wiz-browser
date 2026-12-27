@@ -57,5 +57,5 @@ export function compactPageText(page: Page, maxChars = 4000): string {
   const readText = typeof page?.read?.text === "string" ? page.read.text.trim() : "";
   const combined = readText && !raw.includes(readText.slice(0, 80)) ? `${raw}\n\n[READ]\n${readText}`.trim() : raw;
   if (combined.length <= maxChars) return combined;
-  return `${combined.slice(0, maxChars)}\n...(${combined.length - maxChars} chars truncated; use browser_read extract)`;
+  return `${combined.slice(0, maxChars)}\n...(${combined.length - maxChars} chars truncated)`;
 }

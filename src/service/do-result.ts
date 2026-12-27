@@ -5,7 +5,7 @@ import { BUDGET, OK, UNCERTAIN } from "../commands/context.ts";
 import type { HistoryEntry } from "../core/types.ts";
 import type * as session from "../storage/session.ts";
 import { compactElements, compactPageText, sessionArtifacts } from "./runtime.ts";
-import type { DoResult, DoStatus } from "./types.ts";
+import type { DoDrilldownResult, DoPageExtractResult, DoResult, DoStatus } from "./types.ts";
 
 const OUTCOME_STATUS: Record<string, DoStatus> = {
   [agent.GOAL_REPORTED]: "done",
@@ -34,6 +34,7 @@ export function buildDoResult(
   sid: string,
   beforeCount: number,
   agentResult: agent.AgentResult,
+  extras: { drilldown?: DoDrilldownResult; page_extract?: DoPageExtractResult } = {},
 ): DoResult {
   const status: DoStatus = OUTCOME_STATUS[agentResult.outcome] ?? "error";
   const needElements = status !== "done";
@@ -57,6 +58,9 @@ export function buildDoResult(
         }
       : {}),
     ...(agentResult.list ? { list: agentResult.list } : {}),
+    ...(extras.drilldown ? { drilldown: extras.drilldown } : {}),
+    ...(agentResult.visual ? { visual: agentResult.visual } : {}),
+    ...(extras.page_extract ? { page_extract: extras.page_extract } : {}),
     ...(state.playbook ? { matched_playbook: state.playbook } : {}),
     ...(state.site ? { matched_site: state.site } : {}),
     log: state.log,

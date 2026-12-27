@@ -12,7 +12,7 @@
   </p>
 </div>
 
-**wiz-browser** gives your coding agent (**Claude Code**, **Antigravity**, **OpenAI Codex CLI**, **OpenCode**, **Pi**, or any MCP client) an isolated browser through **6 MCP tools**.
+**wiz-browser** gives your coding agent (**Claude Code**, **Antigravity**, **OpenAI Codex CLI**, **OpenCode**, **Pi**, or any MCP client) an isolated browser through **5 MCP tools**.
 
 Your agent supplies the `goal`, starting `url` (or `playbook`), optional `values`, and optional `checks`. Inside `browser_do`, a **3-layer engine** runs immediately in **1 call**: deterministic pre-facts and `blur` verification (Layer 1), parallel Jev perception with 2-stage zone routing and on-demand Vision (Layer 2), and zero-Jev fast-path rules, list/section scanners and a deterministic arbiter (Layer 3). wiz-browser calls no LLM; control returns directly to your host agent whenever input or judgment is needed.
 
@@ -37,12 +37,11 @@ Your agent supplies the `goal`, starting `url` (or `playbook`), optional `values
 - **Your choice of browser.** Chrome works out of the box. Add other local or cloud browsers in `browsers.json`.
 - **Safe defaults.** Throwaway profile, no blind retries, `read_only` and `allow_domains` enforced in code.
 
-## The 6 MCP tools
+## The 5 MCP tools
 
 | Tool | What it does |
 | --- | --- |
-| `browser_do` | Execute a browser goal immediately in 1 call (with optional `values`, `checks`, and `close: true`) |
-| `browser_read` | Read a page, extract tables and lists, open each row's details, or ask about what is visible |
+| `browser_do` | Execute a browser goal immediately in 1 call (with automatic list-to-detail drilldown, page/table extract, Jev Vision, `values`, `checks`, and `close: true`) |
 | `browser_verify` | Check a page (`text:`, `no-text:`, `field:`, `count:`, `visual:`, ...) or a playbook's regression checks |
 | `browser_inspect` | Tabs, console, network, downloads |
 | `browser_playbook` | Save, approve, and record playbooks; list site memory |
@@ -126,7 +125,7 @@ npx -y wiz-browser@latest doctor --vision # optional: verify Jev Vision box API 
 
 ## Safety and privacy
 
-- **What leaves your machine:** Text and interactive targets of operated pages, plus compressed viewport JPEG screenshots when visual fallback, `mode: "visual"`, or `visual:` checks are used, are sent to **Jev (TypeSafe API)**.
+- **What leaves your machine:** Text and interactive targets of operated pages, plus compressed viewport JPEG screenshots when visual fallback, visual Q&A/done-gate, or `visual:` checks are used, are sent to **Jev (TypeSafe API)** (and to OpenAI Responses API only when opt-in `WIZ_BROWSER_AUX_LLM=1` / `WIZ_BROWSER_AUX_VISION=1` is enabled).
 - **Isolated profiles:** Throwaway temporary profiles by default (deleted on close). Saved profiles (`profile`) and saved logins (`auth`) are opt-in per run; everyday Chrome profiles are never touched.
 - **Credentials stay with you:** Passwords, 2FA codes, and CAPTCHAs are entered directly by you in a `headed: true` Chrome window (`needs_human`). Password field values are never read or sent to Jev, and cookies/`StorageState` stay local.
 - **No blind mutation retries:** Changing actions check freshness immediately before executing and stop with `uncertain` if interrupted.

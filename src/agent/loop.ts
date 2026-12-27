@@ -4,15 +4,16 @@ import type { Recorder } from "../core/metrics.ts";
 import { type Action, type Page, type Plan, type Policy, StalePage } from "../core/types.ts";
 import { decideWithArbiter } from "./arbiter.ts";
 import { Attempt, finalizeDone, needsValue, routeZonesIfLarge, throwIfAborted } from "./attempt.ts";
-import { generateValueWithAuxLuna, isAuxEnabled, maybeAuxReplan } from "./aux-luna.ts";
+import { answerVisualQuestion, detectVisualIntent, verifyVisualGoalDone } from "./auto-visual.ts";
+import { tryAuxNeedsValue } from "./aux-luna.ts";
+import { type AuxVisualOutcome, runAuxReplanStep, runAuxVisualDoneCheck, runAuxVisualStuck } from "./aux-visual.ts";
 import { DeadEnd } from "./dead-end.ts";
 import { Decline } from "./decline.ts";
-import { type ExecuteChoice, noteDropped, noteRefused, runDeterministicScans, runStepExecution } from "./execute.ts";
+import { type ExecuteChoice, noteDropped, noteRefused, runStepExecution } from "./execute.ts";
 import { buildAllUsableCandidates, selectBalancedCandidates } from "./facts/candidates.ts";
 import { actionSig, computeLastActionDiff } from "./facts/diff.ts";
 import { extractDomFacts } from "./facts/dom-facts.ts";
 import { evaluateFastPath } from "./fast-path.ts";
-import { findOnLongPage } from "./find.ts";
 import { asksSeparateJobs, DO_NOT_SUBMIT_RE, notePressCounts } from "./goal-intent.ts";
 import { executed, stopReason } from "./guards.ts";
 import {
@@ -27,6 +28,7 @@ import {
 } from "./outcomes.ts";
 import { pressAsAsked } from "./press-run.ts";
 import { refusal } from "./readonly.ts";
+import { runPrePerceptionScans } from "./scans.ts";
 import { AgentState } from "./state.ts";
 import { VisionFallback } from "./vision-fallback.ts";
 
@@ -86,9 +88,21 @@ export async function runAgent(
     }
     return {};
   };
+  const visCtx = { vision, readOnly: ro, memory: options.memory, screenshots: options.screenshots };
+  const handleVis = (o: AuxVisualOutcome) => {
+    if (o.beforePage) prevPage = o.beforePage;
+    return o;
+  };
   const recoverStuck = async (reason: string): Promise<AgentResult | "retry"> => {
+    const av = handleVis(await runAuxVisualStuck(run, state, visCtx));
+    if (av.done) return av.done;
+    if (av.retry) return "retry";
     const v = await tryVision();
-    return v.done ? v.done : v.ok ? "retry" : run.finish(STUCK, reason);
+    if (v.done) return v.done;
+    if (v.ok) return "retry";
+    const visualAns = await answerVisualQuestion(run, state, run.page);
+    if (visualAns) return finalizeDone(run, state, "visual_goal_answer", { visual: visualAns });
+    return run.finish(STUCK, reason);
   };
 
   while (true) {
@@ -133,7 +147,10 @@ export async function runAgent(
       const facts = await extractDomFacts({ page: run.page, goal: plan.goal, candidates, ...ctx });
       run.throwIfAborted();
 
-      const noOps = executed(run.history).length === 0 && !allActions.some((a) => OPERABLE.has(String(a.kind ?? "")));
+      const noOps =
+        executed(run.history).length === 0 &&
+        facts.unseenCanvases === 0 &&
+        !allActions.some((a) => OPERABLE.has(String(a.kind ?? "")));
       if (noOps && (await runDeadEnd.leaves())) {
         prevPage = null;
         continue;
@@ -170,17 +187,20 @@ export async function runAgent(
         }
       }
 
-      const scanOut = await runDeterministicScans(run, state, step, refuse);
+      const scanOut = await runPrePerceptionScans(run, state, step, options.allowedDomains, refuse);
       if (scanOut && "done" in scanOut) return scanOut.done;
-      if (scanOut?.reobserve || (await findOnLongPage(run, state.searched))) {
+      if (scanOut?.reobserve) {
         await reobserve();
         continue;
       }
 
-      const verdict = await maybeAuxReplan(run, replanState, pageUrl, step, noEffectCount);
+      const visualIntent = await detectVisualIntent(policy, plan.goal, state, facts.unseenCanvases);
       run.throwIfAborted();
-      if (verdict?.action === "done") return finalizeDone(run, state, verdict.hint || "aux_replan done");
-      if (verdict?.action === "stop") return run.finish(STUCK, verdict.hint || "aux_replan stop");
+      run.flushCalls();
+
+      const rep = handleVis(await runAuxReplanStep(run, state, replanState, visCtx, pageUrl, step, noEffectCount));
+      if (rep.done) return rep.done;
+      if (rep.retry) continue;
 
       run.bumpDecisions();
       if (usable.length > 34 && policy.scoreZones) candidates = await routeZonesIfLarge(run, usable, step);
@@ -206,6 +226,7 @@ export async function runAgent(
 
       const decision = decideWithArbiter(perception, facts, candidates, state, plan, {
         doNotSubmit,
+        needsVisual: visualIntent.needsVisual,
         pageUrl,
         allActions,
       });
@@ -242,13 +263,24 @@ export async function runAgent(
             continue;
           }
         }
-        return finalizeDone(run, state, decision.reason);
+        const av = handleVis(
+          await runAuxVisualDoneCheck(run, state, visCtx, visualIntent.needsVisual, facts.unseenCanvases),
+        );
+        if (av.done) return av.done;
+        if (av.retry) continue;
+        const vGate = await verifyVisualGoalDone(run, state, facts.unseenCanvases);
+        if (!vGate.ok) {
+          run.tacticalHints.push(`Visual check rejected premature completion: ${vGate.reason}`);
+          run.pushNote("verify", "VISUAL_GATE", vGate.reason ?? "not met");
+          continue;
+        }
+        const visualAns = await answerVisualQuestion(run, state, run.page);
+        return finalizeDone(run, state, decision.reason, visualAns ? { visual: visualAns } : {});
       }
       if (decision.kind === "vision_fallback") {
-        const v = await tryVision();
-        if (v.done) return v.done;
-        if (v.ok) continue;
-        return run.finish(STUCK, decision.reason);
+        const rec = await recoverStuck(decision.reason);
+        if (rec !== "retry") return rec;
+        continue;
       }
       if (decision.kind === "decline") {
         const declined = await runDecline.choose();
@@ -258,28 +290,14 @@ export async function runAgent(
         attemptedChoice = declined;
       } else if (decision.kind === "needs_value" && chosenCandidate?.raw) {
         const raw = chosenCandidate.raw;
-        const fieldKey = `${pageUrl}|${raw.kind}|${raw.label ?? raw.name ?? ""}`;
-        if (isAuxEnabled() && !auxTriedFields.has(fieldKey)) {
-          auxTriedFields.add(fieldKey);
-          const pageText = String((run.page as { text?: string }).text ?? "");
-          const generated = await generateValueWithAuxLuna(plan.goal, pageUrl, pageText, raw, recorder, {
-            signal: options.signal,
-          });
-          run.throwIfAborted();
-          if (generated) {
-            plan.values = [...(plan.values ?? []), { value: generated, label: String(raw.label ?? raw.name ?? "aux") }];
-            attemptedChoice = {
-              operation: String(raw.kind ?? "FILL").toUpperCase(),
-              action: raw,
-              text: generated,
-              confidence: Number((decision.score / 4).toFixed(3)),
-            };
-          } else {
-            return needsValue(run, raw, allActions);
-          }
-        } else {
-          return needsValue(run, raw, allActions);
-        }
+        const generated = await tryAuxNeedsValue(run, pageUrl, raw, auxTriedFields);
+        if (!generated) return needsValue(run, raw, allActions);
+        attemptedChoice = {
+          operation: String(raw.kind ?? "FILL").toUpperCase(),
+          action: raw,
+          text: generated,
+          confidence: Number((decision.score / 4).toFixed(3)),
+        };
       } else if (decision.kind === "stuck") {
         const rec = await recoverStuck(decision.reason);
         if (rec !== "retry") return rec;

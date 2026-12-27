@@ -29,6 +29,12 @@ export class AgentState {
   reviewsScanned = false;
   ordersScanned = false;
   listScanDone = false;
+  drilldownDone = false;
+  readonly drilldownCheckedUrls = new Set<string>();
+  readonly sortDeferCount = new Map<string, number>();
+  visualIntent?: { needsVisual: boolean; visualQuestion: boolean };
+  visualDoneRejects = 0;
+  auxVisionCalls = 0;
   readonly listCheckedUrls = new Set<string>();
   readonly cycles = new CycleMemory();
   /** Address and goal pairs already searched for the control the goal names. */

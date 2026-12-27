@@ -606,7 +606,6 @@ test("real StdioClientTransport subprocess (research/wiz-browser.ts mcp) closes 
       PATH: process.env.PATH ?? "",
       HOME: process.env.HOME ?? "",
       WIZ_BROWSER_HOME: home,
-      WIZ_BROWSER_TASK: "hotel_filter",
       TYPESAFE_API_KEY: "",
       CLOUDFLARE_API_TOKEN: "",
       VITEST: "1",
@@ -616,12 +615,12 @@ test("real StdioClientTransport subprocess (research/wiz-browser.ts mcp) closes 
   const client = new Client({ name: "stdio-fallback-client", version: "1.0.0" });
   await client.connect(transport);
   try {
-    // browser_read attaches the live driver in the subprocess without invoking Jev.
-    const readRes = await client.callTool({
-      name: "browser_read",
-      arguments: { session: "stdio-subproc", mode: "summary" },
+    // browser_verify attaches the live driver in the subprocess without invoking Jev.
+    const verifyRes = await client.callTool({
+      name: "browser_verify",
+      arguments: { session: "stdio-subproc", checks: ["text:Casa Flora"] },
     });
-    expect(readRes.isError).not.toBe(true);
+    expect(verifyRes.isError).not.toBe(true);
   } finally {
     await client.close();
   }

@@ -199,17 +199,18 @@ export function detailExtractExpression(withText: boolean): string {
 
     addFormFields();
     addDefinitionFields();
-    if (wanted) addPairFields();
+    addPairFields();
 
     const mainRoot =
       document.querySelector<HTMLElement>("main,[role='main'],#anchor-content,.page-content") ?? document.body;
     const page = { url: location.href, title: norm(document.title || ""), fields: rawFields };
     // biome-ignore lint/performance/useDomNodeTextContent: only rendered text, with its line breaks, is wanted.
     if (wanted) return { ...page, text: mainRoot?.innerText ?? "" };
-    if (Object.keys(rawFields).length || !mainRoot) return page;
+    if (!mainRoot) return page;
     const clone = mainRoot.cloneNode(true) as Element;
     for (const junk of clone.querySelectorAll("script,style,noscript,template")) junk.remove();
-    return { ...page, snippet: norm(clone.textContent || "").slice(0, 500) };
+    const snippet = norm(clone.textContent || "").slice(0, 800);
+    return Object.keys(rawFields).length >= 4 || !snippet ? page : { ...page, snippet };
   };
   return `(${fn.toString()})(${withText})`;
 }

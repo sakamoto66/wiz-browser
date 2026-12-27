@@ -48,6 +48,7 @@ export class VisionFallback {
       readOnly?: ReadOnly | null;
       memory?: AgentOptions["memory"];
       wanted?: string | null;
+      fillText?: string | null;
       screenshots?: boolean;
       barred?: (label: string) => boolean;
     },
@@ -105,8 +106,10 @@ export class VisionFallback {
       return { handled: false };
     }
 
+    const fillText = options.fillText ?? null;
+    const isFill = fillText !== null && fillText !== "";
     const action: Action = {
-      kind: "click_box",
+      kind: isFill ? "fill_box" : "click_box",
       label,
       box,
       x: cx,
@@ -126,7 +129,7 @@ export class VisionFallback {
     run.page = await execute(
       run.browser,
       beforePage,
-      { operation: "CLICK", action, text: null, confidence: located.confidence },
+      { operation: isFill ? "FILL" : "CLICK", action, text: isFill ? fillText : null, confidence: located.confidence },
       run.history,
       run.recorder,
       {

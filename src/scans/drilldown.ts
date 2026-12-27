@@ -51,6 +51,8 @@ interface DrilldownOptions {
   /** Also read the tables of each detail page. */
   tables?: TableOptions | null;
   maxItems?: number;
+  /** Minimum noul score for `match` filtering (defaults to NOUL_YES = 0.7). Lower values preserve recall. */
+  minMatchScore?: number;
   allowedDomains?: string[] | null;
   loadMore?: LoadMore | null;
   attempt?: number;
@@ -143,11 +145,12 @@ async function matchingRows(
   match: string,
   rows: ListRow[],
   recorder: Recorder,
+  minScore = NOUL_YES,
 ): Promise<ListRow[]> {
   if (!rowFilter.scoreNoul) {
     throw new Error("A Jev chooser with scoreNoul is required to filter drilldown rows with --match");
   }
-  const kept: ListRow[] = [];
+  const scored: { row: ListRow; score: number }[] = [];
   for (let start = 0; start < rows.length; start += BATCH) {
     const chunk = rows.slice(start, start + BATCH);
     const items = chunk.map((c, i) => ({
@@ -166,9 +169,13 @@ async function matchingRows(
     };
     const scores = await rowFilter.scoreNoul(state, items, "drilldown_match");
     recorder.flushCalls(rowFilter);
-    kept.push(...chunk.filter((_, i) => (scores.get(String(start + i + 1)) ?? 0) >= NOUL_YES));
+    for (let i = 0; i < chunk.length; i++) {
+      const score = scores.get(String(start + i + 1)) ?? 0;
+      if (score >= minScore) scored.push({ row: chunk[i], score });
+    }
   }
-  return kept;
+  if (minScore < NOUL_YES) scored.sort((a, b) => b.score - a.score);
+  return scored.map((s) => s.row);
 }
 
 /** Visits each chosen link, reads its fields, and returns to the list page, also after a failure. */
@@ -254,7 +261,7 @@ export async function drilldownScan(
       if (!rowFilter?.scoreNoul) {
         throw new Error("A Jev chooser is required to filter drilldown rows with --match");
       }
-      kept = await matchingRows(rowFilter, page, plan, match, fresh, recorder);
+      kept = await matchingRows(rowFilter, page, plan, match, fresh, recorder, options.minMatchScore ?? NOUL_YES);
     }
     matched += kept.length;
     pending.push(...kept);

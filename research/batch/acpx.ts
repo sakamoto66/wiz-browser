@@ -55,6 +55,8 @@ export function runEnv(job: Job, home: string, options: Options, task: TaskSourc
     "WIZ_BROWSER_AUX_LLM",
     "WIZ_BROWSER_AUX_MODEL",
     "WIZ_BROWSER_AUX_EFFORT",
+    "WIZ_BROWSER_AUX_VISION",
+    "WIZ_BROWSER_PAGE_EXTRACT",
   ]) {
     const value = process.env[name];
     if (value) env[name] = value;

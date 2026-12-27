@@ -46,7 +46,6 @@ test("MCP server exposes exactly 7 compact browser_* tools and concise instructi
     expect(playbookProps).not.toHaveProperty("keep_approved");
     expect(listed.tools.map((t) => t.name)).toEqual([
       "browser_do",
-      "browser_read",
       "browser_verify",
       "browser_inspect",
       "browser_playbook",
@@ -233,7 +232,6 @@ test("wiz-browser mcp stays alive over stdio and handles initialize, listTools, 
     const listed = await client.listTools();
     expect(listed.tools.map((t) => t.name)).toEqual([
       "browser_do",
-      "browser_read",
       "browser_verify",
       "browser_inspect",
       "browser_playbook",
@@ -309,12 +307,7 @@ test("createMcpServer disabledTools hides tools, rejects calls, and uses custom 
     const playbookProps = listed.tools.find((t) => t.name === "browser_playbook")?.inputSchema.properties ?? {};
     expect(playbookProps).not.toHaveProperty("dry_run");
     expect(playbookProps).not.toHaveProperty("keep_approved");
-    expect(listed.tools.map((t) => t.name)).toEqual([
-      "browser_do",
-      "browser_read",
-      "browser_playbook",
-      "browser_session",
-    ]);
+    expect(listed.tools.map((t) => t.name)).toEqual(["browser_do", "browser_playbook", "browser_session"]);
     expect(client.getInstructions()).toBe("restricted instructions");
     const refused = await client.callTool({ name: "browser_inspect", arguments: { what: "tabs" } });
     expect(refused.isError).toBe(true);
@@ -1032,7 +1025,6 @@ test("MCP allocates a fresh session per browser_do(url/playbook) without session
     for (const [name, args] of [
       ["browser_do", { goal: "continue without session" }],
       ["browser_do", { goal: "whitespace url", url: "   ", session: "   " }],
-      ["browser_read", { mode: "summary" }],
       ["browser_verify", { checks: ["text:OK"] }],
       ["browser_inspect", { what: "tabs" }],
       ["browser_session", { action: "close" }],

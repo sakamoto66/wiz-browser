@@ -9,12 +9,10 @@ import {
   executeDo,
   executeInspect,
   executePlaybook,
-  executeRead,
   executeSession,
   executeVerify,
   type InspectInput,
   type PlaybookInput,
-  type ReadInput,
   type SessionInput,
   type VerifyInput,
 } from "../service/index.ts";
@@ -42,7 +40,6 @@ export interface McpToolHooks {
 
 const MCP_DISPATCH: Record<string, (args: Record<string, unknown>, hooks?: Hooks) => Promise<unknown>> = {
   browser_do: (args, hooks) => executeDo(args as unknown as DoInput, hooks),
-  browser_read: (args) => executeRead(args as unknown as ReadInput),
   browser_verify: (args) => executeVerify(args as unknown as VerifyInput),
   browser_inspect: (args) => executeInspect(args as unknown as InspectInput),
   browser_playbook: (args) => executePlaybook(args as unknown as PlaybookInput),

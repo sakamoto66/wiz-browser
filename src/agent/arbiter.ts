@@ -24,6 +24,7 @@ export interface ArbiterStateView {
 
 export interface ArbiterOptions {
   doNotSubmit?: boolean;
+  needsVisual?: boolean;
   pageUrl?: string;
   allActions?: Record<string, unknown>[];
 }
@@ -172,12 +173,16 @@ export function decideWithArbiter(
   const margin = best ? Number((best.score - (second?.score ?? 0)).toFixed(3)) : 0;
   const rankedPreview = ranked.slice(0, 5).map((r) => ({ key: r.candidate.key, score: Number(r.score.toFixed(2)) }));
 
-  if (facts.unseenCanvases > 0 && (!best || best.score < 2.2)) {
+  if (
+    (facts.unseenCanvases > 0 && (!best || best.score < 2.2)) ||
+    (options.needsVisual && (!best || best.score < 1.8))
+  ) {
     return {
       kind: "vision_fallback",
       score: best?.score ?? 0,
       margin,
-      reason: "unseen canvas with low DOM confidence",
+      reason:
+        facts.unseenCanvases > 0 ? "unseen canvas with low DOM confidence" : "visual goal with low DOM confidence",
       rankedPreview,
     };
   }

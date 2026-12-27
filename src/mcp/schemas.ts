@@ -1,4 +1,4 @@
-/** JSON Schema definitions for wiz-browser's 6 MCP tools. */
+/** JSON Schema definitions for wiz-browser's 5 MCP tools. */
 
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 
@@ -81,48 +81,6 @@ export const MCP_TOOLS: Tool[] = [
         close: {
           type: "boolean",
           description: "Auto-close session and confirm memory when `status` is `done`.",
-        },
-      },
-    },
-  },
-  {
-    name: "browser_read",
-    description:
-      "Read current page cleanly: `summary`, filtered `elements`, DOM `extract` (table/list/link/fields/text), `drilldown` (list rows' detail pages and their tables, into a file), or Jev `visual` Q&A.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        session: { type: "string" },
-        mode: { type: "string", enum: ["summary", "elements", "extract", "drilldown", "visual"], default: "summary" },
-        query: { type: "string", description: 'Keyword/role filter for mode="elements".' },
-        all: { type: "boolean", description: 'Include offscreen elements in mode="elements".' },
-        read_kinds: {
-          type: "array",
-          items: { type: "string" },
-          description: "One-shot read layer kinds (text/table/list/outline/link).",
-        },
-        kind: {
-          type: "string",
-          enum: ["table", "list", "link", "fields", "text"],
-          description: "For extract.",
-        },
-        within: { type: "string", description: "Region filter for extract." },
-        columns: { type: "array", items: { type: "string" }, description: "Column filter for table extract." },
-        table: { type: "integer", description: "1-based table index for extract." },
-        rows: { type: "string", enum: ["raw", "data"] },
-        expect_count: { type: "integer" },
-        format: { type: "string", enum: ["json", "table", "csv", "markdown"] },
-        out: { type: "string", description: "Extract: only if asked. Drilldown: file name." },
-        match: { type: "string", description: "Drilldown: filter on a list row's own text." },
-        link_text: { type: "string" },
-        fields: { type: "array", items: { type: "string" } },
-        max_items: { type: "integer" },
-        more: { type: "string" },
-        question: { type: "string", description: 'Visual question for Jev Vision (mode="visual").' },
-        choices: {
-          type: "array",
-          items: { type: "string" },
-          description: 'Choices for mode="visual".',
         },
       },
     },
@@ -252,7 +210,7 @@ export const MCP_TOOLS: Tool[] = [
 
 export const SERVER_INSTRUCTIONS = [
   "wiz-browser delegates browser actions to Jev (DOM + Vision fallback); you set the goal and verify, saving tokens.",
-  "Workflow: browser_do(url/playbook, goal, values?, checks?, close?) runs immediately in 1 call and returns `session` (pass it to continue/read/verify/inspect/close; `values` for text; `checks` for DOM/`visual:` completion gates; `close: true` for one-shot); browser_read (extract/drilldown/elements/visual); browser_verify (DOM/`visual:`); browser_inspect (tabs/console/network); browser_playbook; browser_session.",
+  "Workflow: browser_do(url/playbook, goal, values?, checks?, close?) runs immediately in 1 call (including automatic list-to-detail drilldown, page/table extract, and Jev Vision) and returns `session` (pass it to continue/verify/inspect/close; `values` for text; `checks` for DOM/`visual:` completion gates; `close: true` for one-shot); browser_verify (DOM/`visual:`); browser_inspect (tabs/console/network); browser_playbook; browser_session.",
   'Recovery & close: when `browser_do` stops (needs_value, stuck, needs_human, blocked, budget), supply `values`/`note`/`human_done` and call it again. Without `close: true`, always close with `browser_session(action: "close", status: "done"|"blocked"|"abandoned")`; finish independent parts before closing `blocked`.',
   "Safety:",
   "1. Confirm real-service mutations (booking, buying, sending, deleting) with the user.",

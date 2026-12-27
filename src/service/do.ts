@@ -18,6 +18,7 @@ import { memoryEnabled, memoryUseEnabled, SiteMemory } from "../storage/memory.t
 import { brokenPlaybooks } from "../storage/playbook.ts";
 import * as session from "../storage/session.ts";
 import { firstCall, laterCall, targetUrlFor } from "./do-entry.ts";
+import { buildDeterministicPageExtract, isAutoPageExtractEnabled, saveDoDrilldown } from "./do-extract.ts";
 import { recordHostInput, recordHostReply } from "./do-log.ts";
 import { addDelta, buildDoResult, snapshotSession } from "./do-result.ts";
 import { refreshFacts, siteKnowledge } from "./knowledge.ts";
@@ -33,7 +34,7 @@ import {
   withPolicyRecorder,
 } from "./runtime.ts";
 import { executeSession } from "./session.ts";
-import type { DoInput, DoResult } from "./types.ts";
+import type { DoDrilldownResult, DoInput, DoPageExtractResult, DoResult } from "./types.ts";
 
 const VISUAL_PREFIX = "visual:";
 
@@ -117,6 +118,7 @@ async function runJevLoop(state: session.State, attemptDeps: AttemptDeps): Promi
       },
       memory,
       readOnly: readonly.inForce(state),
+      allowedDomains: state.allowed_domains,
       screenshots: captureShots,
       signal,
       ...(checks?.length
@@ -145,6 +147,12 @@ async function noteLoopResult(state: session.State, res: agent.AgentResult, atte
   if (res.jev) recorder.event("jev_failed", { attempt: state.plan.attempt ?? 1, ...res.jev });
 }
 
+interface AttemptOutput {
+  agentResult: agent.AgentResult;
+  drilldown?: DoDrilldownResult;
+  page_extract?: DoPageExtractResult;
+}
+
 /** One call's work on the open page, from opening the page to the loop's result. */
 async function runAttempt(
   sid: string,
@@ -152,7 +160,7 @@ async function runAttempt(
   state: session.State,
   targetUrl: string | null,
   attemptDeps: AttemptDeps,
-): Promise<agent.AgentResult> {
+): Promise<AttemptOutput> {
   const { driver, recorder, signal, captureShots } = attemptDeps;
   try {
     recordHostInput(recorder, state.plan.attempt ?? 1, input, state.plan.values ?? []);
@@ -175,8 +183,27 @@ async function runAttempt(
     }
     const res = await runJevLoop(state, attemptDeps);
     await noteLoopResult(state, res, attemptDeps);
+    const drilldown = res.drilldown ? saveDoDrilldown(sid, state, res.drilldown, false) : undefined;
+    let page_extract: DoPageExtractResult | undefined;
+    if (
+      isAutoPageExtractEnabled() &&
+      res.outcome === agent.GOAL_REPORTED &&
+      !drilldown &&
+      !res.extracted &&
+      !res.list &&
+      state.page
+    ) {
+      const ext = await buildDeterministicPageExtract(sid, state, driver, state.page, {
+        goal: state.plan.goal,
+        recorder,
+        signal,
+      });
+      throwIfOpAborted(signal);
+      page_extract = ext.page_extract;
+      if (ext.extracted) res.extracted = ext.extracted;
+    }
     recordHostReply(recorder, state.plan.attempt ?? 1, input, state.plan.values ?? [], res);
-    return res;
+    return { agentResult: res, ...(drilldown ? { drilldown } : {}), ...(page_extract ? { page_extract } : {}) };
   } catch (error) {
     if (!signal.aborted && !isSessionClosing(sid) && session.load(sid)) {
       const err = error instanceof Error ? error : new Error(String(error));
@@ -195,7 +222,7 @@ async function driveSession(
   input: DoInput,
   state: session.State,
   signal: AbortSignal,
-): Promise<agent.AgentResult> {
+): Promise<AttemptOutput> {
   const targetUrl = targetUrlFor(input, state);
   const { driver, release } = await attachDriver(state, targetUrl, state.view, sid);
   const memory = memoryEnabled() ? new SiteMemory(undefined, memoryUseEnabled()) : undefined;
@@ -244,12 +271,13 @@ function replyFor(
   sid: string,
   state: session.State,
   before: ReturnType<typeof snapshotSession>,
-  agentResult: agent.AgentResult,
+  output: AttemptOutput,
 ): DoResult {
+  const { agentResult, drilldown, page_extract } = output;
   const stopped = !NOT_REPLANNED.has(agentResult.outcome);
   if (stopped) refreshFacts(state);
   saveActiveSession(sid, state);
-  const result = buildDoResult(state, sid, before.actions, agentResult);
+  const result = buildDoResult(state, sid, before.actions, agentResult, { drilldown, page_extract });
   addDelta(result, before, state);
   const knowledge = stopped ? siteKnowledge(state) : undefined;
   if (knowledge) result.site_knowledge = knowledge;
@@ -265,11 +293,11 @@ export async function executeDo(input: DoInput, hooksOverride?: Hooks, parentSig
       const loaded = session.load(sid);
       const state = loaded ? laterCall(loaded, input) : await firstCall(sid, input, hooks, signal);
       const before = snapshotSession(state);
-      const agentResult = await driveSession(sid, input, state, signal);
-      const result = replyFor(sid, state, before, agentResult);
+      const output = await driveSession(sid, input, state, signal);
+      const result = replyFor(sid, state, before, output);
       if (input.close && result.status === "done" && !signal.aborted && !isSessionClosing(sid)) {
         markClosing();
-        await closeSession(result, sid, agentResult.detail ?? "Goal completed", hooks);
+        await closeSession(result, sid, output.agentResult.detail ?? "Goal completed", hooks);
       }
       // A broken playbook is otherwise silent: the run goes on without its steps, facts and allowed_domains.
       const broken = brokenPlaybooks();

@@ -78,6 +78,24 @@ export type DoStatus =
   | "jev_failed"
   | "error";
 
+export interface DoDrilldownResult {
+  matched: number;
+  visited: number;
+  notes: string[];
+  file: string;
+  columns: string[];
+  lines: number;
+  preview: string[];
+}
+
+export interface DoPageExtractResult {
+  file?: string;
+  tables_file?: string;
+  table_rows?: number;
+  preview: string;
+  notes: string[];
+}
+
 export interface DoResult {
   /** Playbooks and site profiles left out of this run because they cannot be read, `allowed_domains` included. */
   broken_files?: string[];
@@ -109,7 +127,13 @@ export interface DoResult {
   site_knowledge?: SiteKnowledge;
   /** Full deduplicated items from a read-only Layer 3 list scan (across scrolls, virtual rows, load-more, or pages). */
   list?: ScannedListSummary;
-  /** Extracted answer produced by the optional opt-in auxiliary LLM after a scan. */
+  /** Automatic list-to-detail drilldown summary (TSV file path + preview). */
+  drilldown?: DoDrilldownResult;
+  /** Jev Vision Yes/No answer when the goal asks a visual question. */
+  visual?: { answer: boolean | string; confidence: number; noul?: number };
+  /** Deterministic page text / table file extraction when truncated or tabular. */
+  page_extract?: DoPageExtractResult;
+  /** Extracted answer produced by the optional opt-in auxiliary LLM after a scan or visual read. */
   extracted?: string;
   matched_playbook?: string;
   matched_site?: string;

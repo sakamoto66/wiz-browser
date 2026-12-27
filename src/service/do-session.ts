@@ -326,7 +326,11 @@ export function applySessionUpdates(state: session.State, input: DoInput): void 
       throw new CliExit(`Attempt limit (${state.max_attempts}) reached. Close session as blocked.`);
     }
     plan.attempt = nextAttempt;
-    plan.scanned = plan.scanned?.filter((k) => k.startsWith("reviews\n") || k.startsWith("orders\n"));
+    const preserved = plan.scanned?.filter(
+      (k) => k.startsWith("reviews\n") || k.startsWith("orders\n") || k.startsWith("drilldown\n"),
+    );
+    if (preserved?.length) plan.scanned = preserved;
+    else delete plan.scanned;
     if (input.note) plan.notes = [...(plan.notes ?? []), input.note];
     state.decisions = 0;
   }

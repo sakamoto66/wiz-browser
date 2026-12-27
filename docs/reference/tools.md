@@ -2,20 +2,19 @@
 
 English | [日本語](tools.ja.md)
 
-What the six MCP tools take, do and return. The exact input schema of each tool is what your MCP client shows; this page explains it. For workflows, see the [usage guide](../guide/usage.md).
+What the five MCP tools take, do and return. The exact input schema of each tool is what your MCP client shows; this page explains it. For workflows, see the [usage guide](../guide/usage.md).
 
 ## Overview
 
 | Tool | Purpose |
 | --- | --- |
-| [`browser_do`](#browser_do) | Execute a goal immediately in 1 call via the 3-layer Jev + deterministic engine |
-| [`browser_read`](#browser_read) | Read the page: summary, elements, extraction, list-to-detail, visual question |
+| [`browser_do`](#browser_do) | Execute a goal immediately in 1 call via the 3-layer Jev + deterministic engine (including automatic drilldown, page/table extract, and Jev Vision) |
 | [`browser_verify`](#browser_verify) | Check the page against expectations, or a playbook's checks for regressions |
 | [`browser_inspect`](#browser_inspect) | Tabs, console, network, downloads |
 | [`browser_playbook`](#browser_playbook) | Site profiles, playbooks, recordings, site memory |
 | [`browser_session`](#browser_session) | Close and list sessions, saved profiles, saved logins |
 
-Omitting `session` on `browser_do` with `url` or `playbook` opens a new session and returns its `session` id. Pass that `session` id to continue, navigate, read, verify, inspect, close, save auth, or distill from a session; omitting it otherwise returns an error. An explicit name locked by another process returns a busy error. See [Sessions and sign-in](configuration.md#sessions-and-sign-in).
+Omitting `session` on `browser_do` with `url` or `playbook` opens a new session and returns its `session` id. Pass that `session` id to continue, navigate, verify, inspect, close, save auth, or distill from a session; omitting it otherwise returns an error. An explicit name locked by another process returns a busy error. See [Sessions and sign-in](configuration.md#sessions-and-sign-in).
 
 ### Who does what
 
@@ -82,7 +81,7 @@ browser_do(
 
 `done` without `checks` is a model/arbiter claim, not proof. A failed call (a bad argument, a lost browser) is an MCP error, not a status.
 
-The reply also includes `actions` (what ran in this call), `text`, `elements` (omitted when `status` is `done`), `delta` (what changed since the previous call on this session; unchanged page text is omitted), `matched_playbook` / `matched_site`, and after a stop `site_knowledge` (approved facts for the current URL).
+The reply also includes `actions` (what ran in this call), `text` (or `extracted` when the opt-in auxiliary LLM synthesized a scan/extract/visual answer), `elements` (omitted when `status` is `done`), `delta` (what changed since the previous call on this session; unchanged page text is omitted), `drilldown` (TSV file path and preview when automatic list-to-detail drilldown ran), `visual` (Jev Vision Yes/No verdict on visual questions), `page_extract` (full text and/or Markdown table files in the session's private temp folder when truncated or tabular), `matched_playbook` / `matched_site`, and after a stop `site_knowledge` (approved facts for the current URL).
 
 ### When a run stops
 
@@ -106,23 +105,7 @@ Besides the 30-action / 60-decision / 180-second budget, an attempt stops as `st
 
 ### Vision fallback
 
-Normal steps use structured DOM observation and send no image. When the page has unseen canvases with low DOM confidence (`score < 2.2`) or the run is about to stop as `stuck`, wiz-browser sends one compressed viewport JPEG to Jev Vision (`locateBox`) to locate the target, at most twice per URL. The element at the returned `box` center is inspected via `inspectPoint` before clicking, so `read_only` still holds. No image reaches the host LLM.
-
-## `browser_read`
-
-Reads without changing the page.
-
-| `mode` | Returns | Inputs |
-| --- | --- | --- |
-| `summary` (default) | Page text (up to 4,000 characters) and regions | `read_kinds` |
-| `elements` | Elements in view, with their indices | `query`, `all` (also off-screen) |
-| `extract` | Data copied from the page by code: `COMPLETE` or `PARTIAL`, with sources | `kind` (`table`, `list`, `link`, `fields`, `text`), `within`, `columns`, `table`, `rows` (`raw`, `data`), `expect_count`, `format` (`json`, `table`, `csv`, `markdown`), `out` |
-| `drilldown` | Fields from the detail page of each matching list row, saved to a file | `match`, `link_text`, `fields`, `max_items` (default 20, at most 100), `more`, `within`, `columns`, `table`, `rows`, `out` |
-| `visual` | Jev Vision's answer about what the viewport shows | `question`, `choices` |
-
-`drilldown` opens detail pages by `GET`, on the same origin (or the session's allowed domains) only, and returns to the list. Without `more`, it follows the list's next-page link by `GET` until `max_items`; a load-more button is not pressed. When part of the list remains, `notes` says so. `match` is judged in parallel via Jev `scoreNoul` on each list row's own text, not on its detail page. Without `link_text`, rows in side columns (menus, related lists) are left out. `fields` takes name and value pairs; the detail page's tables are always read too, for values that sit in a table of several columns (order lines, for one). The rows are not returned inline: they are written as tab-separated lines, one per table row with its item's list row and URL, to a file in a temporary folder private to the user, which is removed when the session is closed. A folder left by a process that was killed is removed when a later session makes its own, once nothing has been written to it for a day. The reply holds `file`, `columns`, `lines` and `preview` (the first rows, up to about 2,000 characters; `notes` says when that is all of them). `out` names the file; only the name is used. `read_kinds` adds a whole-page layer; see [What is observed](#what-is-observed).
-
-When `summary` leaves out part of the page, it says so in `hint`: `extract` reads the whole page without scrolling.
+Normal steps use structured DOM observation and send no image. When the page has unseen canvases with low DOM confidence (`score < 2.2`), a visual goal with low DOM confidence (`score < 1.8`), or the run is about to stop as `stuck`, wiz-browser sends one compressed viewport JPEG to Jev Vision (`locateBox`) to locate the target (`click_box` / `fill_box`), at most twice per URL. The element at the returned `box` center is inspected via `inspectPoint` before acting, so `read_only` still holds. For visual goals, Jev Vision also verifies completion (`verifyVisualClaims`) and answers visual Yes/No questions (`askVisual` → `DoResult.visual`). With opt-in `WIZ_BROWSER_AUX_LLM=1` + `WIZ_BROWSER_AUX_VISION=1`, the auxiliary LLM can also inspect the viewport JPEG for open-ended visual reading (charts, canvas text) or name a crisp target for Jev `locateBox`. No image reaches the host LLM.
 
 ## `browser_verify`
 
@@ -195,7 +178,9 @@ One observation holds up to 6,000 characters of visible text, 250 operations (of
 Layer 3 runs deterministic 0-Jev scans automatically when the page and goal match:
 
 - **Full-list scan (`auto-scan`)**: Jev reads the goal, once per run and only on a page with such a list, to tell whether it asks to pick the cheapest item (with no other condition) or to collect every matching item and send the answer. The words of the goal do not matter, but a goal not to submit never starts the scan, and an empty answer is never sent. It works on static tables, ARIA tables, cards, virtualized lists, infinite scroll, `Show more` / `Load more`, and `Next page` pagination (up to 15 pages). Every scroll and click runs through `observe` -> `readOnly` check -> `fresh` -> `act`.
-- **Paginated section scan (`paginated-section`)**: Scans paginated customer reviews or order history tables (returning to page 1 after multi-page traversal) through `observe` -> `readOnly` check -> `fresh` -> `act`, so every page is read before the run goes on.
+- **Paginated section scan (`paginated-section`)**: Scans paginated customer reviews or order history tables (returning to page 1 after multi-page traversal) through `observe` -> `readOnly` check -> `fresh` -> `act`, running before generic `read_list` so multi-page reviews/orders are not truncated on page 1.
+- **Automatic list-to-detail drilldown (`auto-drilldown`)**: On link-lists where detail pages are needed (skipping root homepages with search bars and deferring unsorted lists when sorting is needed first), visits up to 20 detail pages via read-only `GET` (same origin or `allow_domains`), writes a private TSV file in the session's temp folder, and returns `drilldown` (`file`, `columns`, `lines`, `preview`). With opt-in `WIZ_BROWSER_AUX_LLM=1`, the auxiliary LLM plans `fields` / row filter and resolves the TSV directly (answer, grounded `navigate_best`, or facts for the next step).
+- **Automatic page/table extraction (`page_extract`)**: On `done`, if page text was truncated or structured `<table>` data exists, writes full text / Markdown tables to the session's private temp folder and returns `page_extract` (plus concise `extracted` when `WIZ_BROWSER_AUX_LLM=1`; disable with `WIZ_BROWSER_PAGE_EXTRACT=0`).
 
 ## Tabs
 

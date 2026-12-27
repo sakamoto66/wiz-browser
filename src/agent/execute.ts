@@ -4,13 +4,9 @@ import { quote } from "../core/format.ts";
 import { pageEvent, type Recorder, type ScreenshotAfter, safeUrl } from "../core/metrics.ts";
 import { type Action, type HistoryEntry, type Page, StalePage, type Value } from "../core/types.ts";
 import { dateShape } from "../core/value-shape.ts";
-import { hasScannableList, readEntireList, solveCollectList, solveLowestPrice } from "../scans/auto-scan.ts";
-import { formatScannedList } from "../scans/auto-scan-rows.ts";
-import { type Attempt, finalizeDone } from "./attempt.ts";
-import { runSectionScansWithAux, withAuxListExtract } from "./aux-luna.ts";
+import type { Attempt } from "./attempt.ts";
 import { blurVerifyAfterFill } from "./blur-verify.ts";
 import { computeLastActionDiff } from "./facts/diff.ts";
-import { askedScan, listOnThisPage } from "./goal-intent.ts";
 import { actionsIn, samePage } from "./guards.ts";
 import { type Actor, type AgentOptions, type AgentResult, STALE } from "./outcomes.ts";
 import { refusal } from "./readonly.ts";
@@ -254,85 +250,4 @@ export async function runStepExecution(
   const postDiff = computeLastActionDiff(before, nextPage);
   state.noteStepDiff(pageUrl, sig, String(act.kind ?? ""), postDiff);
   return { page: nextPage, before, progressed: postDiff.pageChanged || postDiff.newlyAppearedSigs.length > 0 };
-}
-
-function hasAnswerForm(page: Page): boolean {
-  const actions = (page.actions ?? []) as Action[];
-  return (
-    actions.some((a) => a.kind === "fill") &&
-    actions.some((a) => a.kind === "click" && /submit|send/i.test(String(a.label ?? "")))
-  );
-}
-
-export async function runDeterministicScans(
-  run: Attempt,
-  state: AgentState,
-  step: number,
-  refuse: ((a: Action) => string | null) | null,
-): Promise<{ done: AgentResult } | { reobserve: true } | null> {
-  const { browser, plan, recorder } = run;
-  const pageUrl = String(run.page.url ?? "");
-  const listed = () => hasScannableList(browser);
-  const mode = state.listScanDone ? null : await askedScan(run.policy, plan.goal, state, listed);
-  run.throwIfAborted();
-  let actionable = mode === "lowest_price" || (mode === "collect" && hasAnswerForm(run.page));
-  if (mode === "read_list" && !state.listCheckedUrls.has(pageUrl)) {
-    state.listCheckedUrls.add(pageUrl);
-    actionable = await listOnThisPage(run.policy, plan.goal, run.page);
-    run.throwIfAborted();
-  }
-  const key = mode === "read_list" ? `${mode}\n${pageUrl}` : `${mode}\n${plan.goal}`;
-  if (mode && actionable && !plan.scanned?.includes(key)) {
-    state.listScanDone = true;
-    plan.scanned = [...(plan.scanned ?? []), key]; // Before pressing: an uncertain press is never made again.
-    const res =
-      mode === "lowest_price"
-        ? await solveLowestPrice(browser, refuse)
-        : mode === "collect"
-          ? await solveCollectList(browser, plan.goal, refuse)
-          : await readEntireList(browser, refuse);
-    if (!res.ok) plan.scanned = plan.scanned.filter((done) => done !== key); // Nothing was pressed or sent.
-    run.throwIfAborted();
-    const matched = "matches" in res ? res.matches.length : undefined;
-    const m = { type: "auto_scan" as const, attempt: run.number, step, mode };
-    recorder.metric({
-      ...m,
-      rows: res.scan.rows.length,
-      pages: res.scan.pagesVisited,
-      scrolls: res.scan.scrollSteps,
-      ...(matched !== undefined ? { matched } : {}),
-    });
-    if (res.outcome) return { done: run.refuseReadOnly("auto_scan", m.mode, res.detail ?? "read-only") };
-    run.page = await browser.observe();
-    run.throwIfAborted();
-    run.onChange(run.page);
-    if (res.ok) {
-      const list =
-        "list" in res && res.list
-          ? res.list
-          : formatScannedList(res.scan.rows, res.scan.complete, res.scan.pagesVisited);
-      const chosen = "chosen" in res && res.chosen ? `; selected ${res.chosen.name}` : "";
-      const summary = `scanned ${list.count} items across ${list.pages} page(s)${chosen}`;
-      const out = await withAuxListExtract(
-        summary,
-        mode,
-        plan.goal,
-        list.items,
-        recorder,
-        { signal: run.signal },
-        list.complete,
-      );
-      run.throwIfAborted();
-      run.pushNote("recovery", `AUTO_SCAN_${mode.toUpperCase()}`, out.detail);
-      return {
-        done: finalizeDone(run, state, out.detail, { list, ...(out.extracted ? { extracted: out.extracted } : {}) }),
-      };
-    }
-  }
-  const sec = await runSectionScansWithAux(run, state, browser, refuse, pageUrl, step);
-  if (!sec) return null;
-  if (sec.readOnly) return { done: run.refuseReadOnly("auto_scan", sec.readOnly.kind, sec.readOnly.detail) };
-  return sec.doneAfter
-    ? { done: finalizeDone(run, state, sec.detail ?? "", sec.extracted ? { extracted: sec.extracted } : undefined) }
-    : { reobserve: true };
 }
