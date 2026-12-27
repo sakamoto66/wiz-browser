@@ -37,6 +37,20 @@ const SEPARATE_JOBS = [
   },
 ];
 
+const LOOKUP_QUESTION = [
+  {
+    key: "lookup",
+    instructions:
+      "Does `goal` ask only to find, show or report something, without adding, changing, submitting, ordering or deleting anything?",
+  },
+];
+
+/** A goal that changes nothing: the helper LLM then runs its steps read-only. */
+export async function onlyLooksUp(policy: Pick<Policy, "scoreNoul">, goal: string): Promise<boolean> {
+  const got = await policy.scoreNoul?.({ goal }, LOOKUP_QUESTION, "goal_lookup");
+  return (got?.get("lookup") ?? 0) >= ASKED;
+}
+
 export type ScanMode = "lowest_price" | "collect";
 
 /** The list scan the goal asks for, or null to leave the page to Jev. The scan presses a button or sends a form. */

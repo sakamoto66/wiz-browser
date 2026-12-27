@@ -28,6 +28,29 @@ export interface HarResult {
 
 const partOf = (path: string) => `${path}.part-${process.pid}`;
 
+/** The path endings of files a page loads to look and behave: scripts, styles, images and fonts. */
+export const STATIC_SUFFIXES = [
+  ".css",
+  ".js",
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".gif",
+  ".svg",
+  ".woff",
+  ".woff2",
+  ".ttf",
+  ".ico",
+  ".webp",
+];
+
+// http(s) and ws only: a branded Chrome also asks its own extensions for files.
+const NETWORK_URL = /^(https?|wss?):/;
+/** The same without static files. A path with `;` is kept: what it ends with is not certain. */
+export const WITHOUT_STATIC_URL = new RegExp(
+  `^(?!(?:https?|wss?):\\/\\/[^/?#]*\\/[^?#;]*(?:${STATIC_SUFFIXES.map((s) => `\\${s}`).join("|")})(?:[?#]|$))(?:https?|wss?):`,
+);
+
 function read(path: string): HarDocument | null {
   try {
     return JSON.parse(readFileSync(path, "utf8")) as HarDocument;
@@ -41,9 +64,9 @@ export function recordedEntries(path: string): number {
   return read(path)?.log.entries.length ?? 0;
 }
 
-export async function startHar(context: BrowserContext, path: string): Promise<void> {
-  // http(s) and ws only: a branded Chrome also asks its own extensions for files.
-  await context.tracing.startHar(partOf(path), { content: "embed", urlFilter: /^(https?|wss?):/ });
+export async function startHar(context: BrowserContext, path: string, skipStatic = false): Promise<void> {
+  const urlFilter = skipStatic ? WITHOUT_STATIC_URL : NETWORK_URL;
+  await context.tracing.startHar(partOf(path), { content: "embed", urlFilter });
 }
 
 /** Writes what was recorded since startHar. A browser that is gone has nothing left to give. */

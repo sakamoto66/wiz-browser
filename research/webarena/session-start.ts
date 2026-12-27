@@ -139,6 +139,8 @@ export function prepareWebArenaSession(
     task: `webarena_${taskId}`,
     log: process.env.WIZ_BROWSER_LOG || join(taskDir, "wiz-browser.jsonl"),
     meta: { webarena: meta },
+    // The evaluator skips static files; recorded, one long run held 456 MB of them.
+    harSkipStatic: true,
     ...(beforeStartHooks.length
       ? {
           beforeStart: async (chromeState, attachedSid) => {

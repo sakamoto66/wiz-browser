@@ -237,6 +237,34 @@ export interface HelperExtractResult {
   retrieved_data: unknown[];
 }
 
+export type HelperAnswerStatus = "success" | "not_found" | "not_allowed" | "failed";
+
+/** What the helper LLM sees when it stands in for the host after a stop (`hostless`). */
+export interface HelperStepInput {
+  /** The user's own goal, the same on every turn. */
+  goal: string;
+  stop: { status: string; why?: string; fields?: unknown };
+  page: { url: string; title: string; text: string; elements: string[] };
+  /** The whole page, when the last turn asked to read it. */
+  read?: { text: string; elements: string[]; links: string[] };
+  /** What happened since the last reply: the steps run, or why one was not. */
+  happened: string[];
+  attempts_left: number;
+  /** A guard was reached: no more steps or reads, the helper must answer now. */
+  finish_only: boolean;
+}
+
+export type HelperStep =
+  | { action: "do"; goal?: string; values?: Record<string, string>; url?: string; restart?: boolean }
+  | { action: "read" }
+  | { action: "finish"; status: HelperAnswerStatus; data: unknown[]; summary: string };
+
+/** One earlier exchange of the same call; the helper keeps them all, as a host keeps its conversation. */
+export interface HelperTurn {
+  sent: HelperStepInput;
+  reply: HelperStep;
+}
+
 export interface HelperPolicy {
   readonly name: string;
   calls: ModelCall[];
@@ -245,6 +273,8 @@ export interface HelperPolicy {
   diagnoseStall(input: HelperStallInput): Promise<string | null>;
   replanMidRun(input: HelperReplanInput): Promise<HelperReplanAdvice>;
   extractStructured(input: HelperExtractInput): Promise<HelperExtractResult>;
+  /** Without it, a `hostless` call ends at the loop's first stop. */
+  nextStep?(input: HelperStepInput, earlier: readonly HelperTurn[]): Promise<HelperStep>;
   close?(): Promise<void>;
 }
 
@@ -297,7 +327,7 @@ export type RunLogEntry =
       type: "helper";
       attempt: number;
       step: number;
-      op: "synthesize_values" | "diagnose_stall" | "replan_mid_run" | "extract_structured";
+      op: "synthesize_values" | "diagnose_stall" | "replan_mid_run" | "extract_structured" | "next_step";
       model: string;
       latency_ms: number;
       ok: boolean;

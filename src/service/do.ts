@@ -19,6 +19,7 @@ import { memoryEnabled, memoryUseEnabled, SiteMemory } from "../storage/memory.t
 import { brokenPlaybooks, resolvePlaybookUrl } from "../storage/playbook.ts";
 import * as session from "../storage/session.ts";
 import { firstCall, laterCall } from "./do-entry.ts";
+import { helperHost } from "./do-helper.ts";
 import { recordHostInput, recordHostReply } from "./do-log.ts";
 import { addDelta, buildDoResult, snapshotSession } from "./do-result.ts";
 import { refreshFacts, siteKnowledge } from "./knowledge.ts";
@@ -219,8 +220,8 @@ async function driveSession(
   state: session.State,
   signal: AbortSignal,
   helper: HelperPolicy | null,
+  targetUrl = targetUrlFor(input, state),
 ): Promise<agent.AgentResult> {
-  const targetUrl = targetUrlFor(input, state);
   const { driver, release } = await attachDriver(state, targetUrl, state.view, sid);
   const memory = memoryEnabled() ? new SiteMemory(undefined, memoryUseEnabled()) : undefined;
   const captureShots =
@@ -297,8 +298,27 @@ export async function executeDo(input: DoInput, hooksOverride?: Hooks, parentSig
         const loaded = session.load(sid);
         const state = loaded ? laterCall(loaded, input) : await firstCall(sid, input, hooks, signal);
         const before = snapshotSession(state);
-        const agentResult = await driveSession(sid, input, state, signal, helper);
+        const first = await driveSession(sid, input, state, signal, helper);
+        const hosted = helper
+          ? await helperHost(
+              {
+                sid,
+                state,
+                helper,
+                signal,
+                run: async (next) => {
+                  // The helper's `url` also holds on a restart: it opens that page with a fresh budget.
+                  const url = targetUrlFor(next.url ? { ...next, restart: false } : next, state);
+                  laterCall(state, next);
+                  return await driveSession(sid, next, state, signal, helper, url);
+                },
+              },
+              first,
+            )
+          : { result: first };
+        const agentResult = hosted.result;
         const result = replyFor(sid, state, before, agentResult);
+        if (hosted.answer) result.answer = hosted.answer;
         if (input.close && result.status === "done" && !signal.aborted && !isSessionClosing(sid)) {
           markClosing();
           await closeSession(result, sid, agentResult.detail ?? "Goal completed", hooks);

@@ -13,18 +13,22 @@ import {
   type HelperReplanAdvice,
   type HelperReplanInput,
   type HelperStallInput,
+  type HelperStep,
+  type HelperStepInput,
   type HelperSynthesisInput,
+  type HelperTurn,
   type ModelCall,
   modelCall,
   PolicyError,
   type ZoneKind,
 } from "../core/types.ts";
 import { groundedValues } from "./grounded.ts";
+import { firstObject, parseStep, STEP_PROMPT, stepMessages } from "./helper-step.ts";
 
 const DEFAULT_BASE_URL = "https://api.openai.com/v1";
 const DEFAULT_MODEL = "gpt-4o-mini";
 const TIMEOUT_MS = 30_000;
-const PASSWORD_FIELD_RE = /password|passwd|パスワード/i;
+export const PASSWORD_FIELD_RE = /password|passwd|パスワード/i;
 
 const VALID_ZONES = new Set<ZoneKind>([
   "HEADER_SEARCH",
@@ -246,23 +250,30 @@ STRICT SCHEMA RULES:
     return { status, retrieved_data };
   }
 
+  async nextStep(input: HelperStepInput, earlier: readonly HelperTurn[]): Promise<HelperStep> {
+    // The stand-in host: it keeps the conversation, gets to reason and has no output limit of ours, as a host.
+    return parseStep(await this.jsonChat("next_step", STEP_PROMPT, stepMessages(input, earlier), null, "low"));
+  }
+
   private async jsonChat(
     purpose: string,
     system: string,
-    user: string,
-    maxTokens: number,
+    user: string | { role: string; content: string }[],
+    maxTokens: number | null,
+    effort: "none" | "low" = "none",
   ): Promise<Record<string, unknown>> {
-    const isGpt5 = /^gpt-5/i.test(this.model);
+    // GPT-5 and later, also under a provider prefix ("openai/…"): reasoning tokens would eat the small output limit.
+    const isReasoningGpt = /(^|\/)gpt-[5-9]/i.test(this.model);
     const body: Record<string, unknown> = {
       model: this.model,
       messages: [
         { role: "system", content: system },
-        { role: "user", content: user },
+        ...(typeof user === "string" ? [{ role: "user", content: user }] : user),
       ],
       response_format: { type: "json_object" },
-      ...(isGpt5
-        ? { max_completion_tokens: maxTokens, reasoning_effort: "none" }
-        : { max_tokens: maxTokens, temperature: 0 }),
+      ...(isReasoningGpt
+        ? { max_completion_tokens: maxTokens ?? undefined, reasoning_effort: effort }
+        : { max_tokens: maxTokens ?? undefined, temperature: 0 }),
     };
 
     const started = performance.now();
@@ -281,7 +292,7 @@ STRICT SCHEMA RULES:
     const content = typeof message.content === "string" ? message.content : "";
     if (!content.trim()) throw new PolicyError("Helper returned an empty response.");
     try {
-      const parsed = JSON.parse(content);
+      const parsed = JSON.parse(firstObject(content));
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
         throw new PolicyError("Helper JSON response must be an object.");
       }

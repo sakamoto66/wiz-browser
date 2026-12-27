@@ -7,7 +7,7 @@ import type * as session from "../storage/session.ts";
 import { compactElements, compactPageText, sessionArtifacts } from "./runtime.ts";
 import type { DoResult, DoStatus } from "./types.ts";
 
-const OUTCOME_STATUS: Record<string, DoStatus> = {
+export const OUTCOME_STATUS: Record<string, DoStatus> = {
   [agent.GOAL_REPORTED]: "done",
   [agent.NEEDS_VALUE]: "needs_value",
   [agent.NEEDS_HUMAN]: "needs_human",
@@ -20,7 +20,7 @@ const OUTCOME_STATUS: Record<string, DoStatus> = {
   [agent.JEV_FAILED]: "jev_failed",
 };
 
-function summarizeActions(history: HistoryEntry[], sinceIndex: number): string[] {
+export function summarizeActions(history: HistoryEntry[], sinceIndex: number): string[] {
   return history.slice(sinceIndex).map((h) => {
     const label = h.action ? JSON.stringify(String(h.action).slice(0, 50)) : "";
     const op = String(h.operation ?? h.kind ?? "").toUpperCase();

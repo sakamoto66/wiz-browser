@@ -99,6 +99,8 @@ export interface DoResult {
   };
   /** Structured data extracted by Layer 4 when applicable (e.g. RETRIEVE tasks). */
   extracted?: unknown[] | null;
+  /** The helper LLM's answer to the goal, on a `hostless` call it finished. */
+  answer?: { status: "success" | "not_found" | "not_allowed" | "failed"; data: unknown[] };
   /**
    * What changed since the previous browser_do return on this session. When the page text is
    * unchanged it is omitted from this return (`text`/`elements` absent) and was already sent before.

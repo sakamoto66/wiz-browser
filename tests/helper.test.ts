@@ -219,6 +219,47 @@ describe("FetchHelperPolicy operations", () => {
     await helper.close();
   });
 
+  test.each(["gpt-6-luna", "openai/gpt-6-luna"])("turns reasoning off for %s", async (model) => {
+    const { fetch, sent } = mockHelperFetch([okJson({ diagnosis: "ok" }, model)]);
+    const helper = new FetchHelperPolicy({ apiKey: "sk-1", model, fetch });
+    await helper.diagnoseStall({
+      goal: "g",
+      url: "https://a.test",
+      title: "A",
+      pageSnippet: "s",
+      recentHistory: [],
+      availableControls: [],
+    });
+    expect(sent[0].body.reasoning_effort).toBe("none");
+    expect(sent[0].body.max_completion_tokens).toBe(180);
+    expect(sent[0].body.max_tokens).toBeUndefined();
+    await helper.close();
+  });
+
+  test("lets the next step reason with its conversation and no output limit", async () => {
+    const { fetch, sent } = mockHelperFetch([okJson({ action: "read" }, "openai/gpt-6-luna")]);
+    const helper = new FetchHelperPolicy({ apiKey: "sk-1", model: "openai/gpt-6-luna", fetch });
+    const input = {
+      goal: "g",
+      stop: { status: "stuck" },
+      page: { url: "https://a.test", title: "A", text: "t", elements: [] },
+      happened: [],
+      attempts_left: 2,
+      finish_only: false,
+    };
+    const res = await helper.nextStep(input, [{ sent: input, reply: { action: "read" } }]);
+    expect(res).toMatchObject({ action: "read" });
+    expect(sent[0].body.reasoning_effort).toBe("low");
+    expect(sent[0].body.max_completion_tokens).toBeUndefined();
+    expect((sent[0].body.messages as { role: string }[]).map((m) => m.role)).toEqual([
+      "system",
+      "user",
+      "assistant",
+      "user",
+    ]);
+    await helper.close();
+  });
+
   test("throws PolicyError on HTTP 400, empty/invalid JSON, connection failure, and AbortSignal", async () => {
     await expect(
       new FetchHelperPolicy({ apiKey: "k", fetch: mockHelperFetch([{ status: 400 }]).fetch }).diagnoseStall({

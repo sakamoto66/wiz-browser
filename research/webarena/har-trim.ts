@@ -12,23 +12,10 @@
 
 import { randomBytes } from "node:crypto";
 import { chmodSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { STATIC_SUFFIXES } from "../../src/browser/har.ts";
 import { materializeHar, newestHarFile } from "./har.ts";
 
-/** The suffixes webarena-verified's `NetworkEvent.is_evaluation_event` excludes. */
-const STATIC_SUFFIXES = [
-  ".css",
-  ".js",
-  ".png",
-  ".jpg",
-  ".jpeg",
-  ".gif",
-  ".svg",
-  ".woff",
-  ".woff2",
-  ".ttf",
-  ".ico",
-  ".webp",
-];
+/** STATIC_SUFFIXES are the ones webarena-verified's `NetworkEvent.is_evaluation_event` excludes. */
 
 /** The MIME types whose response bodies `parse_har_content` reads (matched the same way, case-sensitively). */
 const PARSED_BODY_MIMES = ["application/x-www-form-urlencoded", "application/json", "multipart/form-data"];

@@ -215,7 +215,7 @@ export async function openNewSession(
       log,
       task: hooks.task ?? null,
       meta: hooks.meta ?? null,
-      har: harPath ? { path: harPath } : null,
+      har: harPath ? { path: harPath, skipStatic: Boolean(hooks.harSkipStatic) } : null,
       screenshots,
       start_url: startUrl,
       playbook: matchedPb?.id ?? null,

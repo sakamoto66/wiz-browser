@@ -48,6 +48,8 @@ export interface OpenOptions {
   newTabIfNone?: boolean;
   /** With port or endpoint: record the connection's requests into this HAR file, until close. */
   har?: string | null;
+  /** Leave scripts, styles, images and fonts out of the HAR, where whatever reads it skips them. */
+  harSkipStatic?: boolean;
   /** Where files the page downloads are saved. Absolute; made if missing. Needs downloadStaging for a remote one. */
   downloadDir?: string | null;
   /** With downloadDir and an endpoint: the browser cannot write there, so it saves here first. */

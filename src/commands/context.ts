@@ -69,6 +69,8 @@ export interface Hooks {
   meta?: Record<string, unknown>;
   /** Checks the final page before Chrome closes. */
   verify?: (browser: Browser, state: session.State) => Promise<Verdict>;
+  /** The HAR leaves static files out (research: the evaluator never reads them). */
+  harSkipStatic?: boolean;
   /** When true, verify() still writes run_end.verified to the log, but verified is omitted from SessionResult. */
   hideVerified?: boolean;
 }
