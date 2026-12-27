@@ -275,6 +275,7 @@ export async function extractDomFacts(options: ExtractDomFactsOptions): Promise<
 
   const numericTarget = extractNumericTarget(goal, actions);
   const dateFacts = extractDateFacts(goal, actions);
+  const askedPresses = state.pressFacts();
   const needsReviewsTab =
     /\breview/i.test(goal) &&
     !state.reviewsScanned &&
@@ -305,5 +306,6 @@ export async function extractDomFacts(options: ExtractDomFactsOptions): Promise<
     ...(needsReviewsTab ? { needsReviewsTab } : {}),
     ...(needsAscendingToggle ? { needsAscendingToggle } : {}),
     ...(serviceFacts?.length ? { serviceFacts } : {}),
+    ...(askedPresses.length ? { askedPresses } : {}),
   };
 }

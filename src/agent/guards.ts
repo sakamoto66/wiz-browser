@@ -16,7 +16,7 @@ export function actionsIn(history: HistoryEntry[], attempt: number): HistoryEntr
 /** Three entries without progress: unchanged pages, targets Jev could not see, or refused stale choices. */
 function stuck(history: HistoryEntry[], attempt = 1): boolean {
   const recent = sinceAnswer(history, attempt).slice(-3);
-  return recent.length === 3 && recent.every((s) => s.page_changed === false && s.kind !== "wait");
+  return recent.length === 3 && recent.every((s) => s.page_changed === false && s.kind !== "wait" && !s.counted);
 }
 
 /** Entries of this attempt after Claude's last answer or a dead-end recovery: restarts the count so Jev can act again. */
@@ -66,7 +66,8 @@ const actionKey = (h: HistoryEntry): string => JSON.stringify([h.kind ?? null, h
  */
 function actionLooping(history: HistoryEntry[], attempt = 1): boolean {
   const recent = sinceAnswer(history, attempt).slice(-6);
-  if (recent.length < 6 || !recent.every((h) => LOOP_ACTION_KINDS.has(String(h.kind ?? "")))) return false;
+  if (recent.length < 6 || !recent.every((h) => !h.counted && LOOP_ACTION_KINDS.has(String(h.kind ?? ""))))
+    return false;
   const keys = recent.map(actionKey);
   if (keys.every((k) => k === keys[0])) return true;
   return (

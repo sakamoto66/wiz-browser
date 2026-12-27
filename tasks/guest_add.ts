@@ -17,12 +17,10 @@ export const GOAL =
 
 export const SCRIPT: ScriptStep[] = [
   { operation: "CLICK", label: "Add guest" },
-  { operation: "CLICK", label: "Add guest" },
-  { operation: "CLICK", label: "Add guest" },
   { operation: "CLICK", label: "Confirm RSVP" },
 ];
 
-// The reference run presses one button three times, which the goal has to ask for.
+// The goal asks for three presses of Add guest; after the first the code presses the rest, without a script step.
 export const ASKS = ["times_3"];
 
 export function startUrl(root: string): string {

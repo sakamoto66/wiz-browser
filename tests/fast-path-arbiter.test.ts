@@ -240,6 +240,19 @@ describe("Layer 3b decideWithArbiter", () => {
     expect(state.barred("Add guest")).toBe(true);
   });
 
+  test("tells Jev how many counted presses were sent, including those that left the screen as it was", async () => {
+    const page: Page = { url: "u", title: "t", text: "t", actions: [] };
+    const state = new AgentState();
+    const facts = () => extractDomFacts({ page, goal: "g", candidates: [], state });
+    state.pressCounts.set("Add guest", 3);
+    state.pressCounts.set("Confirm", 0); // Jev said the goal asks no number of presses of it.
+    state.noteStepDiff("u", "click:Add guest", "click", { pageChanged: true, newlyAppearedSigs: [] });
+    state.noteStepDiff("u", "click:Add guest", "click", { pageChanged: false, newlyAppearedSigs: [] });
+    expect((await facts()).askedPresses).toEqual([{ control: "Add guest", asked: 3, pressed: 2 }]);
+    state.pressCounts.clear();
+    expect(await facts()).not.toHaveProperty("askedPresses");
+  });
+
   test("does not press again the control that led to a sign-in wall the run went back from", () => {
     const actions: Action[] = [
       { id: "bill", kind: "click", node: 1, label: "Billing" },

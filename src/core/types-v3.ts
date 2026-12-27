@@ -124,6 +124,8 @@ export interface StepFacts {
   needsAscendingToggle?: boolean;
   /** Approved SiteProfile / Playbook / SiteMemory facts injected at session start or URL change. */
   serviceFacts?: string[];
+  /** Controls the goal asks to press a number of times, and the presses sent so far. */
+  askedPresses?: { control: string; asked: number; pressed: number }[];
 }
 
 export interface PerceptionRequest {

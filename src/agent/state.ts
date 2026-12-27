@@ -82,6 +82,13 @@ export class AgentState {
     return this.walledSigs.has(sig) || (asked > 0 && (this.presses.get(sig) ?? 0) >= asked);
   }
 
+  /** Counted controls and the presses sent to each, for Jev: a press that leaves the screen as it was still counts. */
+  pressFacts(): { control: string; asked: number; pressed: number }[] {
+    return [...this.pressCounts]
+      .filter(([, asked]) => asked > 0)
+      .map(([control, asked]) => ({ control, asked, pressed: this.presses.get(`click:${control}`) ?? 0 }));
+  }
+
   noteWall(): void {
     if (this.lastSig) this.walledSigs.add(this.lastSig);
   }

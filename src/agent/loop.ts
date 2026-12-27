@@ -31,6 +31,7 @@ import {
   GOAL_REPORTED,
   STUCK,
 } from "./outcomes.ts";
+import { pressAsAsked } from "./press-run.ts";
 import { refusal } from "./readonly.ts";
 import { AgentState } from "./state.ts";
 import { VisionFallback } from "./vision-fallback.ts";
@@ -320,7 +321,7 @@ export async function runAgent(
       }
 
       const sig = chosenCandidate ? chosenCandidate.sig : actionSig(attemptedChoice.action);
-      const res = await execStep(attemptedChoice, sig, policy.name);
+      const res = await pressAsAsked(run, state, budget, attemptedChoice, sig, execStep);
       if (res.refusedResult) return res.refusedResult;
       run.page = res.page;
       if (res.progressed) diagnosedThisStall = false;
