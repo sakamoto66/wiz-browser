@@ -69,7 +69,7 @@ function readOutputText(body: ResponsesBody): string {
 }
 
 async function callAuxLlm(
-  purpose: "aux_extract" | "aux_value",
+  purpose: "aux_extract" | "aux_value" | "aux_replan",
   instructions: string,
   input: string,
   recorder: Recorder,
@@ -273,4 +273,66 @@ export async function generateValueWithAuxLuna(
   const out = await callAuxLlm("aux_value", instructions, input, recorder, options);
   if (!out || out.toUpperCase() === "NONE") return null;
   return out;
+}
+
+export interface AuxReplanVerdict {
+  action: "continue" | "done" | "stop";
+  hint: string;
+}
+
+export interface AuxReplanState {
+  count: number;
+  lastStep: number;
+  sameUrlSteps: number;
+  lastUrl: string;
+}
+
+/** One-line mid-run diagnosis when wandering or stuck: returns continue+hint, done, or stop. */
+export async function maybeAuxReplan(
+  run: Attempt,
+  state: AuxReplanState,
+  pageUrl: string,
+  step: number,
+  noEffectCount: Map<string, number>,
+): Promise<AuxReplanVerdict | null> {
+  state.sameUrlSteps = pageUrl === state.lastUrl ? state.sameUrlSteps + 1 : 0;
+  state.lastUrl = pageUrl;
+  const trigger =
+    step === 6 ||
+    step === 12 ||
+    step === 18 ||
+    state.sameUrlSteps >= 5 ||
+    [...noEffectCount.values()].some((n) => n >= 2);
+  if (!isAuxEnabled() || state.count >= 3 || step - state.lastStep < 5 || !trigger) return null;
+  state.count += 1;
+  state.lastStep = step;
+  const instructions = [
+    "You are a concise mid-run diagnostic helper for a browser agent that may be wandering or stuck.",
+    'Respond with ONLY a single JSON object: {"action":"continue"|"done"|"stop","hint":"one short line"}.',
+    '- Choose "done" ONLY if the current URL, title, and page text clearly prove the goal is already fully satisfied.',
+    '- Choose "stop" if the goal cannot be completed from this site/flow or requires the host to rethink/report not found.',
+    '- Choose "continue" otherwise, with a concrete 1-line hint telling the agent what to click/avoid next.',
+    "No markdown, no code fences.",
+  ].join("\n");
+  const recent = run.history
+    .slice(-10)
+    .map((h) => `${String(h.operation ?? "")} ${String(h.action ?? "")} changed=${String(h.page_changed)}`)
+    .join("\n");
+  const text = String((run.page as { text?: string }).text ?? "");
+  const input = `GOAL:\n${run.plan.goal}\n\nURL:\n${pageUrl}\nTITLE:\n${String(run.page.title ?? "")}\n\nRECENT STEPS:\n${recent}\n\nPAGE TEXT:\n${text.slice(0, 6000)}`;
+  const raw = await callAuxLlm("aux_replan", instructions, input, run.recorder, { signal: run.signal });
+  if (!raw) return null;
+  let verdict: AuxReplanVerdict;
+  try {
+    const cleaned = raw.replace(/^```(?:json)?\s*|\s*```$/g, "").trim();
+    const parsed = JSON.parse(cleaned) as { action?: string; hint?: string };
+    const action =
+      parsed.action === "done" || parsed.action === "stop" || parsed.action === "continue" ? parsed.action : "continue";
+    verdict = { action, hint: typeof parsed.hint === "string" ? parsed.hint.trim().slice(0, 240) : "" };
+  } catch {
+    verdict = { action: "continue", hint: raw.slice(0, 200) };
+  }
+  run.recorder.event("aux_replan", { attempt: run.number, step, action: verdict.action, hint: verdict.hint });
+  if (verdict.action === "continue" && verdict.hint) run.tacticalHints.push(`Replan hint: ${verdict.hint}`);
+  return verdict;
 }

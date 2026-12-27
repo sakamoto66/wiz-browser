@@ -4,7 +4,7 @@ import type { Recorder } from "../core/metrics.ts";
 import { type Action, type Page, type Plan, type Policy, StalePage } from "../core/types.ts";
 import { decideWithArbiter } from "./arbiter.ts";
 import { Attempt, finalizeDone, needsValue, routeZonesIfLarge, throwIfAborted } from "./attempt.ts";
-import { generateValueWithAuxLuna, isAuxEnabled } from "./aux-luna.ts";
+import { generateValueWithAuxLuna, isAuxEnabled, maybeAuxReplan } from "./aux-luna.ts";
 import { DeadEnd } from "./dead-end.ts";
 import { Decline } from "./decline.ts";
 import { type ExecuteChoice, noteDropped, noteRefused, runDeterministicScans, runStepExecution } from "./execute.ts";
@@ -59,6 +59,7 @@ export async function runAgent(
   });
   const [state, runDecline, runDeadEnd] = [new AgentState(), new Decline(run), new DeadEnd(run)];
   const auxTriedFields = new Set<string>();
+  const replanState = { count: 0, lastStep: 0, sameUrlSteps: 0, lastUrl: "" };
   const [vision, ro] = [new VisionFallback(), options.readOnly ?? null];
   const [allValues, startUrl] = [[...(plan.values ?? []), ...(plan.files ?? [])], String(initialPage.url ?? "")];
   const refuse = ro ? (a: Action) => refusal(a, ro) : null;
@@ -175,6 +176,11 @@ export async function runAgent(
         await reobserve();
         continue;
       }
+
+      const verdict = await maybeAuxReplan(run, replanState, pageUrl, step, noEffectCount);
+      run.throwIfAborted();
+      if (verdict?.action === "done") return finalizeDone(run, state, verdict.hint || "aux_replan done");
+      if (verdict?.action === "stop") return run.finish(STUCK, verdict.hint || "aux_replan stop");
 
       run.bumpDecisions();
       if (usable.length > 34 && policy.scoreZones) candidates = await routeZonesIfLarge(run, usable, step);
