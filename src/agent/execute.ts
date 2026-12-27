@@ -5,6 +5,7 @@ import { pageEvent, type Recorder, type ScreenshotAfter, safeUrl } from "../core
 import { type Action, type HistoryEntry, type Page, StalePage, type Value } from "../core/types.ts";
 import { dateShape } from "../core/value-shape.ts";
 import { hasScannableList, readEntireList, solveCollectList, solveLowestPrice } from "../scans/auto-scan.ts";
+import { formatScannedList } from "../scans/auto-scan-rows.ts";
 import { type SectionKind, scanPaginatedSectionIfPresent } from "../scans/paginated-section.ts";
 import { type Attempt, finalizeDone } from "./attempt.ts";
 import { blurVerifyAfterFill } from "./blur-verify.ts";
@@ -306,13 +307,14 @@ export async function runDeterministicScans(
     run.throwIfAborted();
     run.onChange(run.page);
     if (res.ok) {
-      const list = "list" in res && res.list ? res.list : undefined;
-      const detail = list
-        ? `scanned ${list.count} items across ${list.pages} page(s)`
-        : mode === "lowest_price"
-          ? "lowest price plan selected"
-          : "collected matching rows";
-      return { done: finalizeDone(run, state, detail, list ? { list } : {}) };
+      const list =
+        "list" in res && res.list
+          ? res.list
+          : formatScannedList(res.scan.rows, res.scan.complete, res.scan.pagesVisited);
+      const chosen = "chosen" in res && res.chosen ? `; selected ${res.chosen.name}` : "";
+      const detail = `scanned ${list.count} items across ${list.pages} page(s)${chosen}`;
+      run.pushNote("recovery", `AUTO_SCAN_${mode.toUpperCase()}`, detail);
+      return { done: finalizeDone(run, state, detail, { list }) };
     }
   }
   const checks: [SectionKind, boolean, boolean][] = [
