@@ -297,12 +297,7 @@ export async function maybeAuxReplan(
 ): Promise<AuxReplanVerdict | null> {
   state.sameUrlSteps = pageUrl === state.lastUrl ? state.sameUrlSteps + 1 : 0;
   state.lastUrl = pageUrl;
-  const trigger =
-    step === 6 ||
-    step === 12 ||
-    step === 18 ||
-    state.sameUrlSteps >= 5 ||
-    [...noEffectCount.values()].some((n) => n >= 2);
+  const trigger = state.sameUrlSteps >= 5 || [...noEffectCount.values()].some((n) => n >= 2);
   if (!isAuxEnabled() || state.count >= 3 || step - state.lastStep < 5 || !trigger) return null;
   state.count += 1;
   state.lastStep = step;
