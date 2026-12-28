@@ -69,11 +69,37 @@ export async function startHar(context: BrowserContext, path: string, skipStatic
   await context.tracing.startHar(partOf(path), { content: "embed", urlFilter });
 }
 
+const STOP_HAR_TIMEOUT_MS = 20_000;
+
+/** Bounds teardown I/O so a wedged CDP/Playwright call cannot hang session close indefinitely. */
+export function settleWithin(work: Promise<unknown> | undefined, ms = 10_000): Promise<void> {
+  if (!work) return Promise.resolve();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    work.catch(() => {}),
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, ms);
+    }),
+  ]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
+  }) as Promise<void>;
+}
+
 /** Writes what was recorded since startHar. A browser that is gone has nothing left to give. */
-export async function stopHar(context: BrowserContext, path: string): Promise<HarResult> {
+export async function stopHar(
+  context: BrowserContext,
+  path: string,
+  timeoutMs = STOP_HAR_TIMEOUT_MS,
+): Promise<HarResult> {
   const part = partOf(path);
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    await context.tracing.stopHar();
+    await Promise.race([
+      context.tracing.stopHar(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`stopHar timed out after ${timeoutMs}ms`)), timeoutMs);
+      }),
+    ]);
     const added = read(part);
     if (!added) throw new Error("No HAR was written");
     const earlier = read(path);
@@ -85,5 +111,7 @@ export async function stopHar(context: BrowserContext, path: string): Promise<Ha
   } catch (error) {
     rmSync(part, { force: true });
     return { entries: recordedEntries(path), error: error instanceof Error ? error.message : String(error) };
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
   }
 }

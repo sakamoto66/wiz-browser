@@ -312,6 +312,12 @@ export function applySessionUpdates(state: session.State, input: DoInput): void 
   if (input.allow_controls?.length && state.read_only) {
     state.read_only.allow = [...new Set([...state.read_only.allow, ...input.allow_controls])];
   }
+  if (input.allow_domains?.length) {
+    const def = engineFor(state.engine, state.browser ?? null);
+    if (!def.capabilities.allowedDomains)
+      throw new CliExit(`Browser ${def.label} does not support allowed_domains enforcement.`);
+    state.allowed_domains = [...new Set([...(state.allowed_domains ?? []), ...input.allow_domains])];
+  }
   if (input.note) {
     plan.instructions = [...(plan.instructions ?? []), input.note];
     if (!input.restart && (!input.url || input.url === state.page?.url) && state.page?.url) {
@@ -322,13 +328,10 @@ export function applySessionUpdates(state: session.State, input: DoInput): void 
   if (input.restart) {
     state.checks_passed = false;
     const nextAttempt = (plan.attempt ?? 1) + 1;
-    if (nextAttempt > state.max_attempts) {
+    if (nextAttempt > state.max_attempts)
       throw new CliExit(`Attempt limit (${state.max_attempts}) reached. Close session as blocked.`);
-    }
     plan.attempt = nextAttempt;
-    const preserved = plan.scanned?.filter(
-      (k) => k.startsWith("reviews\n") || k.startsWith("orders\n") || k.startsWith("drilldown\n"),
-    );
+    const preserved = plan.scanned?.filter((k) => /^(reviews|orders|drilldown)\n/.test(k));
     if (preserved?.length) plan.scanned = preserved;
     else delete plan.scanned;
     if (input.note) plan.notes = [...(plan.notes ?? []), input.note];

@@ -48,6 +48,9 @@ export async function attachDriver(
   if (isPersistentMode() && liveDrivers.has(id)) {
     const existing = liveDrivers.get(id) as Driver;
     if (view !== undefined) existing.view = view;
+    if (state.allowed_domains?.length && existing.guardDocuments) {
+      await existing.guardDocuments(state.allowed_domains);
+    }
     if (url && existing.goto) await existing.goto(url);
     return { driver: existing, release: async () => {} };
   }

@@ -15,7 +15,7 @@ import { dispatchAction } from "./actions/index.ts";
 import { DownloadTracker } from "./downloads.ts";
 import { FrameRegistry, frameOf } from "./frames.ts";
 import { staleParts } from "./freshness.ts";
-import { type HarResult, stopHar } from "./har.ts";
+import { type HarResult, settleWithin, stopHar } from "./har.ts";
 import { openAttachedBrowser, openThrowawayBrowser } from "./open.ts";
 import { PageCloseMonitor } from "./page-close.ts";
 import { PendingTracker } from "./pending.ts";
@@ -490,14 +490,14 @@ export class Browser {
       if (this.browser) {
         // Closing the connection ends its sessions. Detaching an intercepting tab session first makes Lightpanda 1.1.0
         // nightly answer out of turn. An ownContext is closed as a context without ending the shared endpoint.
-        if (this.ownContext) await this.context?.close().catch(() => {});
-        else if (this.attached && !this.guarded) await this.cdp?.detach().catch(() => {});
+        if (this.ownContext) await settleWithin(this.context?.close());
+        else if (this.attached && !this.guarded) await settleWithin(this.cdp?.detach(), 3_000);
         this.contextGuard?.close();
         this.contextGuard = null;
         // Detach before close so the browser-wide guard drops while the CDP connection is still open.
-        await this.browserCdp?.detach().catch(() => {});
+        await settleWithin(this.browserCdp?.detach(), 3_000);
         this.browserCdp = null;
-        await this.browser.close().catch(() => {});
+        await settleWithin(this.browser.close());
       }
     }
   }

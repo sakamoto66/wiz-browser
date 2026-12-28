@@ -4,9 +4,11 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { chromium } from "playwright-core";
 import { expect, test, vi } from "vitest";
+import { stopHar } from "../src/browser/har.ts";
 import { Browser } from "../src/browser/index.ts";
 import { openAttachedBrowser } from "../src/browser/open.ts";
 import { PageCloseMonitor } from "../src/browser/page-close.ts";
+import { applySessionUpdates } from "../src/service/do-session.ts";
 import { tmpPath } from "./helpers.ts";
 
 /** A page-close monitor with no page watched and nothing deferred, as a Browser that never opened pages has. */
@@ -177,4 +179,35 @@ test("openAttachedBrowser detaches browserCdp before closing the browser when se
   } finally {
     connectSpy.mockRestore();
   }
+});
+
+test("stopHar bounds a hanging context.tracing.stopHar() with timeout and cleans up partial file", async () => {
+  const harPath = join(tmpPath(), "hung.har");
+  const partPath = `${harPath}.part-${process.pid}`;
+  mkdirSync(dirname(partPath), { recursive: true });
+  writeFileSync(partPath, "partial");
+  const hangingContext = {
+    tracing: {
+      stopHar: () => new Promise<void>(() => {}),
+    },
+  };
+  const res = await stopHar(hangingContext as never, harPath, 30);
+  expect(res.entries).toBe(0);
+  expect(res.error).toContain("timed out");
+  expect(existsSync(partPath)).toBe(false);
+});
+
+test("applySessionUpdates enforces and merges allow_domains on an existing session", () => {
+  const state = {
+    engine: "chrome",
+    browser: null,
+    plan: { goal: "Find post", values: [], attempt: 1 },
+    max_attempts: 3,
+    allowed_domains: null,
+    checks_passed: false,
+    decisions: 0,
+    page: { url: "http://localhost:9999/" },
+  } as never;
+  applySessionUpdates(state, { allow_domains: ["localhost"], restart: true });
+  expect((state as { allowed_domains: string[] | null }).allowed_domains).toEqual(["localhost"]);
 });
