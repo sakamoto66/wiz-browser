@@ -164,7 +164,7 @@ export function stopReason(
   }
   const done = actionsIn(history, attempt).length;
   if (done >= budget.maxActions || decisions >= budget.maxDecisions) {
-    return [ATTEMPT_BUDGET, `${done} actions, ${decisions} decisions`];
+    return [ATTEMPT_BUDGET, `${done} actions, ${decisions} decisions; pass restart: true to start a new attempt`];
   }
   return null;
 }
