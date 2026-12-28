@@ -25,6 +25,21 @@ describe("auto-scan unit tests", () => {
         evaluate: async () => ({ count: 4, hasPrices: true, hasStorage: false, hasVirtualBox: false }),
       }),
     ).toBe(true);
+    const nonMetricCards: Actor = {
+      observe: async () => ({}),
+      fresh: async () => true,
+      act: async () => {},
+      evaluate: async () => ({
+        count: 0,
+        hasPrices: false,
+        hasStorage: false,
+        hasVirtualBox: false,
+        hasRepeatedCards: true,
+      }),
+    };
+    expect(await hasScannableList(nonMetricCards)).toBe(true);
+    expect(await hasScannableList(nonMetricCards, "List all open issues")).toBe(true);
+    expect(await hasScannableList(nonMetricCards, "Add one Moss Towel 15 to the cart")).toBe(false);
   });
 
   test("scanEntireList collects rows across scroll, Load more, and Next page, and stops on read_only refusal", async () => {

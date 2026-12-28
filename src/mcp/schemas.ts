@@ -22,7 +22,7 @@ export const MCP_TOOLS: Tool[] = [
           type: "array",
           items: { type: "string" },
           description:
-            "Optional DOM checks (text:, url:, field:, ...) or `visual:...` checks verified before reporting `done`.",
+            "Optional DOM checks (`text:`, `url:`, `field:Label=Value`, `checked:Label=true`, ...) or `visual:...` checks verified before reporting `done`. Use `field:`/`checked:` (not `text:`) for form input/textarea values.",
         },
         values: {
           type: "object",
@@ -96,7 +96,8 @@ export const MCP_TOOLS: Tool[] = [
         checks: {
           type: "array",
           items: { type: "string" },
-          description: "List of checks (e.g. `text:Confirmed`, `visual:Green checkmark visible`).",
+          description:
+            "List of checks (e.g. `text:Confirmed`, `field:Message=Hello`, `visual:Green checkmark visible`). Use `field:`/`checked:` (not `text:`) for input/textarea values.",
         },
         playbook: {
           type: "string",

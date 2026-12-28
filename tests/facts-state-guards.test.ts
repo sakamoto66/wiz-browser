@@ -1,6 +1,8 @@
 /** Unit tests for Layer 1 (`dom-facts.ts`, `diff.ts`, `candidates.ts`, `state.ts`) and `guards.ts` 0-step latch regression. */
 
+import { join } from "node:path";
 import { describe, expect, test } from "vitest";
+import { execute } from "../src/agent/execute.ts";
 import {
   buildAllUsableCandidates,
   classifyZone,
@@ -15,10 +17,12 @@ import {
   extractScrollRegions,
   isStrictSignInGate,
 } from "../src/agent/facts/dom-facts.ts";
-import { missingValue, revealedNewContent, stopReason } from "../src/agent/guards.ts";
-import { Budget } from "../src/agent/outcomes.ts";
+import { missingValue, revealedNewContent, samePage, stopReason } from "../src/agent/guards.ts";
+import { type Actor, Budget } from "../src/agent/outcomes.ts";
 import { AgentState } from "../src/agent/state.ts";
+import { Recorder } from "../src/core/metrics.ts";
 import { type Action, Decision, type HistoryEntry, type Page } from "../src/core/types.ts";
+import { tmpPath } from "./helpers.ts";
 
 describe("candidates: 9 semantic UI zones & balanced selection", () => {
   test("classifyZone classifies controls into all 9 ZoneKinds", () => {
@@ -290,5 +294,43 @@ describe("guards: 0-step latch regression & helpers", () => {
       [{ label: "Known", value: "v" }],
     );
     expect(missing?.fields.map((f) => f.label)).toEqual(["City"]);
+  });
+
+  test("samePage detects offscreen/beyond-TEXT_LIMIT updates via doc_text_sig, and execute marks AJAX POST mutations as page_changed", async () => {
+    const base: Page = { url: "http://shop.test/order/299", marker: ["m"], doc_text_sig: "100:abcd" };
+    expect(samePage(base, { ...base })).toBe(true);
+    expect(samePage(base, { ...base, doc_text_sig: "128:ef01" })).toBe(false);
+    expect(computeLastActionDiff(base, { ...base, doc_text_sig: "128:ef01" }).pageChanged).toBe(true);
+
+    // Even when marker and doc_text_sig stay identical, a mutating click that sent a non-read request counts as changed,
+    // while a scroll with a background request does not.
+    const sameSnapshot: Page = { url: "http://shop.test/order/299", marker: ["m"], doc_text_sig: "100:abcd" };
+    const browser: Actor = {
+      observe: async () => ({ ...sameSnapshot }),
+      fresh: async () => true,
+      act: async () => {},
+      sentRequest: async () => true,
+    };
+    const history: HistoryEntry[] = [];
+    const recorder = new Recorder(join(tmpPath(), "ajax-change.jsonl"));
+    await execute(
+      browser,
+      sameSnapshot,
+      { operation: "CLICK", action: { id: "e1", kind: "click", label: "Submit Comment" } },
+      history,
+      recorder,
+      { decidedBy: "jev", attempt: 1 },
+    );
+    await execute(
+      browser,
+      sameSnapshot,
+      { operation: "SCROLL_DOWN", action: { id: "scroll_down", kind: "scroll", label: "Scroll down", delta: 400 } },
+      history,
+      recorder,
+      { decidedBy: "jev", attempt: 1 },
+    );
+    recorder.close();
+    expect(history[0]?.page_changed).toBe(true);
+    expect(history[1]?.page_changed).toBe(false);
   });
 });

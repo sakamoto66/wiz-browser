@@ -69,6 +69,8 @@ function logged(step: HistoryEntry, action: Action, values: Value[]): Record<str
   return entry;
 }
 
+const MUTATING_ACTION_KINDS = new Set(["click", "click_box", "fill", "fill_box", "select", "press", "upload"]);
+
 export async function execute(
   browser: Actor,
   page: Page,
@@ -109,8 +111,14 @@ export async function execute(
   onChange(page);
   const asked = browser.ignoredWindows ? await browser.ignoredWindows().catch(() => []) : [];
   const newPage = await browser.observe();
-  step.page_changed = !samePage(newPage, page);
-  recorder.event("step_result", { step: step.step, page_changed: step.page_changed });
+  const sentMutation =
+    MUTATING_ACTION_KINDS.has(String(action.kind ?? "")) && Boolean(await browser.sentRequest?.().catch(() => false));
+  step.page_changed = !samePage(newPage, page) || sentMutation;
+  recorder.event("step_result", {
+    step: step.step,
+    page_changed: step.page_changed,
+    ...(sentMutation ? { sent_request: true } : {}),
+  });
   const rec = { from: page.url, to: newPage.url, kind: String(action.kind ?? ""), label: action.label };
   options.memory?.record({
     ...rec,
@@ -247,7 +255,8 @@ export async function runStepExecution(
     }
     state.noteFill(act, choice.text, pageUrl);
   } else if (act.kind === "click") state.noteClick(act);
-  const postDiff = computeLastActionDiff(before, nextPage);
+  const rawDiff = computeLastActionDiff(before, nextPage);
+  const postDiff = ran?.page_changed && !rawDiff.pageChanged ? { ...rawDiff, pageChanged: true } : rawDiff;
   state.noteStepDiff(pageUrl, sig, String(act.kind ?? ""), postDiff);
   return { page: nextPage, before, progressed: postDiff.pageChanged || postDiff.newlyAppearedSigs.length > 0 };
 }

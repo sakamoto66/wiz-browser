@@ -431,6 +431,10 @@ test("HOVER and duplicate-element context propagate through actionSpace, render,
   const resolved = resolve(page, "HOVER", "1");
   expect(resolved.action?.kind).toBe("hover");
   expect(resolved.action ? refusal(resolved.action, { allow: [] }) : "missing").toBeNull();
+  expect(refusal({ kind: "click", label: "Search", change: "control" }, { allow: [] })).toContain(
+    'allow_controls: ["Search"]',
+  );
+  expect(refusal({ kind: "click", label: "Search", change: "control" }, { allow: ["search"] })).toBeNull();
 });
 
 test("render supports compact handoff modes: omitting elements, omitting offscreen elements, and capping options", () => {

@@ -17,6 +17,8 @@
   const isObservableInput = (element) => !C.UNOBSERVED_INPUT_TYPES.includes(element.type);
   const isFileInput = (element) => element.tagName === "INPUT" && element.type === "file";
   const isToggleInput = (element) => element.tagName === "INPUT" && ["checkbox", "radio"].includes(element.type);
+  const isButtonInput = (element) =>
+    element.tagName === "INPUT" && (C.BUTTON_INPUT_TYPES.includes(element.type) || element.type === "image");
 
   const boxOf = (element) => {
     const rect = element.getBoundingClientRect();
@@ -63,6 +65,64 @@
   const HTTP_URL_RE = /^https?:\/\//i;
   const NON_CONTENT_TAGS = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE"]);
   const SKIP_HEADER_TAGS = new Set(["INPUT", "SELECT", "TEXTAREA", ...NON_CONTENT_TAGS]);
+  const FIELD_GROUP_STOP_TAGS = new Set([
+    "HTML",
+    "BODY",
+    "MAIN",
+    "FORM",
+    "NAV",
+    "HEADER",
+    "FOOTER",
+    "ASIDE",
+    "DIALOG",
+    "TABLE",
+    "TBODY",
+    "THEAD",
+    "TFOOT",
+    "SECTION",
+    "ARTICLE",
+  ]);
+  const IGNORED_AUTOCOMPLETE = new Set(["on", "off", "true", "false", "nope"]);
+
+  const fieldGroupLabel = (element, seen) => {
+    if (isToggleInput(element) || isButtonInput(element)) return "";
+    let cur = flatParent(element);
+    for (let depth = 0; cur && cur.nodeType === Node.ELEMENT_NODE && depth < 5; cur = flatParent(cur), depth++) {
+      if (FIELD_GROUP_STOP_TAGS.has(cur.tagName)) break;
+      if (typeof cur.querySelectorAll !== "function") break;
+      let labelEl = null;
+      if (cur.tagName === "FIELDSET") {
+        const legends = [...cur.querySelectorAll("legend")].filter((l) => flatParent(l) === cur && isVisible(l));
+        if (legends.length === 1) labelEl = legends[0];
+        else if (legends.length > 1) break;
+      } else {
+        const labels = [...cur.querySelectorAll("label")].filter(
+          (l) => isVisible(l) && (!l.closest?.("fieldset") || l.closest("fieldset") === element.closest?.("fieldset")),
+        );
+        if (labels.length === 1) labelEl = labels[0];
+        else if (labels.length > 1) break;
+      }
+      if (!labelEl) continue;
+      const groupLabel = squash(accessibleName(labelEl, new Set(seen)), 80);
+      if (!groupLabel) continue;
+      const controls = [...cur.querySelectorAll(C.FORM_FIELD_SELECTOR)].filter(
+        (f) => isObservableInput(f) && !isToggleInput(f) && !isButtonInput(f) && isVisible(f),
+      );
+      const idx = controls.indexOf(element);
+      if (idx < 0) continue;
+      if (controls.length === 1) return groupLabel;
+      if (controls.length >= 2 && controls.length <= 6) return `${groupLabel} (${idx + 1})`;
+      break;
+    }
+    const ac = squash(element.getAttribute("autocomplete") || "", 40).toLowerCase();
+    if (ac && !IGNORED_AUTOCOMPLETE.has(ac)) {
+      const token = ac.split(/\s+/).pop() || "";
+      if (token && !IGNORED_AUTOCOMPLETE.has(token)) {
+        return token.replace(/[-_]+/g, " ").replace(/([a-z])(\d+)$/i, "$1 $2");
+      }
+    }
+    return "";
+  };
 
   const visibleText = (root) => {
     const collect = (node) => {
@@ -155,7 +215,9 @@
 
     const fallback = element.getAttribute("title") || element.getAttribute("placeholder") || "";
     if (fallback) return fallback;
-    if (["INPUT", "SELECT", "TEXTAREA"].includes(element.tagName)) return tableColumnLabel(element);
+    if (["INPUT", "SELECT", "TEXTAREA"].includes(element.tagName)) {
+      return tableColumnLabel(element) || fieldGroupLabel(element, seen);
+    }
     return "";
   };
 

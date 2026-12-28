@@ -8,7 +8,7 @@ import { type Actor, READ_ONLY } from "../agent/outcomes.ts";
 import { sleep } from "../core/format.ts";
 import type { Action, Page, ScannedListSummary } from "../core/types.ts";
 import { StalePage } from "../core/types.ts";
-import { EXTRACT_ROWS_JS, formatScannedList } from "./auto-scan-rows.ts";
+import { extractRowsScript, formatScannedList, HAS_SCANNABLE_LIST_JS } from "./auto-scan-rows.ts";
 
 export type RefuseFn = (action: Action) => string | null;
 
@@ -123,17 +123,24 @@ async function scrollToTargetY(browser: Actor, targetY: number, refuse?: RefuseF
   return { ok: true };
 }
 
-/** Checks if the current page already contains a scannable multi-item list (or table/virtual list). */
-export async function hasScannableList(browser: Actor): Promise<boolean> {
+const LIST_GOAL_CUE_RE =
+  /\b(all|every|list|how many|count|compare|cheapest|lowest|highest|most|least|top\s+\d+|under|below|above|between|range|filter|summarize|collect|extract)\b|すべて|全て|一覧|件数|何件|比較|最安|最高|抽出/i;
+
+/** Checks if the current page already contains a scannable multi-item list (table, virtual list, or repeated card/grid). */
+export async function hasScannableList(browser: Actor, goal?: string): Promise<boolean> {
   if (!browser.evaluate) return false;
-  const info = (await browser.evaluate(`(() => {
-    const rows = document.querySelectorAll('table tr, [role="row"], article, .card, [role="listitem"]');
-    const text = document.body.innerText || '';
-    const hasPrices = (text.match(/[€$£]\\s*\\d+/g) || []).length >= 2;
-    const hasStorage = (text.match(/\\d+\\s*(GB|TB)/gi) || []).length >= 2;
-    return { count: rows.length, hasPrices, hasStorage, hasVirtualBox: Boolean(document.querySelector('[role="rowgroup"], [role="table"]')) };
-  })()`)) as { count: number; hasPrices: boolean; hasStorage: boolean; hasVirtualBox: boolean } | null;
-  return Boolean(info && (info.hasPrices || info.hasStorage) && (info.count >= 3 || info.hasVirtualBox));
+  const info = (await browser.evaluate(HAS_SCANNABLE_LIST_JS)) as {
+    count: number;
+    hasPrices: boolean;
+    hasStorage: boolean;
+    hasVirtualBox: boolean;
+    hasRepeatedCards?: boolean;
+  } | null;
+  if (!info) return false;
+  if (info.hasPrices || info.hasStorage) {
+    return info.count >= 3 || info.hasVirtualBox || Boolean(info.hasRepeatedCards);
+  }
+  return Boolean(info.hasRepeatedCards) && (goal === undefined || LIST_GOAL_CUE_RE.test(goal));
 }
 
 /** Deterministically traverses all rows across scrolls, virtualized lists, load-more buttons, and pagination. */
@@ -141,6 +148,7 @@ export async function scanEntireList(
   browser: Actor,
   maxPages = 15,
   refuse: RefuseFn | null = null,
+  options: { requireMetric?: boolean } = {},
 ): Promise<ScanResult> {
   const rowsByKey = new Map<string, ScannedRow>();
   const none = { rows: [], pagesVisited: 0, scrollSteps: 0, loadMoreClicks: 0, startUrl: "", complete: false };
@@ -163,7 +171,8 @@ export async function scanEntireList(
   const finishRes = (r: ActStepResult) =>
     finish(r.ok || r.outcome !== READ_ONLY ? undefined : READ_ONLY, r.ok ? undefined : r.detail);
   const sigOf = (p: Page) => `${String(p.url ?? "")}|${String(p.text ?? "").slice(0, 120)}`;
-  const AFTER_WAIT_JS = `({ h: Math.max(document.documentElement.scrollHeight, document.body.scrollHeight), rows: document.querySelectorAll('table tr, [role="row"], article, .card, [role="listitem"]').length })`;
+  const extractJs = extractRowsScript({ requireMetric: options.requireMetric ?? true });
+  const AFTER_WAIT_JS = `({ h: Math.max(document.documentElement.scrollHeight, document.body.scrollHeight), rows: document.querySelectorAll('table tr, [role="row"], article, .card, .item, [role="listitem"], main li').length })`;
 
   for (let pageIdx = 0; pageIdx < maxPages; pageIdx++) {
     pagesVisited += 1;
@@ -174,7 +183,7 @@ export async function scanEntireList(
     let reachedEnd = false;
     for (let s = 0; s < 120; s++) {
       const page = await browser.observe();
-      const snap = (await browser.evaluate(EXTRACT_ROWS_JS)) as {
+      const snap = (await browser.evaluate(extractJs)) as {
         rows: ScannedRow[];
         scrollY: number;
         scrollHeight: number;
@@ -199,9 +208,13 @@ export async function scanEntireList(
           await sleep(80);
           continue;
         }
+        const beforeWait = (await browser.evaluate(AFTER_WAIT_JS)) as { h: number; rows: number } | null;
         await sleep(260);
         const afterWait = (await browser.evaluate(AFTER_WAIT_JS)) as { h: number; rows: number } | null;
-        if (afterWait && (afterWait.h > snap.scrollHeight + 4 || afterWait.rows > snap.rows.length + 1)) {
+        if (
+          afterWait &&
+          (afterWait.h > snap.scrollHeight + 4 || (beforeWait !== null && afterWait.rows > beforeWait.rows))
+        ) {
           sameBottomCount = 0;
           continue;
         }
@@ -221,7 +234,7 @@ export async function scanEntireList(
     visitedPageSignatures.add(sigOf(pageNow));
     const nextAction = findAct(
       pageNow,
-      (a) => a.kind === "click" && /^next(\s+page)?(\s*[→>»])?$/i.test(String(a.label ?? "").trim()),
+      (a) => a.kind === "click" && /^(?:page\s+)?next(\s+page)?(\s*[→>»›])?$/i.test(String(a.label ?? "").trim()),
     );
     complete = !nextAction;
     if (!nextAction) break;
@@ -324,7 +337,7 @@ export async function solveCollectList(
 
 /** Traverses an entire list without submitting or selecting anything, returning all deduplicated items. */
 export async function readEntireList(browser: Actor, refuse: RefuseFn | null = null): Promise<ReadListResult> {
-  const scan = await scanEntireList(browser, 15, refuse);
+  const scan = await scanEntireList(browser, 15, refuse, { requireMetric: false });
   if (scan.outcome === READ_ONLY) return { ok: false, list: null, scan, outcome: READ_ONLY, detail: scan.detail };
   const topRes = await goAndScroll(browser, scan.startUrl, 0, refuse);
   if (!topRes.ok && topRes.outcome === READ_ONLY) return { ok: false, list: null, scan, ...roExtra(topRes) };

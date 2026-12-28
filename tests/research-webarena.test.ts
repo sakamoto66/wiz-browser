@@ -25,7 +25,13 @@ import {
   stripTaskSuppliedStartOptions,
 } from "../research/webarena/commands.ts";
 import { loadConfig, resolveAutoLoginTargets } from "../research/webarena/config.ts";
-import { materializeHar, newestHarFile, uniqueHarPath } from "../research/webarena/har.ts";
+import {
+  activeRunHarFiles,
+  materializeHar,
+  newestHarFile,
+  recordRunHarFile,
+  uniqueHarPath,
+} from "../research/webarena/har.ts";
 import { writeHtmlReport } from "../research/webarena/html.ts";
 import { summarizeRunDir } from "../research/webarena/report.ts";
 import { WebArenaError } from "../research/webarena/sites.ts";
@@ -662,6 +668,48 @@ describe("per-run HAR files", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  test("materializeHar merges multiple HARs recorded in the same run_id and ignores stale manifests", () => {
+    const dir = tmpPath();
+    mkdirSync(dir, { recursive: true });
+    const har1 = join(dir, "network-20260101T000001-000-aaaaaa.har");
+    const har2 = join(dir, "network-20260101T000002-000-bbbbbb.har");
+    const har3 = join(dir, "network-20260101T000003-000-cccccc.har");
+    const makeHar = (url: string, pageId: string) =>
+      JSON.stringify({
+        log: {
+          version: "1.2",
+          pages: [{ id: pageId, title: pageId }],
+          entries: [{ request: { method: "POST", url }, response: { status: 200 } }],
+        },
+      });
+    writeFileSync(har1, makeHar("http://shop.test/step1", "page_1"));
+    writeFileSync(har2, makeHar("http://shop.test/step2", "page_2"));
+    recordRunHarFile(dir, "run-A", har1);
+    recordRunHarFile(dir, "run-A", har2);
+
+    expect(activeRunHarFiles(dir, "network.har")).toEqual([har1, har2]);
+    const canonical = join(dir, "network.har");
+    expect(materializeHar(dir, "network.har")).toBe(canonical);
+    const merged = JSON.parse(readFileSync(canonical, "utf8")) as {
+      log: { entries: { request: { url: string } }[]; pages: { id: string }[] };
+    };
+    expect(merged.log.entries.map((e) => e.request.url)).toEqual(["http://shop.test/step1", "http://shop.test/step2"]);
+    expect(merged.log.pages.map((p) => p.id)).toEqual(["page_1", "page_2"]);
+
+    // A newer HAR from an unrecorded CLI rerun supersedes the stale run-A manifest without merging old entries.
+    writeFileSync(har3, makeHar("http://shop.test/rerun", "page_3"));
+    expect(activeRunHarFiles(dir, "network.har")).toEqual([har3]);
+    materializeHar(dir, "network.har");
+    const rerun = JSON.parse(readFileSync(canonical, "utf8")) as {
+      log: { entries: { request: { url: string } }[] };
+    };
+    expect(rerun.log.entries.map((e) => e.request.url)).toEqual(["http://shop.test/rerun"]);
+
+    // Starting a new run_id replaces the old manifest instead of accumulating across runs.
+    recordRunHarFile(dir, "run-B", har3);
+    expect(activeRunHarFiles(dir, "network.har")).toEqual([har3]);
   });
 
   test("summarizeRunDir and writeHtmlReport resolve per-run HAR paths and render page_closed events", () => {

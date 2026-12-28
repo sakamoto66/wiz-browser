@@ -19,11 +19,15 @@ interface FakeRoot {
 interface FakeElement extends FakeNode {
   tagName: string;
   childNodes: FakeNode[];
+  parentElement: FakeElement | null;
   type?: string;
   value?: string;
   labels?: FakeElement[];
   getAttribute: (name: string) => string | null;
   getRootNode: () => FakeRoot;
+  checkVisibility: () => boolean;
+  querySelectorAll: (selector: string) => FakeElement[];
+  closest: (selector: string) => FakeElement | null;
 }
 
 function loadAccessibleName(): (element: FakeElement | null) => string {
@@ -43,16 +47,16 @@ function loadAccessibleName(): (element: FakeElement | null) => string {
   const makeElements = runInNewContext(elementsSrc, context) as (
     constants: Record<string, unknown>,
     dom: {
-      closestDeep: () => null;
-      flatParent: () => null;
+      closestDeep: (el: FakeElement, sel: string) => FakeElement | null;
+      flatParent: (el: FakeElement) => FakeElement | null;
       flatChildren: (element: FakeElement) => FakeNode[];
     },
   ) => { accessibleName: (element: FakeElement | null) => string };
 
   const constants = makeConstants();
   const { accessibleName } = makeElements(constants, {
-    closestDeep: () => null,
-    flatParent: () => null,
+    closestDeep: (el, sel) => el.closest(sel),
+    flatParent: (el) => el.parentElement,
     flatChildren: (element) => element.childNodes,
   });
   return accessibleName;
@@ -60,6 +64,15 @@ function loadAccessibleName(): (element: FakeElement | null) => string {
 
 function text(content: string): FakeNode {
   return { nodeType: NODE_TEXT, textContent: content };
+}
+
+function matchesTagSelector(el: FakeElement, selector: string): boolean {
+  const parts = selector.split(",").map((s) => s.trim().toLowerCase());
+  return parts.some((part) => {
+    if (part === '[aria-hidden="true"]') return el.getAttribute("aria-hidden") === "true";
+    if (part === "[inert]") return el.getAttribute("inert") !== null;
+    return /^[a-z]+$/.test(part) && el.tagName.toLowerCase() === part;
+  });
 }
 
 function createTree(ids: Record<string, FakeElement> = {}) {
@@ -71,18 +84,43 @@ function createTree(ids: Record<string, FakeElement> = {}) {
     tagName: string,
     attrs: Record<string, string> = {},
     children: Array<FakeNode | string> = [],
-    props: { type?: string; value?: string; labels?: FakeElement[] } = {},
+    props: { type?: string; value?: string; labels?: FakeElement[]; hidden?: boolean } = {},
   ): FakeElement {
+    const childNodes = children.map((child) => (typeof child === "string" ? text(child) : child));
     const element: FakeElement = {
       nodeType: NODE_ELEMENT,
       tagName: tagName.toUpperCase(),
-      childNodes: children.map((child) => (typeof child === "string" ? text(child) : child)),
+      childNodes,
+      parentElement: null,
       type: props.type,
       value: props.value,
       labels: props.labels,
       getAttribute: (name) => (name in attrs ? attrs[name] : null),
       getRootNode: () => root,
+      checkVisibility: () => !props.hidden,
+      querySelectorAll(selector: string) {
+        const out: FakeElement[] = [];
+        const walk = (node: FakeElement) => {
+          for (const child of node.childNodes) {
+            if (child.nodeType !== NODE_ELEMENT) continue;
+            const childEl = child as FakeElement;
+            if (matchesTagSelector(childEl, selector)) out.push(childEl);
+            walk(childEl);
+          }
+        };
+        walk(element);
+        return out;
+      },
+      closest(selector: string) {
+        for (let cur: FakeElement | null = element; cur; cur = cur.parentElement) {
+          if (matchesTagSelector(cur, selector)) return cur;
+        }
+        return null;
+      },
     };
+    for (const child of childNodes) {
+      if (child.nodeType === NODE_ELEMENT) (child as FakeElement).parentElement = element;
+    }
     if (attrs.id) {
       ids[attrs.id] = element;
     }
@@ -173,5 +211,52 @@ describe("accessibleName", () => {
     expect(
       accessibleName(el("button", {}, [el("span", { "aria-hidden": "true" }, ["Icon"]), el("span", {}, ["Delete"])])),
     ).toBe("Delete");
+  });
+
+  test("disambiguates unnamed sibling inputs under a shared field label or fieldset legend", () => {
+    const { el } = createTree();
+    const streetLabel = el("label", { for: "street0" }, ["Street Address"]);
+    const street0 = el("input", { id: "street0", name: "street[0]" }, [], { type: "text", labels: [streetLabel] });
+    const street1 = el("input", { id: "street1", name: "street[1]" }, [], { type: "text" });
+    const street2 = el("input", { id: "street2", name: "street[2]" }, [], { type: "text" });
+    el("div", { class: "admin__field" }, [
+      streetLabel,
+      el("div", { class: "control" }, [street0, el("div", { class: "nested" }, [street1, street2])]),
+    ]);
+    expect(accessibleName(street0)).toBe("Street Address");
+    expect(accessibleName(street1)).toBe("Street Address (2)");
+    expect(accessibleName(street2)).toBe("Street Address (3)");
+
+    // Fieldset legend covering multiple unnamed inputs.
+    const fromInput = el("input", {}, [], { type: "text" });
+    const toInput = el("input", {}, [], { type: "text" });
+    el("fieldset", {}, [el("legend", {}, ["Date Range"]), el("div", {}, [fromInput, toInput])]);
+    expect(accessibleName(fromInput)).toBe("Date Range (1)");
+    expect(accessibleName(toInput)).toBe("Date Range (2)");
+
+    // Single unnamed input next to an unassociated <label> inherits the label directly without "(1)".
+    const phoneInput = el("input", {}, [], { type: "tel" });
+    el("div", { class: "field" }, [el("label", {}, ["Phone"]), phoneInput]);
+    expect(accessibleName(phoneInput)).toBe("Phone");
+
+    // Sibling button-type inputs (submit/button/reset/image) must not inflate control count or steal the group label.
+    const searchInput = el("input", {}, [], { type: "text" });
+    const searchSubmit = el("input", {}, [], { type: "submit", value: "Go" });
+    const searchImage = el("input", {}, [], { type: "image" });
+    el("div", { class: "field" }, [el("label", {}, ["Search"]), searchInput, searchSubmit, searchImage]);
+    expect(accessibleName(searchInput)).toBe("Search");
+    expect(accessibleName(searchSubmit)).toBe("Go");
+    expect(accessibleName(searchImage)).toBe("");
+
+    // Multi-label sibling container must NOT steal a neighbor's label.
+    const unnamedInMultiLabel = el("input", {}, [], { type: "text" });
+    el("div", { class: "row" }, [el("label", {}, ["First Name"]), el("label", {}, ["Last Name"]), unnamedInMultiLabel]);
+    expect(accessibleName(unnamedInMultiLabel)).toBe("");
+
+    // Autocomplete fallback when no label/group exists (ignoring on/off).
+    expect(accessibleName(el("input", { autocomplete: "shipping address-line2" }, [], { type: "text" }))).toBe(
+      "address line 2",
+    );
+    expect(accessibleName(el("input", { autocomplete: "off" }, [], { type: "text" }))).toBe("");
   });
 });

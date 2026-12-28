@@ -92,7 +92,7 @@ export async function runPrePerceptionScans(
 ): Promise<{ done: AgentResult } | { reobserve: true } | null> {
   const { browser, plan } = run;
   const pageUrl = String(run.page.url ?? "");
-  const listed = () => hasScannableList(browser);
+  const listed = () => hasScannableList(browser, plan.goal);
   const mode = state.listScanDone ? null : await askedScan(run.policy, plan.goal, state, listed);
   run.throwIfAborted();
 

@@ -24,6 +24,18 @@
   actMod.attachDuplicateContexts(marked);
   actMod.attachDuplicateContexts([...actions, ...beyond.map((entry) => entry.action)]);
   const lines = readMod.textLines();
+  // Whole-document visible text digest so AJAX updates below the fold or past TEXT_LIMIT still register as page changes.
+  let docChars = 0;
+  let docHash = 2166136261;
+  for (const line of lines) {
+    const v = line.value;
+    docChars += v.length;
+    for (let i = 0; i < v.length; i++) {
+      docHash ^= v.charCodeAt(i);
+      docHash = Math.imul(docHash, 16777619);
+    }
+  }
+  const doc_text_sig = `${docChars}:${(docHash >>> 0).toString(16)}`;
   // The freshness marker always uses the viewport text in DOM order, whatever the view.
   const base = readMod.fitText(lines.filter((line) => line.inView));
   const text = base.text;
@@ -137,6 +149,7 @@
     scroll: { y: scrollY, height },
     actions: chosen,
     marker,
+    doc_text_sig,
     page_key,
     guards,
     omitted_actions,

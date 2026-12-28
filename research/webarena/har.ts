@@ -64,26 +64,132 @@ export function newestHarFile(taskDir: string, traceName: string): string | null
   return statSync(canonical, { throwIfNoEntry: false })?.isFile() ? canonical : null;
 }
 
+const RUN_SESSIONS_FILE = ".har-sessions.json";
+
+interface HarRunManifest {
+  run_id: string;
+  files: string[];
+}
+
+interface HarDocument {
+  log?: {
+    entries?: unknown[];
+    pages?: unknown[];
+    [key: string]: unknown;
+  };
+  [key: string]: unknown;
+}
+
 /**
- * Copies the newest per-run HAR atomically (mode 0600) onto the canonical trace name the external evaluator expects.
- * The newest wins even when an older session closes late: that is the run the task was last driven by.
+ * Records a per-run HAR file as part of `runId` inside `taskDir`, so multiple sessions opened within the
+ * same task execution can be merged into the canonical HAR without merging HARs from older runs.
+ */
+export function recordRunHarFile(taskDir: string, runId: string, harPath: string): void {
+  const manifestPath = join(taskDir, RUN_SESSIONS_FILE);
+  const name = basename(harPath);
+  let manifest: HarRunManifest = { run_id: runId, files: [] };
+  try {
+    const existing = JSON.parse(readFileSync(manifestPath, "utf8")) as Partial<HarRunManifest>;
+    if (existing.run_id === runId && Array.isArray(existing.files)) {
+      manifest = { run_id: runId, files: existing.files.filter((f): f is string => typeof f === "string") };
+    }
+  } catch {
+    // Missing or corrupt manifest: start fresh for this run.
+  }
+  if (!manifest.files.includes(name)) manifest.files.push(name);
+  mkdirSync(taskDir, { recursive: true, mode: 0o700 });
+  const temp = `${manifestPath}.tmp-${process.pid}-${randomBytes(3).toString("hex")}`;
+  try {
+    writeFileSync(temp, `${JSON.stringify(manifest)}\n`, { flag: "wx", mode: 0o600 });
+    renameSync(temp, manifestPath);
+  } catch (error) {
+    rmSync(temp, { force: true });
+    throw error;
+  }
+}
+
+/**
+ * Returns the ordered HAR file paths belonging to the active run when the newest per-run HAR belongs to a
+ * recorded multi-session run; otherwise returns `[newest]` (or `[]` if none exist).
+ */
+export function activeRunHarFiles(taskDir: string, traceName: string): string[] {
+  const newest = newestHarFile(taskDir, traceName);
+  if (!newest) return [];
+  const newestName = basename(newest);
+  if (newestName === traceName) return [newest];
+  try {
+    const manifest = JSON.parse(readFileSync(join(taskDir, RUN_SESSIONS_FILE), "utf8")) as Partial<HarRunManifest>;
+    if (Array.isArray(manifest.files) && manifest.files.includes(newestName)) {
+      const paths = manifest.files
+        .filter((name): name is string => typeof name === "string" && name !== traceName && !name.includes("/"))
+        .map((name) => join(taskDir, name))
+        .filter((p) => statSync(p, { throwIfNoEntry: false })?.isFile());
+      if (paths.length >= 2) return paths;
+    }
+  } catch {
+    // No manifest: single-HAR fallback.
+  }
+  return [newest];
+}
+
+function mergeHarJson(paths: string[]): string | null {
+  let base: HarDocument | null = null;
+  const entries: unknown[] = [];
+  const pages: unknown[] = [];
+  const seenPageIds = new Set<string>();
+  for (const path of paths) {
+    let doc: HarDocument;
+    try {
+      doc = JSON.parse(readFileSync(path, "utf8")) as HarDocument;
+    } catch {
+      continue;
+    }
+    if (!doc.log || !Array.isArray(doc.log.entries)) continue;
+    if (!base) base = doc;
+    entries.push(...doc.log.entries);
+    if (Array.isArray(doc.log.pages)) {
+      for (const page of doc.log.pages) {
+        const id = typeof (page as { id?: unknown })?.id === "string" ? (page as { id: string }).id : null;
+        if (id && seenPageIds.has(id)) continue;
+        if (id) seenPageIds.add(id);
+        pages.push(page);
+      }
+    }
+  }
+  if (!base?.log) return null;
+  const merged: HarDocument = {
+    ...base,
+    log: {
+      ...base.log,
+      ...(pages.length ? { pages } : {}),
+      entries,
+    },
+  };
+  return JSON.stringify(merged);
+}
+
+/**
+ * Copies the newest per-run HAR (or merges all HARs recorded for the same active multi-session run) atomically
+ * (mode 0600) onto the canonical trace name the external evaluator expects.
  */
 export function materializeHar(taskDir: string, traceName: string): string | null {
-  const source = newestHarFile(taskDir, traceName);
-  if (!source) return null;
+  const sources = activeRunHarFiles(taskDir, traceName);
+  if (sources.length === 0) return null;
   const canonical = join(taskDir, traceName);
-  if (source !== canonical) {
-    mkdirSync(taskDir, { recursive: true, mode: 0o700 });
-    const temp = `${canonical}.tmp-${process.pid}-${randomBytes(3).toString("hex")}`;
-    try {
-      writeFileSync(temp, readFileSync(source), { flag: "wx", mode: 0o600 });
-      renameSync(temp, canonical);
-    } catch (error) {
-      rmSync(temp, { force: true });
-      throw error;
-    }
-  } else {
+  if (sources.length === 1 && sources[0] === canonical) {
     chmodSync(canonical, 0o600);
+    return canonical;
+  }
+  const payload = sources.length >= 2 ? mergeHarJson(sources) : null;
+  const data = payload ?? readFileSync(sources[sources.length - 1]);
+  mkdirSync(taskDir, { recursive: true, mode: 0o700 });
+  const temp = `${canonical}.tmp-${process.pid}-${randomBytes(3).toString("hex")}`;
+  try {
+    writeFileSync(temp, data, { flag: "wx", mode: 0o600 });
+    renameSync(temp, canonical);
+  } catch (error) {
+    rmSync(temp, { force: true });
+    throw error;
   }
   return canonical;
 }

@@ -13,7 +13,7 @@
 import { randomBytes } from "node:crypto";
 import { chmodSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { STATIC_SUFFIXES } from "../../src/browser/har.ts";
-import { materializeHar, newestHarFile } from "./har.ts";
+import { activeRunHarFiles, materializeHar } from "./har.ts";
 
 /** STATIC_SUFFIXES are the ones webarena-verified's `NetworkEvent.is_evaluation_event` excludes. */
 
@@ -99,11 +99,10 @@ export function trimHarFile(path: string): TrimStats | null {
 }
 
 /**
- * Trims the run's newest per-run HAR, then copies it onto the canonical trace name (what `materializeHar` does).
+ * Trims every HAR belonging to the active run (or the newest per-run HAR), then materializes the canonical trace.
  * Trimming is idempotent, so calling this again on a finished run changes nothing.
  */
 export function finalizeHar(taskDir: string, traceName: string): string | null {
-  const source = newestHarFile(taskDir, traceName);
-  if (source) trimHarFile(source);
+  for (const source of activeRunHarFiles(taskDir, traceName)) trimHarFile(source);
   return materializeHar(taskDir, traceName);
 }
