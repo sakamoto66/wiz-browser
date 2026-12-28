@@ -8,10 +8,10 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
-import { sleep } from "../../src/core/format.ts";
-import { shellProbe } from "../../src/engines/headless-shell.ts";
-import { alive, exited, terminateProcessGroup } from "../../src/engines/process.ts";
-import { resolveEngine } from "../../src/service/runtime.ts";
+import { sleep } from "../../../src/core/format.ts";
+import { shellProbe } from "../../../src/engines/headless-shell.ts";
+import { alive, exited, terminateProcessGroup } from "../../../src/engines/process.ts";
+import { resolveEngine } from "../../../src/service/runtime.ts";
 
 export const SHARED_BROWSER_NAME = "shared-browser";
 const DEFAULT_STARTUP_MS = 15_000;

@@ -13,7 +13,7 @@ const USAGE =
   `usage: node research/batch.ts [--tasks A,B,webarena/0] [--webarena 0,11] (give one or both) [--model MODEL] --out DIR ` +
   `[--agent ${AGENT_CHOICES.join("|")}] [--repeat N] [--parallel N | --max-parallel N] [--serial A,B,webarena/0] [--reset-serial] [--full] ` +
   "[--eval-every N] [--max-ng N] [--memory cold|warmup | --memory-from DIR] [--playbooks on|off] [--shared-browser] " +
-  `[--arms ${ARMS.join(",")} [--cdp URL]]`;
+  `[--arms ${ARMS.join(",")} [--cdp URL]] [--remote claude-cloud [--workers N]]`;
 
 const split = (text: string | undefined) => (text ?? "").split(",").filter(Boolean);
 
@@ -41,6 +41,8 @@ export function readOptions(argv: string[], deps: Deps) {
       "shared-browser": { type: "boolean", default: false },
       arms: { type: "string" },
       cdp: { type: "string" },
+      remote: { type: "string" },
+      workers: { type: "string" },
     },
   });
   const { full } = values;
@@ -90,6 +92,22 @@ export function readOptions(argv: string[], deps: Deps) {
     ].filter(Boolean);
     if (not.length > 0) throw new Error(`--arms cannot be combined with ${not.join(", ")}`);
   }
+  const remote = readRemote(values.remote, values.workers);
+  if (remote) {
+    const not = [
+      agent !== "claude" && `--agent ${agent}`,
+      explicitParallel && "--parallel (use --workers)",
+      values["max-parallel"] !== undefined && "--max-parallel (use --workers)",
+      specs.some((spec) => !spec.startsWith("webarena/")) && "tasks/ tasks",
+      memory && "--memory",
+      playbooks === "on" && "--playbooks on",
+      sharedBrowser && "--shared-browser",
+      arms && "--arms",
+      maxNg !== null && "--max-ng",
+      full && "--full",
+    ].filter(Boolean);
+    if (not.length > 0) throw new Error(`--remote cannot be combined with ${not.join(", ")}`);
+  }
   // Runs that share one memory folder take turns, so that no run's record is lost to another's.
   const oneAtATime = memory?.arm === "warmup" || Boolean(arms);
   const autoParallel = !explicitParallel && !oneAtATime;
@@ -114,8 +132,22 @@ export function readOptions(argv: string[], deps: Deps) {
     playbooks,
     sharedBrowser,
     arms,
+    remote,
     out: values.out,
   };
+}
+
+const DEFAULT_WORKERS = 4;
+
+/** Where else to make the runs, and on how many machines at once; null runs them here. */
+function readRemote(name: string | undefined, workers: string | undefined): { workers: number } | null {
+  if (name === undefined) {
+    if (workers !== undefined) throw new Error("--workers is only for --remote");
+    return null;
+  }
+  const count = workers === undefined ? DEFAULT_WORKERS : Number(workers);
+  if (name !== "claude-cloud" || !Number.isInteger(count) || count < 1) throw new Error(USAGE);
+  return { workers: count };
 }
 
 /** The browser tools to compare, and the dedicated Chrome they act on; null without --arms. */

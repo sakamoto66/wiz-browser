@@ -11,7 +11,7 @@
 - 失敗実行もログから除外しない。
 - ホスト側の計画・介入は作業中のコーディングエージェント（Claude Code・Antigravity・Codex など）が MCP 経由で担う。`src/` のコードは重量プロバイダ SDK（`openai`、`@anthropic-ai/sdk`、`@google/genai` 等）やホスト CLI（`claude -p`・`codex exec`・`agy -p`・`acpx`）を直接呼ばない。
 - 補助 LLM（`src/agent/aux-client.ts`・`aux-luna.ts`・`aux-drilldown.ts`・`aux-visual.ts`）は既定オフのオプトイン機能（`WIZ_BROWSER_AUX_LLM=1` と環境変数の `OPENAI_API_KEY` の両方があるときだけ有効）とし、用途を `aux_value`（不足入力値の生成）、`aux_extract`（走査・抽出済みテキストの抽出）、`aux_replan`（停滞時の1行リプラン診断・Jev Vision `vision_locate` 指示）、`aux_drilldown_plan` / `aux_drilldown_resolve`（一覧→詳細巡回の計画・集約/訪問済み URL 選択）、および `WIZ_BROWSER_AUX_VISION=1` 併用時の `aux_visual_read`（viewport JPEG からの視覚読取）に限定する。計画・ナビゲーションのループや生の座標出力は持たせず、`fetch` で OpenAI Responses API を呼ぶ。
-- 例外は研究検証に限る。`research/batch.ts` がホストエージェントを `acpx`（`npx acpx@X.Y.Z` で exact 固定）経由で起動することだけを許可する（`--arms` では、acpx のアダプタが `CLAUDE_CODE_EXECUTABLE` のラッパーから `claude` を起動する）。ホストの認証方式（ログインか API キーか）は AI ツール側に一任し、wiz-browser は制御・検査・記録しない。配布するサーバーと、研究以外では許可しない。保存する acpx のログからはアカウントのメールアドレスと組織名を除いてからコミット対象外の場所に置く。テストから acpx を実起動しない（deps をスタブ化する）。
+- 例外は研究検証に限る。`research/batch.ts` がホストエージェントを `acpx`（`npx acpx@X.Y.Z` で exact 固定）経由で起動すること（`--arms` では、acpx のアダプタが `CLAUDE_CODE_EXECUTABLE` のラッパーから `claude` を起動する）と、`--remote claude-cloud` で `claude --cloud` を起動することだけを許可する。クラウドのセッションは `research/batch/remote/worker.sh` を実行するだけで、ホストは中の batch が `acpx` で起動する。ホストの認証方式（ログインか API キーか）は AI ツール側に一任し、wiz-browser は制御・検査・記録しない。配布するサーバーと、研究以外では許可しない。保存する acpx のログからはアカウントのメールアドレスと組織名を除いてからコミット対象外の場所に置く。テストから acpx・`claude --cloud`・cloudflared を実起動しない（deps をスタブ化する）。
 - 検証に失敗した方式に合わせてタスクや検証を緩めない。
 - ブラウザツールの比較（`research/batch.ts --arms`）は研究検証に限る。変えるのはブラウザツールだけにし、指示文、ホスト、モデル、専用 Chrome、`verify()` を揃える。比較用の Chrome は専用プロファイルで、普段使いのプロファイルは終了させてから実行する。
 
