@@ -20,6 +20,7 @@ import type { DoDrilldownResult, DoPageExtractResult } from "./types.ts";
 
 const PAGE_TRUNCATE_THRESHOLD = 4000;
 const PREVIEW_CHARS = 1200;
+const FULL_TEXT_EXPR = String.raw`(() => (document.body?.innerText ?? "").replace(/\n{3,}/g, "\n\n").trim())()`;
 
 /** Enabled by default; set `WIZ_BROWSER_PAGE_EXTRACT=0` to disable automatic page/table extraction. */
 export function isAutoPageExtractEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -107,16 +108,21 @@ export async function buildDeterministicPageExtract(
   let fullText = rawText;
   if (truncated) {
     try {
-      const rawFull = (await driver.evaluate(extract.expression("text", null))) as extract.Raw;
-      const builtText = extract.build("text", rawFull, {
-        within: null,
-        columns: null,
-        index: null,
-        rows: "raw",
-        expectCount: null,
-      });
-      const extracted = extract.format(builtText, "markdown").trim();
-      if (extracted.length > fullText.length) fullText = extracted;
+      const bodyText = await driver.evaluate(FULL_TEXT_EXPR);
+      if (typeof bodyText === "string" && bodyText.trim().length > fullText.length) {
+        fullText = bodyText.trim();
+      } else {
+        const rawFull = (await driver.evaluate(extract.expression("text", null))) as extract.Raw;
+        const builtText = extract.build("text", rawFull, {
+          within: null,
+          columns: null,
+          index: null,
+          rows: "raw",
+          expectCount: null,
+        });
+        const extracted = extract.format(builtText, "markdown").trim();
+        if (extracted.length > fullText.length) fullText = extracted;
+      }
     } catch {
       // Keep rawText.
     }

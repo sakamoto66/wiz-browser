@@ -631,18 +631,19 @@ describe("aux-drilldown, aux-visual, and do-extract (opt-in Aux LLM)", () => {
     }) as unknown as typeof fetch;
 
     const driver = {
-      evaluate: async (expr: string) => ({
-        url: "http://app.test/handbook",
-        title: "Handbook",
-        ready: true,
-        busy: 0,
-        within_found: true,
-        unseen: { frames: 0, canvases: 0, objects: 0 },
-        notes: [],
-        items: expr.includes('"kind":"table"')
-          ? []
-          : [{ kind: "text", at: 1, region: "main", heading: "Handbook", shown: true, text: longDoc }],
-      }),
+      evaluate: async (expr: string) => {
+        if (expr.includes("innerText")) return longDoc;
+        return {
+          url: "http://app.test/handbook",
+          title: "Handbook",
+          ready: true,
+          busy: 0,
+          within_found: true,
+          unseen: { frames: 0, canvases: 0, objects: 0 },
+          notes: [],
+          items: [],
+        };
+      },
     } as unknown as Parameters<typeof buildDeterministicPageExtract>[2];
 
     const ext = await buildDeterministicPageExtract(
