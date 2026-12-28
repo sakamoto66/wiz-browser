@@ -11,6 +11,7 @@ import type { Action, Page } from "../core/types.ts";
 import { hasScannableList, readEntireList, solveCollectList, solveLowestPrice } from "../scans/auto-scan.ts";
 import { formatScannedList } from "../scans/auto-scan-rows.ts";
 import { type Attempt, finalizeDone } from "./attempt.ts";
+import { isSummaryPreviewWithFullListLink } from "./auto-drilldown.ts";
 import { runAuxAutoDrilldown } from "./aux-drilldown.ts";
 import { runSectionScansWithAux, withAuxListExtract } from "./aux-luna.ts";
 import { findOnLongPage } from "./find.ts";
@@ -111,7 +112,12 @@ export async function runPrePerceptionScans(
   const ddOut = await runAuxAutoDrilldown(run, state, step, allowedDomains, refuse);
   if (ddOut) return ddOut;
 
-  if (!state.listScanDone && state.scanMode === "read_list" && !state.listCheckedUrls.has(pageUrl)) {
+  if (
+    !state.listScanDone &&
+    state.scanMode === "read_list" &&
+    !state.listCheckedUrls.has(pageUrl) &&
+    !isSummaryPreviewWithFullListLink(plan.goal, pageUrl, run.page)
+  ) {
     state.listCheckedUrls.add(pageUrl);
     const actionable = await listOnThisPage(run.policy, plan.goal, run.page);
     run.throwIfAborted();

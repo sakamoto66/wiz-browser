@@ -24,6 +24,37 @@ const SORT_GOAL_RE =
   /\b(least expensive|cheapest|lowest price|most expensive|highest price|most recent|newest|latest)\b|最安|最高|最新/i;
 const CHEAPEST_GOAL_RE = /\b(least expensive|cheapest|lowest price)\b|最安/i;
 const SORT_URL_PARAM_RE = /[?&](product_list_order|product_list_dir|sort|order|dir)=/i;
+const ORDER_GOAL_RE = /\b(orders?|purchases?|bought|spent|shopping\s+history)\b|注文|購入履歴/i;
+const FULL_LIST_LINK_RE = /^(?:view\s+all|see\s+all|show\s+all|all\s+orders|my\s+orders|order\s+history)$/i;
+const VIEW_ALL_ONLY_RE = /^(?:view\s+all|see\s+all|show\s+all)$/i;
+const IGNORED_DD_PARAMS = new Set(["product_list_order", "product_list_dir", "p", "page", "sort", "order", "dir"]);
+
+/** Normalizes a URL for drilldown check deduplication so sort/page query toggles do not re-trigger planning. */
+export function drilldownCheckKey(pageUrl: string): string {
+  try {
+    const u = new URL(pageUrl);
+    for (const k of [...u.searchParams.keys()]) {
+      if (IGNORED_DD_PARAMS.has(k.toLowerCase())) u.searchParams.delete(k);
+    }
+    return u.href;
+  } catch {
+    return pageUrl;
+  }
+}
+
+/** True when on an account/dashboard preview page that shows a truncated sample alongside a link to the full list. */
+export function isSummaryPreviewWithFullListLink(goal: string, pageUrl: string, page: Page): boolean {
+  const actions = (page.actions ?? []) as Action[];
+  const hasFullLink = actions.some((a) => a.kind === "click" && FULL_LIST_LINK_RE.test(String(a.label ?? "").trim()));
+  if (!hasFullLink) return false;
+  if (ORDER_GOAL_RE.test(goal) && !/order/i.test(pageUrl)) return true;
+  const hasViewAll = actions.some((a) => a.kind === "click" && VIEW_ALL_ONLY_RE.test(String(a.label ?? "").trim()));
+  try {
+    return hasViewAll && /\/account\/?$/i.test(new URL(pageUrl).pathname);
+  } catch {
+    return false;
+  }
+}
 
 const DRILLDOWN_GATE_QUESTIONS = [
   {
@@ -147,17 +178,26 @@ export async function runJevAutoDrilldown(
 ): Promise<{ done: AgentResult } | null> {
   const { browser, policy, plan, recorder } = run;
   const pageUrl = String(run.page.url ?? "");
+  const checkKey = drilldownCheckKey(pageUrl);
   const scanKey = `drilldown\n${pageUrl}`;
-  if (state.drilldownDone || state.drilldownCheckedUrls.has(pageUrl) || plan.scanned?.includes(scanKey)) return null;
+  if (
+    state.drilldownDone ||
+    state.drilldownCheckedUrls.has(checkKey) ||
+    state.drilldownCheckedUrls.size >= 4 ||
+    plan.scanned?.includes(scanKey)
+  ) {
+    return null;
+  }
   if (!browser.evaluate || !browser.goto) return null;
   if (isRootHomepageWithSearch(pageUrl, run.page)) return null;
+  if (isSummaryPreviewWithFullListLink(plan.goal, pageUrl, run.page)) return null;
   if (shouldDeferForSort(plan.goal, pageUrl, run.page, state)) return null;
 
   const rows = await detectLinkListRows(browser, pageUrl, allowedDomains);
   run.throwIfAborted();
   if (rows.length < 2) return null;
 
-  state.drilldownCheckedUrls.add(pageUrl);
+  state.drilldownCheckedUrls.add(checkKey);
   const ok = await shouldAutoDrilldown(policy, plan.goal, pageUrl, String(run.page.title ?? ""), rows);
   run.throwIfAborted();
   run.flushCalls();

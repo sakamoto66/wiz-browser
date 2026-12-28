@@ -13,7 +13,9 @@ import type { Attempt } from "./attempt.ts";
 import { finalizeDone } from "./attempt.ts";
 import {
   detectLinkListRows,
+  drilldownCheckKey,
   isRootHomepageWithSearch,
+  isSummaryPreviewWithFullListLink,
   runJevAutoDrilldown,
   shouldDeferForSort,
 } from "./auto-drilldown.ts";
@@ -140,17 +142,26 @@ export async function runAuxAutoDrilldown(
 
   const { browser, policy, plan, recorder } = run;
   const pageUrl = String(run.page.url ?? "");
+  const checkKey = drilldownCheckKey(pageUrl);
   const scanKey = `drilldown\n${pageUrl}`;
-  if (state.drilldownDone || state.drilldownCheckedUrls.has(pageUrl) || plan.scanned?.includes(scanKey)) return null;
+  if (
+    state.drilldownDone ||
+    state.drilldownCheckedUrls.has(checkKey) ||
+    state.drilldownCheckedUrls.size >= 4 ||
+    plan.scanned?.includes(scanKey)
+  ) {
+    return null;
+  }
   if (!browser.evaluate || !browser.goto) return null;
   if (isRootHomepageWithSearch(pageUrl, run.page)) return null;
+  if (isSummaryPreviewWithFullListLink(plan.goal, pageUrl, run.page)) return null;
   if (shouldDeferForSort(plan.goal, pageUrl, run.page, state)) return null;
 
   const rows = await detectLinkListRows(browser, pageUrl, allowedDomains);
   run.throwIfAborted();
   if (rows.length < 2) return null;
 
-  state.drilldownCheckedUrls.add(pageUrl);
+  state.drilldownCheckedUrls.add(checkKey);
   const ddPlan = await planAuxDrilldown(
     run,
     pageUrl,

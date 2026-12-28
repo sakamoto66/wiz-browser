@@ -6,7 +6,13 @@
 import { existsSync, readFileSync } from "node:fs";
 import { afterEach, describe, expect, test } from "vitest";
 import { Attempt } from "../src/agent/attempt.ts";
-import { isRootHomepageWithSearch, runJevAutoDrilldown, shouldDeferForSort } from "../src/agent/auto-drilldown.ts";
+import {
+  drilldownCheckKey,
+  isRootHomepageWithSearch,
+  isSummaryPreviewWithFullListLink,
+  runJevAutoDrilldown,
+  shouldDeferForSort,
+} from "../src/agent/auto-drilldown.ts";
 import { answerVisualQuestion, detectVisualIntent, verifyVisualGoalDone } from "../src/agent/auto-visual.ts";
 import { isAuxVisionEnabled } from "../src/agent/aux-client.ts";
 import { runAuxAutoDrilldown } from "../src/agent/aux-drilldown.ts";
@@ -665,5 +671,30 @@ describe("aux-drilldown, aux-visual, and do-extract (opt-in Aux LLM)", () => {
     expect(sentInput).toContain("...(middle omitted)...");
     expect(sentInput).toContain("AUD-7492-QM");
     expect(ext.extracted).toContain("AUD-7492-QM");
+  });
+
+  test("summary preview guard skips /customer/account/ with My Orders/View All and drilldownCheckKey strips sort params", () => {
+    const accountPage: Page = {
+      url: "http://shop.test/customer/account/",
+      title: "My Account",
+      actions: [
+        { kind: "click", label: "My Orders" },
+        { kind: "click", label: "View All" },
+      ],
+    };
+    const ordersPage: Page = {
+      url: "http://shop.test/sales/order/history/",
+      title: "My Orders",
+      actions: [{ kind: "click", label: "My Orders" }],
+    };
+    expect(isSummaryPreviewWithFullListLink("Count all complete orders", accountPage.url as string, accountPage)).toBe(
+      true,
+    );
+    expect(isSummaryPreviewWithFullListLink("Count all complete orders", ordersPage.url as string, ordersPage)).toBe(
+      false,
+    );
+    expect(
+      drilldownCheckKey("http://shop.test/search?q=earphone&product_list_order=price&product_list_dir=asc&p=2"),
+    ).toBe("http://shop.test/search?q=earphone");
   });
 });
