@@ -233,4 +233,29 @@ test("a page check on a normal page finds no bot-check markers", async () => {
   expect((await browser.check()).challenge).toEqual([]);
 });
 
+test("observe attaches ext hostname on cross-origin links and media on same-origin image/pdf links", async () => {
+  const server = createServer((_request, response) => {
+    response.writeHead(200, { "content-type": "text/html" });
+    response.end(
+      '<!doctype html><body><a href="https://astronomy.com/news/1?tok=secret">External</a> <a href="/images/photo.jpg">Photo</a> <a href="/docs/spec.pdf">Spec</a> <a href="/f/space/1">77 comments</a></body>',
+    );
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    await browser.close();
+    await open(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`);
+    const page = await browser.observe();
+    const byLabel = (label: string) => page.actions.find((a: { label?: string }) => a.label === label);
+    expect(byLabel("External")).toMatchObject({ ext: "astronomy.com" });
+    expect(byLabel("External")?.media).toBeUndefined();
+    expect(byLabel("Photo")).toMatchObject({ media: "image" });
+    expect(byLabel("Photo")?.ext).toBeUndefined();
+    expect(byLabel("Spec")).toMatchObject({ media: "pdf" });
+    expect(byLabel("77 comments")?.ext).toBeUndefined();
+    expect(byLabel("77 comments")?.media).toBeUndefined();
+  } finally {
+    server.close();
+  }
+});
+
 /** A page whose content is mostly below the viewport. */

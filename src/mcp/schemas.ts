@@ -50,7 +50,7 @@ export const MCP_TOOLS: Tool[] = [
         allow_domains: {
           type: "array",
           items: { type: "string" },
-          description: "Hostnames the run may load pages from.",
+          description: "Hostnames the run may load pages from (recommended on link-heavy sites to stay on-site).",
         },
         allow_controls: {
           type: "array",

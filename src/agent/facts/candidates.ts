@@ -64,20 +64,23 @@ export function classifyZone(action: Action): ZoneKind {
     return "ACCOUNT_ORDERS";
   }
   if (
-    region === "footer" ||
-    /contact us|about us|privacy|customer service|newsletter|subscribe|advanced search|search terms|orders and returns/i.test(
+    /^footer(?:#|:|$)/.test(region) ||
+    /contact us|about us|privacy|customer service|newsletter|advanced search|search terms|orders and returns/i.test(
       `${lbl} ${ctx}`,
     )
   ) {
     return "FOOTER";
   }
-  if (region === "nav") return "CATEGORY_MENU";
+  if (/^aside(?:#|:|$)/.test(region)) return "SIDEBAR_FILTERS";
+  if (/^nav(?:#|:|$)/.test(region) || /^header(?:#|:|\/nav)/.test(region)) return "CATEGORY_MENU";
   return "MAIN_CONTENT";
 }
 
 function formatSummary(action: Action, newlyRevealed: boolean, failCount: number, revertedOnBlur: boolean): string {
   const meta: string[] = [];
   if (action.role) meta.push(`role=${String(action.role)}`);
+  if (action.ext) meta.push(`ext=${String(action.ext).slice(0, 40)}`);
+  if (action.media) meta.push(`media=${String(action.media)}`);
   if (action.value !== undefined && action.value !== "" && !isPasswordField(action)) {
     meta.push(`val=${JSON.stringify(String(action.value).slice(0, 50))}`);
   }

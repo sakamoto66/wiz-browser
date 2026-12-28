@@ -36,6 +36,23 @@
     return null;
   };
 
+  const IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp|svg|bmp|ico|avif)$/i;
+  const linkDestHint = (element) => {
+    if (element.tagName !== "A") return null;
+    const raw = (element.getAttribute("href") || "").trim();
+    if (!raw || raw.startsWith("#") || /^(javascript|mailto|tel):/i.test(raw)) return null;
+    try {
+      const target = new URL(raw, location.href);
+      if (target.protocol !== "http:" && target.protocol !== "https:") return null;
+      if (target.origin !== location.origin) return { ext: target.hostname };
+      if (IMAGE_EXT_RE.test(target.pathname)) return { media: "image" };
+      if (/\.pdf$/i.test(target.pathname)) return { media: "pdf" };
+    } catch {
+      return null;
+    }
+    return null;
+  };
+
   const baseAction = (element, role, rect) => {
     const base = {
       node: nodeId(element),
@@ -43,6 +60,9 @@
       label: el.accessibleName(element) || role,
       rect: { x: rect.x, y: rect.y, w: rect.width, h: rect.height },
     };
+    const dest = linkDestHint(element);
+    if (dest?.ext) base.ext = dest.ext;
+    if (dest?.media) base.media = dest.media;
     for (const key of ["checked", "selected", "expanded"]) {
       const value = element.getAttribute(`aria-${key}`);
       if (value !== null) base[key] = value;

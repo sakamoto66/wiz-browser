@@ -36,6 +36,14 @@ describe("candidates: 9 semantic UI zones & balanced selection", () => {
     expect(classifyZone({ kind: "fill", role: "textbox", label: "Email" })).toBe("FORMS_INPUTS");
     expect(classifyZone({ kind: "click", role: "tab", label: "Reviews 5" })).toBe("PAGINATION_TABS");
     expect(classifyZone({ kind: "click", region: "footer", label: "Privacy Policy" })).toBe("FOOTER");
+    expect(classifyZone({ kind: "click", region: "footer#1", label: "Subscribe" })).toBe("FOOTER");
+    expect(classifyZone({ kind: "click", region: "aside", label: "Subscribe" })).toBe("SIDEBAR_FILTERS");
+    expect(classifyZone({ kind: "click", region: "aside:Project navigation", label: "Issues" })).toBe(
+      "SIDEBAR_FILTERS",
+    );
+    expect(classifyZone({ kind: "click", region: "nav#2", label: "Submit" })).toBe("CATEGORY_MENU");
+    expect(classifyZone({ kind: "click", region: "header/nav", label: "Forums" })).toBe("CATEGORY_MENU");
+    expect(classifyZone({ kind: "click", region: "main:f space/nav#2", label: "77 comments" })).toBe("MAIN_CONTENT");
     expect(classifyZone({ kind: "click", role: "button", label: "Add to Cart" })).toBe("MAIN_CONTENT");
   });
 
@@ -51,6 +59,8 @@ describe("candidates: 9 semantic UI zones & balanced selection", () => {
       { id: "s4", kind: "select", node: 4, label: "Country → Portugal", current_value: "Japan" },
       { id: "s5", kind: "select", node: 4, label: "Country → Price", current_value: "Japan" },
       { id: "hv", kind: "click", node: 5, label: "Submenu Item" },
+      { id: "ex", kind: "click", node: 6, role: "link", label: "NASA News", ext: "astronomy.com" },
+      { id: "im", kind: "click", node: 7, role: "link", label: "Photo", media: "image" },
     ];
     const usable = buildAllUsableCandidates(
       actions,
@@ -59,14 +69,17 @@ describe("candidates: 9 semantic UI zones & balanced selection", () => {
       new Map([["click:Submenu Item", 2]]),
       new Set(["Qty"]),
     );
-    expect(usable.map((u) => u.raw.id)).toEqual(["pw", "f", "s1", "s2", "s4", "s5", "hv"]);
+    expect(usable.map((u) => u.raw.id)).toEqual(["pw", "f", "s1", "s2", "s4", "s5", "hv", "ex", "im"]);
     expect(usable[0].summary).not.toContain("s3cr3t");
     expect(usable[1].revertedOnBlur).toBe(true);
     expect(usable[1].summary).toContain("REVERTED_ON_BLUR_DO_NOT_TYPE");
-    expect(usable.at(-1)?.newlyRevealed).toBe(true);
-    expect(usable.at(-1)?.failCount).toBe(2);
-    expect(usable.at(-1)?.summary).toContain("NEWLY_REVEALED");
-    expect(usable.at(-1)?.summary).toContain("FAILED_2x");
+    const hv = usable.find((u) => u.raw.id === "hv");
+    expect(hv?.newlyRevealed).toBe(true);
+    expect(hv?.failCount).toBe(2);
+    expect(hv?.summary).toContain("NEWLY_REVEALED");
+    expect(hv?.summary).toContain("FAILED_2x");
+    expect(usable.find((u) => u.raw.id === "ex")?.summary).toContain("ext=astronomy.com");
+    expect(usable.find((u) => u.raw.id === "im")?.summary).toContain("media=image");
 
     const balanced = selectBalancedCandidates(usable, "Portugal", 4, { CATEGORY_MENU: 4 });
     expect(balanced.map((b) => b.key)).toEqual(["A1", "A2", "A3", "A4"]);
