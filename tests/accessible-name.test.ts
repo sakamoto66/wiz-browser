@@ -208,6 +208,16 @@ describe("accessibleName", () => {
     expect(accessibleName(el("input", { title: "Search query", placeholder: "Type here" }))).toBe("Search query");
     expect(accessibleName(el("input", { placeholder: "Order notes" }))).toBe("Order notes");
     expect(accessibleName(el("input", {}, [], { type: "submit", value: "Submit Order" }))).toBe("Submit Order");
+    // `<button type="submit" value="1">` uses child content or `title`, never its form submission `value`.
+    expect(
+      accessibleName(
+        el("button", { title: "Upvote" }, [el("span", { "aria-hidden": "true" }, ["up"])], {
+          type: "submit",
+          value: "1",
+        }),
+      ),
+    ).toBe("Upvote");
+    expect(accessibleName(el("button", {}, ["Save"], { type: "submit", value: "1" }))).toBe("Save");
     expect(
       accessibleName(el("button", {}, [el("span", { "aria-hidden": "true" }, ["Icon"]), el("span", {}, ["Delete"])])),
     ).toBe("Delete");

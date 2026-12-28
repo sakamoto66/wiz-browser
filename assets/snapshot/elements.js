@@ -185,7 +185,9 @@
     const labels = [...(element.labels || [])].map(nameOf).filter(Boolean).join(" ");
     if (labels) return labels;
 
-    if (C.BUTTON_INPUT_TYPES.includes(element.type) && element.value) return element.value;
+    if (element.tagName === "INPUT" && C.BUTTON_INPUT_TYPES.includes(element.type) && element.value) {
+      return element.value;
+    }
 
     const alt = element.getAttribute("alt");
     if (alt) return alt;

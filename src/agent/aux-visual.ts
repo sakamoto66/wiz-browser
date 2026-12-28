@@ -16,6 +16,11 @@ import type { AgentState } from "./state.ts";
 import type { VisionFallback } from "./vision-fallback.ts";
 
 const MAX_AUX_VISION_CALLS = 4;
+const OPERABLE = new Set(["click", "hover", "fill", "select", "upload"]);
+
+function stuckHintCount(run: Attempt): number {
+  return run.history.filter((h) => (h.attempt ?? 1) === run.number && h.operation === "AUX_VISUAL_HINT").length;
+}
 
 interface AuxVisualVerdict {
   action: "answer" | "vision_locate" | "continue" | "stop";
@@ -150,10 +155,11 @@ async function applyAuxVisualVerdict(
   }
   if (v.action === "continue" && v.hint) {
     if (trigger === "stuck") {
-      const priorHints = run.history.filter(
-        (h) => (h.attempt ?? 1) === run.number && h.operation === "AUX_VISUAL_HINT",
-      ).length;
-      if (priorHints >= 2) return {};
+      const hasOperable = ((run.page.actions ?? []) as { kind?: unknown }[]).some((a) =>
+        OPERABLE.has(String(a.kind ?? "")),
+      );
+      if (!hasOperable) return { done: run.finish(STUCK, v.hint) };
+      if (stuckHintCount(run) >= 2) return {};
       run.pushNote("recovery", "AUX_VISUAL_HINT", v.hint.slice(0, 120));
     }
     run.tacticalHints.push(`Visual hint: ${v.hint}`);
@@ -223,6 +229,7 @@ export async function runAuxVisualStuck(
   visCtx: AuxVisualCtx,
   options: AuxOptions = {},
 ): Promise<AuxVisualOutcome> {
+  if (stuckHintCount(run) >= 2) return {};
   return applyAuxVisualVerdict(
     run,
     state,

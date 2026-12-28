@@ -712,11 +712,16 @@ describe("aux-drilldown, aux-visual, and do-extract (opt-in Aux LLM)", () => {
     expect(out).toBeNull();
   });
 
-  test("runAuxVisualStuck pushes recovery note on continue hint and caps stuck hints at 2 per attempt", async () => {
+  test("runAuxVisualStuck pushes recovery note on continue hint, caps at 2 calls, and stops immediately with 0 operable actions", async () => {
     process.env.WIZ_BROWSER_AUX_LLM = "1";
     process.env.WIZ_BROWSER_AUX_VISION = "1";
     process.env.OPENAI_API_KEY = "sk-test-stub";
-    const page: Page = { url: "http://shop.test/order/299", title: "Order", text: "Order", actions: [] };
+    const page: Page = {
+      url: "http://shop.test/order/299",
+      title: "Order",
+      text: "Order",
+      actions: [{ kind: "click", label: "Comments History" }],
+    };
     const browser: Actor = {
       observe: async () => page,
       fresh: async () => true,
@@ -739,14 +744,17 @@ describe("aux-drilldown, aux-visual, and do-extract (opt-in Aux LLM)", () => {
     const run = makeAttempt(page, { goal: "Open Comments History", values: [] }, browser, policy);
     const state = new AgentState();
     const visCtx = { vision: new VisionFallback(), readOnly: null };
-    const continueFetch = (async () =>
-      new Response(
+    let fetchCalls = 0;
+    const continueFetch = (async () => {
+      fetchCalls += 1;
+      return new Response(
         JSON.stringify({
           output_text: JSON.stringify({ action: "continue", hint: "Scroll up to tabs" }),
           usage: { input_tokens: 10, output_tokens: 5 },
         }),
         { status: 200, headers: { "Content-Type": "application/json" } },
-      )) as unknown as typeof fetch;
+      );
+    }) as unknown as typeof fetch;
 
     const r1 = await runAuxVisualStuck(run, state, visCtx, { fetchFn: continueFetch });
     const r2 = await runAuxVisualStuck(run, state, visCtx, { fetchFn: continueFetch });
@@ -754,8 +762,18 @@ describe("aux-drilldown, aux-visual, and do-extract (opt-in Aux LLM)", () => {
     expect(r1.retry).toBe(true);
     expect(r2.retry).toBe(true);
     expect(r3.retry).toBeUndefined();
+    expect(fetchCalls).toBe(2);
     const recNotes = run.history.filter((h) => h.kind === "recovery" && h.operation === "AUX_VISUAL_HINT");
     expect(recNotes).toHaveLength(2);
+
+    // On a dead-end page (e.g. standalone image or 403) with 0 operable actions, a "continue" hint
+    // cannot be executed by DOM perception — finish STUCK immediately with the visual hint preserved.
+    const deadPage: Page = { url: "http://shop.test/img.jpg", title: "img.jpg", text: "", actions: [] };
+    const deadRun = makeAttempt(deadPage, { goal: "Post topic", values: [] }, browser, policy);
+    const deadOut = await runAuxVisualStuck(deadRun, new AgentState(), visCtx, { fetchFn: continueFetch });
+    expect(deadOut.retry).toBeUndefined();
+    expect(deadOut.done?.outcome).toBe("STUCK");
+    expect(deadOut.done?.detail).toBe("Scroll up to tabs");
   });
 
   test("runAuxAutoDrilldown returns reobserve (not GOAL_REPORTED) when after !== answer and resolve fails", async () => {
