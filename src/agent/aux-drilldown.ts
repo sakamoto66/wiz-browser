@@ -46,7 +46,7 @@ async function planAuxDrilldown(
     'Respond ONLY with JSON: {"should_drilldown":boolean,"reason":"short","row_filter_criteria":string|null,"fields":string[]|null,"max_items":number,"after":"answer"|"navigate_best"|"extract_and_continue"}',
     "Rules:",
     "- Set should_drilldown=true ONLY when answering/completing the goal requires details that are NOT shown in sample_rows and live across multiple items' detail pages (e.g. product capacity/specs/reviews across search results, order items/totals/dates across orders).",
-    "- Set should_drilldown=false if this is a homepage/category menu, if 1 obvious item can be clicked directly, if sample_rows already contain everything needed, or if the goal only asks to navigate to / view / open a list or overview page that is already open.",
+    "- Set should_drilldown=false if this is a homepage/category menu, if 1 obvious item can be clicked directly, if sample_rows already contain everything needed, if the goal asks to edit/update/submit/add a comment on one specific item already identifiable in sample_rows (or on sub-tabs of an open detail page), or if the goal only asks to navigate to / view / open a list or overview page that is already open.",
     "- row_filter_criteria: keep broad so valid candidates whose specs live on detail pages are NOT excluded; use null when total_rows <= 20 unless obvious disqualifiers exist (e.g. exclude Canceled orders or wrong year).",
     "- fields: 2-6 short field names to extract if specific attributes are needed, else null (extracts all fields + tables).",
     '- after="answer" for retrieve/count/sum/list goals; "navigate_best" to open the single best item page; "extract_and_continue" when extracted facts are needed for a later form/action.',
@@ -275,5 +275,6 @@ export async function runAuxAutoDrilldown(
   }
 
   run.pushNote("recovery", "AUTO_DRILLDOWN", summary);
+  if (ddPlan.after !== "answer") return { reobserve: true };
   return { done: finalizeDone(run, state, summary, { drilldown: res }) };
 }

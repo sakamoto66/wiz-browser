@@ -42,6 +42,14 @@ export class TelemetryTracker {
           ts: Date.now(),
         });
       });
+      p.on("dialog", (dialog) => {
+        pushRing(this.consoleLog, {
+          level: "dialog",
+          text: `${dialog.type()}: ${dialog.message()}`.slice(0, 300),
+          ts: Date.now(),
+        });
+        void dialog.dismiss().catch(() => {});
+      });
       p.on("response", (res) => {
         const status = res.status();
         if (status >= 400 || this.networkLog.length < MAX_LOG_ENTRIES) {

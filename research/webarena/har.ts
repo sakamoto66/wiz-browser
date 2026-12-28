@@ -169,6 +169,19 @@ function mergeHarJson(paths: string[]): string | null {
 }
 
 /**
+ * Returns the HAR path to display in reports: the canonical merged HAR when the active run spans
+ * multiple sessions and the canonical file exists; otherwise the newest per-run HAR.
+ */
+export function displayHarFile(taskDir: string, traceName: string): string | null {
+  const sources = activeRunHarFiles(taskDir, traceName);
+  if (sources.length >= 2) {
+    const canonical = join(taskDir, traceName);
+    if (statSync(canonical, { throwIfNoEntry: false })?.isFile()) return canonical;
+  }
+  return newestHarFile(taskDir, traceName);
+}
+
+/**
  * Copies the newest per-run HAR (or merges all HARs recorded for the same active multi-session run) atomically
  * (mode 0600) onto the canonical trace name the external evaluator expects.
  */

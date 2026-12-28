@@ -28,7 +28,7 @@ export const MCP_TOOLS: Tool[] = [
           type: "object",
           additionalProperties: { type: "string" },
           description:
-            "Text Jev may type, by field label on page. Include numeric fields the goal sets (e.g. quantity) or needs_value names it.",
+            "Text Jev may type, by field label on page. Include numeric fields the goal sets (e.g. quantity) or needs_value names it. For logged-in account actions (e.g. newsletter/profile), prefer the account's own settings/email over an unrelated email.",
         },
         files: {
           type: "object",

@@ -14,7 +14,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join, relative, resolve } from "node:path";
 import { readJsonLines } from "../../src/core/fs.ts";
 import type { WebArenaConfig } from "./config.ts";
-import { newestHarFile } from "./har.ts";
+import { displayHarFile } from "./har.ts";
 import { CSS, NOTICE, SLIDER_SCRIPT } from "./html-assets.ts";
 import { summarizeRunDir } from "./report.ts";
 import { WebArenaError } from "./sites.ts";
@@ -379,7 +379,7 @@ function taskPage(
     link(config.eval_result_file_name),
     link("wiz-browser.jsonl"),
     link(config.agent_response_file_name),
-    link(basename(newestHarFile(taskDir, config.trace_file_name) ?? config.trace_file_name)),
+    link(basename(displayHarFile(taskDir, config.trace_file_name) ?? config.trace_file_name)),
     link("wiz-browser-screenshots", "Screenshots"),
   ].join(" | ");
   const hostPlans = events.filter((x) => x.type === "host_plan");

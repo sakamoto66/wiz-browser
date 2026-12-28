@@ -27,6 +27,7 @@ import {
 import { loadConfig, resolveAutoLoginTargets } from "../research/webarena/config.ts";
 import {
   activeRunHarFiles,
+  displayHarFile,
   materializeHar,
   newestHarFile,
   recordRunHarFile,
@@ -692,6 +693,7 @@ describe("per-run HAR files", () => {
     expect(activeRunHarFiles(dir, "network.har")).toEqual([har1, har2]);
     const canonical = join(dir, "network.har");
     expect(materializeHar(dir, "network.har")).toBe(canonical);
+    expect(displayHarFile(dir, "network.har")).toBe(canonical);
     const merged = JSON.parse(readFileSync(canonical, "utf8")) as {
       log: { entries: { request: { url: string } }[]; pages: { id: string }[] };
     };
@@ -710,6 +712,7 @@ describe("per-run HAR files", () => {
     // Starting a new run_id replaces the old manifest instead of accumulating across runs.
     recordRunHarFile(dir, "run-B", har3);
     expect(activeRunHarFiles(dir, "network.har")).toEqual([har3]);
+    expect(displayHarFile(dir, "network.har")).toBe(har3);
   });
 
   test("summarizeRunDir and writeHtmlReport resolve per-run HAR paths and render page_closed events", () => {

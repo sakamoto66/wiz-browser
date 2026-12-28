@@ -29,6 +29,16 @@
     !closestDeep(element, C.HIDDEN_SELECTOR) &&
     element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
 
+  // `<slot>` and `display:contents` wrappers have no CSS box, so `checkVisibility` is false even when their children are visible.
+  const isNameVisible = (element) =>
+    isVisible(element) ||
+    (!closestDeep(element, C.HIDDEN_SELECTOR) &&
+      (element.tagName === "SLOT" ||
+        (typeof getComputedStyle === "function" &&
+          typeof Element === "function" &&
+          element instanceof Element &&
+          getComputedStyle(element).display === "contents")));
+
   const isDisabled = (element) => element.matches(":disabled") || closestDeep(element, '[aria-disabled="true"]');
 
   const labelBoxOf = (element) => {
@@ -65,23 +75,9 @@
   const HTTP_URL_RE = /^https?:\/\//i;
   const NON_CONTENT_TAGS = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE"]);
   const SKIP_HEADER_TAGS = new Set(["INPUT", "SELECT", "TEXTAREA", ...NON_CONTENT_TAGS]);
-  const FIELD_GROUP_STOP_TAGS = new Set([
-    "HTML",
-    "BODY",
-    "MAIN",
-    "FORM",
-    "NAV",
-    "HEADER",
-    "FOOTER",
-    "ASIDE",
-    "DIALOG",
-    "TABLE",
-    "TBODY",
-    "THEAD",
-    "TFOOT",
-    "SECTION",
-    "ARTICLE",
-  ]);
+  const FIELD_GROUP_STOP_TAGS = new Set(
+    "HTML,BODY,MAIN,FORM,NAV,HEADER,FOOTER,ASIDE,DIALOG,TABLE,TBODY,THEAD,TFOOT,SECTION,ARTICLE".split(","),
+  );
   const IGNORED_AUTOCOMPLETE = new Set(["on", "off", "true", "false", "nope"]);
 
   const fieldGroupLabel = (element, seen) => {
@@ -170,15 +166,15 @@
     return "";
   };
 
-  // A simplified accessible name computation. `seen` stops reference cycles.
-  const accessibleName = (element, seen = new Set()) => {
+  // A simplified accessible name computation. `seen` stops reference cycles; `fromRef` allows aria-labelledby to read hidden refs.
+  const accessibleName = (element, seen = new Set(), fromRef = false) => {
     if (!element || seen.has(element) || NON_CONTENT_TAGS.has(element.tagName)) return "";
     seen.add(element);
-    const nameOf = (node) => accessibleName(node, seen);
+    const nameOf = (node, ref = fromRef) => accessibleName(node, seen, ref);
 
     const referenced = (element.getAttribute("aria-labelledby") || "")
       .split(/\s+/)
-      .map((id) => nameOf(element.getRootNode().getElementById?.(id)))
+      .map((id) => nameOf(element.getRootNode().getElementById?.(id), true))
       .filter(Boolean)
       .join(" ");
     if (referenced) return referenced;
@@ -201,7 +197,8 @@
           if (
             child.nodeType === Node.ELEMENT_NODE &&
             !NON_CONTENT_TAGS.has(child.tagName) &&
-            child.getAttribute("aria-hidden") !== "true"
+            child.getAttribute("aria-hidden") !== "true" &&
+            (fromRef || isNameVisible(child))
           ) {
             return nameOf(child);
           }

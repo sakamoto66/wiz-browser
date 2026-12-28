@@ -59,6 +59,7 @@ async function inspectScreenWithAuxVision(
     'Respond ONLY with JSON: {"action":"answer"|"vision_locate"|"continue"|"stop","answer":"...","target":"...","fill_text":"...","hint":"..."}',
     "Rules:",
     '- Choose "answer" if the goal asks to read/extract/verify visual information that is clearly visible in the screenshot right now (copy exact numbers, labels, ratings, colors, or text verbatim into "answer").',
+    '- If the screenshot or DOM already shows a clear completion/confirmation message for the goal (e.g. order confirmation, saved/submitted banner), choose "answer" copying that confirmation text verbatim — never "stop".',
     '- Choose "vision_locate" if the next step requires clicking or typing into a visual/canvas/icon element (put a crisp 2-6 word visual description in "target", and optional text in "fill_text"; never output coordinates).',
     '- Choose "continue" with a concrete 1-line "hint" if standard DOM steps can proceed.',
     '- Choose "stop" if the screenshot shows the task cannot be completed here.',
@@ -135,6 +136,7 @@ async function applyAuxVisualVerdict(
   state: AgentState,
   ctx: AuxVisualCtx,
   v: AuxVisualVerdict | null,
+  trigger: "replan" | "done_visual" | "stuck",
 ): Promise<AuxVisualOutcome> {
   if (!v) return {};
   if (v.action === "answer" && v.answer) {
@@ -147,6 +149,13 @@ async function applyAuxVisualVerdict(
     return runDirectedVisionLocate(run, state, ctx, v.target, v.fillText);
   }
   if (v.action === "continue" && v.hint) {
+    if (trigger === "stuck") {
+      const priorHints = run.history.filter(
+        (h) => (h.attempt ?? 1) === run.number && h.operation === "AUX_VISUAL_HINT",
+      ).length;
+      if (priorHints >= 2) return {};
+      run.pushNote("recovery", "AUX_VISUAL_HINT", v.hint.slice(0, 120));
+    }
     run.tacticalHints.push(`Visual hint: ${v.hint}`);
     return { retry: true };
   }
@@ -181,6 +190,7 @@ export async function runAuxReplanStep(
       state,
       visCtx,
       await inspectScreenWithAuxVision(run, state, "replan", verdict.hint, options),
+      "replan",
     );
   }
   return {};
@@ -202,6 +212,7 @@ export async function runAuxVisualDoneCheck(
     state,
     visCtx,
     await inspectScreenWithAuxVision(run, state, "done_visual", undefined, options),
+    "done_visual",
   );
 }
 
@@ -217,5 +228,6 @@ export async function runAuxVisualStuck(
     state,
     visCtx,
     await inspectScreenWithAuxVision(run, state, "stuck", undefined, options),
+    "stuck",
   );
 }

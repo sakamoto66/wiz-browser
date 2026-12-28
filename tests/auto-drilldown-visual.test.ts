@@ -711,4 +711,133 @@ describe("aux-drilldown, aux-visual, and do-extract (opt-in Aux LLM)", () => {
     });
     expect(out).toBeNull();
   });
+
+  test("runAuxVisualStuck pushes recovery note on continue hint and caps stuck hints at 2 per attempt", async () => {
+    process.env.WIZ_BROWSER_AUX_LLM = "1";
+    process.env.WIZ_BROWSER_AUX_VISION = "1";
+    process.env.OPENAI_API_KEY = "sk-test-stub";
+    const page: Page = { url: "http://shop.test/order/299", title: "Order", text: "Order", actions: [] };
+    const browser: Actor = {
+      observe: async () => page,
+      fresh: async () => true,
+      act: async () => {},
+      screenshotJpeg: async () => "AAAA",
+    };
+    const policy = {
+      name: "stub",
+      calls: [],
+      config: () => ({}),
+      perceive: async () => ({
+        goalDone: 0,
+        hasBlocker: 0,
+        scores: new Map(),
+        destructive: new Map(),
+        fillValue: null,
+        confidence: 0.9,
+      }),
+    } as unknown as Policy;
+    const run = makeAttempt(page, { goal: "Open Comments History", values: [] }, browser, policy);
+    const state = new AgentState();
+    const visCtx = { vision: new VisionFallback(), readOnly: null };
+    const continueFetch = (async () =>
+      new Response(
+        JSON.stringify({
+          output_text: JSON.stringify({ action: "continue", hint: "Scroll up to tabs" }),
+          usage: { input_tokens: 10, output_tokens: 5 },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      )) as unknown as typeof fetch;
+
+    const r1 = await runAuxVisualStuck(run, state, visCtx, { fetchFn: continueFetch });
+    const r2 = await runAuxVisualStuck(run, state, visCtx, { fetchFn: continueFetch });
+    const r3 = await runAuxVisualStuck(run, state, visCtx, { fetchFn: continueFetch });
+    expect(r1.retry).toBe(true);
+    expect(r2.retry).toBe(true);
+    expect(r3.retry).toBeUndefined();
+    const recNotes = run.history.filter((h) => h.kind === "recovery" && h.operation === "AUX_VISUAL_HINT");
+    expect(recNotes).toHaveLength(2);
+  });
+
+  test("runAuxAutoDrilldown returns reobserve (not GOAL_REPORTED) when after !== answer and resolve fails", async () => {
+    process.env.WIZ_BROWSER_AUX_LLM = "1";
+    process.env.OPENAI_API_KEY = "sk-test-stub";
+    let currentUrl = "http://admin.test/sales/order/";
+    const browser: Actor = {
+      observe: async () => ({ url: currentUrl, title: "Orders", actions: [] }),
+      fresh: async () => true,
+      act: async () => {},
+      goto: async (u) => {
+        currentUrl = u;
+      },
+      evaluate: async (expr) => {
+        if (expr.includes("listOf")) {
+          return [
+            {
+              row: "Order 299 Pending",
+              list: "table",
+              bare: false,
+              links: [{ href: "http://admin.test/order/299", name: "View", at: "a:1" }],
+            },
+            {
+              row: "Order 300 Complete",
+              list: "table",
+              bare: false,
+              links: [{ href: "http://admin.test/order/300", name: "View", at: "a:2" }],
+            },
+          ];
+        }
+        if (expr.includes("rawFields")) {
+          return { url: currentUrl, title: "Order", fields: { Status: "Pending" } };
+        }
+        return {
+          url: currentUrl,
+          title: "Order",
+          ready: true,
+          busy: 0,
+          within_found: true,
+          unseen: { frames: 0, canvases: 0, objects: 0 },
+          notes: [],
+          items: [],
+        };
+      },
+    };
+    const policy = {
+      name: "stub",
+      calls: [],
+      config: () => ({}),
+      perceive: async () => ({
+        goalDone: 0,
+        hasBlocker: 0,
+        scores: new Map(),
+        destructive: new Map(),
+        fillValue: null,
+        confidence: 0.9,
+      }),
+      detailLink: async (_row: string, links: { key: string }[]) => ({ key: links[0].key, noul: 0.95 }),
+    } as unknown as Policy;
+    let calls = 0;
+    const stubFetch = (async () => {
+      calls += 1;
+      const body =
+        calls === 1
+          ? { should_drilldown: true, reason: "find order", after: "extract_and_continue", max_items: 5 }
+          : { found: false };
+      return new Response(
+        JSON.stringify({ output_text: JSON.stringify(body), usage: { input_tokens: 10, output_tokens: 5 } }),
+        {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        },
+      );
+    }) as unknown as typeof fetch;
+
+    const run = makeAttempt(
+      { url: currentUrl, title: "Orders", actions: [] },
+      { goal: "Add a comment to Sarah's order and submit", values: [] },
+      browser,
+      policy,
+    );
+    const out = await runAuxAutoDrilldown(run, new AgentState(), 1, null, null, { fetchFn: stubFetch });
+    expect(out).toEqual({ reobserve: true });
+  });
 });

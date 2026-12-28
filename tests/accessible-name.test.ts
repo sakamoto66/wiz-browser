@@ -211,6 +211,19 @@ describe("accessibleName", () => {
     expect(
       accessibleName(el("button", {}, [el("span", { "aria-hidden": "true" }, ["Icon"]), el("span", {}, ["Delete"])])),
     ).toBe("Delete");
+    // CSS-hidden descendants (e.g. Magento Admin tab error/changed spans) are excluded from accessibleName,
+    // while aria-labelledby referencing a hidden element still resolves per W3C AccName.
+    expect(
+      accessibleName(
+        el("a", { href: "#info" }, [
+          el("span", {}, ["Information"]),
+          el("span", { class: "_error" }, ["This tab contains invalid data."], { hidden: true }),
+        ]),
+      ),
+    ).toBe("Information");
+    const { el: el2 } = createTree();
+    el2("span", { id: "hidden-lbl" }, ["Hidden Label"], { hidden: true });
+    expect(accessibleName(el2("input", { "aria-labelledby": "hidden-lbl" }))).toBe("Hidden Label");
   });
 
   test("disambiguates unnamed sibling inputs under a shared field label or fieldset legend", () => {

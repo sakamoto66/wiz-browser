@@ -4,7 +4,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { readJsonLines } from "../../src/core/fs.ts";
 import type { WebArenaConfig } from "./config.ts";
-import { newestHarFile } from "./har.ts";
+import { displayHarFile } from "./har.ts";
 import { WebArenaError } from "./sites.ts";
 
 interface TaskReportRow {
@@ -91,7 +91,7 @@ function readResponseKind(path: string): { taskType: string | null; waStatus: st
 /** One task's row, from the files in its folder. */
 function taskReportRow(taskDir: string, taskId: number, config: WebArenaConfig): TaskReportRow {
   const logCandidate = join(taskDir, "wiz-browser.jsonl");
-  const harCandidate = newestHarFile(taskDir, config.trace_file_name);
+  const harCandidate = displayHarFile(taskDir, config.trace_file_name);
   const responseCandidate = join(taskDir, config.agent_response_file_name);
   const evalCandidate = join(taskDir, config.eval_result_file_name);
 
