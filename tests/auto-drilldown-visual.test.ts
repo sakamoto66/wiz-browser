@@ -14,7 +14,7 @@ import {
   shouldDeferForSort,
 } from "../src/agent/auto-drilldown.ts";
 import { answerVisualQuestion, detectVisualIntent, verifyVisualGoalDone } from "../src/agent/auto-visual.ts";
-import { isAuxVisionEnabled } from "../src/agent/aux-client.ts";
+import { callAuxLlm, isAuxVisionEnabled } from "../src/agent/aux-client.ts";
 import { runAuxAutoDrilldown } from "../src/agent/aux-drilldown.ts";
 import { runAuxReplanStep, runAuxVisualDoneCheck, runAuxVisualStuck } from "../src/agent/aux-visual.ts";
 import { runAgent } from "../src/agent/loop.ts";
@@ -696,5 +696,19 @@ describe("aux-drilldown, aux-visual, and do-extract (opt-in Aux LLM)", () => {
     expect(
       drilldownCheckKey("http://shop.test/search?q=earphone&product_list_order=price&product_list_dir=asc&p=2"),
     ).toBe("http://shop.test/search?q=earphone");
+  });
+
+  test("aux-client enforces per-call timeout and returns null without throwing on timeout", async () => {
+    process.env.WIZ_BROWSER_AUX_LLM = "1";
+    process.env.OPENAI_API_KEY = "sk-test-stub";
+    const hangingFetch = ((_url: unknown, init?: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason ?? new Error("aborted")));
+      })) as typeof fetch;
+    const out = await callAuxLlm("aux_value", "inst", "input", new Recorder("/dev/null", () => false), {
+      fetchFn: hangingFetch,
+      timeoutMs: 30,
+    });
+    expect(out).toBeNull();
   });
 });

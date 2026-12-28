@@ -9,6 +9,7 @@ import type { Recorder } from "../core/metrics.ts";
 const RESPONSES_URL = "https://api.openai.com/v1/responses";
 const DEFAULT_MODEL = "gpt-6-luna";
 const VALID_EFFORTS = new Set(["low", "medium", "high"]);
+const DEFAULT_AUX_TIMEOUT_MS = 45_000;
 
 interface ResponsesUsage {
   input_tokens?: number;
@@ -30,6 +31,8 @@ interface ResponsesBody {
 
 export interface AuxOptions {
   signal?: AbortSignal;
+  /** Per-call HTTP timeout in ms (defaults to 45s so hung sockets never freeze a run for 5+ min). */
+  timeoutMs?: number;
   /** Test seam: explicit fetch implementation required when running under VITEST. */
   fetchFn?: typeof fetch;
 }
@@ -85,6 +88,8 @@ async function postResponses(
   const doFetch = options.fetchFn ?? fetch;
 
   const t0 = Date.now();
+  const timeoutSignal = AbortSignal.timeout(options.timeoutMs ?? DEFAULT_AUX_TIMEOUT_MS);
+  const reqSignal = options.signal ? AbortSignal.any([options.signal, timeoutSignal]) : timeoutSignal;
   try {
     const res = await doFetch(RESPONSES_URL, {
       method: "POST",
@@ -93,7 +98,7 @@ async function postResponses(
         Authorization: `Bearer ${apiKey}`,
       },
       body: JSON.stringify({ model, reasoning: { effort }, instructions, input }),
-      signal: options.signal,
+      signal: reqSignal,
     });
     const latency_ms = Date.now() - t0;
     const body = (await res.json()) as ResponsesBody;

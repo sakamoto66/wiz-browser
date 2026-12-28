@@ -41,7 +41,7 @@ const EXTRACT_REVIEWS_JS = `(() => {
       ratings ? 'Rating: ' + ratings : '',
       body ? 'Content: ' + body : '',
     ].filter(Boolean).join(' | ');
-    return { key: title + '|' + author + '|' + date, line };
+    return { key: title + '|' + author + '|' + date + '|' + body.slice(0, 60), line };
   });
 })()`;
 
