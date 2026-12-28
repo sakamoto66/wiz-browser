@@ -9,7 +9,7 @@ import {
   selectBalancedCandidates,
   summarizeZones,
 } from "../src/agent/facts/candidates.ts";
-import { actionSig, computeLastActionDiff } from "../src/agent/facts/diff.ts";
+import { actionSig, addedOffscreenText, computeLastActionDiff } from "../src/agent/facts/diff.ts";
 import {
   extractDateFacts,
   extractDomFacts,
@@ -19,6 +19,7 @@ import {
 } from "../src/agent/facts/dom-facts.ts";
 import { missingValue, revealedNewContent, samePage, stopReason } from "../src/agent/guards.ts";
 import { type Actor, Budget } from "../src/agent/outcomes.ts";
+import { isPureNavigationFilterGoal } from "../src/agent/scans.ts";
 import { AgentState } from "../src/agent/state.ts";
 import { Recorder } from "../src/core/metrics.ts";
 import { type Action, Decision, type HistoryEntry, type Page } from "../src/core/types.ts";
@@ -345,5 +346,37 @@ describe("guards: 0-step latch regression & helpers", () => {
     recorder.close();
     expect(history[0]?.page_changed).toBe(true);
     expect(history[1]?.page_changed).toBe(false);
+  });
+
+  test("isPureNavigationFilterGoal skips read_list on filtered navigation goals without blocking retrieve goals", () => {
+    expect(
+      isPureNavigationFilterGoal(
+        "Navigate to the project's Issues list showing all open issues filtered by label 'bug'. Stop on that page.",
+      ),
+    ).toBe(true);
+    expect(isPureNavigationFilterGoal("Open the issues page filtered to open issues with help wanted label")).toBe(
+      true,
+    );
+    expect(isPureNavigationFilterGoal("Count all open issues filtered by label 'bug'")).toBe(false);
+    expect(isPureNavigationFilterGoal("Get the price range of wireless earphones")).toBe(false);
+  });
+
+  test("addedOffscreenText summarizes newly added off-viewport DOM lines on in-place AJAX updates", () => {
+    const before: Page = {
+      url: "http://admin.test/order/299",
+      text: "Order #299",
+      doc_text_sig: "100:aaaa",
+      doc_lines: ["Order #299", "Comments History"],
+    };
+    const after: Page = {
+      url: "http://admin.test/order/299",
+      text: "Order #299",
+      doc_text_sig: "140:bbbb",
+      doc_lines: ["Order #299", "Comments History", "Comment added: Refund approved"],
+    };
+    expect(addedOffscreenText(before, after)).toBe("Added off-viewport text: Comment added: Refund approved");
+    expect(addedOffscreenText(before, { ...after, text: "Changed viewport" })).toBeNull();
+    expect(addedOffscreenText(before, { ...after, url: "http://admin.test/order/300" })).toBeNull();
+    expect(addedOffscreenText(before, before)).toBeNull();
   });
 });

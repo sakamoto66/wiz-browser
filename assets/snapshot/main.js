@@ -25,15 +25,22 @@
   actMod.attachDuplicateContexts(marked);
   actMod.attachDuplicateContexts([...actions, ...beyond.map((entry) => entry.action)]);
   const lines = readMod.textLines();
-  // Whole-document visible text digest so AJAX updates below the fold or past TEXT_LIMIT still register as page changes.
+  // Whole-document visible text digest + bounded unique lines so off-viewport AJAX additions are detectable and reportable.
   let docChars = 0;
   let docHash = 2166136261;
+  const doc_lines = [];
+  const seenDocLines = new Set();
   for (const line of lines) {
     const v = line.value;
     docChars += v.length;
     for (let i = 0; i < v.length; i++) {
       docHash ^= v.charCodeAt(i);
       docHash = Math.imul(docHash, 16777619);
+    }
+    const trimmed = v.trim();
+    if (trimmed && !seenDocLines.has(trimmed)) {
+      seenDocLines.add(trimmed);
+      if (doc_lines.length < 250) doc_lines.push(trimmed.slice(0, 120));
     }
   }
   const doc_text_sig = `${docChars}:${(docHash >>> 0).toString(16)}`;
@@ -151,6 +158,7 @@
     actions: chosen,
     marker,
     doc_text_sig,
+    doc_lines,
     page_key,
     guards,
     omitted_actions,

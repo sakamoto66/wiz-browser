@@ -19,6 +19,7 @@ interface ScannedRow {
   price: number | null;
   storageGb: number | null;
   buttonText: string | null;
+  href?: string | null;
   pageUrl: string;
   scrollY: number;
   inFeatured: boolean;

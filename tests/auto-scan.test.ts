@@ -145,6 +145,19 @@ describe("auto-scan unit tests", () => {
     expect(refused.detail).toContain("disallowed");
   });
 
+  test("formatScannedList appends item href when present for downstream aux_extract inspection", async () => {
+    const { formatScannedList } = await import("../src/scans/auto-scan-rows.ts");
+    const list = formatScannedList(
+      [
+        { text: "Sony WH-1000XM5 $349.99", inFeatured: false, href: "http://shop.test/p1" },
+        { text: "Plain Row $10", inFeatured: false, href: null },
+      ],
+      true,
+      1,
+    );
+    expect(list.items).toEqual(["Sony WH-1000XM5 $349.99 [http://shop.test/p1]", "Plain Row $10"]);
+  });
+
   test("solveLowestPrice skips featured row and clicks lowest non-featured plan; solveCollectList fills & submits", async () => {
     let chosenBtn: string | null = null;
     let submitted: { fill: string; clicked: string } = { fill: "", clicked: "" };

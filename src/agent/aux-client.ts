@@ -187,6 +187,8 @@ export async function extractWithAuxLlm(
     "Rules:",
     "- Copy names, titles, numbers, dates, and quotes verbatim from the provided text. Never invent or guess.",
     "- Check ratings/scores carefully (e.g., 2 out of 5 stars means <= 2 stars).",
+    "- Exclude search noise or irrelevant items whose product category/type clearly does not match the goal's requested item.",
+    "- When items include URLs and required specifications (such as capacity, dimensions, or compatibility) are not stated in the listing text, list the top candidate titles with their exact URLs so the caller can inspect them.",
     "- Keep the output concise, complete, and structured as a plain list or JSON-like summary so the host can answer immediately without re-reading the page.",
     "- If the provided text does not contain the answer, respond exactly: NOT_FOUND_IN_SCAN",
   ].join("\n");

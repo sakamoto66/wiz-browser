@@ -140,6 +140,8 @@ test("readEntireList scans paginated e-commerce product grids and generic non-pr
     ["Budget Earbuds", 19.5],
     ["Sony WF-1000XM5 Earbuds", 279],
   ]);
+  expect(shopRes.list?.items[0]).toContain(`${base}/p1`);
+  expect(shopRes.list?.items[3]).toContain(`${base}/p4`);
 
   // 2. Non-list detail page with sidebar/breadcrumb `.item` chrome must NOT report a scannable list
   await browser.goto(`${base}/detail`);
