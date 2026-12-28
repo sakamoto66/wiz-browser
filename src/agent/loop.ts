@@ -94,12 +94,12 @@ export async function runAgent(
     return o;
   };
   const recoverStuck = async (reason: string): Promise<AgentResult | "retry"> => {
-    const av = handleVis(await runAuxVisualStuck(run, state, visCtx));
-    if (av.done) return av.done;
-    if (av.retry) return "retry";
     const v = await tryVision();
     if (v.done) return v.done;
     if (v.ok) return "retry";
+    const av = handleVis(await runAuxVisualStuck(run, state, visCtx));
+    if (av.done) return av.done;
+    if (av.retry) return "retry";
     const visualAns = await answerVisualQuestion(run, state, run.page);
     if (visualAns) return finalizeDone(run, state, "visual_goal_answer", { visual: visualAns });
     return run.finish(STUCK, reason);
@@ -205,12 +205,13 @@ export async function runAgent(
       run.bumpDecisions();
       if (usable.length > 34 && policy.scoreZones) candidates = await routeZonesIfLarge(run, usable, step);
       const doNotSubmit = DO_NOT_SUBMIT_RE.test(plan.goal);
+      const attemptHistory = run.history.filter((h) => (h.attempt ?? 1) === run.number);
       const reqA = {
         goal: plan.goal,
         page: run.page,
         facts,
         candidates,
-        history: run.history,
+        history: attemptHistory,
         values: plan.values ?? [],
       };
       const reqB = {

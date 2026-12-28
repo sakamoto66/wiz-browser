@@ -506,4 +506,163 @@ describe("aux-drilldown, aux-visual, and do-extract (opt-in Aux LLM)", () => {
     expect(ext.page_extract?.tables_file && existsSync(ext.page_extract.tables_file)).toBe(true);
     expect(ext.extracted).toContain("$42.50");
   });
+
+  test("recoverStuck tries native Jev Vision before aux_visual_read on vision_fallback", async () => {
+    process.env.WIZ_BROWSER_AUX_LLM = "1";
+    process.env.WIZ_BROWSER_AUX_VISION = "1";
+    process.env.OPENAI_API_KEY = "sk-test-stub";
+
+    const locatedTargets: string[] = [];
+    let clicked = false;
+    const page0: Page = {
+      url: "http://app.test/seats",
+      title: "Seats",
+      w: 1000,
+      h: 500,
+      unseen: { frames: 0, canvases: 1, objects: 0 },
+      actions: [{ kind: "click", label: "Zoom map" }],
+    };
+    const page1: Page = { ...page0, text: "Selected seat: B4" };
+    const browser: Actor = {
+      observe: async () => (clicked ? page1 : page0),
+      fresh: async () => true,
+      act: async (a) => {
+        if (a.kind === "click_box") clicked = true;
+      },
+      screenshotJpeg: async () => "AAAA",
+    };
+    const policy = {
+      name: "stub",
+      calls: [],
+      config: () => ({}),
+      perceive: async () =>
+        clicked
+          ? { goalDone: 1, hasBlocker: 0, scores: new Map(), destructive: new Map(), fillValue: null, confidence: 1 }
+          : {
+              goalDone: 0,
+              hasBlocker: 0,
+              scores: new Map([["A1", 1.2]]),
+              destructive: new Map(),
+              fillValue: null,
+              confidence: 0.3,
+            },
+      locateBox: async (_img: string, target: string) => {
+        locatedTargets.push(target);
+        return { visible: 0.95, box: { left: 0.5, right: 0.6, top: 0.4, bottom: 0.5 }, confidence: 0.85 };
+      },
+    } as unknown as Policy;
+
+    // Without needing external fetch (tryVision succeeds before aux_visual_read), the click lands cleanly.
+    const res = await runAgent(
+      browser,
+      policy,
+      { goal: "Select seat B4", values: [] },
+      new Recorder("/dev/null", () => false),
+      new Budget(10, 10),
+    );
+    expect(locatedTargets.length).toBe(1);
+    expect(locatedTargets[0]).toContain("Next UI control needed for goal: Select seat B4");
+    expect(clicked).toBe(true);
+    expect(res.outcome).toBe(GOAL_REPORTED);
+  });
+
+  test("runAgent filters perceive history to current attempt after restart", async () => {
+    const seenHistories: number[] = [];
+    const page: Page = {
+      url: "http://app.test/form",
+      title: "Form",
+      actions: [
+        { kind: "fill", label: "Code" },
+        { kind: "click", label: "Submit" },
+      ],
+    };
+    const browser: Actor = {
+      observe: async () => page,
+      fresh: async () => true,
+      act: async () => {},
+    };
+    const policy = {
+      name: "stub",
+      calls: [],
+      config: () => ({}),
+      perceive: async (req: { history: unknown[] }) => {
+        seenHistories.push(req.history.length);
+        return {
+          goalDone: 1,
+          hasBlocker: 0,
+          scores: new Map(),
+          destructive: new Map(),
+          fillValue: null,
+          confidence: 1,
+        };
+      },
+    } as unknown as Policy;
+
+    const priorHistory = [
+      { step: 1, attempt: 1, kind: "fill", operation: "FILL", action: "Code", text: "OLD", url: page.url },
+    ];
+    const res = await runAgent(
+      browser,
+      policy,
+      { goal: "Fill Code and Submit", values: [{ label: "Code", value: "AUD-7492-QM" }], attempt: 2 },
+      new Recorder("/dev/null", () => false),
+      new Budget(10, 10),
+      { history: priorHistory },
+    );
+    expect(res.outcome).toBe(GOAL_REPORTED);
+    expect(seenHistories).toEqual([0]);
+    expect(priorHistory.length).toBe(1);
+  });
+
+  test("do-extract preserves bottom tail of >45k char documents for aux_extract", async () => {
+    process.env.WIZ_BROWSER_AUX_LLM = "1";
+    process.env.OPENAI_API_KEY = "sk-test-stub";
+    const dir = tmpPath();
+    const state = { result_dir: dir, log: "/dev/null" } as unknown as session.State;
+    const longDoc = `${"Section 1 header\n".repeat(3200)}\nAppendix Final Code: AUD-7492-QM`;
+    let sentInput = "";
+    const captureFetch = (async (_url: unknown, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as { input?: string };
+      sentInput = String(body.input ?? "");
+      return new Response(
+        JSON.stringify({ output_text: "AUD-7492-QM", usage: { input_tokens: 100, output_tokens: 10 } }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }) as unknown as typeof fetch;
+
+    const driver = {
+      evaluate: async (expr: string) => ({
+        url: "http://app.test/handbook",
+        title: "Handbook",
+        ready: true,
+        busy: 0,
+        within_found: true,
+        unseen: { frames: 0, canvases: 0, objects: 0 },
+        notes: [],
+        items: expr.includes('"kind":"table"')
+          ? []
+          : [{ kind: "text", at: 1, region: "main", heading: "Handbook", shown: true, text: longDoc }],
+      }),
+    } as unknown as Parameters<typeof buildDeterministicPageExtract>[2];
+
+    const ext = await buildDeterministicPageExtract(
+      "s2",
+      state,
+      driver,
+      {
+        url: "http://app.test/handbook",
+        title: "Handbook",
+        text: longDoc.slice(0, 5000),
+        regions: [{ key: "main", shown_chars: 5000, text_chars: longDoc.length }],
+      },
+      {
+        goal: "Find the final audit confirmation code in the Appendix",
+        recorder: new Recorder("/dev/null", () => false),
+        fetchFn: captureFetch,
+      },
+    );
+    expect(sentInput).toContain("...(middle omitted)...");
+    expect(sentInput).toContain("AUD-7492-QM");
+    expect(ext.extracted).toContain("AUD-7492-QM");
+  });
 });

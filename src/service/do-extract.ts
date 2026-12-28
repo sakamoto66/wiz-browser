@@ -152,10 +152,14 @@ export async function buildDeterministicPageExtract(
 
   let extracted: string | undefined;
   if (aux && isAuxEnabled()) {
-    const combined = [tableFormatted ? `[TABLES]\n${tableFormatted}` : "", fullText ? `[PAGE TEXT]\n${fullText}` : ""]
+    const joined = [tableFormatted ? `[TABLES]\n${tableFormatted}` : "", fullText ? `[PAGE TEXT]\n${fullText}` : ""]
       .filter(Boolean)
-      .join("\n\n")
-      .slice(0, 30_000);
+      .join("\n\n");
+    const MAX_AUX_CHARS = 45_000;
+    const combined =
+      joined.length <= MAX_AUX_CHARS
+        ? joined
+        : `${joined.slice(0, 22_500)}\n\n...(middle omitted)...\n\n${joined.slice(-22_500)}`;
     const out = await extractWithAuxLlm(aux.goal, combined, aux.recorder, {
       signal: aux.signal,
       fetchFn: aux.fetchFn,

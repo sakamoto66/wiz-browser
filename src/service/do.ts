@@ -184,10 +184,16 @@ async function runAttempt(
     const res = await runJevLoop(state, attemptDeps);
     await noteLoopResult(state, res, attemptDeps);
     const drilldown = res.drilldown ? saveDoDrilldown(sid, state, res.drilldown, false) : undefined;
+    const EXTRACT_OUTCOMES = new Set<string>([
+      agent.GOAL_REPORTED,
+      agent.NEEDS_VALUE,
+      agent.STUCK,
+      agent.ATTEMPT_BUDGET,
+    ]);
     let page_extract: DoPageExtractResult | undefined;
     if (
       isAutoPageExtractEnabled() &&
-      res.outcome === agent.GOAL_REPORTED &&
+      EXTRACT_OUTCOMES.has(res.outcome) &&
       !drilldown &&
       !res.extracted &&
       !res.list &&
