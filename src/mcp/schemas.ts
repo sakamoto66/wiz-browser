@@ -72,6 +72,14 @@ export const MCP_TOOLS: Tool[] = [
         auth: { type: "string", description: "Saved login name for new session (confirm with user first)." },
         headed: { type: "boolean", description: "Show the Chrome window (required for human login/CAPTCHA)." },
         browser: { type: "string", description: "Browser name (built-in or from browsers.json)." },
+        aux: {
+          type: "string",
+          description: 'Auxiliary LLM model name from aux.json, or "off" to disable for this call.',
+        },
+        aux_vision: {
+          type: "string",
+          description: 'Auxiliary vision model name from aux.json (requires vision: true), or "off" to disable.',
+        },
         download_dir: { type: "string", description: "Save downloads here." },
         screenshots: { type: "boolean", description: "Save step PNG screenshots beside log (not sent to Jev)." },
         har: {

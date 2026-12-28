@@ -1,5 +1,6 @@
 /**
- * Opt-in auxiliary-LLM drilldown (`WIZ_BROWSER_AUX_LLM=1`): Plan -> Execute (Jev/Code GET crawl) -> Resolve.
+ * Opt-in auxiliary-LLM drilldown (configured via aux.json / WIZ_BROWSER_AUX / runtime `aux`):
+ * Plan -> Execute (Jev/Code GET crawl) -> Resolve.
  * Falls back to Jev-only `runJevAutoDrilldown` when the auxiliary LLM is disabled.
  * Defers drilldown on unsorted search results when the goal asks for cheapest/most-expensive/most-recent.
  */
@@ -60,6 +61,7 @@ async function planAuxDrilldown(
     `SAMPLE_ROWS:\n${sampleRows.map((r, i) => `${i + 1}. ${r}`).join("\n")}`,
   ].join("\n\n");
   const raw = await callAuxLlm("aux_drilldown_plan", instructions, input, run.recorder, {
+    ...run.aux,
     signal: run.signal,
     ...options,
   });
@@ -123,6 +125,7 @@ async function resolveAuxDrilldown(
     `DRILLDOWN_TSV:\n${tsvText.slice(0, MAX_TSV_CHARS)}`,
   ].join("\n\n");
   const raw = await callAuxLlm("aux_drilldown_resolve", instructions, input, run.recorder, {
+    ...run.aux,
     signal: run.signal,
     ...options,
   });
@@ -138,7 +141,8 @@ export async function runAuxAutoDrilldown(
   refuse?: ((a: Action) => string | null) | null,
   auxOptions: AuxOptions = {},
 ): Promise<{ done: AgentResult } | { reobserve: true } | null> {
-  if (!isAuxEnabled()) return runJevAutoDrilldown(run, state, step, allowedDomains, refuse);
+  const mergedAux: AuxOptions = { ...run.aux, ...auxOptions };
+  if (!isAuxEnabled(mergedAux, mergedAux.env)) return runJevAutoDrilldown(run, state, step, allowedDomains, refuse);
 
   const { browser, policy, plan, recorder } = run;
   const pageUrl = String(run.page.url ?? "");

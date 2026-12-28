@@ -1,16 +1,31 @@
-import { afterEach, describe, expect, test } from "vitest";
+// biome-ignore-all lint/suspicious/noTemplateCurlyInString: ${VAR} is aux.json syntax.
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, test, vi } from "vitest";
 import { generateValueWithAuxLuna, isAuxEnabled, withAuxListExtract } from "../src/agent/aux-luna.ts";
 import { Recorder } from "../src/core/metrics.ts";
 import type { Action } from "../src/core/types.ts";
+import { home } from "../src/core/workspace.ts";
 
-const savedEnv = { ...process.env };
-
-afterEach(() => {
-  for (const key of ["WIZ_BROWSER_AUX_LLM", "WIZ_BROWSER_AUX_MODEL", "WIZ_BROWSER_AUX_EFFORT", "OPENAI_API_KEY"]) {
-    if (savedEnv[key] === undefined) delete process.env[key];
-    else process.env[key] = savedEnv[key];
-  }
-});
+function writeDefaultLuna() {
+  mkdirSync(home(), { recursive: true });
+  writeFileSync(
+    join(home(), "aux.json"),
+    JSON.stringify({
+      default: "luna",
+      models: {
+        luna: {
+          protocol: "openai-responses",
+          model: "gpt-6-luna",
+          api_key: "${OPENAI_API_KEY}",
+          reasoning: "medium",
+          vision: true,
+        },
+      },
+    }),
+  );
+  vi.stubEnv("OPENAI_API_KEY", "test-key");
+}
 
 function stubResponses(outputText: string, ok = true, status = 200) {
   const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
@@ -31,17 +46,14 @@ function stubResponses(outputText: string, ok = true, status = 200) {
 const makeRecorder = () => new Recorder("/dev/null", () => false);
 
 describe("aux-luna opt-in gating", () => {
-  test("is disabled by default and requires both WIZ_BROWSER_AUX_LLM and OPENAI_API_KEY", () => {
-    expect(isAuxEnabled({})).toBe(false);
-    expect(isAuxEnabled({ OPENAI_API_KEY: "k" })).toBe(false);
-    expect(isAuxEnabled({ WIZ_BROWSER_AUX_LLM: "1" })).toBe(false);
-    expect(isAuxEnabled({ WIZ_BROWSER_AUX_LLM: "0", OPENAI_API_KEY: "k" })).toBe(false);
-    expect(isAuxEnabled({ WIZ_BROWSER_AUX_LLM: "1", OPENAI_API_KEY: "k" })).toBe(true);
-    expect(isAuxEnabled({ WIZ_BROWSER_AUX_LLM: "true", OPENAI_API_KEY: "k" })).toBe(true);
+  test("is disabled by default without aux.json, and enabled when aux.json sets default", () => {
+    expect(isAuxEnabled()).toBe(false);
+    writeDefaultLuna();
+    expect(isAuxEnabled()).toBe(true);
+    expect(isAuxEnabled({ aux: "off" })).toBe(false);
   });
 
   test("does not call fetch when disabled", async () => {
-    delete process.env.WIZ_BROWSER_AUX_LLM;
     const { fetchFn, calls } = stubResponses("value");
     const recorder = makeRecorder();
     const field: Action = { kind: "fill", label: "Search" };
@@ -53,11 +65,7 @@ describe("aux-luna opt-in gating", () => {
 
 describe("aux-luna value generation and extraction (stubbed fetch)", () => {
   test("sends Responses API request with configured model/effort and returns exact value", async () => {
-    process.env.WIZ_BROWSER_AUX_LLM = "1";
-    process.env.OPENAI_API_KEY = "test-key";
-    process.env.WIZ_BROWSER_AUX_MODEL = "gpt-6-luna";
-    process.env.WIZ_BROWSER_AUX_EFFORT = "medium";
-
+    writeDefaultLuna();
     const { fetchFn, calls } = stubResponses("usb wifi");
     const recorder = makeRecorder();
     const field: Action = { kind: "fill", label: "Search" };
@@ -72,8 +80,7 @@ describe("aux-luna value generation and extraction (stubbed fetch)", () => {
   });
 
   test("returns null on NONE, skips password and upload fields, and records errors", async () => {
-    process.env.WIZ_BROWSER_AUX_LLM = "1";
-    process.env.OPENAI_API_KEY = "test-key";
+    writeDefaultLuna();
     const recorder = makeRecorder();
     const { fetchFn, calls } = stubResponses("NONE");
 
@@ -96,8 +103,7 @@ describe("aux-luna value generation and extraction (stubbed fetch)", () => {
   });
 
   test("withAuxListExtract attaches scan completeness metadata for read_list/collect only", async () => {
-    process.env.WIZ_BROWSER_AUX_LLM = "1";
-    process.env.OPENAI_API_KEY = "test-key";
+    writeDefaultLuna();
     const recorder = makeRecorder();
     const { fetchFn, calls } = stubResponses("- Item A ($10)");
 

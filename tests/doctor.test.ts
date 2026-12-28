@@ -1,8 +1,11 @@
-import { mkdirSync } from "node:fs";
+// biome-ignore-all lint/suspicious/noTemplateCurlyInString: ${VAR} is aux.json syntax.
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { deps, FAILED, OK } from "../src/commands/context.ts";
 import { type DoctorReport, doctorProbes } from "../src/commands/doctor.ts";
+import { auxDoctorProbes } from "../src/commands/doctor-aux.ts";
+import { home } from "../src/core/workspace.ts";
 import { probes as chromeProbes } from "../src/engines/chrome.ts";
 import { shellProbe } from "../src/engines/headless-shell.ts";
 import * as auth from "../src/storage/auth.ts";
@@ -25,6 +28,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  auxDoctorProbes.fetchFn = undefined;
   vi.restoreAllMocks();
 });
 
@@ -55,6 +59,7 @@ test("doctor --json returns structured checks without leaking secrets", async ()
     "chrome",
     "headless_shell",
     "browsers",
+    "aux",
     "typesafe_api_key",
     "workspace",
   ]);
@@ -178,4 +183,49 @@ test("doctor warns about 1.0 names that 2.0 ignores, and stays READY", async () 
   expect(out).toContain("knowledge (move to memory/)");
   expect(out).not.toContain("/somewhere");
   expect(out).toContain("READY (1 warning)");
+});
+
+test("doctor checks aux.json and --aux NAME probes a configured model without printing secrets", async () => {
+  mkdirSync(home(), { recursive: true });
+  writeFileSync(
+    join(home(), "aux.json"),
+    JSON.stringify({
+      default: "luna",
+      default_vision: "luna",
+      models: {
+        luna: {
+          protocol: "openai-responses",
+          model: "gpt-6-luna",
+          api_key: "${AUX_TEST_SECRET}",
+          vision: true,
+        },
+      },
+    }),
+  );
+
+  // Missing env var warns on general doctor (still READY) and fails on --aux luna.
+  const warnRun = await cli("doctor", "--json");
+  expect(warnRun.code).toBe(OK);
+  const warnReport = JSON.parse(warnRun.out) as DoctorReport;
+  expect(warnReport.checks.find((c) => c.name === "aux")?.status).toBe("WARN");
+
+  // With env var set and stubbed probe fetch, --aux luna succeeds without leaking the key.
+  vi.stubEnv("AUX_TEST_SECRET", "sk_aux_never_print_me");
+  auxDoctorProbes.fetchFn = async () =>
+    new Response(JSON.stringify({ output_text: "OK", usage: { input_tokens: 8, output_tokens: 2 } }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  const okRun = await cli("doctor", "--aux", "luna", "--json");
+  expect(okRun.code).toBe(OK);
+  expect(okRun.out).not.toContain("sk_aux_never_print_me");
+  const okReport = JSON.parse(okRun.out) as DoctorReport;
+  expect(okReport.checks.find((c) => c.name === "aux")?.status).toBe("OK");
+  expect(okReport.checks.find((c) => c.name === "aux_probe")?.status).toBe("OK");
+
+  // Broken aux.json fails doctor.
+  writeFileSync(join(home(), "aux.json"), "{bad");
+  const badRun = await cli("doctor", "--json");
+  expect(badRun.code).toBe(FAILED);
+  expect((JSON.parse(badRun.out) as DoctorReport).checks.find((c) => c.name === "aux")?.status).toBe("FAIL");
 });

@@ -52,9 +52,7 @@ export function runEnv(job: Job, home: string, options: Options, task: TaskSourc
     "WIZ_BROWSER_STARTUP_MS",
     "WIZ_BROWSER_PLAN_KNOWLEDGE",
     "WIZ_BROWSER_MEMORY_SITE",
-    "WIZ_BROWSER_AUX_LLM",
-    "WIZ_BROWSER_AUX_MODEL",
-    "WIZ_BROWSER_AUX_EFFORT",
+    "WIZ_BROWSER_AUX",
     "WIZ_BROWSER_AUX_VISION",
     "WIZ_BROWSER_PAGE_EXTRACT",
   ]) {

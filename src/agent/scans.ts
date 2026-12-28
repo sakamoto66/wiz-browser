@@ -82,7 +82,7 @@ async function executeListScanMode(
     plan.goal,
     list.items,
     recorder,
-    { signal: run.signal },
+    { ...run.aux, signal: run.signal },
     list.complete,
   );
   run.throwIfAborted();

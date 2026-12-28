@@ -1,8 +1,8 @@
 /**
- * Opt-in auxiliary visual intelligence:
- * - Text-only Aux LLM (`WIZ_BROWSER_AUX_LLM=1`): `aux_replan` can direct Jev Vision via `vision_locate` (never raw coords).
- * - Multimodal Aux Vision (`WIZ_BROWSER_AUX_VISION=1`): inspects viewport JPEG via `input_image` for open-ended
- *   visual reading (OCR/charts/canvas) or crisp target naming, skipping already-decoded review/order sections.
+ * Opt-in auxiliary visual intelligence (configured via aux.json / WIZ_BROWSER_AUX / WIZ_BROWSER_AUX_VISION):
+ * - Text Aux LLM: `aux_replan` can direct Jev Vision via `vision_locate` (never raw coords).
+ * - Multimodal Aux Vision: inspects viewport JPEG for open-ended visual reading (OCR/charts/canvas) or crisp target
+ *   naming, skipping already-decoded review/order sections.
  */
 
 import type { Page } from "../core/types.ts";
@@ -50,7 +50,8 @@ async function inspectScreenWithAuxVision(
   question?: string,
   options: AuxOptions = {},
 ): Promise<AuxVisualVerdict | null> {
-  if (!isAuxVisionEnabled() || state.auxVisionCalls >= MAX_AUX_VISION_CALLS) return null;
+  const auxOpts: AuxOptions = { ...run.aux, signal: run.signal, ...options };
+  if (!isAuxVisionEnabled(auxOpts, auxOpts.env) || state.auxVisionCalls >= MAX_AUX_VISION_CALLS) return null;
   if (!run.browser.screenshotJpeg) return null;
 
   const jpeg = await run.browser.screenshotJpeg(70);
@@ -81,10 +82,7 @@ async function inspectScreenWithAuxVision(
     `DOM TEXT EXCERPT:\n${textSummary}`,
   ].join("\n\n");
 
-  const raw = await callAuxVisionLlm("aux_visual_read", instructions, textInput, jpeg, run.recorder, {
-    signal: run.signal,
-    ...options,
-  });
+  const raw = await callAuxVisionLlm("aux_visual_read", instructions, textInput, jpeg, run.recorder, auxOpts);
   run.throwIfAborted();
   if (!raw) return null;
 

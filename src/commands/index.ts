@@ -8,12 +8,17 @@ import type { CommandDef } from "./types.ts";
 const doctorCommand: CommandDef = {
   name: "doctor",
   spec: () => ({
-    help: "Check Node.js, Chrome, browsers.json, TYPESAFE_API_KEY, playbooks; --browser NAME tries a browser",
+    help: "Check Node.js, Chrome, browsers.json, aux.json, TYPESAFE_API_KEY, playbooks; --browser/--aux tries one",
     options: [
       {
         name: "browser",
         type: "string",
         help: "Start this browser (built-in or from browsers.json), try what it can do, and stop it",
+      },
+      {
+        name: "aux",
+        type: "string",
+        help: "Validate a model from aux.json and send a minimal live probe",
       },
       {
         name: "vision",
@@ -23,6 +28,7 @@ const doctorCommand: CommandDef = {
       },
       { name: "json", type: "boolean", default: false, help: "Output diagnostics as JSON" },
     ],
+    conflicts: [["browser", "aux"]],
   }),
   run: async (args) => (await import("./doctor.ts")).runDoctorCommand(args),
 };

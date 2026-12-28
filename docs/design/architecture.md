@@ -66,7 +66,7 @@ flowchart LR
 | `src/mcp/` | MCP サーバー、ツール定義（`schemas.ts`、`tools.ts`）、セッション用プロセス（`worker.ts`） |
 | `src/commands/` | CLI（`mcp`、`doctor`）と依存注入コンテキスト（`context.ts`） |
 | `src/service/` | ツールごとの処理（`do*.ts`、`verify.ts`、`inspect.ts`、`playbook.ts`、`session*.ts`）、自動ページ/表抽出（`do-extract.ts`）、知識注入 |
-| `src/agent/` | 3 層ループ（`loop.ts`、`attempt.ts`、`execute.ts`、`scans.ts`）、Layer 1（`facts/`、`state.ts`、`blur-verify.ts`）、Layer 3（`fast-path.ts`、`arbiter.ts`、`auto-drilldown.ts`、`auto-visual.ts`）、ガード・Vision・回復、既定オフの補助 LLM（`aux-client.ts`、`aux-luna.ts`、`aux-drilldown.ts`、`aux-visual.ts`） |
+| `src/agent/` | 3 層ループ（`loop.ts`、`attempt.ts`、`execute.ts`、`scans.ts`）、Layer 1（`facts/`、`state.ts`、`blur-verify.ts`）、Layer 3（`fast-path.ts`、`arbiter.ts`、`auto-drilldown.ts`、`auto-visual.ts`）、ガード・Vision・回復、既定オフの補助 LLM（`aux-config.ts`、`aux-protocols.ts`、`aux-client.ts`、`aux-luna.ts`、`aux-drilldown.ts`、`aux-visual.ts`） |
 | `src/policies/` | Jev 並列知覚（`perception.ts`、`jev.ts`、`jev-fit.ts`、`jev-client.ts`）、読み取り/詳細巡回/辞退の質問定義 |
 | `src/scans/` | 0-Jev 一覧走査（`auto-scan.ts`）、ページネーション付きセクション走査（`paginated-section.ts`）、一覧→詳細巡回（`drilldown*.ts`） |
 | `src/browser/`、`src/engines/`、`src/ipc/` | 観測と操作、ブラウザの起動と接続、CDP の中継 |
@@ -83,7 +83,7 @@ flowchart LR
 ### 外へ送るデータ
 
 - **Jev へ送るデータ**: `goal`、ホスト指示/ノート、承認済み `facts`、Layer 1 の `StepFacts`、候補一覧（最大 34 件）、画面本文の要約、操作履歴、ならびに視覚フォールバック・視覚質問/完了確認・`visual:` 検証時の表示範囲 JPEG。
-- **オプトイン補助 LLM（`WIZ_BROWSER_AUX_LLM=1`）へ送るデータ**: 値生成・抽出・停滞診断・詳細巡回計画/解決用のテキスト（さらに `WIZ_BROWSER_AUX_VISION=1` 併用時は `aux_visual_read` 用の表示範囲 JPEG）。
+- **オプトイン補助 LLM（`aux.json` / `WIZ_BROWSER_AUX` / `browser_do(aux)`）へ送るデータ**: 値生成・抽出・停滞診断・詳細巡回計画/解決用のテキスト（さらに `default_vision` / `WIZ_BROWSER_AUX_VISION` / `browser_do(aux_vision)` 有効時は `aux_visual_read` 用の表示範囲 JPEG）。`aux.json` の `${VAR}` 展開値は外部ログや状態に書かない。
 - **送らないデータ**: `password` 欄（`role === "password"` またはラベル/プレースホルダーがパスワードを示す欄）の値は読まず、Jev に送らない。保存ログイン（Cookie / `StorageState`）や環境変数の展開値も外部へ送らない。
 
 ## 設計の判断
@@ -93,7 +93,7 @@ flowchart LR
 | 1 コール即実行の 3 層ループ | ホストとの往復を削減し、Layer 1/3 で決定論処理できる操作を Jev なしで完結させるため | 毎回の計画往復必須化と項目リスト手書き |
 | 並列 `score`/`noul` 知覚＋2 段階ゾーンルーティング | 1 回の Jev 通信で完了判定・妨害判定・候補採点・危険操作リスク・入力値選択を同時に得られ、要素数が多いページも 34 候補へ絞れるため | 単一 `choice` 質問と候補全件の順次送信 |
 | Jev には候補キーとホスト値の番号のみ選ばせる | 観測外の要素や未承認の文字列を実行させないため | セレクタや自由文字列を生成させる |
-| wiz-browser は既定で LLM を持たない | 計画・回答組み立てはホストに任せ、サーバーは Jev と決定論コードだけで動く（`drilldown`・`visual`・`page_extract` も `browser_do` に内蔵）。`aux-*.ts`（`aux_value`・`aux_extract`・停滞時 `aux_replan`・`aux_drilldown`、および `WIZ_BROWSER_AUX_VISION=1` 併用時の `aux_visual_read`）は `WIZ_BROWSER_AUX_LLM=1` と `OPENAI_API_KEY` があるときだけのオプトインとする | 既定有効の補助 LLM や内蔵の代理ホスト |
+| wiz-browser は既定で LLM を持たない | 計画・回答組み立てはホストに任せ、サーバーは Jev と決定論コードだけで動く（`drilldown`・`visual`・`page_extract` も `browser_do` に内蔵）。`aux-*.ts`（`aux_value`・`aux_extract`・停滞時 `aux_replan`・`aux_drilldown`・`aux_visual_read`）は `aux.json`・環境変数（`WIZ_BROWSER_AUX` / `WIZ_BROWSER_AUX_VISION`）・実行時引数（`aux` / `aux_vision`）で明示設定したときだけのオプトインとし、重量 SDK を入れず `fetch` の 4 プロトコルアダプタで呼ぶ | 既定有効の補助 LLM や内蔵の代理ホスト、重量 AI SDK の同梱 |
 | 変更操作を再試行しない | 二重の予約や送信を防ぐ。結果が不確かなら `uncertain` で止める | 失敗時の自動リトライ |
 | `DONE` を成功の証拠にしない | モデル自身の申告だから。`checks`（コード/`visual:`）、ホスト判断、研究の `verify()` で確かめる | `DONE` だけで成功とみなす |
 | 接続を子プロセス（`worker.ts`）で持つ | ブラウザ用ライブラリの内部エラーがサーバーごと落とすのを防ぐ（[理由](browsers.md#設計の判断)） | サーバーが直接持つ |

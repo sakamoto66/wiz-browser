@@ -61,6 +61,7 @@ browser_do(
 | `mode`・`allow_controls` | `read_only` は何かを変えうる操作を拒否する。`allow_controls` はユーザーが承認したボタン名 |
 | `allow_domains` | ページを読み込んでよいホスト。[許可ドメイン](browsers.ja.md#許可ドメイン)を参照 |
 | `session`・`profile`・`auth`・`headed`・`browser` | セッションの指定と始め方。[セッションとログイン](configuration.ja.md#セッションとログイン)と[ブラウザ](browsers.ja.md)を参照 |
+| `aux`・`aux_vision` | 任意の補助 LLM / 視覚補助モデル名（`aux.json` の名前）、または今回だけ無効化する `"off"`。[補助モデル](configuration.ja.md#補助モデルauxjson)を参照 |
 | `download_dir`・`screenshots`・`har` | 保存するもの。[ファイル](#ファイル)と[ログ](configuration.ja.md#ログ)を参照 |
 
 ### ステータス
@@ -105,7 +106,7 @@ browser_do(
 
 ### Vision への切り替え
 
-通常の操作は DOM 構造だけで進み、画像は送りません。ページに不可視 canvas があり DOM 候補スコアが低い（`< 2.2`）とき、視覚依存のゴールで DOM スコアが低い（`< 1.8`）とき、または `stuck` で止まる直前に、画面の JPEG を1枚 Jev Vision（`locateBox`）に送って位置を探し `click_box` / `fill_box` を実行します（同じ URL で最大2回）。返された `box` 中心の DOM 要素を `inspectPoint` で調べてから操作するため、`read_only` は守られます。視覚ゴールでは完了前の視覚検証（`verifyVisualClaims`）や Yes/No 視覚回答（`askVisual` → `DoResult.visual`）も行います。オプトインの `WIZ_BROWSER_AUX_LLM=1` + `WIZ_BROWSER_AUX_VISION=1` 併用時は、補助 LLM が viewport JPEG からグラフや Canvas 内文字を自由読み取りしたり、Jev `locateBox` 向けの短い対象説明を生成したりできます。ホスト LLM に画像は届きません。
+通常の操作は DOM 構造だけで進み、画像は送りません。ページに不可視 canvas があり DOM 候補スコアが低い（`< 2.2`）とき、視覚依存のゴールで DOM スコアが低い（`< 1.8`）とき、または `stuck` で止まる直前に、画面の JPEG を1枚 Jev Vision（`locateBox`）に送って位置を探し `click_box` / `fill_box` を実行します（同じ URL で最大2回）。返された `box` 中心の DOM 要素を `inspectPoint` で調べてから操作するため、`read_only` は守られます。視覚ゴールでは完了前の視覚検証（`verifyVisualClaims`）や Yes/No 視覚回答（`askVisual` → `DoResult.visual`）も行います。`aux.json`・`WIZ_BROWSER_AUX_VISION`・`aux_vision` で補助 Vision モデルを有効にした場合は、viewport JPEG からグラフや Canvas 内文字を自由読み取りしたり、Jev `locateBox` 向けの短い対象説明を生成したりできます。ホスト LLM に画像は届きません。
 
 ## `browser_verify`
 
@@ -179,8 +180,8 @@ Layer 3 は、ページとゴールが条件に合う場合に 0-Jev で自動�
 
 - **一覧全体走査（`auto-scan`）**: 最安の項目を選ぶゴール（ほかの条件がないもの）か、条件に合う項目をすべて集めて回答を送るゴールかは、Jev が goal を読んで判断します（そういう一覧のあるページで、1 回の実行につき 1 回）。goal の言い回しには依存しません。ただし送信を禁じる goal では走査せず、空の回答は送りません。対象は静的テーブル・ARIA テーブル・カード・仮想スクロールリスト・無限スクロール・`Show more` / `Load more`・`Next page` ページネーション（最大 15 ページ）を走査します。すべてのスクロールとクリックは `observe` → `readOnly` 確認 → `fresh` → `act` を通ります。
 - **ページ送り付きセクション走査（`paginated-section`）**: ページ送り付きのカスタマーレビューや注文履歴テーブル（複数ページ走査後に 1 ページ目へ戻る）を `observe` → `readOnly` 確認 → `fresh` → `act` で走査します。汎用の `read_list` より優先して走るため、複数ページのレビューや注文が 1 ページ目で打ち切られません。
-- **自動一覧→詳細巡回（`auto-drilldown`）**: 詳細ページの参照が必要なリンク一覧（検索欄付きルートトップページは除外、最安/最新系でソート未適用時はソート後に先送り）に対し、同一オリジン（または `allow_domains`）の最大 20 件を読み取り専用 `GET` で巡回し、本人専用の一時フォルダへ TSV を書き出して `drilldown`（`file`・`columns`・`lines`・`preview`）を返します。オプトインの `WIZ_BROWSER_AUX_LLM=1` 有効時は、補助 LLM が `fields` や絞り込みを計画し、TSV から回答集約・訪問済み URL への自動遷移・次工程への事実注入まで完結します。
-- **自動ページ/表抽出（`page_extract`）**: `done` 時に本文が省略されているか構造化 `<table>` がある場合、全文テキスト／Markdown 表をセッション専用の一時フォルダへ保存し `page_extract` を返します（`WIZ_BROWSER_AUX_LLM=1` 有効時は `extracted` も生成。`WIZ_BROWSER_PAGE_EXTRACT=0` で無効化可）。
+- **自動一覧→詳細巡回（`auto-drilldown`）**: 詳細ページの参照が必要なリンク一覧（検索欄付きルートトップページは除外、最安/最新系でソート未適用時はソート後に先送り）に対し、同一オリジン（または `allow_domains`）の最大 20 件を読み取り専用 `GET` で巡回し、本人専用の一時フォルダへ TSV を書き出して `drilldown`（`file`・`columns`・`lines`・`preview`）を返します。`aux.json`・`WIZ_BROWSER_AUX`・`aux` で補助 LLM を有効にした場合は、`fields` や絞り込みを計画し、TSV から回答集約・訪問済み URL への自動遷移・次工程への事実注入まで完結します。
+- **自動ページ/表抽出（`page_extract`）**: `done` 時に本文が省略されているか構造化 `<table>` がある場合、全文テキスト／Markdown 表をセッション専用の一時フォルダへ保存し `page_extract` を返します（補助 LLM 有効時は `extracted` も生成。`WIZ_BROWSER_PAGE_EXTRACT=0` で無効化可）。
 
 ## タブ
 

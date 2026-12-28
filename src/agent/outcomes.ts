@@ -3,6 +3,7 @@
 import type { PageCheck, PointInfo } from "../browser/index.ts";
 import type { Downloaded, HistoryEntry, NormalizedBox, Page, ScannedListSummary } from "../core/types.ts";
 import type { DrilldownResult } from "../scans/drilldown/types.ts";
+import type { AuxSelection } from "./aux-config.ts";
 
 // Why the loop handed control back to the host agent.
 export const GOAL_REPORTED = "GOAL_REPORTED"; // Layer 2/3 reported goal done. Host checks the page; finish verifies.
@@ -94,6 +95,8 @@ export interface AgentOptions {
   allowedDomains?: string[] | null;
   screenshots?: boolean;
   signal?: AbortSignal;
+  /** Runtime auxiliary LLM / Vision model overrides (names from aux.json, or "off"). */
+  aux?: AuxSelection;
   /** Optional URL/DOM/visual checks evaluated before accepting GOAL_REPORTED. */
   verifyChecks?: (page: Page) => Promise<{ ok: boolean; failed: string[] }>;
 }

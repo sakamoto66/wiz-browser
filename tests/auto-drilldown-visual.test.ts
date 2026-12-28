@@ -3,8 +3,9 @@
  * and the 5 guard/priority fixes (all stubbed; zero live browser or external API calls).
  */
 
-import { existsSync, readFileSync } from "node:fs";
-import { afterEach, describe, expect, test } from "vitest";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, test, vi } from "vitest";
 import { Attempt } from "../src/agent/attempt.ts";
 import {
   drilldownCheckKey,
@@ -23,23 +24,32 @@ import { AgentState } from "../src/agent/state.ts";
 import { VisionFallback } from "../src/agent/vision-fallback.ts";
 import { Recorder } from "../src/core/metrics.ts";
 import type { Page, Plan, Policy } from "../src/core/types.ts";
+import { home } from "../src/core/workspace.ts";
 import { buildDeterministicPageExtract, isAutoPageExtractEnabled, saveDoDrilldown } from "../src/service/do-extract.ts";
 import type * as session from "../src/storage/session.ts";
 import { tmpPath } from "./helpers.ts";
 
-const savedEnv = {
-  WIZ_BROWSER_AUX_LLM: process.env.WIZ_BROWSER_AUX_LLM,
-  WIZ_BROWSER_AUX_VISION: process.env.WIZ_BROWSER_AUX_VISION,
-  WIZ_BROWSER_PAGE_EXTRACT: process.env.WIZ_BROWSER_PAGE_EXTRACT,
-  OPENAI_API_KEY: process.env.OPENAI_API_KEY,
-};
-
-afterEach(() => {
-  for (const [k, v] of Object.entries(savedEnv)) {
-    if (v === undefined) delete process.env[k];
-    else process.env[k] = v;
-  }
-});
+function enableAux(opts: { vision?: boolean } = {}) {
+  mkdirSync(home(), { recursive: true });
+  writeFileSync(
+    join(home(), "aux.json"),
+    JSON.stringify({
+      default: "luna",
+      ...(opts.vision ? { default_vision: "luna" } : {}),
+      models: {
+        luna: {
+          protocol: "openai-responses",
+          model: "gpt-6-luna",
+          api_key: "sk-test-stub",
+          reasoning: "medium",
+          vision: true,
+        },
+      },
+    }),
+  );
+  vi.stubEnv("WIZ_BROWSER_AUX", "");
+  vi.stubEnv("WIZ_BROWSER_AUX_VISION", "");
+}
 
 function stubFetch(replies: string[]): typeof fetch {
   let idx = 0;
@@ -296,8 +306,7 @@ describe("auto-visual & Fix #4/#5", () => {
 
 describe("aux-drilldown, aux-visual, and do-extract (opt-in Aux LLM)", () => {
   test("runAuxAutoDrilldown plans, crawls, and resolves grounded navigate_best URL", async () => {
-    process.env.WIZ_BROWSER_AUX_LLM = "1";
-    process.env.OPENAI_API_KEY = "sk-test-stub";
+    enableAux();
     const visited: string[] = [];
     let currentUrl = "http://shop.test/search?q=case";
     const browser: Actor = {
@@ -391,10 +400,8 @@ describe("aux-drilldown, aux-visual, and do-extract (opt-in Aux LLM)", () => {
     if (out && "done" in out) expect(out.done.extracted).toContain("Fits 40 cards");
   });
 
-  test("aux-visual: AUX_VISION=0 directs Jev locateBox; AUX_VISION=1 reads canvas answer", async () => {
-    process.env.WIZ_BROWSER_AUX_LLM = "1";
-    process.env.OPENAI_API_KEY = "sk-test-stub";
-    process.env.WIZ_BROWSER_AUX_VISION = "0";
+  test("aux-visual: vision off directs Jev locateBox; vision enabled reads canvas answer", async () => {
+    enableAux({ vision: false });
     expect(isAuxVisionEnabled()).toBe(false);
 
     const acted: unknown[] = [];
@@ -437,8 +444,8 @@ describe("aux-drilldown, aux-visual, and do-extract (opt-in Aux LLM)", () => {
     expect(rep.retry).toBe(true);
     expect(acted).toEqual([{ kind: "fill_box", text: "42" }]);
 
-    // Now enable WIZ_BROWSER_AUX_VISION=1 and verify answer + review-skipping guard
-    process.env.WIZ_BROWSER_AUX_VISION = "1";
+    // Now enable aux vision and verify answer + review-skipping guard
+    enableAux({ vision: true });
     expect(isAuxVisionEnabled()).toBe(true);
     const st = new AgentState();
     st.reviewsScanned = true;
@@ -458,8 +465,7 @@ describe("aux-drilldown, aux-visual, and do-extract (opt-in Aux LLM)", () => {
     expect(isAutoPageExtractEnabled({})).toBe(true);
     expect(isAutoPageExtractEnabled({ WIZ_BROWSER_PAGE_EXTRACT: "0" })).toBe(false);
 
-    process.env.WIZ_BROWSER_AUX_LLM = "1";
-    process.env.OPENAI_API_KEY = "sk-test-stub";
+    enableAux();
     const dir = tmpPath();
     const state = { result_dir: dir, log: "/dev/null" } as unknown as session.State;
     const ddSaved = saveDoDrilldown("s1", state, {
@@ -514,9 +520,7 @@ describe("aux-drilldown, aux-visual, and do-extract (opt-in Aux LLM)", () => {
   });
 
   test("recoverStuck tries native Jev Vision before aux_visual_read on vision_fallback", async () => {
-    process.env.WIZ_BROWSER_AUX_LLM = "1";
-    process.env.WIZ_BROWSER_AUX_VISION = "1";
-    process.env.OPENAI_API_KEY = "sk-test-stub";
+    enableAux({ vision: true });
 
     const locatedTargets: string[] = [];
     let clicked = false;
@@ -621,8 +625,7 @@ describe("aux-drilldown, aux-visual, and do-extract (opt-in Aux LLM)", () => {
   });
 
   test("do-extract preserves bottom tail of >45k char documents for aux_extract", async () => {
-    process.env.WIZ_BROWSER_AUX_LLM = "1";
-    process.env.OPENAI_API_KEY = "sk-test-stub";
+    enableAux();
     const dir = tmpPath();
     const state = { result_dir: dir, log: "/dev/null" } as unknown as session.State;
     const longDoc = `${"Section 1 header\n".repeat(3200)}\nAppendix Final Code: AUD-7492-QM`;
@@ -699,8 +702,7 @@ describe("aux-drilldown, aux-visual, and do-extract (opt-in Aux LLM)", () => {
   });
 
   test("aux-client enforces per-call timeout and returns null without throwing on timeout", async () => {
-    process.env.WIZ_BROWSER_AUX_LLM = "1";
-    process.env.OPENAI_API_KEY = "sk-test-stub";
+    enableAux();
     const hangingFetch = ((_url: unknown, init?: RequestInit) =>
       new Promise<Response>((_resolve, reject) => {
         init?.signal?.addEventListener("abort", () => reject(init.signal?.reason ?? new Error("aborted")));
@@ -713,9 +715,7 @@ describe("aux-drilldown, aux-visual, and do-extract (opt-in Aux LLM)", () => {
   });
 
   test("runAuxVisualStuck pushes recovery note on continue hint, caps at 2 calls, and stops immediately with 0 operable actions", async () => {
-    process.env.WIZ_BROWSER_AUX_LLM = "1";
-    process.env.WIZ_BROWSER_AUX_VISION = "1";
-    process.env.OPENAI_API_KEY = "sk-test-stub";
+    enableAux({ vision: true });
     const page: Page = {
       url: "http://shop.test/order/299",
       title: "Order",
@@ -777,8 +777,7 @@ describe("aux-drilldown, aux-visual, and do-extract (opt-in Aux LLM)", () => {
   });
 
   test("runAuxAutoDrilldown returns reobserve (not GOAL_REPORTED) when after !== answer and resolve fails", async () => {
-    process.env.WIZ_BROWSER_AUX_LLM = "1";
-    process.env.OPENAI_API_KEY = "sk-test-stub";
+    enableAux();
     let currentUrl = "http://admin.test/sales/order/";
     const browser: Actor = {
       observe: async () => ({ url: currentUrl, title: "Orders", actions: [] }),
