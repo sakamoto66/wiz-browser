@@ -1,7 +1,7 @@
 <div align="center">
   <img src="docs/media/icon.png" alt="wiz-browser icon" width="132" />
   <h1>wiz-browser</h1>
-  <p><strong>A browser MCP server for coding agents. Your agent plans and checks; Jev does the clicking.</strong></p>
+  <p><strong>A browser MCP server for coding agents. 1-call goal execution powered by a 3-layer Jev + deterministic engine.</strong></p>
   <p>
     English | <a href="README.ja.md">日本語</a>
   </p>
@@ -12,36 +12,36 @@
   </p>
 </div>
 
-**wiz-browser** gives your coding agent (**Claude Code**, **Antigravity**, **OpenAI Codex CLI**, **OpenCode**, **Pi**, or any MCP client) an isolated browser through **6 MCP tools**.
+**wiz-browser** gives your coding agent (**Claude Code**, **Antigravity**, **OpenAI Codex CLI**, **OpenCode**, **Pi**, or any MCP client) an isolated browser through **5 MCP tools**.
 
-Your agent writes a checklist of what must become true, supplies the values, and judges the result. **Jev** (TypeSafe's fast decision model) picks each operation on the page, so your agent's LLM does not spend tokens on every click, scroll, and screenshot.
+Your agent supplies the `goal`, starting `url` (or `playbook`), optional `values`, and optional `checks`. Inside `browser_do`, a **3-layer engine** runs immediately in **1 call**: deterministic pre-facts and `blur` verification (Layer 1), parallel Jev perception with 2-stage zone routing and on-demand Vision (Layer 2), and zero-Jev fast-path rules, list/section scanners and a deterministic arbiter (Layer 3). wiz-browser calls no LLM; control returns directly to your host agent whenever input or judgment is needed.
 
 > [!NOTE]
-> **Data sent externally:** The text, interactive elements, and (on visual fallback, numeric-guard checks, or visual Q&A/checks) viewport JPEG screenshots of pages operated by wiz-browser are sent to **Jev (the TypeSafe API)**, including signed-in pages when using a saved `profile` or `auth`. See [Safety and privacy](#safety-and-privacy).
+> **Data sent externally:** The text, interactive elements, and (on visual fallback or `visual` Q&A/checks) viewport JPEG screenshots of operated pages are sent to **Jev (the TypeSafe API)**, including signed-in pages when using a saved `profile` or `auth`. See [Safety and privacy](#safety-and-privacy).
 
 ---
 
 ## How it works
 
-1. Your agent calls `browser_do` with a goal and an address. wiz-browser opens the page and returns `needs_plan` with the fields it sees.
-2. Your agent sends a checklist and the values to enter.
-3. Jev works through the checklist until every item is done, or stops and says why.
-4. Your agent checks the result, changes the checklist if something is missing, and closes the session.
+1. Your agent calls `browser_do` with a `goal` and an address (plus optional `values`, `checks`, and `close: true`). wiz-browser opens the page, injects any matching approved playbook facts, and starts executing immediately in 1 call.
+2. Layer 1/3 handle deterministic facts, `blur` verification, fast-paths, and full list/review/order scans with 0 Jev calls; Layer 2 uses parallel `score`/`noul` Jev perception (with 2-stage zone routing on large pages and Vision fallback on canvases/unlabeled controls).
+3. When input or replanning is needed (`needs_value` / `stuck` / `needs_human`), wiz-browser pauses and returns control to your host agent to supply `values`, a `note`, or `human_done` and resume.
+4. Your agent checks the result (or passes `checks` inline) and closes the session (or uses `close: true` for one-shot completion).
 
 ## Key features
 
-- **Jev picks, code checks.** Jev chooses only among elements that are on the page and values your agent supplied. Code judges the conditions it can read, refuses unsafe operations, and stops loops.
-- **DOM first, Vision when needed.** If an element is not in the DOM (canvas, unlabeled icons), Jev looks at an image of the viewport. No images go to your agent's LLM.
+- **1-call execution, 3-layer control.** No mandatory planning round-trip or manual checklist authoring. Jev selects only from observed candidate keys and host values; code enforces safety guards, freshness, and stopping conditions.
+- **No extra LLM inside the server.** Planning, values, and final answers stay with your coding agent; wiz-browser runs only Jev and deterministic code.
+- **DOM first, Vision when needed.** Normal steps use structured DOM observation. If an element is on a canvas or unlabeled, Jev Vision locates it from a viewport JPEG. No images go to your agent's LLM.
 - **Approved playbooks.** Save steps and facts about a site as TOML, approve them, and share them through Git. Drafts are not used in normal runs.
 - **Your choice of browser.** Chrome works out of the box. Add other local or cloud browsers in `browsers.json`.
 - **Safe defaults.** Throwaway profile, no blind retries, `read_only` and `allow_domains` enforced in code.
 
-## The 6 MCP tools
+## The 5 MCP tools
 
 | Tool | What it does |
 | --- | --- |
-| `browser_do` | Work toward a goal through a checklist |
-| `browser_read` | Read a page, extract tables and lists, open each row's details, or ask about what is visible |
+| `browser_do` | Execute a browser goal immediately in 1 call (with automatic list-to-detail drilldown, page/table extract, Jev Vision, `values`, `checks`, and `close: true`) |
 | `browser_verify` | Check a page (`text:`, `no-text:`, `field:`, `count:`, `visual:`, ...) or a playbook's regression checks |
 | `browser_inspect` | Tabs, console, network, downloads |
 | `browser_playbook` | Save, approve, and record playbooks; list site memory |
@@ -55,8 +55,8 @@ The CLI has two commands: `wiz-browser mcp` starts the server, and `wiz-browser 
 | --- | --- |
 | [Usage guide](docs/guide/usage.md) | Delegate tasks, sign in, and fix common problems |
 | [Making sites easy to test automatically](docs/guide/site-testing.md) | Test your own site without stops, and handle `navigator.webdriver` |
-| [Moving from 1.0 to 2.0](docs/guide/migration-v2.md) | Update commands, browsers, and environment variables |
-| [Tools](docs/reference/tools.md) | Look up inputs, the checklist, and statuses |
+| [Moving from 1.0 to 2.0](docs/guide/migration-v2.md) | Update commands, browsers, and environment variables from 1.0 |
+| [Tools](docs/reference/tools.md) | Look up inputs, `checks`, and statuses |
 | [Playbooks](docs/reference/playbooks.md) | Write and share playbooks and site profiles |
 | [Browsers](docs/reference/browsers.md) | Add a browser, or use Windows Chrome from WSL |
 | [Configuration](docs/reference/configuration.md) | Look up files, sign-in, environment variables, and logs |
@@ -125,9 +125,9 @@ npx -y wiz-browser@latest doctor --vision # optional: verify Jev Vision box API 
 
 ## Safety and privacy
 
-- **What leaves your machine:** Text and interactive targets of operated pages, plus compressed viewport JPEG screenshots when visual fallback, numeric-guard checks, `mode: "visual"`, or `visual:` checks are used, are sent to **Jev (TypeSafe API)**.
+- **What leaves your machine:** Text and interactive targets of operated pages, plus compressed viewport JPEG screenshots when visual fallback, visual Q&A/done-gate, or `visual:` checks are used, are sent to **Jev (TypeSafe API)** (and to OpenAI Responses API only when opt-in `WIZ_BROWSER_AUX_LLM=1` / `WIZ_BROWSER_AUX_VISION=1` is enabled).
 - **Isolated profiles:** Throwaway temporary profiles by default (deleted on close). Saved profiles (`profile`) and saved logins (`auth`) are opt-in per run; everyday Chrome profiles are never touched.
-- **Credentials stay with you:** Passwords, 2FA codes, and CAPTCHAs are entered directly by you in a `headed: true` Chrome window (`needs_human`). Password field values are never read.
+- **Credentials stay with you:** Passwords, 2FA codes, and CAPTCHAs are entered directly by you in a `headed: true` Chrome window (`needs_human`). Password field values are never read or sent to Jev, and cookies/`StorageState` stay local.
 - **No blind mutation retries:** Changing actions check freshness immediately before executing and stop with `uncertain` if interrupted.
 - **Untrusted page content:** Page text, console output, and recordings are treated strictly as data, never instructions.
 - **Draft-before-approve:** Playbooks saved from sessions or recordings always start as `status = "draft"` with values redacted into `params` and are used in normal runs only after you approve them (`approve`).

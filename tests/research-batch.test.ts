@@ -34,12 +34,13 @@ import { redactedWriter, runAcpx, stopGroup } from "../research/batch/acpx-run.t
 import { CLAUDE_ADAPTER, claudeSettings } from "../research/batch/agents/claude/index.ts";
 import { CODEX_ADAPTER, CODEX_MCP_ENV_VARS } from "../research/batch/agents/codex/index.ts";
 import { pi, piDefaultModel } from "../research/batch/agents/pi/index.ts";
-import { AutoParallelController, parseMemAvailable, parsePsiSomeAvg10 } from "../research/batch/auto-parallel.ts";
+import { cleanCommit } from "../research/batch/commit.ts";
 import { defaults } from "../research/batch/deps.ts";
+import { AutoParallelController, parseMemAvailable, parsePsiSomeAvg10 } from "../research/batch/local/auto-parallel.ts";
+import { isLiveMcpLine, usageAndModel, waitForOpenMcpShutdown } from "../research/batch/local/runner.ts";
+import { SHARED_BROWSER_NAME, sharedBrowserConfig } from "../research/batch/local/shared-browser.ts";
 import { MAX_RUNNING, readBatches, register } from "../research/batch/registry.ts";
-import { cleanCommit, isLiveMcpLine, usageAndModel, waitForOpenMcpShutdown } from "../research/batch/runner.ts";
 import { runCleanOf, taskVerifiedOf } from "../research/batch/sessions.ts";
-import { SHARED_BROWSER_NAME, sharedBrowserConfig } from "../research/batch/shared-browser.ts";
 import type { Json, RunFile } from "../research/batch/types.ts";
 import { batch, type Deps, detectCallerAgent } from "../research/batch.ts";
 import { batchSessions } from "../research/batch-sessions.ts";
@@ -222,6 +223,24 @@ describe("research/batch.ts", () => {
     expect(host.calls[0].env.WIZ_BROWSER_MEMORY_USE).toBeUndefined();
   });
 
+  it("copies the caller's aux.json into each run's isolated WIZ_BROWSER_HOME", async () => {
+    const callerHome = tmpPath();
+    const auxContent = JSON.stringify({ default: "mini", models: { mini: { protocol: "openai-chat", model: "m" } } });
+    writeFileSync(join(callerHome, "aux.json"), auxContent);
+    const host = fake({ hotel_filter: true });
+    host.deps.env = { ...process.env, WIZ_BROWSER_HOME: callerHome };
+    await batch(args(tmpPath()), host.deps);
+    const copied = join(host.calls[0].home, "aux.json");
+    expect(existsSync(copied)).toBe(true);
+    expect(readFileSync(copied, "utf8")).toBe(auxContent);
+
+    const emptyHome = tmpPath();
+    const hostWithoutAux = fake({ hotel_filter: true });
+    hostWithoutAux.deps.env = { ...process.env, WIZ_BROWSER_HOME: emptyHome };
+    await batch(args(tmpPath()), hostWithoutAux.deps);
+    expect(existsSync(join(hostWithoutAux.calls[0].home, "aux.json"))).toBe(false);
+  });
+
   it("--memory cold records but does not offer site memory, and marks its lines", async () => {
     const host = fake({ hotel_filter: true });
     const out = tmpPath();
@@ -379,6 +398,8 @@ describe("research/batch.ts", () => {
   });
 
   it("gives the child every *_API_KEY and the Jev key, and no license key or caller session marker", async () => {
+    // The batch passes every *_API_KEY on, so the ones of the shell that runs the tests are dropped first.
+    for (const key of Object.keys(process.env)) if (key.endsWith("_API_KEY")) vi.stubEnv(key, undefined);
     vi.stubEnv("ANTHROPIC_API_KEY", "key-value-anthropic");
     vi.stubEnv("OPENAI_API_KEY", "key-value-openai");
     vi.stubEnv("GEMINI_API_KEY", "key-value-gemini");
@@ -1674,6 +1695,47 @@ describe("research/batch.ts", () => {
     expect(bookmarkResets).toBe(4);
   });
 
+  it("serializes gitlab tasks (single and multi-site) without --serial and warns on unused running containers", async () => {
+    const out = tmpPath();
+    const host = fake({});
+    const events: string[] = [];
+    const sitesByTask: Record<number, string[]> = {
+      0: ["reddit"],
+      11: ["gitlab"],
+      12: ["reddit", "gitlab"],
+    };
+    const deps: Deps = {
+      ...host.deps,
+      webarenaIds: () => [0, 11, 12],
+      webarenaTaskSites: (id) => sitesByTask[id] ?? [],
+      listRunningWebArenaSites: () => ["shopping", "reddit"],
+      out: (text) => {
+        if (
+          text.startsWith("NOTE:") ||
+          text.startsWith("WARNING:") ||
+          text.startsWith("RUN ") ||
+          text.startsWith("  webarena_")
+        ) {
+          events.push(text.trim());
+        }
+      },
+    };
+    await batch(["--webarena", "11,0,12", "--parallel", "2", "--model", "m", "--out", out], deps);
+    expect(events).toContain(
+      "WARNING: unused WebArena container(s) running (shopping); stop them to free RAM: node research/webarena.ts stop-site --unused --keep gitlab,reddit",
+    );
+    expect(events).toContain("NOTE: running gitlab tasks sequentially to avoid memory pressure on heavy containers");
+    const runOrder = events.filter((line) => line.startsWith("RUN ") || line.startsWith("webarena_"));
+    expect(runOrder).toEqual([
+      "RUN webarena_0 #1 (lean)",
+      "webarena_0 #1 status=done end_reason=run_end exit=0",
+      "RUN webarena_11 #1 (lean)",
+      "webarena_11 #1 status=done end_reason=run_end exit=0",
+      "RUN webarena_12 #1 (lean)",
+      "webarena_12 #1 status=done end_reason=run_end exit=0",
+    ]);
+  });
+
   it("logs WARNING and continues when resetWebArenaBookmarks returns null", async () => {
     const out = tmpPath();
     const host = fake({});
@@ -1766,6 +1828,22 @@ describe("research/batch.ts", () => {
     );
     expect(skippedCalls).toEqual([]);
     expect(withoutReset.output.some((line) => line.startsWith("RESET_SITE"))).toBe(false);
+
+    // Read-only static sites (wikipedia, map) are skipped during --reset-serial on multi-site tasks.
+    const multiOut = tmpPath();
+    const multi = fake({});
+    const multiResets: string[] = [];
+    await batch(["--webarena", "423", "--serial", "423", "--reset-serial", "--model", "m", "--out", multiOut], {
+      ...multi.deps,
+      webarenaTaskSites: () => ["gitlab", "wikipedia", "map"],
+      resetWebArenaSite: (site) => {
+        multiResets.push(site);
+      },
+    });
+    expect(multiResets).toEqual(["gitlab"]);
+    expect(multi.output).toContain("RESET_SITE site=gitlab");
+    expect(multi.output).not.toContain("RESET_SITE site=wikipedia");
+    expect(multi.output).not.toContain("RESET_SITE site=map");
   });
 
   it("stops the batch when resetWebArenaSite throws during --reset-serial and skips remaining serial runs", async () => {
@@ -2723,6 +2801,7 @@ describe("the clean check and the run copy", () => {
       "tests/t.ts",
       "AGENTS.md",
       "state/x.json",
+      "experiments/x.json",
       ".env",
       "pkg/.env.local",
       ".claude/settings.local.json",

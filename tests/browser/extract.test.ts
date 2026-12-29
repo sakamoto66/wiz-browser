@@ -147,6 +147,10 @@ test("a page that is still busy is INCONCLUSIVE stale, not a short table", async
 
 const FORMS = `
 <form method="get" action="#"><input name="q" aria-label="Search"><button>Find</button></form>
+<form action="/search"><input name="q" aria-label="Query"><button>Go</button></form>
+<form id="s"><input type="search" aria-label="Dest"><button type="submit">Find stays</button></form>
+<form id="answer"><input name="names" aria-label="Names"><button type="submit">Submit answer</button></form>
+<form action="#" onsubmit="return false"><input aria-label="Note"><button type="submit">Save note</button></form>
 <form method="post" action="#"><input aria-label="Name"><input type="password" aria-label="Pass"><button>Buy now</button></form>
 <form method="post"><button formmethod="get">Look</button></form>
 <button type="button">Show more</button><button type="button">Delete account</button>
@@ -161,6 +165,10 @@ test("the snapshot marks what a read-only session refuses, and only that", async
   const list = await actions();
   const change = (label: string) => list.find((a) => a.label === label)?.change ?? null;
   expect(change("Find")).toBeNull(); // a GET form
+  expect(change("Go")).toBeNull(); // plain GET form with action
+  expect(change("Find stays")).toBeNull(); // search form with input[type=search]
+  expect(change("Submit answer")).toBe("form"); // methodless, actionless JS form
+  expect(change("Save note")).toBe("form"); // onsubmit handler overrides implicit GET
   expect(change("Buy now")).toBe("form");
   expect(change("Look")).toBeNull(); // formmethod=get wins
   expect(list.some((a) => a.label === "Pass")).toBe(false); // a password field is never offered
@@ -177,6 +185,9 @@ test("read-only refuses by that mark, allows named buttons, and checks the label
     return action ? refusal(action, rule) : "missing";
   };
   expect(why("Find")).toBeNull();
+  expect(why("Find stays")).toBeNull();
+  expect(why("Submit answer")).toContain("submits a form");
+  expect(why("Save note")).toContain("submits a form");
   expect(why("Buy now")).toContain("submits a form");
   expect(why("Delete account")).toContain("button outside any form");
   expect(why("Show more")).toBeNull();

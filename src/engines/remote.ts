@@ -144,6 +144,7 @@ export function remoteEngine(name: string, def: RemoteDef): Engine {
         view,
         viewport: state.viewport ?? null,
         har: state.har?.path ?? null,
+        harSkipStatic: Boolean(state.har?.skipStatic),
         downloadDir: state.download_dir ?? null,
         downloadStaging: stagingOf(def, state),
         sessionId,

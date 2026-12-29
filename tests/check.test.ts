@@ -55,6 +55,16 @@ describe("evaluate", () => {
     const curly = page({ text: "What’s on your “mind”?" });
     expect(check('text:What\'s on your "mind"?', curly).verdict).toBe("PASS");
   });
+  it("text: hints field: when text is missing from page body but matches a form field value", () => {
+    const resWhole = check("text:SAVE10");
+    expect(resWhole.verdict).toBe("FAIL");
+    expect(resWhole.evidence).toContain('field "クーポン"');
+    expect(resWhole.evidence).toContain("field:クーポン=");
+    const long = page({ scroll: { y: 0, height: 2000 } });
+    const resPartial = check("text:SAVE10", long);
+    expect(resPartial).toMatchObject({ verdict: "INCONCLUSIVE", reason: "not_visible" });
+    expect(resPartial.evidence).toContain("field:クーポン=");
+  });
   it("no-text: found is FAIL; absent is PASS only when the whole page was seen", () => {
     expect(check("no-text:合計").verdict).toBe("FAIL");
     expect(check("no-text:エラー").verdict).toBe("PASS");

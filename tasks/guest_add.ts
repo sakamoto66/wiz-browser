@@ -17,10 +17,11 @@ export const GOAL =
 
 export const SCRIPT: ScriptStep[] = [
   { operation: "CLICK", label: "Add guest" },
-  { operation: "CLICK", label: "Add guest" },
-  { operation: "CLICK", label: "Add guest" },
   { operation: "CLICK", label: "Confirm RSVP" },
 ];
+
+// The goal asks for three presses of Add guest; after the first the code presses the rest, without a script step.
+export const ASKS = ["times_3"];
 
 export function startUrl(root: string): string {
   return pathToFileURL(join(root, "tasks", "fixtures", "guest_add.html")).href;

@@ -6,7 +6,8 @@ import { join } from "node:path";
 import { expect, test, vi } from "vitest";
 import { type Actor, Budget, READ_ONLY, runAgent } from "../src/agent/index.ts";
 import { Recorder } from "../src/core/metrics.ts";
-import { Decision, type Page, type Plan, PolicyError } from "../src/core/types.ts";
+import type { Page, PerceptionRequest, Plan, Policy } from "../src/core/types.ts";
+import { PolicyError } from "../src/core/types.ts";
 import { type Fetch, JevPolicy } from "../src/policies/jev.ts";
 import { validateBox } from "../src/policies/jev-client.ts";
 import { SiteMemory } from "../src/storage/memory.ts";
@@ -122,12 +123,13 @@ test("JevPolicy.verifyVisualClaims maps noul scores to MET / NOT_MET / UNKNOWN",
   expect(map.get("Tiny icon")?.verdict).toBe("UNKNOWN");
 });
 
-test("runAgent triggers VisionFallback on NOT_VISIBLE, clicks box center, and records visual landmark", async () => {
+test("runAgent triggers VisionFallback on unseen canvas with low DOM confidence, clicks box center, and records visual landmark", async () => {
   const dir = mkdtempSync(join(tmpdir(), "wiz-browser-vision-"));
   const recorder = new Recorder(join(dir, "run.jsonl"));
   const memory = new SiteMemory(join(dir, "mem"));
   let clicked: Record<string, unknown> | null = null;
   let stateText = "Seat map (canvas)";
+  let done = false;
 
   const browser: Actor = {
     observe: async () =>
@@ -138,25 +140,34 @@ test("runAgent triggers VisionFallback on NOT_VISIBLE, clicks box center, and re
         marker: [stateText],
         w: 1000,
         h: 500,
+        status: { kind: "ready", unseen: { canvases: done ? 0 : 1, frames: 0, objects: 0 } },
         actions: [],
       }) as Page,
     fresh: async () => true,
     act: async (action) => {
       clicked = action;
       stateText = "Seat B4 selected";
+      done = true;
     },
     screenshotJpeg: async () => "FAKE_JPEG",
     inspectPoint: async () => ({ tag: "canvas", role: "", label: "Seat B4", change: null }),
   };
 
   let calls = 0;
-  const policy = {
+  const policy: Policy = {
     name: "stub",
     calls: [],
     config: () => ({ chooser: "stub" }),
-    choose: async () => {
+    perceive: async (req: PerceptionRequest) => {
       calls++;
-      return calls === 1 ? new Decision("NOT_VISIBLE", null, { wanted: "Seat B4" }) : new Decision("DONE");
+      return {
+        goalDone: calls === 1 ? 0 : 0.95,
+        hasBlocker: 0,
+        scores: new Map(req.candidates.map((c) => [c.key, 0])),
+        destructive: new Map(),
+        fillValue: null,
+        confidence: 0.9,
+      };
     },
     locateBox: async () => ({
       visible: 0.95,
@@ -178,7 +189,15 @@ test("VisionFallback enforces read-only refusal when inspectPoint finds a mutati
   const dir = mkdtempSync(join(tmpdir(), "wiz-browser-vision-ro-"));
   const recorder = new Recorder(join(dir, "run.jsonl"));
   const browser: Actor = {
-    observe: async () => ({ url: "https://shop.test/pay", title: "Pay", text: "Pay", w: 1000, h: 500, actions: [] }),
+    observe: async () => ({
+      url: "https://shop.test/pay",
+      title: "Pay",
+      text: "Pay",
+      w: 1000,
+      h: 500,
+      status: { kind: "ready", unseen: { canvases: 1, frames: 0, objects: 0 } },
+      actions: [],
+    }),
     fresh: async () => true,
     act: async () => {
       throw new Error("must not act in read-only");
@@ -186,11 +205,18 @@ test("VisionFallback enforces read-only refusal when inspectPoint finds a mutati
     screenshotJpeg: async () => "FAKE_JPEG",
     inspectPoint: async () => ({ tag: "button", role: "button", label: "Buy Now", change: "form" }),
   };
-  const policy = {
+  const policy: Policy = {
     name: "stub",
     calls: [],
     config: () => ({ chooser: "stub" }),
-    choose: async () => new Decision("NOT_VISIBLE", null, { wanted: "Buy Now" }),
+    perceive: async (req: PerceptionRequest) => ({
+      goalDone: 0,
+      hasBlocker: 0,
+      scores: new Map(req.candidates.map((c) => [c.key, 0])),
+      destructive: new Map(),
+      fillValue: null,
+      confidence: 0.9,
+    }),
     locateBox: async () => ({
       visible: 0.95,
       box: { top: 0.5, bottom: 0.6, left: 0.5, right: 0.6 },
@@ -205,23 +231,10 @@ test("VisionFallback enforces read-only refusal when inspectPoint finds a mutati
   expect(result.detail).toContain("Buy Now");
 });
 
-test("JevPolicy.verifyClaims and selectBlocks parse structured Jev answers", async () => {
+test("JevPolicy.selectBlocks parses structured Jev answers", async () => {
   vi.stubEnv("TYPESAFE_API_KEY", "test-key");
   const page: Page = { url: "https://shop.test/", title: "Shop", text: "Order confirmed #42", actions: [] };
   const plan: Plan = { goal: "Confirm order", values: [] };
-
-  const pVerify = new JevPolicy({
-    fetch: fakeFetch({
-      model: "jev-latest",
-      answers: {
-        claim_1: { choice: "MET", probabilities: { MET: 0.9, NOT_MET: 0.05, UNKNOWN: 0.05 }, confidence: 0.9 },
-        claim_2: { choice: "NOT_MET", probabilities: { MET: 0.1, NOT_MET: 0.8, UNKNOWN: 0.1 }, confidence: 0.8 },
-      },
-    }).fetch,
-  });
-  const verdicts = await pVerify.verifyClaims(page, plan, ["Order confirmed", "Receipt downloaded"]);
-  expect(verdicts.get("Order confirmed")).toBe("MET");
-  expect(verdicts.get("Receipt downloaded")).toBe("NOT_MET");
 
   const pBlocks = new JevPolicy({
     fetch: fakeFetch({

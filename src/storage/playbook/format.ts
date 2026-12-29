@@ -7,6 +7,19 @@ import { pathToFileURL } from "node:url";
 import { parse as parseToml } from "smol-toml";
 import { PlaybookError } from "../../core/errors.ts";
 import { isLocalHostname } from "../../core/hosts.ts";
+import {
+  type PlaybookKind,
+  type PlaybookOutput,
+  type PlaybookStep,
+  parseKind,
+  parseOutput,
+  parseSteps,
+  stepParamTexts,
+  stepToSummary,
+} from "./steps.ts";
+
+export type { PlaybookKind, PlaybookOutput, PlaybookStep, PlaybookStepInput } from "./steps.ts";
+export { parseSteps, stepToSummary } from "./steps.ts";
 
 type PlaybookStatus = "draft" | "approved";
 export type PlaybookMode = "normal" | "read_only";
@@ -33,6 +46,8 @@ export interface SiteProfile {
   /** Explicit host allowlist enforced during navigation (opt-in security boundary). */
   allowed_domains: string[];
   viewport?: string;
+  focus?: string[];
+  skip?: string[];
   login?: SiteLogin;
   pages: SitePage[];
   facts: string[];
@@ -50,6 +65,7 @@ export type SiteSpec = Omit<SiteProfile, "scope" | "path" | "baseDir" | "digest"
 export interface Playbook {
   id: string;
   title: string;
+  kind: PlaybookKind;
   status: PlaybookStatus;
   /** Hostnames used for auto-matching (inferred from start_url if omitted; never enforced as allowed_domains). */
   domains: string[];
@@ -59,8 +75,12 @@ export interface Playbook {
   mode: PlaybookMode;
   facts: string[];
   params: Record<string, string>;
+  /** Human-readable step summaries (derived from `step_specs`). */
   steps: string[];
+  /** Canonical structured steps (supports Layer 3 Fast-Path, `[person]` human gates, and per-step checks). */
+  step_specs: PlaybookStep[];
   checks: string[];
+  output?: PlaybookOutput;
   viewport?: string;
   focus?: string[];
   skip?: string[];
@@ -78,8 +98,13 @@ export interface PlaybookCheckRecord {
   results: Record<string, "PASS" | "FAIL" | "INCONCLUSIVE">;
 }
 
-export type PlaybookSpec = Omit<Playbook, "scope" | "path" | "baseDir" | "digest" | "allowed_domains"> & {
+export type PlaybookSpec = Omit<
+  Playbook,
+  "scope" | "path" | "baseDir" | "digest" | "allowed_domains" | "kind" | "step_specs"
+> & {
   allowed_domains?: string[];
+  kind?: PlaybookKind;
+  step_specs?: PlaybookStep[];
 };
 
 const VALID_ID = /^[a-z0-9][a-z0-9/_-]{0,80}$/i;
@@ -170,10 +195,13 @@ export function assertScopeAllowsLocations(scope: PlaybookScope, urls: string[],
   }
 }
 
-/** Returns unique `{param}` keys referenced in a playbook's title, start_url, or steps. */
-export function requiredParams(pb: Pick<Playbook, "title" | "start_url" | "steps">): string[] {
+/** Returns unique `{param}` keys referenced in a playbook's title, start_url, steps, or checks. */
+export function requiredParams(
+  pb: Pick<Playbook, "title" | "start_url" | "steps"> & { step_specs?: PlaybookStep[] },
+): string[] {
   const keys = new Set<string>();
-  for (const text of [pb.start_url, pb.title, ...pb.steps]) {
+  const stepTexts = pb.step_specs?.length ? pb.step_specs.flatMap(stepParamTexts) : pb.steps;
+  for (const text of [pb.start_url, pb.title, ...stepTexts]) {
     if (!text) continue;
     for (const match of text.matchAll(PARAM_PLACEHOLDER)) {
       if (match[1]) keys.add(match[1]);
@@ -242,9 +270,12 @@ export function parsePlaybookFile(
     const allowed_domains = stringArray(parsed.allowed_domains);
     const focus = stringArray(parsed.focus);
     const skip = stringArray(parsed.skip);
+    const step_specs = parseSteps(parsed.steps);
+    const output = parseOutput(parsed.output);
     return {
       id,
       title: typeof parsed.title === "string" && parsed.title.trim() ? parsed.title.trim() : id,
+      kind: parseKind(parsed.kind),
       status,
       domains,
       allowed_domains,
@@ -252,8 +283,10 @@ export function parsePlaybookFile(
       mode,
       facts: stringArray(parsed.facts),
       params: stringMap(parsed.params),
-      steps: stringArray(parsed.steps),
+      steps: step_specs.map(stepToSummary),
+      step_specs,
       checks: stringArray(parsed.checks),
+      ...(output ? { output } : {}),
       ...(typeof parsed.viewport === "string" && parsed.viewport.trim() ? { viewport: parsed.viewport.trim() } : {}),
       ...(focus.length ? { focus } : {}),
       ...(skip.length ? { skip } : {}),
@@ -285,6 +318,8 @@ export function parseSiteFile(
       ? explicitDomains
       : inferHostsFromUrls([base_url, ...pages.map((p) => p.url)]);
     const allowed_domains = stringArray(parsed.allowed_domains);
+    const focus = stringArray(parsed.focus);
+    const skip = stringArray(parsed.skip);
     const login = parseLogin(parsed.login);
     return {
       site,
@@ -295,6 +330,8 @@ export function parseSiteFile(
       domains,
       allowed_domains,
       ...(typeof parsed.viewport === "string" && parsed.viewport.trim() ? { viewport: parsed.viewport.trim() } : {}),
+      ...(focus.length ? { focus } : {}),
+      ...(skip.length ? { skip } : {}),
       ...(login ? { login } : {}),
       pages,
       facts: stringArray(parsed.facts),
@@ -314,66 +351,4 @@ export function fillParams(text: string, params: Record<string, string>): string
     if (!(key in params)) throw new Error(`Missing required playbook parameter: ${key}`);
     return params[key];
   });
-}
-
-function tomlString(value: string): string {
-  return JSON.stringify(value);
-}
-
-function pushTomlArray(lines: string[], key: string, values: string[], leadingBlank = false): void {
-  if (!values.length) return;
-  if (leadingBlank) lines.push("");
-  lines.push(`${key} = [`);
-  for (const v of values) lines.push(`  ${tomlString(v)},`);
-  lines.push("]");
-}
-
-/** Serializes a Playbook into clean, human-editable, Git-diffable TOML. */
-export function serializePlaybook(spec: PlaybookSpec): string {
-  const lines: string[] = [
-    `id = ${tomlString(spec.id)}`,
-    `title = ${tomlString(spec.title)}`,
-    `status = ${tomlString(spec.status)}`,
-  ];
-  if (spec.domains.length) lines.push(`domains = [${spec.domains.map(tomlString).join(", ")}]`);
-  if (spec.allowed_domains?.length) {
-    lines.push(`allowed_domains = [${spec.allowed_domains.map(tomlString).join(", ")}]`);
-  }
-  if (spec.start_url) lines.push(`start_url = ${tomlString(spec.start_url)}`);
-  if (spec.mode !== "normal") lines.push(`mode = ${tomlString(spec.mode)}`);
-  if (spec.viewport) lines.push(`viewport = ${tomlString(spec.viewport)}`);
-  if (spec.focus?.length) lines.push(`focus = [${spec.focus.map(tomlString).join(", ")}]`);
-  if (spec.skip?.length) lines.push(`skip = [${spec.skip.map(tomlString).join(", ")}]`);
-  pushTomlArray(lines, "facts", spec.facts);
-  pushTomlArray(lines, "steps", spec.steps, true);
-  pushTomlArray(lines, "checks", spec.checks, true);
-  const paramKeys = Object.keys(spec.params);
-  if (paramKeys.length) {
-    lines.push("", "[params]");
-    for (const k of paramKeys) lines.push(`${k} = ${tomlString(spec.params[k])}`);
-  }
-  return `${lines.join("\n")}\n`;
-}
-
-/** Serializes a SiteProfile into clean, human-editable, Git-diffable TOML (top-level keys before tables). */
-export function serializeSite(spec: SiteSpec): string {
-  const lines: string[] = [`site = ${tomlString(spec.site)}`, `title = ${tomlString(spec.title)}`];
-  if (spec.description) lines.push(`description = ${tomlString(spec.description)}`);
-  lines.push(`status = ${tomlString(spec.status)}`);
-  if (spec.base_url) lines.push(`base_url = ${tomlString(spec.base_url)}`);
-  if (spec.domains.length) lines.push(`domains = [${spec.domains.map(tomlString).join(", ")}]`);
-  if (spec.allowed_domains?.length) {
-    lines.push(`allowed_domains = [${spec.allowed_domains.map(tomlString).join(", ")}]`);
-  }
-  if (spec.viewport) lines.push(`viewport = ${tomlString(spec.viewport)}`);
-  pushTomlArray(lines, "facts", spec.facts, true);
-  if (spec.login) {
-    lines.push("", "[login]", `required = ${spec.login.required ? "true" : "false"}`);
-    if (spec.login.url) lines.push(`url = ${tomlString(spec.login.url)}`);
-  }
-  for (const page of spec.pages) {
-    lines.push("", "[[pages]]", `url = ${tomlString(page.url)}`);
-    if (page.purpose) lines.push(`purpose = ${tomlString(page.purpose)}`);
-  }
-  return `${lines.join("\n")}\n`;
 }

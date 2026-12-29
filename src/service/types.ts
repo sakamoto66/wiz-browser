@@ -3,8 +3,9 @@
  * Both the MCP server (`src/mcp/`) and the 9-command CLI (`src/commands/`) call directly into `src/service/`.
  */
 
-import type { ChecklistReport, Item } from "../core/types.ts";
+import type { PlaybookStepTrace, ScannedListSummary } from "../core/types.ts";
 import type { Format as ExtractFormat, Kind as ExtractKind, Rows as ExtractRows } from "../extract/index.ts";
+import type { PlaybookKind } from "../storage/playbook.ts";
 
 export type {
   CheckItemResult,
@@ -12,6 +13,8 @@ export type {
   InspectResult,
   InspectWhat,
   PlaybookAction,
+  PlaybookBatchItemResult,
+  PlaybookBatchSummary,
   PlaybookInput,
   PlaybookResult,
   SessionAction,
@@ -21,9 +24,9 @@ export type {
   VerifyResult,
 } from "./types-ops.ts";
 
-import type { RunReview } from "./types-ops.ts";
+import type { CheckItemResult, RunReview } from "./types-ops.ts";
 
-/** What the host agent reads before it writes or corrects a checklist (src/service/knowledge.ts). */
+/** Approved site facts injected into Jev and returned to the host agent after stops (src/service/knowledge.ts). */
 export interface SiteKnowledge {
   facts?: string[];
   note: string;
@@ -34,21 +37,8 @@ export type SessionMode = "normal" | "read_only";
 export interface DoInput {
   goal?: string;
   url?: string;
-  /**
-   * Set by the MCP dispatch layer (not part of the MCP schema): a new session's first MCP call
-   * always pauses at needs_plan after opening the page, so the host writes the checklist from
-   * the opened page. Direct service/CLI callers do not set this.
-   */
-  via_mcp?: boolean;
-  /** The host agent's checklist. With a checklist, the attempt works toward those items instead of ordered steps. */
-  checklist?: Item[];
-  /** Explicit completion of host/human items after their work is done; Jev cannot set these. */
-  completed_items?: string[];
-  /**
-   * Delta edits to the session checklist (or to `checklist` when both are given): exempt/remove delete
-   * by id, upsert replaces by id in place or appends. Lets a replan resend only what changed.
-   */
-  checklist_edits?: { upsert?: Item[]; exempt?: string[]; remove?: string[] };
+  /** Optional deterministic DOM or `visual:` checks evaluated before reporting `done`. */
+  checks?: string[];
   values?: Record<string, string>;
   files?: Record<string, string>;
   playbook?: string;
@@ -70,6 +60,10 @@ export interface DoInput {
   headed?: boolean;
   /** A browser name: a built-in or one from browsers.json. */
   browser?: string;
+  /** Auxiliary LLM model name from aux.json, or "off" to disable for this call. */
+  aux?: string;
+  /** Auxiliary vision model name from aux.json (requires vision: true), or "off" to disable for this call. */
+  aux_vision?: string;
   note?: string;
   /** A fact about this kind of page worth keeping for later runs (a format, a quirk). Saved to site memory; `note` is not. */
   lesson?: string;
@@ -80,8 +74,6 @@ export interface DoInput {
 
 export type DoStatus =
   | "done"
-  | "needs_plan"
-  | "plan_invalid"
   | "needs_value"
   | "needs_human"
   | "escalate"
@@ -92,6 +84,39 @@ export type DoStatus =
   | "budget"
   | "jev_failed"
   | "error";
+
+export interface DoDrilldownResult {
+  matched: number;
+  visited: number;
+  notes: string[];
+  file: string;
+  columns: string[];
+  lines: number;
+  preview: string[];
+}
+
+export interface DoPageExtractResult {
+  file?: string;
+  tables_file?: string;
+  table_rows?: number;
+  preview: string;
+  notes: string[];
+}
+
+export interface DoPlaybookStats {
+  steps_total: number;
+  fast_path_steps: number;
+  jev_fallback_steps: number;
+  human_steps: number;
+  jev_calls: number;
+  elapsed_ms: number;
+}
+
+export interface DoTrialDiagnostics {
+  steps: PlaybookStepTrace[];
+  jev_calls: number;
+  skip_candidates: string[];
+}
 
 export interface DoResult {
   /** Playbooks and site profiles left out of this run because they cannot be read, `allowed_domains` included. */
@@ -110,44 +135,46 @@ export interface DoResult {
     why?: string;
     field?: Record<string, unknown>;
     fields?: Record<string, unknown>[];
-    pending_items?: string[];
   };
-  compared?: Record<string, unknown>;
-  collected?: Record<string, unknown>;
-  checklist?: ChecklistReport;
   /**
    * What changed since the previous browser_do return on this session. When the page text is
    * unchanged it is omitted from this return (`text`/`elements` absent) and was already sent before.
    */
   delta?: {
-    checklist_newly_done?: string[];
     page_url_changed: boolean;
     page_text_changed: boolean;
     text_unchanged?: boolean;
   };
-  /** A new session's page and field list, sent with `needs_plan` so the host agent can write items. */
-  plan_request?: {
-    goal: string;
-    url: string;
-    title: string;
-    fields: Record<string, unknown>[];
-    format: string[];
-    /** List-shape evidence detected deterministically from the opened page, for writing enumeration items. */
-    page_evidence?: {
-      scrollable: boolean;
-      pagination_controls: string[];
-      terminal_markers: string[];
-      visible_actions: number;
-    };
-    /** A starting checklist skeleton for whole-list goals; the host edits, exempts, or replaces it freely. */
-    suggested_items?: Item[];
-    /** The approved facts for this page. */
-    site_knowledge?: SiteKnowledge;
-  };
   /** After a stop: the facts for the page it stopped on. */
   site_knowledge?: SiteKnowledge;
+  /** Full deduplicated items from a read-only Layer 3 list scan (across scrolls, virtual rows, load-more, or pages). */
+  list?: ScannedListSummary;
+  /** Automatic list-to-detail drilldown summary (TSV file path + preview). */
+  drilldown?: DoDrilldownResult;
+  /** Jev Vision Yes/No answer when the goal asks a visual question. */
+  visual?: { answer: boolean | string; confidence: number; noul?: number };
+  /** Deterministic page text / table file extraction when truncated or tabular. */
+  page_extract?: DoPageExtractResult;
+  /** Extracted answer produced by the optional opt-in auxiliary LLM after a scan or visual read. */
+  extracted?: string;
   matched_playbook?: string;
   matched_site?: string;
+  /** Suggested approved Playbook id when no `playbook` was explicitly specified. */
+  suggested_playbook?: string;
+  /** Playbook kind (`"workflow"` or `"e2e"`). */
+  kind?: PlaybookKind;
+  /** True when inline / Playbook `checks` all passed. */
+  verified?: boolean;
+  /** Detailed check verdicts when Playbook checks ran. */
+  checks?: CheckItemResult[];
+  /** Regression status when an `e2e` / checked Playbook ran. */
+  regression?: "ACCEPT" | "REJECT" | "NO REGRESSION" | "REGRESSION" | "NOT CONFIRMED";
+  /** Structured values extracted according to the Playbook's `[output]` spec. */
+  output?: Record<string, unknown>;
+  /** Execution stats for Playbook runs (Fast-Path vs Jev fallback counts). */
+  stats?: DoPlaybookStats;
+  /** Tuning diagnostics returned during `allow_draft: true` trial runs. */
+  trial_diagnostics?: DoTrialDiagnostics;
   signals_count?: number;
   closed?: boolean;
   log?: string;

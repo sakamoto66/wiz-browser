@@ -64,7 +64,7 @@ export async function openAttachedBrowser(
     }
     await tabs.findPlaceholder(context);
     if (options.har) {
-      await startHar(context, options.har); // Before anything is asked for.
+      await startHar(context, options.har, options.harSkipStatic); // Before anything is asked for.
       harStarted = true;
     }
     const none = options.newTabIfNone && tabs.openTabs(context).length === 0;

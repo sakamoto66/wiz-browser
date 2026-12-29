@@ -168,7 +168,11 @@ function loadSecretHarness(elements: FakeInput[]) {
 describe("snapshot secret masking", () => {
   test("masks cleartext values of secret-classified inputs in actions, formFieldsKey and guard", () => {
     const otp = makeInput({ attrs: { autocomplete: "one-time-code" }, label: "Code", value: "123456" });
-    const card = makeInput({ attrs: { autocomplete: "cc-number" }, label: "Number", value: "4111-1111" });
+    const card = makeInput({
+      attrs: { autocomplete: "cc-number", "aria-haspopup": "listbox" },
+      label: "Number",
+      value: "4111-1111",
+    });
     const apiKey = makeInput({ name: "api_key", label: "Key", value: "sk-live-secret" });
     const maskedCss = makeInput({ name: "code_box", label: "Box", value: "9999", textSecurity: "disc" });
     const emptySecret = makeInput({ name: "api_key", label: "Empty Key", value: "" });
@@ -179,15 +183,15 @@ describe("snapshot secret masking", () => {
 
     const valuesByLabel = (label: string) => collected.filter((a) => a.label === label).map((a) => a.value);
     expect(valuesByLabel("Code")).toEqual(["<redacted>"]);
-    expect(valuesByLabel("Open Code")).toEqual(["<redacted>"]);
+    expect(valuesByLabel("Open Code")).toEqual([]);
     expect(valuesByLabel("Number")).toEqual(["<redacted>"]);
     expect(valuesByLabel("Open Number")).toEqual(["<redacted>"]);
     expect(valuesByLabel("Key")).toEqual(["<redacted>"]);
-    expect(valuesByLabel("Open Key")).toEqual(["<redacted>"]);
+    expect(valuesByLabel("Open Key")).toEqual([]);
     expect(valuesByLabel("Box")).toEqual(["<redacted>"]);
     expect(valuesByLabel("Empty Key")).toEqual([""]);
     expect(valuesByLabel("City")).toEqual(["Tokyo"]);
-    expect(valuesByLabel("Open City")).toEqual(["Tokyo"]);
+    expect(valuesByLabel("Open City")).toEqual([]);
 
     const keys = freshness.formFieldsKey();
     expect(keys.map((row) => row[1])).toEqual(["<redacted>", "<redacted>", "<redacted>", "<redacted>", "", "Tokyo"]);
@@ -210,7 +214,7 @@ describe("snapshot secret masking", () => {
     pw.value = "s3cr3t";
 
     const next = harness.snapshot();
-    expect(next.actions.collectActions().map((a) => a.value)).toEqual(["<redacted>", "<redacted>"]);
+    expect(next.actions.collectActions().map((a) => a.value)).toEqual(["<redacted>"]);
     expect(next.freshness.formFieldsKey().map((row) => row[1])).toEqual(["<redacted>"]);
     const guardFn = next.state.guard as (el: FakeInput) => unknown[];
     expect(guardFn(pw)[3]).toBe("<redacted>");
@@ -227,7 +231,7 @@ describe("snapshot secret masking", () => {
     pw.value = "s3cr3t";
 
     const next = harness.snapshot();
-    expect(next.actions.collectActions().map((a) => a.value)).toEqual(["<redacted>", "<redacted>"]);
+    expect(next.actions.collectActions().map((a) => a.value)).toEqual(["<redacted>"]);
     expect(next.freshness.formFieldsKey().map((row) => row[1])).toEqual(["<redacted>"]);
     const guardFn = next.state.guard as (el: FakeInput) => unknown[];
     expect(guardFn(pw)[3]).toBe("<redacted>");
@@ -237,7 +241,7 @@ describe("snapshot secret masking", () => {
     const upperCard = makeInput({ attrs: { autocomplete: "CC-NUMBER" }, label: "Number", value: "4111-1111" });
     const { actions, freshness, state } = loadSecretHarness([upperCard]);
 
-    expect(actions.collectActions().map((a) => a.value)).toEqual(["<redacted>", "<redacted>"]);
+    expect(actions.collectActions().map((a) => a.value)).toEqual(["<redacted>"]);
     expect(freshness.formFieldsKey().map((row) => row[1])).toEqual(["<redacted>"]);
     const guardFn = state.guard as (el: FakeInput) => unknown[];
     expect(guardFn(upperCard)[3]).toBe("<redacted>");

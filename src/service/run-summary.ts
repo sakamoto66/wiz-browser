@@ -48,8 +48,8 @@ function summarize(log: string, events: Event[]): RunSummary {
   const steps = of("step");
   const calls = of("call");
   const inputs = of("host_input");
-  const stops = of("host_reply").filter((event) => !["GOAL_REPORTED", "NEEDS_PLAN"].includes(event.outcome));
-  const replans = inputs.filter((event) => event.checklist_edits || event.note);
+  const stops = of("host_reply").filter((event) => event.outcome !== "GOAL_REPORTED");
+  const replans = inputs.filter((event) => Boolean(event.note));
   const playbook = of("run_start")[0]?.playbook ?? inputs.find((event) => event.playbook)?.playbook;
   return {
     log,
@@ -61,8 +61,7 @@ function summarize(log: string, events: Event[]): RunSummary {
     jev_input_tokens: calls.reduce((sum, event) => sum + (Number(event.input_tokens) || 0), 0),
     stops: stops.slice(0, ROWS_SHOWN).map((event) => ({ outcome: short(event.outcome), detail: short(event.detail) })),
     replans: replans.slice(0, ROWS_SHOWN).map((event) => ({
-      ...(event.checklist_edits ? { checklist_edits: short(JSON.stringify(event.checklist_edits)) } : {}),
-      ...(event.note ? { note: short(event.note) } : {}),
+      note: short(event.note),
     })),
   };
 }

@@ -3,7 +3,7 @@
 import { relative } from "node:path";
 import { DEFAULT_AGENT } from "./agents/index.ts";
 import type { ArmName } from "./browser-arms.ts";
-import { cleanCommit } from "./runner.ts";
+import { cleanCommit } from "./commit.ts";
 import { jsonLines } from "./shared.ts";
 import type { Queued } from "./state.ts";
 import { sourceFor } from "./tasks/index.ts";
@@ -18,6 +18,7 @@ export function checkResults(
   playbooksArm: string,
   sharedBrowser: boolean,
   arms: boolean,
+  executor: string,
   deps: Deps,
 ) {
   if (!relative(process.cwd(), out).startsWith("..")) {
@@ -57,7 +58,18 @@ export function checkResults(
   if (existing.some((row) => (row.arm !== undefined) !== arms)) {
     throw new Error(`${results} has runs ${arms ? "without" : "with"} --arms. Use a new --out.`);
   }
+  // A local row carries no executor, so rows written before --remote existed still resume.
+  if (existing.some((row) => (row.executor ?? "local") !== executor)) {
+    throw new Error(`${results} has a run that was not made by ${executor}. Use a new --out.`);
+  }
   return { commit, existing };
+}
+
+/** The runs still to make, in the three queues they are started from. */
+export interface Plan {
+  queued: Queued[];
+  exclusiveQueued: Queued[];
+  later: Queued[];
 }
 
 /** Splits the runs into done, parallel-safe, exclusive non-serial, and --serial runs. */

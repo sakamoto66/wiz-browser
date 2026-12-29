@@ -1,7 +1,7 @@
 (C, nodes, dom, el, reg, sec) => {
   const { state, nodeId } = nodes;
-  const { walkDeep, closestDeep, flatParent } = dom;
-  const { regionOf, actionRegions } = reg;
+  const { walkDeep, queryAllDeep, closestDeep, flatParent, deepElementFromPoint } = dom;
+  const { regionOf, actionRegions, viewing, decide } = reg;
 
   const centerOf = (rect) => ({ x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 });
   const centerInViewport = (rect) => {
@@ -12,28 +12,109 @@
   // The element has a role and a nonempty box.
   const isTarget = (element, role, rect) => {
     if (!role || rect.width <= 0 || rect.height <= 0) return false;
+    if (el.isVisuallyHidden?.(element) && rect.width <= 1 && rect.height <= 1) return false;
     // A grid cell that holds a button is acted on through the button.
     return !(role === "gridcell" && element.querySelector('button,[role="button"]'));
   };
 
-  // What a read-only session needs to refuse: non-GET form submits, or buttons outside forms.
+  const TOKEN_CLOSE_CLASS_RE =
+    /(?:^|[\s_-])(?:token|chip|tag|pill|choice)[_-]?(?:close|remove|delete)\b|select2-selection__choice__remove/i;
+  const TOKEN_CONTAINER_SELECTOR =
+    '.gl-token,.select2-selection__choice,[class*="gl-token"],[class*="token-item" i],[class*="chip" i],[class*="tag-item" i]';
+  const AVATAR_CLOSE_RE = /^avatar\s+(.+?)\s+(?:close|remove|delete)$/i;
+  const CLOSE_ONLY_RE = /^(?:close|remove|delete|×|✕|✖|x)$/i;
+  const TRAILING_CLOSE_RE = /\s+(?:close|remove|delete|×|✕|✖)$/i;
+  const NON_CHIP_CONTAINER_SELECTOR =
+    'dialog,[role="dialog"],[role="alertdialog"],[aria-modal="true"],.modal,.alert,.toast,.banner';
+
+  const tokenRemoveLabel = (element, role, rawLabel) => {
+    if (["textbox", "searchbox", "spinbutton", "combobox"].includes(role)) return null;
+    const flat = el.squash(rawLabel, 120);
+    const avatarMatch = AVATAR_CLOSE_RE.exec(flat);
+    if (avatarMatch) return `Remove selected: ${avatarMatch[1].trim()}`;
+
+    const cls = typeof element.className === "string" ? element.className : "";
+    const testId = element.getAttribute("data-testid") || "";
+    const isExplicitClose = TOKEN_CLOSE_CLASS_RE.test(cls) || TOKEN_CLOSE_CLASS_RE.test(testId);
+    const parentEl = flatParent(element);
+    const parentChip = parentEl instanceof Element ? closestDeep(parentEl, TOKEN_CONTAINER_SELECTOR) : null;
+    const validParentChip = parentChip && !parentChip.matches(NON_CHIP_CONTAINER_SELECTOR);
+
+    if (isExplicitClose || (validParentChip && CLOSE_ONLY_RE.test(flat))) {
+      const container = validParentChip ? parentChip : element.parentElement;
+      const rawChipText = container ? el.squash(el.accessibleName(container), 100) : "";
+      const cleaned = rawChipText
+        .replace(/^avatar\s+/i, "")
+        .replace(TRAILING_CLOSE_RE, "")
+        .trim();
+      return cleaned ? `Remove selected: ${cleaned}` : "Remove selected item";
+    }
+    const selfChip = element.matches(TOKEN_CONTAINER_SELECTOR) && !element.matches(NON_CHIP_CONTAINER_SELECTOR);
+    if (
+      selfChip &&
+      TRAILING_CLOSE_RE.test(flat) &&
+      element.querySelector('[aria-label="Close" i],[aria-label="Remove" i],[class*="close" i],[class*="remove" i]')
+    ) {
+      const cleaned = flat
+        .replace(/^avatar\s+/i, "")
+        .replace(TRAILING_CLOSE_RE, "")
+        .trim();
+      if (cleaned) return `Remove selected: ${cleaned}`;
+    }
+    return null;
+  };
+
+  // What a read-only session needs to refuse: non-GET form submits (including methodless JS forms with no action
+  // and no search role/input), or buttons outside forms.
   const changeOf = (element, role) => {
     const form = element.form || null;
     if (form && element.matches(C.SUBMIT_SELECTOR)) {
-      const method = String(element.getAttribute("formmethod") || form.getAttribute("method") || "get").toLowerCase();
-      return method === "get" ? null : "form";
+      const rawMethod = element.getAttribute("formmethod") || form.getAttribute("method");
+      if (rawMethod) return rawMethod.toLowerCase() === "get" ? null : "form";
+      const hasAction = Boolean(element.getAttribute("formaction") || form.getAttribute("action"));
+      const hasOnSubmit = form.hasAttribute("onsubmit");
+      const isSearch = Boolean(
+        form.matches("[role='search'],search") ||
+          form.closest("[role='search'],search") ||
+          form.querySelector('input[type="search"]'),
+      );
+      return (hasAction && !hasOnSubmit) || isSearch ? null : "form";
     }
     if (role === "button" && !element.matches("summary,a[href]")) return "control";
     return null;
   };
 
+  const IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp|svg|bmp|ico|avif)$/i;
+  const linkDestHint = (element) => {
+    if (element.tagName !== "A") return null;
+    const raw = (element.getAttribute("href") || "").trim();
+    if (!raw || raw.startsWith("#") || /^(javascript|mailto|tel):/i.test(raw)) return null;
+    try {
+      const target = new URL(raw, location.href);
+      if (target.protocol !== "http:" && target.protocol !== "https:") return null;
+      if (target.origin !== location.origin) return { ext: target.hostname };
+      if (IMAGE_EXT_RE.test(target.pathname)) return { media: "image" };
+      if (/\.pdf$/i.test(target.pathname)) return { media: "pdf" };
+    } catch {
+      return null;
+    }
+    return null;
+  };
+
   const baseAction = (element, role, rect) => {
+    const rawLabel = el.accessibleName(element) || role;
+    const chipRemove = tokenRemoveLabel(element, role, rawLabel);
     const base = {
       node: nodeId(element),
       role,
-      label: el.accessibleName(element) || role,
+      label: chipRemove || rawLabel,
       rect: { x: rect.x, y: rect.y, w: rect.width, h: rect.height },
     };
+    if (chipRemove) base.token_remove = true;
+    if (el.isCodeEditorInput(element)) base.code_editor = true;
+    const dest = linkDestHint(element);
+    if (dest?.ext) base.ext = dest.ext;
+    if (dest?.media) base.media = dest.media;
     for (const key of ["checked", "selected", "expanded"]) {
       const value = element.getAttribute(`aria-${key}`);
       if (value !== null) base[key] = value;
@@ -102,7 +183,26 @@
     return hints;
   };
 
-  // A fill for editable fields (plus a click to open them), otherwise a click (plus hover on submenu triggers).
+  const OPEN_CLICK_INPUT_TYPES = new Set(["date", "datetime-local", "month", "time", "week"]);
+  const OPEN_CLICK_CONTAINER_SELECTOR =
+    '[role="combobox"],.select2,.select2-container,[class*="datepicker" i],[class*="date-picker" i],[class*="autocomplete" i],[class*="token-selector" i],[class*="dropdown" i]';
+
+  // Only editable widgets that can open a picker/listbox on click need a duplicate "Open <label>" click action.
+  const needsOpenClick = (element, role) => {
+    if (role === "combobox" || OPEN_CLICK_INPUT_TYPES.has(element.type)) return true;
+    if (
+      element.hasAttribute?.("aria-haspopup") ||
+      element.hasAttribute?.("aria-autocomplete") ||
+      element.hasAttribute?.("aria-controls") ||
+      element.hasAttribute?.("aria-owns") ||
+      element.hasAttribute?.("list")
+    ) {
+      return true;
+    }
+    return Boolean(closestDeep(element, OPEN_CLICK_CONTAINER_SELECTOR));
+  };
+
+  // A fill for editable fields (plus a click to open picker/combobox fields), otherwise a click (plus hover on submenu triggers).
   const otherActions = (element, role, base) => {
     if (el.isFileInput(element)) return [{ ...base, kind: "upload" }];
     const editable = el.isEditable(element, role);
@@ -110,15 +210,34 @@
     if ("value" in element) value = String(element.value);
     // biome-ignore lint/performance/useDomNodeTextContent: rendered text (excludes hidden CSS) is required for editable/combobox values.
     else if (element.isContentEditable || role === "combobox") value = element.innerText.trim();
+    if (base.code_editor && !value) {
+      const editor = closestDeep(element, C.CODE_EDITOR_SELECTOR);
+      const surface = editor?.querySelector?.(C.CODE_EDITOR_SURFACE_SELECTOR);
+      if (surface) {
+        // biome-ignore lint/performance/useDomNodeTextContent: rendered code-editor lines exclude hidden styling/markers.
+        value = surface.innerText
+          .replace(/\u00a0/g, " ")
+          .trim()
+          .slice(0, 500);
+      }
+    }
     if (sec?.isSecret(element, el.accessibleName(element))) value = sec.maskValue(value);
     const hinted = editable ? { ...base, ...formatHints(element, base.label) } : base;
     const actions = [{ ...hinted, kind: editable ? "fill" : "click", value }];
-    if (editable) actions.push({ ...hinted, kind: "click", value, label: `Open ${base.label}` });
-    else if (isHoverTrigger(element, role)) actions.push({ ...base, kind: "hover", value: "" });
+    if (editable && !base.code_editor && needsOpenClick(element, role)) {
+      actions.push({ ...hinted, kind: "click", value, label: `Open ${base.label}` });
+    } else if (!editable && isHoverTrigger(element, role)) {
+      actions.push({ ...base, kind: "hover", value: "" });
+    }
     return actions;
   };
 
   const resolveElementBox = (element, file) => {
+    // Code editors keep their real <textarea> 0x0/1x1 or offscreen even when opacity=1; always use the editor surface box.
+    if (element.tagName === "TEXTAREA") {
+      const editorRect = el.codeEditorBox(element);
+      if (editorRect) return { rect: editorRect, hidden: null };
+    }
     if (el.isVisible(element)) return { rect: element.getBoundingClientRect(), hidden: null };
     if (file) {
       const hidden = el.fileTrigger(element);
@@ -127,7 +246,6 @@
     if (el.isToggleInput(element) && !closestDeep(element, C.HIDDEN_SELECTOR)) {
       return { rect: el.labelBoxOf(element), hidden: null };
     }
-    if (element.tagName === "TEXTAREA") return { rect: el.codeEditorBox(element), hidden: null };
     return null;
   };
 
@@ -270,5 +388,93 @@
     return out;
   };
 
-  return { collectActions, attachDuplicateContexts, takeCapped, beyond };
+  const DIALOG_SELECTOR = 'dialog[open],[role="dialog"],[role="alertdialog"],[aria-modal="true"]';
+  const safeMatchesModal = (d) => {
+    try {
+      return d.tagName === "DIALOG" && d.matches(":modal");
+    } catch {
+      return false;
+    }
+  };
+  const isBackdropLayer = (elNode) => {
+    for (let cur = elNode; cur instanceof Element && cur.tagName !== "BODY"; cur = flatParent(cur)) {
+      if (getComputedStyle(cur).position === "fixed") {
+        const r = cur.getBoundingClientRect();
+        if (r.width >= innerWidth * 0.7 && r.height >= innerHeight * 0.7) return true;
+      }
+    }
+    return false;
+  };
+
+  const scopeToActiveDialogs = (actions) => {
+    const openDialogs = queryAllDeep(DIALOG_SELECTOR).filter(
+      (d) => el.isVisible(d) && el.boxOf(d) && (!viewing || decide(regionOf(d)).view !== "skip"),
+    );
+    if (!openDialogs.length) return { actions, activeDialogs: [] };
+
+    const actionDialogOf = (action) => {
+      const element = state.nodes.get(action.node);
+      if (!element) return null;
+      return (
+        openDialogs.find((d) => d === element || d.contains(element) || closestDeep(element, DIALOG_SELECTOR) === d) ||
+        null
+      );
+    };
+
+    const withActions = new Set();
+    for (const a of actions) {
+      const d = actionDialogOf(a);
+      if (d) withActions.add(d);
+    }
+    for (const entry of beyond) {
+      const d = actionDialogOf(entry.action);
+      if (d) withActions.add(d);
+    }
+    const activeDialogs = openDialogs.filter((d) => withActions.has(d));
+    if (!activeDialogs.length) return { actions, activeDialogs: [] };
+
+    const inActive = (action) => {
+      const d = actionDialogOf(action);
+      return Boolean(d && withActions.has(d));
+    };
+
+    const hasModal =
+      activeDialogs.some((d) => {
+        if (d.getAttribute("aria-modal") === "true" || safeMatchesModal(d)) return true;
+        if (getComputedStyle(d).position === "fixed") {
+          const r = d.getBoundingClientRect();
+          if (r.width * r.height >= innerWidth * innerHeight * 0.5) return true;
+        }
+        return false;
+      }) ||
+      [
+        [4, 4],
+        [innerWidth - 5, 4],
+        [4, innerHeight - 5],
+        [innerWidth - 5, innerHeight - 5],
+      ].some(([x, y]) => {
+        const top = deepElementFromPoint(x, y);
+        return Boolean(top && (activeDialogs.some((d) => d.contains(top)) || isBackdropLayer(top)));
+      });
+
+    if (hasModal) {
+      const keptBeyond = beyond.filter((entry) => inActive(entry.action));
+      beyond.length = 0;
+      beyond.push(...keptBeyond);
+      const modalActions = actions.filter(inActive);
+      return { actions: modalActions, activeDialogs };
+    }
+
+    // Non-modal dialog with actions: drop only background viewport controls physically occluded by the dialog.
+    const visibleActions = actions.filter((action) => {
+      if (inActive(action)) return true;
+      const { x, y } = centerOf(action.rect);
+      const top = deepElementFromPoint(x, y);
+      if (!top) return true;
+      return !activeDialogs.some((d) => d.contains(top));
+    });
+    return { actions: visibleActions, activeDialogs };
+  };
+
+  return { collectActions, scopeToActiveDialogs, attachDuplicateContexts, takeCapped, beyond };
 };

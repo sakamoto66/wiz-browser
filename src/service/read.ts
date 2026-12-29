@@ -9,7 +9,7 @@ import type { Driver } from "../browser/driver.ts";
 import { CliExit, EXTRACT_PARTIAL, OK } from "../commands/context.ts";
 import { writeFileAtomic } from "../core/fs.ts";
 import * as extract from "../extract/index.ts";
-import type { Collector } from "../scans/collect.ts";
+import { drilldownLoadMore } from "../scans/drilldown/more.ts";
 import { preview, tableFile } from "../scans/drilldown/table-file.ts";
 import {
   DEFAULT_MAX_ITEMS,
@@ -19,7 +19,6 @@ import {
   HARD_MAX_ITEMS,
   type LinkChooser,
 } from "../scans/drilldown.ts";
-import { loadMore } from "../scans/more.ts";
 import { resultDir, sweepResultDirs } from "../storage/result-files.ts";
 import * as session from "../storage/session.ts";
 import {
@@ -168,26 +167,30 @@ async function readDrilldown({ state, sid, driver, input, signal, base }: ReadCo
     state.log,
     async (policy, recorder) => {
       const more = input.more
-        ? loadMore(
-            driver,
-            policy as unknown as Parameters<typeof loadMore>[1],
-            state.plan,
-            input.more,
-            recorder,
-            state.plan.attempt ?? 1,
-          )
+        ? drilldownLoadMore(driver, policy, state.plan, input.more, recorder, state.plan.attempt ?? 1)
         : null;
+      const linkChooser: LinkChooser | null = policy.detailLink
+        ? { calls: policy.calls, detailLink: policy.detailLink.bind(policy) }
+        : null;
+      const fieldJudge: FieldJudge | null =
+        policy.matchFields && policy.selectBlocks
+          ? {
+              calls: policy.calls,
+              matchFields: policy.matchFields.bind(policy),
+              selectBlocks: policy.selectBlocks.bind(policy),
+            }
+          : null;
       const maxItems = Math.min(HARD_MAX_ITEMS, Math.max(1, input.max_items ?? DEFAULT_MAX_ITEMS));
       const res = await drilldownScan(
         driver,
-        policy as unknown as Collector,
+        policy,
         state.plan,
         {
           match: input.match ?? null,
           linkText: input.link_text ?? null,
-          linkChooser: policy as unknown as LinkChooser,
+          linkChooser,
           fields: input.fields ?? null,
-          fieldJudge: policy as unknown as FieldJudge,
+          fieldJudge,
           // Always read: the rows go to a file, so they cost the host nothing unless it looks.
           tables: {
             within: input.within ?? null,

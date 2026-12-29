@@ -14,7 +14,8 @@
   const { regions, pageRegion, regionOf, actionRegions, viewing, decide, positionOf } = reg;
   const { beyond } = actMod;
 
-  const actions = actMod.collectActions();
+  const rawActions = actMod.collectActions();
+  const { actions, activeDialogs } = actMod.scopeToActiveDialogs(rawActions);
   const scrollActions = scrolls.collect();
   const nestedScrollPositions = [
     ...new Map(scrollActions.map((action) => [action.scroll_id, action.target_state.scrollTop])),
@@ -25,6 +26,25 @@
   actMod.attachDuplicateContexts(marked);
   actMod.attachDuplicateContexts([...actions, ...beyond.map((entry) => entry.action)]);
   const lines = readMod.textLines();
+  // Whole-document visible text digest + bounded unique lines so off-viewport AJAX additions are detectable and reportable.
+  let docChars = 0;
+  let docHash = 2166136261;
+  const doc_lines = [];
+  const seenDocLines = new Set();
+  for (const line of lines) {
+    const v = line.value;
+    docChars += v.length;
+    for (let i = 0; i < v.length; i++) {
+      docHash ^= v.charCodeAt(i);
+      docHash = Math.imul(docHash, 16777619);
+    }
+    const trimmed = v.trim();
+    if (trimmed && !seenDocLines.has(trimmed)) {
+      seenDocLines.add(trimmed);
+      if (doc_lines.length < 1200) doc_lines.push(trimmed.slice(0, 120));
+    }
+  }
+  const doc_text_sig = `${docChars}:${(docHash >>> 0).toString(16)}`;
   // The freshness marker always uses the viewport text in DOM order, whatever the view.
   const base = readMod.fitText(lines.filter((line) => line.inView));
   const text = base.text;
@@ -65,6 +85,11 @@
         (a, b) =>
           decide(actionRegions.get(a.action)).order - decide(actionRegions.get(b.action)).order || a.index - b.index,
       )
+      .map(({ action }) => action);
+  } else if (activeDialogs.length) {
+    chosen = actions
+      .map((action, index) => ({ action, index, order: decide(actionRegions.get(action)).order }))
+      .sort((a, b) => a.order - b.order || a.index - b.index)
       .map(({ action }) => action);
   }
   chosen = actMod.takeCapped(chosen, C.MAX_ACTIONS, (action) => action);
@@ -138,6 +163,8 @@
     scroll: { y: scrollY, height },
     actions: chosen,
     marker,
+    doc_text_sig,
+    doc_lines,
     page_key,
     guards,
     omitted_actions,

@@ -84,6 +84,8 @@ export interface TaskSource {
 
   /** True when runs of this job must run one at a time even without --serial. */
   mustRunExclusively?(job: Job, deps: Deps): boolean;
+  /** Optional NOTE lines explaining why runs were moved to the exclusive sequential queue. */
+  exclusiveNotes?(jobs: Job[], deps: Deps): string[];
   /** Before the first pane starts, once per source. */
   beforeAll?(jobs: Job[], deps: Deps): void;
   /** Before each run; `firstOfKind` is true for the first run of this source. */
@@ -161,8 +163,27 @@ export interface ArmBrowser {
   verify(cdp: string, origin: string, task: string): Promise<{ verified: boolean; tabs: number; evidence: unknown }>;
 }
 
+/** The receiver on this machine that remote workers send their results to. */
+export interface Collector {
+  /** Where to PUT `NAME.tar.gz`, as `<url>/NAME.tar.gz`. */
+  url: string;
+  /** The path of the archive once all of it has arrived; null until then. */
+  received(name: string): string | null;
+  close(): void;
+}
+
+/** A started cloud session. */
+export interface CloudSession {
+  id: string;
+  url: string;
+}
+
 export interface Deps {
   armBrowser?: ArmBrowser;
+  /** Opens the receiver for --remote, keeping what arrives in `inbox`. */
+  openCollector?: (inbox: string) => Promise<Collector>;
+  /** Starts a Claude Code cloud session from this checkout's branch with `prompt`. */
+  launchCloud?: (prompt: string) => Promise<CloudSession>;
   /** The database of the machine's batches: whose turn it is, and what each batch plans and has done. */
   registry(): string;
   /**
@@ -225,6 +246,8 @@ export interface Deps {
   resetWebArenaSite?: (site: string) => void;
   /** Starts a WebArena site's container when it is not reachable yet (called when the batch's turn comes). */
   startWebArenaSite?: (site: string) => void;
+  /** Returns currently running WebArena site container IDs (used to warn on unused containers before a batch). */
+  listRunningWebArenaSites?: () => string[];
   /** Starts a parent-managed disposable CloakBrowser container so license secrets stay out of child runs. */
   startCloakBrowser?: (options?: {
     fixtureDirs?: { hostPath: string; mountPath: string }[];
@@ -306,15 +329,11 @@ export interface AgentAdapter {
     /** Markers looked at last, when neither the environment nor an ancestor named a host. */
     lateEnv?(env: Record<string, string | undefined>): boolean;
   };
-  /**
-   * Files written to the run's working directory for guard rules and/or host-specific MCP pinning.
-   */
+  /** Files written to the run's working directory for guard rules and/or host-specific MCP pinning. */
   runFiles?(dir: string, guard: TaskGuard | null, mcp: McpServerSpec | null): RunFile[];
   /** The environment those files need, given the working directory they were written to. */
   guardEnv?(dir: string): Record<string, string>;
-  /**
-   * The environment a host needs in a run (e.g. codex sandbox mode, MCP server registration, or guard hooks).
-   */
+  /** The environment a host needs in a run (e.g. codex sandbox mode, MCP server registration, or guard hooks). */
   hostEnv?(dir: string, guarded: boolean, deps: Deps, mcp: McpServerSpec | null): Promise<Record<string, string>>;
   /** Which isolation items this host can apply, for the row's `isolation` and the docs. */
   isolation(guarded: boolean, full: boolean): Isolation;

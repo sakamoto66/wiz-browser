@@ -12,23 +12,10 @@
 
 import { randomBytes } from "node:crypto";
 import { chmodSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { materializeHar, newestHarFile } from "./har.ts";
+import { STATIC_SUFFIXES } from "../../src/browser/har.ts";
+import { activeRunHarFiles, materializeHar } from "./har.ts";
 
-/** The suffixes webarena-verified's `NetworkEvent.is_evaluation_event` excludes. */
-const STATIC_SUFFIXES = [
-  ".css",
-  ".js",
-  ".png",
-  ".jpg",
-  ".jpeg",
-  ".gif",
-  ".svg",
-  ".woff",
-  ".woff2",
-  ".ttf",
-  ".ico",
-  ".webp",
-];
+/** STATIC_SUFFIXES are the ones webarena-verified's `NetworkEvent.is_evaluation_event` excludes. */
 
 /** The MIME types whose response bodies `parse_har_content` reads (matched the same way, case-sensitively). */
 const PARSED_BODY_MIMES = ["application/x-www-form-urlencoded", "application/json", "multipart/form-data"];
@@ -112,11 +99,10 @@ export function trimHarFile(path: string): TrimStats | null {
 }
 
 /**
- * Trims the run's newest per-run HAR, then copies it onto the canonical trace name (what `materializeHar` does).
+ * Trims every HAR belonging to the active run (or the newest per-run HAR), then materializes the canonical trace.
  * Trimming is idempotent, so calling this again on a finished run changes nothing.
  */
 export function finalizeHar(taskDir: string, traceName: string): string | null {
-  const source = newestHarFile(taskDir, traceName);
-  if (source) trimHarFile(source);
+  for (const source of activeRunHarFiles(taskDir, traceName)) trimHarFile(source);
   return materializeHar(taskDir, traceName);
 }

@@ -5,8 +5,11 @@ import type { Downloaded } from "../core/types.ts";
 import type {
   DistillSummary,
   Playbook,
+  PlaybookKind,
   PlaybookMode,
+  PlaybookOutput,
   PlaybookScope,
+  PlaybookStepInput,
   SiteLogin,
   SitePage,
   SiteProfile,
@@ -62,12 +65,14 @@ export interface InspectResult {
 }
 
 export type PlaybookAction =
-  "list" | "get" | "save" | "approve" | "record" | "record_start" | "record_stop" | "memory" | "runs";
+  "list" | "get" | "save" | "approve" | "record" | "record_start" | "record_stop" | "memory" | "runs" | "run_batch";
 
 export interface PlaybookInput {
   action: PlaybookAction;
   id?: string;
   kind?: "playbook" | "site";
+  /** Playbook purpose: `"workflow"` (default, fast) or `"e2e"` (strict UI test + regression tracking). */
+  playbook_kind?: PlaybookKind;
   session?: string;
   scope?: PlaybookScope;
   /** save options */
@@ -85,8 +90,9 @@ export interface PlaybookInput {
   skip?: string[];
   facts?: string[];
   params?: Record<string, string>;
-  steps?: string[];
+  steps?: PlaybookStepInput[];
   checks?: string[];
+  output?: PlaybookOutput;
   pages?: SitePage[];
   login?: SiteLogin;
   /** record / record_start / record_stop options */
@@ -100,6 +106,45 @@ export interface PlaybookInput {
   clear?: boolean;
   /** With approve (and url): the candidate lesson that becomes a fact. With memory + clear: the one to reject. */
   lesson?: string;
+  /** run_batch options: single playbook + items, explicit playbooks suite, or site shorthand. */
+  playbook?: string;
+  items?: Array<Record<string, string>>;
+  playbooks?: Array<{ id: string; params?: Record<string, string> }>;
+  site?: string;
+  auth?: string;
+  headed?: boolean;
+  browser?: string;
+  aux?: string;
+  aux_vision?: string;
+  stop_on_error?: boolean;
+  stop_on_uncertain?: boolean;
+}
+
+export interface PlaybookBatchItemResult {
+  index: number;
+  playbook: string;
+  status: string;
+  verified?: boolean;
+  regression?: "ACCEPT" | "REJECT" | "NO REGRESSION" | "REGRESSION" | "NOT CONFIRMED";
+  output?: Record<string, unknown>;
+  why?: string;
+  checks?: CheckItemResult[];
+  log?: string;
+}
+
+export interface PlaybookBatchSummary {
+  total: number;
+  ran: number;
+  passed: number;
+  failed: number;
+  uncertain: number;
+  needs_human: number;
+  regressions: number;
+  total_fast_path_steps: number;
+  total_jev_calls: number;
+  elapsed_ms: number;
+  stopped_early?: string;
+  results: PlaybookBatchItemResult[];
 }
 
 export interface RunSummary {
@@ -111,12 +156,13 @@ export interface RunSummary {
   jev_calls: number;
   jev_input_tokens: number;
   stops: Array<{ outcome: string; detail: string }>;
-  replans: Array<{ checklist_edits?: string; note?: string }>;
+  replans: Array<{ note?: string }>;
 }
 
 export interface PlaybookResult {
   action: PlaybookAction;
   runs?: RunSummary[];
+  batch?: PlaybookBatchSummary;
   sites?: Array<{
     site: string;
     title: string;
@@ -131,6 +177,7 @@ export interface PlaybookResult {
   playbooks?: Array<{
     id: string;
     title: string;
+    kind: PlaybookKind;
     status: string;
     mode: string;
     domains: string[];
@@ -164,12 +211,12 @@ export interface SessionInput {
   session?: string;
   status?: "done" | "blocked" | "budget" | "error" | "abandoned";
   reason?: string;
-  /** Checklist item ids the host explicitly excuses when closing as done. */
-  exempt_items?: string[];
   /** A non-PII lesson from this session, kept as a candidate for the user to approve. */
   lesson?: string;
   /** Set by `browser_do` with `close: true`: the close only follows Jev's DONE, which site memory does not count. */
   unconfirmed?: boolean;
+  /** Internal: keep temporary result files (drilldown/page_extract) for TTL sweep when `close: true` returned paths. */
+  keep_results?: boolean;
   name?: string;
   url?: string;
   /** The browser whose saved profiles the `profile_*` actions work on. Default: as `browser_do` would choose. */

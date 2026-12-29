@@ -1,278 +1,323 @@
-/** The guard on a press that would finalize a number other than the plan's. No model or Chrome. */
+/** Regression tests for P1-3 (general numeric mismatch guard + Vision click_box block) and P1-4 (silent-POST repeat-click veto). */
 
 import { join } from "node:path";
-import { expect, test } from "vitest";
-import { type Actor, runAgent } from "../src/agent/index.ts";
-import { mismatch, missingNumericValue } from "../src/agent/value-guard.ts";
+import { describe, expect, test } from "vitest";
+import { decideWithArbiter } from "../src/agent/arbiter.ts";
+import { Attempt } from "../src/agent/attempt.ts";
+import { buildAllUsableCandidates } from "../src/agent/facts/candidates.ts";
+import { extractDomFacts } from "../src/agent/facts/dom-facts.ts";
+import { type Actor, ESCALATE, NEEDS_HUMAN, REPEATED_CLICK, runAgent, STUCK } from "../src/agent/index.ts";
+import { AgentState } from "../src/agent/state.ts";
+import { findNumericMismatch, isFinalizingClick } from "../src/agent/value-guard.ts";
+import { VisionFallback } from "../src/agent/vision-fallback.ts";
 import { Recorder } from "../src/core/metrics.ts";
-import { Decision, type ModelCall, type Page, type Plan } from "../src/core/types.ts";
-import { chooseQuestions, parseChoice } from "../src/policies/tasks/choose.ts";
-import { tmpPath } from "./helpers.ts";
+import type { Action, Page, PerceptionResult, Plan, Policy } from "../src/core/types.ts";
+import { readEvents, tmpPath } from "./helpers.ts";
 
-const ORDER = { id: "c", kind: "click", label: "Place order", node: 2 };
-const FIELD = { id: "f", kind: "fill", label: "Quantity", node: 1, value: "1" };
-
-const values = (label: string, value: string) => [{ label, value }];
-
-test("a field of the value's label that shows another number is a mismatch", () => {
-  const page: Page = { text: "", actions: [FIELD] };
-  expect(mismatch(page, values("Quantity", "3"))).toEqual({
-    label: "Quantity",
-    shown: "1",
-    wanted: "3",
-    source: "field",
-  });
-  expect(mismatch(page, values("Quantity", "1"))).toBeNull();
-  expect(mismatch(page, [...values("Quantity", "3"), ...values("Quantity", "1")])).toBeNull();
-});
-
-test("a number under its label in the page text is compared by its value", () => {
-  const page: Page = { text: "Thermostat\nTarget temperature:\n21.0 °C\nSave", actions: [] };
-  expect(mismatch(page, values("Target temperature", "22 °C"))).toEqual({
-    label: "Target temperature",
-    shown: "21.0 °C",
-    wanted: "22 °C",
-    source: "text",
-  });
-  expect(mismatch(page, values("Target temperature", "21"))).toBeNull();
-  expect(mismatch({ text: "Total: $1,200", actions: [] }, values("Total", "1200"))).toBeNull();
-});
-
-test("text, dates, phone numbers, and labels the page does not show are not judged", () => {
-  const page: Page = { text: "Phone: 03-1234-5678\nGuests\n2 stays found", actions: [FIELD] };
-  expect(mismatch(page, values("Phone", "0312345678"))).toBeNull();
-  expect(mismatch(page, values("Guests", "3"))).toBeNull();
-  expect(mismatch(page, values("Quantity", "three"))).toBeNull();
-  expect(mismatch(page, values("Copies", "3"))).toBeNull();
-});
-
-/** Presses Place order every time; Jev's answer to whether it finalizes is `score`. */
-async function run(score: number, shown = "1") {
-  const acts: string[] = [];
-  const marked: boolean[] = [];
-  const page = (): Page => ({
-    url: "u",
-    title: "t",
-    text: "x",
-    actions: [{ ...FIELD, value: shown }, ORDER],
-    marker: acts.length,
-  });
-  const browser: Actor = {
-    observe: async () => page(),
-    fresh: async () => true,
-    act: async (action: Page) => {
-      acts.push(action.label);
-    },
-  };
-  let left = 3;
-  const policy = {
-    name: "jev",
-    calls: [] as ModelCall[],
-    config: () => ({}),
-    choose: async (seen: Page) => {
-      marked.push(Boolean(seen.ask_finalizes));
-      if (left-- <= 0) return new Decision("DONE");
-      const decision = new Decision("CLICK", ORDER);
-      if (seen.ask_finalizes) decision.finalizes = score;
-      return decision;
-    },
-  };
-  const plan: Plan = { goal: "g", values: values("Quantity", "3") };
-  const recorder = new Recorder(join(tmpPath(), "run.jsonl"));
-  const result = await runAgent(browser, policy, plan, recorder);
-  recorder.close();
-  return { result, acts, marked };
-}
-
-test("a finalizing press with another number is not made, and the third one goes to the host", async () => {
-  const { result, acts } = await run(0.9);
-  expect(acts).toEqual([]);
-  expect(result.outcome).toBe("ESCALATE");
-  expect(result.detail).toContain('"Quantity" shows 1');
-});
-
-test("a press that does not finalize is made", async () => {
-  const { result, acts } = await run(0.1);
-  expect(acts).toHaveLength(3);
-  // The page still shows Quantity 1 against the plan's 3, so DONE stays unverified and the attempt stops.
-  expect(result.outcome).toBe("STUCK");
-  expect(result.detail).toContain('"Quantity" shows 1');
-});
-
-test("nothing is asked when the numbers agree", async () => {
-  const { acts, marked } = await run(0.9, "3");
-  expect(acts).toHaveLength(3);
-  expect(marked).not.toContain(true);
-});
-
-test("a numeric field in a goal with a number but no plan value is asked for up front", () => {
-  const page: Page = { text: "", actions: [FIELD, ORDER] };
-  const goal = "Order 3 Notebooks: set the quantity to 3 and press Place order";
-  const missing = missingNumericValue(page, { goal, items: [], values: [] });
-  expect(missing?.field).toMatchObject({ label: "Quantity", value: "1" });
-  expect(missing?.detail).toContain('"Quantity" shows 1');
-  expect(missingNumericValue(page, { goal, items: [], values: values("Quantity", "3") })).toBeNull();
-  // A non-numeric plan value does not count: the guard only compares numbers.
-  expect(missingNumericValue(page, { goal, items: [], values: values("Quantity", "three") })).not.toBeNull();
-  // No number in the goal: nothing is asked.
-  expect(missingNumericValue(page, { goal: "Order Notebooks", items: [], values: [] })).toBeNull();
-  // A spinbutton qualifies even while empty; an empty text field (a date) does not.
-  const spin: Page = {
-    text: "",
-    actions: [{ id: "s", kind: "fill", label: "Guests", node: 3, role: "spinbutton", value: "" }],
-  };
-  expect(missingNumericValue(spin, { goal: "Book for 2 guests", items: [], values: [] })?.field.label).toBe("Guests");
-  const date: Page = {
-    text: "",
-    actions: [
-      { id: "d", kind: "fill", label: "Delivery date", node: 4, role: "textbox", value: "", placeholder: "DD/MM/YYYY" },
-    ],
-  };
-  expect(missingNumericValue(date, { goal: "Schedule for March 4, 2026", items: [], values: [] })).toBeNull();
-});
-
-test("the loop hands password-form sign-in to a person instead of pressing submit", async () => {
-  const submit = { id: "p", kind: "click", label: "Sign in and place order", node: 5, password_submit: true };
-  async function runWithSubmit(items: NonNullable<Plan["items"]>) {
-    const acts: string[] = [];
-    const policy = {
-      name: "jev",
-      calls: [] as ModelCall[],
-      config: () => ({}),
-      choose: async () => (acts.length === 0 ? new Decision("CLICK", submit) : new Decision("DONE")),
+describe("P1-3: general numeric mismatch guard and Vision click_box block", () => {
+  test("detects numeric mismatches across non-qty fields, selects, and labeled page text", () => {
+    const textPage: Page = {
+      url: "https://hotel.test/book",
+      text: "Guests: 1\nBudget: $500\nTemp:\n18 °C",
+      actions: [],
     };
-    const browser: Actor = {
-      observe: async () => ({ url: "u", title: "t", text: "x", actions: [submit], marker: acts.length }) as Page,
-      fresh: async () => true,
-      act: async (action: Page) => {
-        acts.push(action.label);
+    expect(findNumericMismatch(textPage, [{ label: "Guests", value: "3" }])).toEqual({
+      label: "Guests",
+      shown: "1",
+      wanted: "3",
+      source: "text",
+    });
+    expect(findNumericMismatch(textPage, [{ label: "Budget", value: "$1,200" }])).toEqual({
+      label: "Budget",
+      shown: "$500",
+      wanted: "$1,200",
+      source: "text",
+    });
+    expect(findNumericMismatch(textPage, [{ label: "Temp", value: "22 °C" }])).toEqual({
+      label: "Temp",
+      shown: "18 °C",
+      wanted: "22 °C",
+      source: "text",
+    });
+    expect(findNumericMismatch(textPage, [{ label: "Guests", value: "1" }])).toBeNull();
+    expect(findNumericMismatch(textPage, [{ label: "Rooms", value: "2" }])).toBeNull(); // absent label is not judged
+
+    const fieldPage: Page = {
+      url: "https://hotel.test/book",
+      text: "",
+      actions: [
+        { id: "g", kind: "fill", label: "Guests", value: "1" },
+        { id: "r", kind: "select", label: "Rooms → 3", value: "3", current_value: "1" },
+      ],
+    };
+    expect(findNumericMismatch(fieldPage, [{ label: "Guests", value: "3" }])).toMatchObject({
+      label: "Guests",
+      shown: "1",
+      wanted: "3",
+      source: "field",
+    });
+    expect(findNumericMismatch(fieldPage, [{ label: "Rooms", value: "2" }])).toMatchObject({
+      label: "Rooms",
+      shown: "1",
+      wanted: "2",
+      source: "field",
+    });
+  });
+
+  test("hard-blocks finalizing DOM clicks (submit/book/buy/checkout/pay/confirm/save/place order) and DONE on non-qty numeric mismatch", async () => {
+    const finalizingLabels = ["Submit", "Place Order", "Confirm", "Save", "Buy", "Book", "Checkout", "Pay"];
+    for (const label of finalizingLabels) {
+      expect(isFinalizingClick({ kind: "click", label })).toBe(true);
+      expect(isFinalizingClick({ kind: "click_box", label })).toBe(true);
+    }
+
+    const actions: Action[] = [
+      { id: "plus", kind: "click", node: 1, label: "Add guest" },
+      { id: "book", kind: "click", node: 2, label: "Book" },
+      { id: "pay", kind: "click", node: 3, label: "Pay" },
+      { id: "checkout", kind: "click", node: 4, label: "Checkout" },
+    ];
+    const page: Page = { url: "https://hotel.test/book", text: "Guests: 1", actions };
+    const plan: Plan = { goal: "Book for 3 guests", values: [{ label: "Guests", value: "3" }] };
+    const candidates = buildAllUsableCandidates(actions, plan.goal);
+    const byId = (id: string) => candidates.find((c) => c.raw.id === id)?.key ?? "";
+    const facts = await extractDomFacts({ page, goal: plan.goal, candidates, state: new AgentState() });
+
+    // Even with goalDone=0.99 and top score 4.0 on Book/Pay/Checkout, DONE and finalizing clicks are hard-blocked.
+    const decision = decideWithArbiter(
+      {
+        goalDone: 0.99,
+        hasBlocker: 0,
+        scores: new Map([
+          [byId("book"), 4.0],
+          [byId("pay"), 4.0],
+          [byId("checkout"), 4.0],
+          [byId("plus"), 1.0],
+        ]),
+        destructive: new Map(),
+        fillValue: null,
+        confidence: 0.95,
       },
-    };
-    const recorder = new Recorder(join(tmpPath(), "run.jsonl"));
-    const result = await runAgent(browser, policy, { goal: "g", items, values: [] }, recorder);
-    recorder.close();
-    return { result, acts };
-  }
-  const refused = await runWithSubmit([{ id: "signin", what: "Sign in", done_when: "text:Signed in" }]);
-  expect(refused.acts).toEqual([]);
-  expect(refused.result.outcome).toBe("NEEDS_HUMAN");
-  const allowed = await runWithSubmit([{ id: "signin", what: "Sign in", done_when: "text:Signed in", actor: "human" }]);
-  expect(allowed.acts).toEqual([]);
-  expect(allowed.result.outcome).toBe("NEEDS_HUMAN");
-});
+      facts,
+      candidates,
+      new AgentState(),
+      plan,
+      { pageUrl: page.url, page },
+    );
+    expect(decision.kind).toBe("act");
+    expect(decision.candidate?.raw.id).toBe("plus");
 
-test("the choose request asks about each click only on a marked page, and reads the chosen one's answer", () => {
-  const targets = new Map([["CLICK", new Map([["2", ORDER]])]]);
-  const plan: Plan = { goal: "g", items: [], values: [] };
-  expect(Object.keys(chooseQuestions(plan, targets, new Map(), new Map())[0])).not.toContain("finalizes_2");
-  const [questions, operations] = chooseQuestions(plan, targets, new Map(), new Map(), { finalizes: true });
-  expect(Object.keys(questions)).toContain("finalizes_2");
-  const sure = (choice: string, keys: string[]) => ({
-    choice,
-    confidence: 1,
-    probabilities: Object.fromEntries(keys.map((key) => [key, key === choice ? 1 : 0])),
+    // If only finalizing clicks exist, arbiter refuses DONE and returns stuck instead of clicking Pay/Book.
+    const onlyFinal = candidates.filter((c) => c.raw.id !== "plus");
+    const blocked = decideWithArbiter(
+      {
+        goalDone: 0.99,
+        hasBlocker: 0,
+        scores: new Map([
+          [byId("book"), 4.0],
+          [byId("pay"), 4.0],
+        ]),
+        destructive: new Map(),
+        fillValue: null,
+        confidence: 0.95,
+      },
+      facts,
+      onlyFinal,
+      new AgentState(),
+      plan,
+      { pageUrl: page.url, page },
+    );
+    expect(blocked.kind).toBe("stuck");
   });
-  const answers = {
-    operation: sure("CLICK", Object.keys(operations)),
-    click_target: sure("2", ["2", "NOT_VISIBLE"]),
-    finalizes_2: { noul: 0.9, confidence: 1 },
-  };
-  const page: Page = { actions: [FIELD, ORDER] };
-  expect(parseChoice(answers, { page, targets, operations }, new Map(), new Map()).finalizes).toBe(0.9);
-});
 
-test("a text-derived mismatch is overridden once Vision confirms the value visually and cached per page state", async () => {
-  const acts: string[] = [];
-  let visionCalls = 0;
-  let chooses = 0;
-  const page: Page = {
-    url: "u/review",
-    title: "t",
-    text: "Rating\n1 star\nSubmit Review",
-    actions: [{ id: "s", kind: "click", label: "Submit Review", node: 2 }],
-    marker: 0,
-  };
-  const browser: Actor = {
-    observe: async () => page,
-    fresh: async () => true,
-    screenshotJpeg: async () => "fake-jpeg",
-    act: async (action: Page) => {
-      acts.push(action.label);
-    },
-  };
-  const policy = {
-    name: "jev",
-    calls: [] as ModelCall[],
-    config: () => ({}),
-    verifyVisualClaims: async (_jpeg: string, claims: string[]) => {
-      visionCalls += 1;
-      return new Map(claims.map((c) => [c, { verdict: "MET" as const, confidence: 0.95 }]));
-    },
-    choose: async () => {
-      chooses += 1;
-      if (chooses === 1) {
-        const d = new Decision("CLICK", { id: "s", kind: "click", label: "Submit Review", node: 2 });
-        d.finalizes = 1;
-        return d;
-      }
-      return new Decision("DONE");
-    },
-  };
-  const recorder = new Recorder(join(tmpPath(), "run.jsonl"));
-  const result = await runAgent(
-    browser,
-    policy,
-    { goal: "Submit 3-star review", values: values("Rating", "3") },
-    recorder,
-  );
-  recorder.close();
-  expect(result.outcome).toBe("GOAL_REPORTED");
-  expect(acts).toEqual(["Submit Review"]);
-  expect(visionCalls).toBe(1);
-});
-
-test("a text-derived mismatch stays armed when Vision says NOT_MET, and field mismatches skip Vision", async () => {
-  const runCase = async (page: Page, label: string) => {
-    let visionCalls = 0;
-    const acts: string[] = [];
+  test("VisionFallback hard-blocks click_box on finalizing button when a numeric plan value mismatches", async () => {
+    const acts: Action[] = [];
+    const page: Page = {
+      url: "https://hotel.test/book",
+      title: "Book",
+      text: "Guests: 1",
+      w: 1280,
+      h: 720,
+      actions: [],
+    };
     const browser: Actor = {
       observe: async () => page,
       fresh: async () => true,
-      screenshotJpeg: async () => "fake-jpeg",
-      act: async (action: Page) => {
-        acts.push(action.label);
+      act: async (a) => {
+        acts.push(a);
       },
+      screenshotJpeg: async () => "AAAA",
+      inspectPoint: async () => ({ tag: "button", role: "button", label: "Confirm Booking", change: "form" }),
     };
-    const policy = {
+    const policy: Policy = {
       name: "jev",
-      calls: [] as ModelCall[],
+      calls: [],
       config: () => ({}),
-      verifyVisualClaims: async (_jpeg: string, claims: string[]) => {
-        visionCalls += 1;
-        return new Map(claims.map((c) => [c, { verdict: "NOT_MET" as const, confidence: 0.1 }]));
+      perceive: async () => ({
+        goalDone: 0,
+        hasBlocker: 0,
+        scores: new Map(),
+        destructive: new Map(),
+        fillValue: null,
+        confidence: 0.9,
+      }),
+      locateBox: async () => ({
+        visible: 0.95,
+        confidence: 0.95,
+        box: { left: 0.4, right: 0.6, top: 0.4, bottom: 0.5 },
+      }),
+    };
+    const recorder = new Recorder(join(tmpPath(), "vision-num.jsonl"));
+    const run = new Attempt({
+      browser,
+      policy,
+      plan: { goal: "Book for 3 guests", values: [{ label: "Guests", value: "3" }] },
+      recorder,
+      history: [],
+      onChange: () => {},
+      page,
+      decisions: 0,
+      started: performance.now(),
+    });
+    const vision = new VisionFallback();
+    const res = await vision.tryLocateAndAct(run, { wanted: "Confirm Booking" });
+    recorder.close();
+
+    expect(res.handled).toBe(true);
+    expect(res.result?.outcome).toBe(ESCALATE);
+    expect(res.result?.detail).toContain('"Confirm Booking" was not pressed');
+    expect(res.result?.detail).toContain('"Guests" shows 1, but the plan\'s value is 3');
+    expect(acts).toHaveLength(0);
+    expect(readEvents(recorder.path).some((e) => e.type === "value_guard" && e.source === "vision")).toBe(true);
+  });
+
+  test("P2-3: VisionFallback refuses fill_box when target DOM node at (cx, cy) is a password field", async () => {
+    const acts: Action[] = [];
+    const page: Page = {
+      url: "https://bank.test/login",
+      title: "Login",
+      text: "Sign in",
+      w: 1280,
+      h: 720,
+      actions: [],
+    };
+    const browser: Actor = {
+      observe: async () => page,
+      fresh: async () => true,
+      act: async (a) => {
+        acts.push(a);
       },
-      choose: async () => {
-        const d = new Decision("CLICK", ORDER);
-        d.finalizes = 0.9;
-        return d;
+      screenshotJpeg: async () => "AAAA",
+      inspectPoint: async () => ({
+        tag: "input",
+        role: "textbox",
+        label: "Secret",
+        change: null,
+        isPassword: true,
+      }),
+    };
+    const policy: Policy = {
+      name: "jev",
+      calls: [],
+      config: () => ({}),
+      perceive: async () => ({
+        goalDone: 0,
+        hasBlocker: 0,
+        scores: new Map(),
+        destructive: new Map(),
+        fillValue: null,
+        confidence: 0.9,
+      }),
+      locateBox: async () => ({
+        visible: 0.95,
+        confidence: 0.95,
+        box: { left: 0.4, right: 0.6, top: 0.4, bottom: 0.5 },
+      }),
+    };
+    const recorder = new Recorder(join(tmpPath(), "vision-pwd.jsonl"));
+    const run = new Attempt({
+      browser,
+      policy,
+      plan: { goal: "Fill secret", values: [] },
+      recorder,
+      history: [],
+      onChange: () => {},
+      page,
+      decisions: 0,
+      started: performance.now(),
+    });
+    const vision = new VisionFallback();
+    const res = await vision.tryLocateAndAct(run, { wanted: "Input field", fillText: "hunter2" });
+    recorder.close();
+
+    expect(res.handled).toBe(true);
+    expect(res.result?.outcome).toBe(NEEDS_HUMAN);
+    expect(res.result?.detail).toContain("password");
+    expect(acts).toHaveLength(0);
+    expect(readEvents(recorder.path).some((e) => e.type === "vision_password_refused")).toBe(true);
+  });
+});
+
+describe("P1-4: silent-POST repeat-click hard veto", () => {
+  test("hard-vetoes 2nd click of a silent-POST control even after intermediate menu clicks and form fills", async () => {
+    let saves = 0;
+    let menuOpen = false;
+    let note = "ready";
+    const pageFor = (): Page => ({
+      url: "https://shop.test/order",
+      title: "Order",
+      text: menuOpen ? "Order\nOne message" : "Order",
+      marker: { url: "https://shop.test/order", menuOpen, note },
+      actions: [
+        { id: "menu", kind: "click", node: 1, role: "button", label: "System Messages" },
+        ...(menuOpen ? [{ id: "close", kind: "click", node: 2, role: "button", label: "Close" }] : []),
+        { id: "comment", kind: "fill", node: 3, role: "textbox", label: "Comment", value: note },
+        { id: "submit", kind: "click", node: 4, role: "button", label: "Submit Comment" },
+      ],
+    });
+    let lastSent = false;
+    const browser: Actor = {
+      observe: async () => pageFor(),
+      fresh: async () => true,
+      sentRequest: async () => lastSent,
+      act: async (a, _p, text) => {
+        lastSent = false;
+        if (a.label === "Submit Comment") {
+          saves += 1;
+          lastSent = true;
+        } else if (a.label === "System Messages") {
+          menuOpen = true;
+        } else if (a.label === "Close") {
+          menuOpen = false;
+        } else if (a.kind === "fill" && text !== null && text !== undefined) {
+          note = text;
+        }
       },
     };
-    const recorder = new Recorder(join(tmpPath(), "run.jsonl"));
-    const result = await runAgent(browser, policy, { goal: "g", values: values(label, "3") }, recorder);
+    const script = ["Submit Comment", "System Messages", "Close", "Submit Comment"];
+    const policy: Policy = {
+      name: "scripted",
+      calls: [],
+      config: () => ({}),
+      async perceive(req): Promise<PerceptionResult> {
+        const wanted = script.shift();
+        const scores = new Map<string, number>();
+        if (wanted) {
+          const match = req.candidates.find((c) => c.raw.label === wanted);
+          if (match) scores.set(match.key, 4.0);
+        }
+        return { goalDone: 0, hasBlocker: 0, scores, destructive: new Map(), fillValue: null, confidence: 0.9 };
+      },
+    };
+
+    const recorder = new Recorder(join(tmpPath(), "repeat-click.jsonl"));
+    const result = await runAgent(browser, policy, { goal: "Submit comment", values: [] }, recorder);
     recorder.close();
-    return { result, acts, visionCalls };
-  };
 
-  const textCase = await runCase(
-    { url: "u", title: "t", text: "Rating\n1 star", actions: [ORDER], marker: 0 },
-    "Rating",
-  );
-  expect(textCase.result.outcome).toBe("ESCALATE");
-  expect(textCase.acts).toEqual([]);
-  expect(textCase.visionCalls).toBe(1);
-
-  const fieldCase = await runCase({ url: "u", title: "t", text: "", actions: [FIELD, ORDER], marker: 0 }, "Quantity");
-  expect(fieldCase.result.outcome).toBe("ESCALATE");
-  expect(fieldCase.acts).toEqual([]);
-  expect(fieldCase.visionCalls).toBe(0);
+    expect(result.outcome).toBe(STUCK);
+    expect(result.detail).toBe(REPEATED_CLICK);
+    expect(saves).toBe(1);
+    const events = readEvents(recorder.path);
+    expect(events.filter((e) => e.type === "repeat_refused")).toHaveLength(1);
+  });
 });

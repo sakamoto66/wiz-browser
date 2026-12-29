@@ -1,16 +1,14 @@
 /** The reply of `browser_do`: the status of an outcome, the page, and what changed since the last call. */
 
 import * as agent from "../agent/index.ts";
-import { BUDGET, FAILED, OK, UNCERTAIN } from "../commands/context.ts";
+import { BUDGET, OK, UNCERTAIN } from "../commands/context.ts";
 import type { HistoryEntry } from "../core/types.ts";
 import type * as session from "../storage/session.ts";
 import { compactElements, compactPageText, sessionArtifacts } from "./runtime.ts";
-import type { DoResult, DoStatus } from "./types.ts";
+import type { DoDrilldownResult, DoPageExtractResult, DoResult, DoStatus } from "./types.ts";
 
 const OUTCOME_STATUS: Record<string, DoStatus> = {
   [agent.GOAL_REPORTED]: "done",
-  [agent.NEEDS_PLAN]: "needs_plan",
-  [agent.PLAN_INVALID]: "plan_invalid",
   [agent.NEEDS_VALUE]: "needs_value",
   [agent.NEEDS_HUMAN]: "needs_human",
   [agent.ESCALATE]: "escalate",
@@ -36,9 +34,11 @@ export function buildDoResult(
   sid: string,
   beforeCount: number,
   agentResult: agent.AgentResult,
+  extras: { drilldown?: DoDrilldownResult; page_extract?: DoPageExtractResult } = {},
 ): DoResult {
   const status: DoStatus = OUTCOME_STATUS[agentResult.outcome] ?? "error";
   const needElements = status !== "done";
+  const hasNeeds = Boolean(agentResult.detail || agentResult.field || agentResult.fields?.length);
   return {
     status,
     session: sid,
@@ -46,26 +46,26 @@ export function buildDoResult(
     title: String(state.page?.title ?? ""),
     attempt: state.plan.attempt ?? 1,
     actions: summarizeActions(state.history, beforeCount),
-    text: compactPageText(state.page),
+    ...(agentResult.extracted ? { extracted: agentResult.extracted } : { text: compactPageText(state.page) }),
     ...(needElements ? { elements: compactElements(state.page).items } : {}),
-    ...(status !== "done"
+    ...(status !== "done" && hasNeeds
       ? {
           needs: {
             ...(agentResult.detail ? { why: agentResult.detail } : {}),
             ...(agentResult.field ? { field: agentResult.field } : {}),
-            ...(agentResult.pending_items?.length ? { pending_items: agentResult.pending_items } : {}),
+            ...(agentResult.fields?.length ? { fields: agentResult.fields } : {}),
           },
         }
       : {}),
-    ...(state.plan.compared ? { compared: state.plan.compared } : {}),
-    ...(state.plan.collected ? { collected: state.plan.collected } : {}),
-    ...(agentResult.checklist ? { checklist: agentResult.checklist } : {}),
+    ...(agentResult.list ? { list: agentResult.list } : {}),
+    ...(extras.drilldown ? { drilldown: extras.drilldown } : {}),
+    ...(agentResult.visual ? { visual: agentResult.visual } : {}),
+    ...(extras.page_extract ? { page_extract: extras.page_extract } : {}),
     ...(state.playbook ? { matched_playbook: state.playbook } : {}),
     ...(state.site ? { matched_site: state.site } : {}),
     log: state.log,
     ...sessionArtifacts(state),
-    exit_code:
-      status === "uncertain" ? UNCERTAIN : status === "budget" ? BUDGET : status === "plan_invalid" ? FAILED : OK,
+    exit_code: status === "uncertain" ? UNCERTAIN : status === "budget" ? BUDGET : OK,
   };
 }
 
@@ -73,29 +73,18 @@ export function buildDoResult(
 export function snapshotSession(state: session.State) {
   return {
     actions: state.history.length,
-    // A replan call on an unchanged page need not resend its text.
-    hadSession: state.history.length > 0 || Boolean(state.plan.checklist?.done?.length),
+    // A continuation call on an unchanged page need not resend its text.
+    hadSession: state.history.length > 0,
     url: typeof state.page?.url === "string" ? state.page.url : null,
     text: typeof state.page?.text === "string" ? state.page.text : null,
-    done: new Set<string>(state.plan.checklist?.done ?? []),
   };
 }
 
 /** Adds the delta of a repeat call, and drops the page text and elements when the text is unchanged. */
-export function addDelta(
-  result: DoResult,
-  before: ReturnType<typeof snapshotSession>,
-  state: session.State,
-  agentResult: agent.AgentResult,
-): void {
+export function addDelta(result: DoResult, before: ReturnType<typeof snapshotSession>, state: session.State): void {
   if (!before.hadSession) return;
   const textChanged = before.text === null || typeof state.page?.text !== "string" || state.page.text !== before.text;
   result.delta = {
-    ...(agentResult.checklist
-      ? {
-          checklist_newly_done: agentResult.checklist.done.filter((id) => !before.done.has(id)),
-        }
-      : {}),
     page_url_changed: before.url !== null && state.page?.url !== before.url,
     page_text_changed: textChanged,
     ...(!textChanged ? { text_unchanged: true } : {}),

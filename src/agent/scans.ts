@@ -1,0 +1,146 @@
+/**
+ * Pre-perception Layer 3 scan orchestrator with clean priority ordering:
+ * 1. Actionable list scans (`lowest_price` / `collect`)
+ * 2. Paginated section scans (`reviews` / `orders`)
+ * 3. Automatic list-to-detail drilldown (`auto_drilldown` / `aux_drilldown`)
+ * 4. Generic `read_list` scan
+ * 5. Long-page `findOnLongPage` scroll
+ */
+
+import type { Action, Page } from "../core/types.ts";
+import { hasScannableList, readEntireList, solveCollectList, solveLowestPrice } from "../scans/auto-scan.ts";
+import { formatScannedList } from "../scans/auto-scan-rows.ts";
+import { type Attempt, finalizeDone } from "./attempt.ts";
+import { drilldownCheckKey, isSummaryPreviewWithFullListLink } from "./auto-drilldown.ts";
+import { runAuxAutoDrilldown } from "./aux-drilldown.ts";
+import { runSectionScansWithAux, withAuxListExtract } from "./aux-luna.ts";
+import { findOnLongPage } from "./find.ts";
+import { askedScan, listOnThisPage } from "./goal-intent.ts";
+import type { AgentResult } from "./outcomes.ts";
+import type { AgentState } from "./state.ts";
+
+const NAVIGATE_LIST_CUE_RE = /\b(navigate to|go to|open|show)\b/i;
+const FILTER_VIEW_CUE_RE = /\b(filter(?:ed|ing)?|label(?:s|ed)?|state|open issues|closed issues)\b/i;
+const RETRIEVE_LIST_CUE_RE =
+  /\b(get|find|count|extract|report|return|how many|which|list all|collect|price range|cheapest|most expensive|sum|total|average|lowest|highest)\b/i;
+
+/** True when the goal only asks to navigate to / display a filtered list page rather than extract its items. */
+export function isPureNavigationFilterGoal(goal: string): boolean {
+  return NAVIGATE_LIST_CUE_RE.test(goal) && FILTER_VIEW_CUE_RE.test(goal) && !RETRIEVE_LIST_CUE_RE.test(goal);
+}
+
+function hasAnswerForm(page: Page): boolean {
+  const actions = (page.actions ?? []) as Action[];
+  return (
+    actions.some((a) => a.kind === "fill") &&
+    actions.some((a) => a.kind === "click" && /submit|send/i.test(String(a.label ?? "")))
+  );
+}
+
+async function executeListScanMode(
+  run: Attempt,
+  state: AgentState,
+  step: number,
+  refuse: ((a: Action) => string | null) | null,
+  mode: "lowest_price" | "collect" | "read_list",
+): Promise<{ done: AgentResult } | null> {
+  const { browser, plan, recorder } = run;
+  const pageUrl = String(run.page.url ?? "");
+  const listKey = drilldownCheckKey(pageUrl);
+  const key = mode === "read_list" ? `read_list\n${listKey}` : `${mode}\n${plan.goal}`;
+  if (plan.scanned?.includes(key)) return null;
+  if (mode === "read_list" && (plan.scanned ?? []).filter((s) => s.startsWith("read_list\n")).length >= 2) return null;
+  state.listScanDone = true;
+  plan.scanned = [...(plan.scanned ?? []), key]; // Before pressing: an uncertain press is never made again.
+  const res =
+    mode === "lowest_price"
+      ? await solveLowestPrice(browser, refuse)
+      : mode === "collect"
+        ? await solveCollectList(browser, plan.goal, refuse)
+        : await readEntireList(browser, refuse);
+  if (!res.ok && !res.outcome) plan.scanned = plan.scanned.filter((done) => done !== key); // Nothing was pressed or sent.
+  run.throwIfAborted();
+  const matched = "matches" in res ? res.matches.length : undefined;
+  const m = { type: "auto_scan" as const, attempt: run.number, step, mode };
+  recorder.metric({
+    ...m,
+    rows: res.scan.rows.length,
+    pages: res.scan.pagesVisited,
+    scrolls: res.scan.scrollSteps,
+    ...(matched !== undefined ? { matched } : {}),
+  });
+  if (res.outcome) return { done: run.refuseReadOnly("auto_scan", m.mode, res.detail ?? "read-only") };
+  run.page = await browser.observe();
+  run.throwIfAborted();
+  run.onChange(run.page);
+  if (!res.ok) return null;
+  const list =
+    "list" in res && res.list ? res.list : formatScannedList(res.scan.rows, res.scan.complete, res.scan.pagesVisited);
+  const chosen = "chosen" in res && res.chosen ? `; selected ${res.chosen.name}` : "";
+  const summary = `scanned ${list.count} items across ${list.pages} page(s)${chosen}`;
+  const out = await withAuxListExtract(
+    summary,
+    mode,
+    plan.goal,
+    list.items,
+    recorder,
+    { ...run.aux, signal: run.signal },
+    list.complete,
+  );
+  run.throwIfAborted();
+  run.pushNote("recovery", `AUTO_SCAN_${mode.toUpperCase()}`, out.detail);
+  return {
+    done: finalizeDone(run, state, out.detail, { list, ...(out.extracted ? { extracted: out.extracted } : {}) }),
+  };
+}
+
+/** Runs all pre-perception scans in priority order before invoking Layer 2 Jev `perceive`. */
+export async function runPrePerceptionScans(
+  run: Attempt,
+  state: AgentState,
+  step: number,
+  allowedDomains: string[] | null | undefined,
+  refuse: ((a: Action) => string | null) | null,
+): Promise<{ done: AgentResult } | { reobserve: true } | null> {
+  const { browser, plan } = run;
+  const pageUrl = String(run.page.url ?? "");
+  const listed = () => hasScannableList(browser, plan.goal);
+  const mode = state.listScanDone ? null : await askedScan(run.policy, plan.goal, state, listed);
+  run.throwIfAborted();
+
+  if (mode === "lowest_price" || (mode === "collect" && hasAnswerForm(run.page))) {
+    const out = await executeListScanMode(run, state, step, refuse, mode);
+    if (out) return out;
+  }
+
+  const sec = await runSectionScansWithAux(run, state, browser, refuse, pageUrl, step);
+  if (sec) {
+    if (sec.readOnly) return { done: run.refuseReadOnly("auto_scan", sec.readOnly.kind, sec.readOnly.detail) };
+    return sec.doneAfter
+      ? { done: finalizeDone(run, state, sec.detail ?? "", sec.extracted ? { extracted: sec.extracted } : undefined) }
+      : { reobserve: true };
+  }
+
+  const ddOut = await runAuxAutoDrilldown(run, state, step, allowedDomains, refuse);
+  if (ddOut) return ddOut;
+
+  const listCheckKey = drilldownCheckKey(pageUrl);
+  if (
+    !state.listScanDone &&
+    state.scanMode === "read_list" &&
+    !state.listCheckedUrls.has(listCheckKey) &&
+    !isPureNavigationFilterGoal(plan.goal) &&
+    !isSummaryPreviewWithFullListLink(plan.goal, pageUrl, run.page)
+  ) {
+    state.listCheckedUrls.add(listCheckKey);
+    const actionable = await listOnThisPage(run.policy, plan.goal, run.page);
+    run.throwIfAborted();
+    if (actionable) {
+      const listOut = await executeListScanMode(run, state, step, refuse, "read_list");
+      if (listOut) return listOut;
+    }
+  }
+
+  if (await findOnLongPage(run, state.searched)) return { reobserve: true };
+  return null;
+}

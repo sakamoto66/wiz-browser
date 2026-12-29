@@ -79,7 +79,7 @@ const SITE_LIST: SiteSpec[] = [
   {
     id: "map",
     placeholder: "__MAP__",
-    defaultUrl: "http://localhost:3030",
+    defaultUrl: "http://localhost:3000",
   },
 ];
 

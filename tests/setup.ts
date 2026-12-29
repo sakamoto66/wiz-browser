@@ -41,6 +41,8 @@ beforeEach(() => {
   vi.stubEnv("WIZ_BROWSER_ENGINE", "chrome"); // Output must not depend on which browsers this machine has.
   vi.stubEnv("WIZ_BROWSER_SCREENSHOTS", ""); // A test turns capture on itself; the person's shell may have it on.
   vi.stubEnv("WIZ_BROWSER_HAR", ""); // Same for HAR capture: opt-in per test.
+  vi.stubEnv("WIZ_BROWSER_AUX", ""); // Same for auxiliary LLM: opt-in per test.
+  vi.stubEnv("WIZ_BROWSER_AUX_VISION", ""); // Same for auxiliary Vision: opt-in per test.
   vi.stubEnv("WIZ_BROWSER_RESEARCH_BATCHES", join(mkdtempSync(join(tmpdir(), "wiz-browser-test-")), "batches.db"));
   deps.policy = blockJev;
 });

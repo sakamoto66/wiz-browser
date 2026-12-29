@@ -39,3 +39,29 @@ test("only a press that sends a request that is not a read counts", async () => 
     ["Count", false],
   ]);
 });
+
+test("offscreen AJAX DOM append updates doc_text_sig even when viewport marker stays identical", async () => {
+  const longHtml = `<!doctype html><meta charset=utf-8><body>
+<button onclick="fetch('/comment', { method: 'POST' }).then(() => { const li = document.createElement('li'); li.textContent = 'New AJAX comment'; document.getElementById('history').appendChild(li); })">Submit Comment</button>
+<div style="height: 2400px">spacer</div>
+<ul id="history"><li>Initial comment</li></ul>`;
+  server = createServer((request, response) => {
+    const finish = () => response.writeHead(200, { "content-type": "text/html" }).end(longHtml);
+    if (request.url === "/comment") {
+      setTimeout(finish, 150);
+      return;
+    }
+    finish();
+  });
+  await new Promise<void>((resolve) => server?.listen(0, "127.0.0.1", resolve));
+  browser = await Browser.open(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`);
+  const before = await browser.observe();
+  const submit = (before.actions as Action[]).find(
+    (one) => one.kind === "click" && one.label === "Submit Comment",
+  ) as Action;
+  await browser.act(submit, before);
+  const after = await browser.observe();
+  expect(after.marker).toEqual(before.marker);
+  expect(after.doc_text_sig).not.toBe(before.doc_text_sig);
+  expect(await browser.sentRequest()).toBe(true);
+});

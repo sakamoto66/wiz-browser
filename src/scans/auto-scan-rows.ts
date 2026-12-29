@@ -1,0 +1,172 @@
+/** In-page script that reads the rows of a list: tables, ARIA rows, cards and list items. */
+
+import type { ScannedListSummary } from "../core/types.ts";
+
+const MAX_READ_ITEMS = 500;
+const MAX_READ_CHARS = 40_000;
+
+/** Formats scanned rows into a bounded list payload for `DoResult.list`. */
+export function formatScannedList(
+  rows: readonly { text: string; inFeatured: boolean; href?: string | null }[],
+  complete: boolean,
+  pages: number,
+): ScannedListSummary {
+  const nonFeatured = rows.filter((r) => !r.inFeatured);
+  const pool = nonFeatured.length ? nonFeatured : rows;
+  const items: string[] = [];
+  let chars = 0;
+  let truncated = false;
+  for (const row of pool) {
+    const base = row.text.trim();
+    if (!base) continue;
+    const line = row.href && !base.includes(row.href) ? `${base} [${row.href}]` : base;
+    if (items.length >= MAX_READ_ITEMS || chars + line.length > MAX_READ_CHARS) {
+      truncated = true;
+      break;
+    }
+    items.push(line);
+    chars += line.length + 1;
+  }
+  return { complete, pages, count: pool.length, items, ...(truncated ? { truncated } : {}) };
+}
+
+const CHROME_SELECTOR =
+  'nav, header, footer, aside, [role="navigation"], [role="banner"], [role="contentinfo"], [role="complementary"], .sidebar, .breadcrumbs, .breadcrumb, .pages, .pagination, .pager, .toolbar, .site-footer';
+
+export const HAS_SCANNABLE_LIST_JS = `(() => {
+  const CHROME = ${JSON.stringify(CHROME_SELECTOR)};
+  const rows = [...document.querySelectorAll('table tr, [role="row"], article, .card, .item, [role="listitem"]')].filter((el) => {
+    const r = el.getBoundingClientRect();
+    if (r.width === 0 && r.height === 0) return false;
+    return el.matches('table tr, [role="row"]') || !el.closest(CHROME);
+  });
+  const text = document.body.innerText || '';
+  const hasPrices = (text.match(/[€$£¥]\\s*\\d{1,3}(?:,\\d{3})*(?:\\.\\d+)?|[€$£¥]\\s*\\d+/g) || []).length >= 2;
+  const hasStorage = (text.match(/\\d+\\s*(GB|TB)/gi) || []).length >= 2;
+  let hasRepeatedCards = false;
+  for (const parent of document.querySelectorAll('main, section, ol, ul, div')) {
+    if (parent.closest(CHROME)) continue;
+    const byTag = new Map();
+    for (const child of parent.children) {
+      if (!['DIV', 'LI', 'ARTICLE', 'SECTION'].includes(child.tagName)) continue;
+      const r = child.getBoundingClientRect();
+      if (r.width === 0 && r.height === 0) continue;
+      const t = (child.innerText || '').trim();
+      if (t.length < 15 || t.length > 800 || !child.querySelector('a[href], h1, h2, h3, h4')) continue;
+      byTag.set(child.tagName, (byTag.get(child.tagName) || 0) + 1);
+    }
+    for (const n of byTag.values()) {
+      if (n >= 3) { hasRepeatedCards = true; break; }
+    }
+    if (hasRepeatedCards) break;
+  }
+  return {
+    count: rows.length,
+    hasPrices,
+    hasStorage,
+    hasVirtualBox: Boolean(document.querySelector('[role="rowgroup"], [role="table"]')),
+    hasRepeatedCards,
+  };
+})()`;
+
+/** Builds the in-page row/card extraction script. `requireMetric: false` allows generic card/grid lists in `read_list`. */
+export function extractRowsScript(options: { requireMetric?: boolean } = {}): string {
+  const requireMetric = options.requireMetric ?? true;
+  return `(() => {
+  const REQUIRE_METRIC = ${JSON.stringify(requireMetric)};
+  const CHROME = ${JSON.stringify(CHROME_SELECTOR)};
+  const out = [], seen = new Set(), scrollY = Math.round(window.scrollY || 0), url = location.href;
+  const parsePrice = (text) => {
+    const pm = /[€$£¥]\\s*(\\d{1,3}(?:,\\d{3})*(?:\\.\\d+)?|\\d+(?:\\.\\d+)?)/.exec(text);
+    return pm ? Number(pm[1].replace(/,/g, '')) : null;
+  };
+  const pickName = (el, text) => {
+    const selectors = [
+      'h1, h2, h3, h4, .product-item-link, a[title], [class*="title"], [class*="name"], strong',
+      'td, [role="cell"]',
+      'a[href], span',
+    ];
+    for (const sel of selectors) {
+      for (const node of el.querySelectorAll(sel)) {
+        const cand = (node.innerText || node.getAttribute?.('title') || '').replace(/\\s+/g, ' ').trim();
+        if (cand && cand.length >= 2 && !/^[€$£¥\\d.,\\s%]+$/.test(cand) && !/^rating:?$/i.test(cand)) return cand.slice(0, 140);
+      }
+    }
+    const split = text.split(/\\s+[€$£¥\\d]/)[0].trim();
+    return (split || text).slice(0, 140);
+  };
+  const parseRow = (el, allowChrome = false, rowSeen = seen) => {
+    if (!allowChrome && el.closest?.(CHROME)) return null;
+    const r = el?.getBoundingClientRect();
+    if (!r || (r.width === 0 && r.height === 0)) return null;
+    const text = (el.innerText || '').replace(/\\s+/g, ' ').trim();
+    if (!text || text.length < 4 || text.length > 800 || el.querySelector('tr, [role="row"]')) return null;
+    const price = parsePrice(text);
+    const sm = /(\\d+(?:\\.\\d+)?)\\s*(GB|TB)\\b/i.exec(text);
+    if (REQUIRE_METRIC && price === null && !sm) return null;
+    if (!REQUIRE_METRIC && price === null && !sm) {
+      if (text.length < 12 || !el.querySelector('a[href], h1, h2, h3, h4, td, [role="cell"]')) return null;
+    }
+    const btn = el.querySelector('button, a');
+    const buttonText = btn ? (btn.innerText || '').replace(/\\s+/g, ' ').trim() : null;
+    const inFeatured = Boolean(el.closest('.featured, [data-featured]')) || /\\(featured\\)|^featured:/i.test((buttonText || '') + ' ' + text);
+    let name = pickName(el, text).replace(/^Featured:\\s*/i, '').trim();
+    if (!name || /^(plan|name|storage|monthly price)$/i.test(name)) return null;
+    const storageGb = sm ? Number(sm[1]) * (sm[2].toUpperCase() === 'TB' ? 1024 : 1) : null;
+    const key = price !== null || storageGb !== null
+      ? name.toLowerCase() + '|' + storageGb + '|' + price
+      : name.toLowerCase() + '|' + text.slice(0, 80).toLowerCase();
+    if (rowSeen.has(key)) return null;
+    rowSeen.add(key);
+    const itemLink = el.querySelector('.product-item-link[href], h1 a[href], h2 a[href], h3 a[href], h4 a[href], a[href]');
+    let href = null;
+    if (itemLink) {
+      try {
+        const u = new URL(itemLink.getAttribute('href') || '', url);
+        if ((u.protocol === 'http:' || u.protocol === 'https:') && u.origin === location.origin) href = u.href;
+      } catch {}
+    }
+    return { key, name, text, price, storageGb, buttonText, href, pageUrl: url, scrollY: Math.max(0, Math.round(scrollY + r.top - 120)), inFeatured };
+  };
+  for (const el of document.querySelectorAll('table tr, [role="row"]')) {
+    if (!el.querySelector('th, [role="columnheader"]')) { const p = parseRow(el, true); if (p) out.push(p); }
+  }
+  if (out.length < 2) {
+    for (const el of document.querySelectorAll('article, li, .card, .item, [role="listitem"]')) {
+      if (el.tagName === 'LI' && el.querySelector('li')) continue;
+      if (el.querySelector('article, .card, [role="listitem"]')) continue;
+      if (el.parentElement?.closest('article, .card, [role="listitem"]')) continue;
+      const p = parseRow(el, false);
+      if (p) out.push(p);
+    }
+  }
+  if (out.length < 2) {
+    let bestRows = [];
+    for (const parent of document.querySelectorAll('main, section, ol, ul, div')) {
+      if (parent.closest(CHROME)) continue;
+      const byTag = new Map();
+      for (const child of parent.children) {
+        if (!['DIV', 'LI', 'ARTICLE', 'SECTION', 'A'].includes(child.tagName)) continue;
+        const list = byTag.get(child.tagName) || [];
+        list.push(child);
+        byTag.set(child.tagName, list);
+      }
+      for (const group of byTag.values()) {
+        if (group.length < 3 || group.length <= bestRows.length) continue;
+        const localSeen = new Set();
+        const cand = [];
+        for (const child of group) {
+          const p = parseRow(child, false, localSeen);
+          if (p) cand.push(p);
+        }
+        if (cand.length >= 3 && cand.length > bestRows.length) bestRows = cand;
+      }
+    }
+    if (bestRows.length >= 3) {
+      out.length = 0;
+      for (const p of bestRows) out.push(p);
+    }
+  }
+  return { rows: out, scrollY, scrollHeight: Math.max(document.documentElement.scrollHeight, document.body.scrollHeight), innerHeight: window.innerHeight };
+})()`;
+}

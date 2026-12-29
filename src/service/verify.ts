@@ -90,7 +90,7 @@ async function runVisualChecks(
   );
 }
 
-function applyRegression(pb: Playbook, items: CheckItemResult[]): VerifyResult["overall"] {
+export function applyRegression(pb: Playbook, items: CheckItemResult[]): VerifyResult["overall"] {
   const prev = loadCheckRecord(pb);
   const sameDigest = Boolean(prev && prev.digest === pb.digest);
   const nextResults: Record<string, "PASS" | "FAIL" | "INCONCLUSIVE"> = {};

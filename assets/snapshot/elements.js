@@ -17,6 +17,8 @@
   const isObservableInput = (element) => !C.UNOBSERVED_INPUT_TYPES.includes(element.type);
   const isFileInput = (element) => element.tagName === "INPUT" && element.type === "file";
   const isToggleInput = (element) => element.tagName === "INPUT" && ["checkbox", "radio"].includes(element.type);
+  const isButtonInput = (element) =>
+    element.tagName === "INPUT" && (C.BUTTON_INPUT_TYPES.includes(element.type) || element.type === "image");
 
   const boxOf = (element) => {
     const rect = element.getBoundingClientRect();
@@ -26,6 +28,71 @@
   const isVisible = (element) =>
     !closestDeep(element, C.HIDDEN_SELECTOR) &&
     element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+
+  const isSrOnly = (element) => {
+    if (typeof getComputedStyle !== "function" || typeof Element !== "function" || !(element instanceof Element)) {
+      return false;
+    }
+    const style = getComputedStyle(element);
+    if (
+      style.clip === "rect(0px, 0px, 0px, 0px)" ||
+      style.clip === "rect(1px, 1px, 1px, 1px)" ||
+      style.clipPath === "inset(50%)" ||
+      style.clipPath === "inset(100%)"
+    ) {
+      return true;
+    }
+    const hiddenOverflow =
+      style.overflow === "hidden" || (style.overflowX === "hidden" && style.overflowY === "hidden");
+    const rect = element.getBoundingClientRect?.() ?? null;
+    const indent = parseFloat(style.textIndent);
+    if (
+      Number.isFinite(indent) &&
+      (indent <= -5000 ||
+        (hiddenOverflow &&
+          (indent <= -999 || (style.whiteSpace === "nowrap" && rect && rect.width > 0 && indent >= rect.width))))
+    ) {
+      if (!element.querySelector?.("img,svg,canvas")) return true;
+    }
+    if (
+      parseFloat(style.fontSize) === 0 &&
+      !element.querySelector?.("img,svg,canvas,picture,video,input,select,textarea,button,a")
+    ) {
+      return true;
+    }
+    if (
+      rect &&
+      (style.position === "absolute" || style.position === "fixed") &&
+      (rect.right <= -500 || rect.bottom <= -500) &&
+      !element.querySelector?.("img,svg,canvas")
+    ) {
+      return true;
+    }
+    if (hiddenOverflow && rect) {
+      if (rect.width <= 1 && rect.height <= 1) return true;
+      if ((style.position === "absolute" || style.position === "fixed") && (rect.width <= 1 || rect.height <= 1)) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const isVisuallyHidden = (element) => {
+    for (let cur = element; cur instanceof Element && cur.tagName !== "BODY"; cur = flatParent(cur)) {
+      if (isSrOnly(cur)) return true;
+    }
+    return false;
+  };
+
+  // `<slot>` and `display:contents` wrappers have no CSS box, so `checkVisibility` is false even when their children are visible.
+  const isNameVisible = (element) =>
+    isVisible(element) ||
+    (!closestDeep(element, C.HIDDEN_SELECTOR) &&
+      (element.tagName === "SLOT" ||
+        (typeof getComputedStyle === "function" &&
+          typeof Element === "function" &&
+          element instanceof Element &&
+          getComputedStyle(element).display === "contents")));
 
   const isDisabled = (element) => element.matches(":disabled") || closestDeep(element, '[aria-disabled="true"]');
 
@@ -63,6 +130,50 @@
   const HTTP_URL_RE = /^https?:\/\//i;
   const NON_CONTENT_TAGS = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE"]);
   const SKIP_HEADER_TAGS = new Set(["INPUT", "SELECT", "TEXTAREA", ...NON_CONTENT_TAGS]);
+  const FIELD_GROUP_STOP_TAGS = new Set(
+    "HTML,BODY,MAIN,FORM,NAV,HEADER,FOOTER,ASIDE,DIALOG,TABLE,TBODY,THEAD,TFOOT,SECTION,ARTICLE".split(","),
+  );
+  const IGNORED_AUTOCOMPLETE = new Set(["on", "off", "true", "false", "nope"]);
+
+  const fieldGroupLabel = (element, seen) => {
+    if (isToggleInput(element) || isButtonInput(element)) return "";
+    let cur = flatParent(element);
+    for (let depth = 0; cur && cur.nodeType === Node.ELEMENT_NODE && depth < 5; cur = flatParent(cur), depth++) {
+      if (FIELD_GROUP_STOP_TAGS.has(cur.tagName)) break;
+      if (typeof cur.querySelectorAll !== "function") break;
+      let labelEl = null;
+      if (cur.tagName === "FIELDSET") {
+        const legends = [...cur.querySelectorAll("legend")].filter((l) => flatParent(l) === cur && isVisible(l));
+        if (legends.length === 1) labelEl = legends[0];
+        else if (legends.length > 1) break;
+      } else {
+        const labels = [...cur.querySelectorAll("label")].filter(
+          (l) => isVisible(l) && (!l.closest?.("fieldset") || l.closest("fieldset") === element.closest?.("fieldset")),
+        );
+        if (labels.length === 1) labelEl = labels[0];
+        else if (labels.length > 1) break;
+      }
+      if (!labelEl) continue;
+      const groupLabel = squash(accessibleName(labelEl, new Set(seen)), 80);
+      if (!groupLabel) continue;
+      const controls = [...cur.querySelectorAll(C.FORM_FIELD_SELECTOR)].filter(
+        (f) => isObservableInput(f) && !isToggleInput(f) && !isButtonInput(f) && isVisible(f),
+      );
+      const idx = controls.indexOf(element);
+      if (idx < 0) continue;
+      if (controls.length === 1) return groupLabel;
+      if (controls.length >= 2 && controls.length <= 6) return `${groupLabel} (${idx + 1})`;
+      break;
+    }
+    const ac = squash(element.getAttribute("autocomplete") || "", 40).toLowerCase();
+    if (ac && !IGNORED_AUTOCOMPLETE.has(ac)) {
+      const token = ac.split(/\s+/).pop() || "";
+      if (token && !IGNORED_AUTOCOMPLETE.has(token)) {
+        return token.replace(/[-_]+/g, " ").replace(/([a-z])(\d+)$/i, "$1 $2");
+      }
+    }
+    return "";
+  };
 
   const visibleText = (root) => {
     const collect = (node) => {
@@ -110,15 +221,15 @@
     return "";
   };
 
-  // A simplified accessible name computation. `seen` stops reference cycles.
-  const accessibleName = (element, seen = new Set()) => {
+  // A simplified accessible name computation. `seen` stops reference cycles; `fromRef` allows aria-labelledby to read hidden refs.
+  const accessibleName = (element, seen = new Set(), fromRef = false) => {
     if (!element || seen.has(element) || NON_CONTENT_TAGS.has(element.tagName)) return "";
     seen.add(element);
-    const nameOf = (node) => accessibleName(node, seen);
+    const nameOf = (node, ref = fromRef) => accessibleName(node, seen, ref);
 
     const referenced = (element.getAttribute("aria-labelledby") || "")
       .split(/\s+/)
-      .map((id) => nameOf(element.getRootNode().getElementById?.(id)))
+      .map((id) => nameOf(element.getRootNode().getElementById?.(id), true))
       .filter(Boolean)
       .join(" ");
     if (referenced) return referenced;
@@ -129,33 +240,40 @@
     const labels = [...(element.labels || [])].map(nameOf).filter(Boolean).join(" ");
     if (labels) return labels;
 
-    if (C.BUTTON_INPUT_TYPES.includes(element.type) && element.value) return element.value;
+    if (element.tagName === "INPUT" && C.BUTTON_INPUT_TYPES.includes(element.type) && element.value) {
+      return element.value;
+    }
 
     const alt = element.getAttribute("alt");
     if (alt) return alt;
 
     if (!["INPUT", "SELECT", "TEXTAREA"].includes(element.tagName)) {
-      const content = flatChildren(element)
-        .map((child) => {
-          if (child.nodeType === Node.TEXT_NODE) return child.textContent;
-          if (
-            child.nodeType === Node.ELEMENT_NODE &&
-            !NON_CONTENT_TAGS.has(child.tagName) &&
-            child.getAttribute("aria-hidden") !== "true"
-          ) {
-            return nameOf(child);
-          }
-          return "";
-        })
-        .filter(Boolean)
-        .join(" ")
-        .trim();
+      const visibleParts = [];
+      const srParts = [];
+      for (const child of flatChildren(element)) {
+        if (child.nodeType === Node.TEXT_NODE) {
+          if (child.textContent.trim()) visibleParts.push(child.textContent);
+        } else if (
+          child.nodeType === Node.ELEMENT_NODE &&
+          !NON_CONTENT_TAGS.has(child.tagName) &&
+          child.getAttribute("aria-hidden") !== "true" &&
+          (fromRef || isNameVisible(child))
+        ) {
+          const part = nameOf(child);
+          if (!part) continue;
+          if (!fromRef && isSrOnly(child)) srParts.push(part);
+          else visibleParts.push(part);
+        }
+      }
+      const content = (visibleParts.length ? visibleParts : srParts).join(" ").trim();
       if (content) return content;
     }
 
     const fallback = element.getAttribute("title") || element.getAttribute("placeholder") || "";
     if (fallback) return fallback;
-    if (["INPUT", "SELECT", "TEXTAREA"].includes(element.tagName)) return tableColumnLabel(element);
+    if (["INPUT", "SELECT", "TEXTAREA"].includes(element.tagName)) {
+      return tableColumnLabel(element) || fieldGroupLabel(element, seen);
+    }
     return "";
   };
 
@@ -220,6 +338,7 @@
 
   const isClickable = (element) => {
     if (
+      isVisuallyHidden(element) ||
       C.NOT_CLICKABLE_TAGS.includes(element.tagName) ||
       isTableContainer(element) ||
       element.matches(C.INTERACTIVE_SELECTOR)
@@ -268,6 +387,8 @@
     isCodeEditorInput,
     fileTrigger,
     isVisible,
+    isSrOnly,
+    isVisuallyHidden,
     isDisabled,
     accessibleName,
     roleOf,

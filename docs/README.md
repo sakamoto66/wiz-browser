@@ -1,7 +1,7 @@
 # wiz-browser documentation / 文書の案内
 
-Documentation for wiz-browser 2.2.0. Design and research documents are in Japanese only.
-wiz-browser 2.2.0 の文書です。設計と研究の文書は日本語だけです。
+Documentation for wiz-browser 3.0. Design and research documents are in Japanese only.
+wiz-browser 3.0 の文書です。設計と研究の文書は日本語だけです。
 
 ## Use it / 使う
 
@@ -16,7 +16,7 @@ wiz-browser 2.2.0 の文書です。設計と研究の文書は日本語だけ�
 
 | English | 日本語 | Contents / 内容 |
 | --- | --- | --- |
-| [Tools](reference/tools.md) | [ツール](reference/tools.ja.md) | The 6 tools, checklist, statuses / 6つのツール、チェックリスト、status |
+| [Tools](reference/tools.md) | [ツール](reference/tools.ja.md) | The 6 tools, 1-call `browser_do`, statuses / 6つのツール、1コール実行、status |
 | [Playbooks and site memory](reference/playbooks.md) | [Playbook とサイト記憶](reference/playbooks.ja.md) | TOML files, matching, approval / TOML の形式、照合、承認 |
 | [Browsers](reference/browsers.md) | [ブラウザ](reference/browsers.ja.md) | Built-in browsers, `browsers.json`, WSL / 内蔵ブラウザ、`browsers.json`、WSL |
 | [Configuration](reference/configuration.md) | [設定](reference/configuration.ja.md) | Files, sign-in, environment variables, logs / 保存場所、ログイン、環境変数、ログ |
@@ -35,7 +35,7 @@ wiz-browser 2.2.0 の文書です。設計と研究の文書は日本語だけ�
 | 文書 | 内容 |
 | --- | --- |
 | [全体の設計](design/architecture.md) | 役割分担、プロセス、守る原則。最初に読む |
-| [計画と実行ループ](design/planning.md) | チェックリスト、分岐、停止条件 |
+| [計画と実行ループ](design/planning.md) | 4層ループ、知覚と調停、決定論走査、停止条件 |
 | [学習](design/learning.md) | facts、Playbook、Site Memory、承認 |
 | [ブラウザの定義と接続](design/browsers.md) | 定義の型、起動、CDP 接続、移動先の制限 |
 | [セッションの終了](design/session-lifecycle.md) | 閉じる順序、異常時の後始末、HAR |

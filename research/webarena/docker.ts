@@ -9,6 +9,7 @@ import type { WebArenaConfig } from "./config.ts";
 import { normalizeSiteKey, SITES_BY_ID, WebArenaError } from "./sites.ts";
 
 const DEFAULT_SHOPPING_ADMIN_CONTAINER = "webarena_verified_shopping_admin";
+const CONTAINER_PREFIX = "webarena_verified_";
 const RESET_BOOKMARKS_SQL = "DELETE FROM ui_bookmark WHERE identifier = 'current'; SELECT ROW_COUNT();";
 
 type ExecDocker = (file: string, args: string[]) => string;
@@ -84,8 +85,8 @@ export function maybeResetShoppingAdminBookmarks(
   return result;
 }
 
-const ENV_CTRL_PORT_BINDING = "8877/tcp";
-const HTTP_PORT_BINDING = "80/tcp";
+const ENV_CTRL_PORT_BINDINGS = new Set(["8877/tcp", "8874/tcp"]);
+const HTTP_PORT_BINDINGS = ["80/tcp", "8080/tcp"] as const;
 
 function extractHostPort(bindings: unknown): number | undefined {
   if (!Array.isArray(bindings)) return undefined;
@@ -110,11 +111,19 @@ function parseContainerPorts(raw: string): { port?: number; envCtrlPort?: number
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
   const entries = parsed as Record<string, unknown>;
-  const envCtrlPort = extractHostPort(entries[ENV_CTRL_PORT_BINDING]);
-  let port = extractHostPort(entries[HTTP_PORT_BINDING]);
+  let envCtrlPort: number | undefined;
+  for (const key of ENV_CTRL_PORT_BINDINGS) {
+    envCtrlPort = extractHostPort(entries[key]);
+    if (envCtrlPort !== undefined) break;
+  }
+  let port: number | undefined;
+  for (const key of HTTP_PORT_BINDINGS) {
+    port = extractHostPort(entries[key]);
+    if (port !== undefined) break;
+  }
   if (port === undefined) {
     for (const [key, bindings] of Object.entries(entries)) {
-      if (key === ENV_CTRL_PORT_BINDING || !key.endsWith("/tcp")) continue;
+      if (ENV_CTRL_PORT_BINDINGS.has(key) || !key.endsWith("/tcp")) continue;
       const hostPort = extractHostPort(bindings);
       if (hostPort !== undefined) {
         port = hostPort;
@@ -165,11 +174,70 @@ function sitePorts(
   return ports;
 }
 
+function parseDataDirMount(raw: string): string | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+  if (!Array.isArray(parsed)) return undefined;
+  for (const entry of parsed) {
+    if (!entry || typeof entry !== "object") continue;
+    const mount = entry as { Destination?: unknown; Source?: unknown };
+    if (mount.Destination === "/data" && typeof mount.Source === "string" && mount.Source.trim()) {
+      return mount.Source.trim();
+    }
+  }
+  return undefined;
+}
+
+/** Resolves `--data-dir` for `wikipedia` from explicit arg, existing container mount, env, or config.extra. */
+export function configuredWikipediaDataDir(
+  config?: WebArenaConfig,
+  env: NodeJS.ProcessEnv = process.env,
+): string | undefined {
+  const fromEnv = env.WEBARENA_WIKIPEDIA_DATA_DIR?.trim();
+  if (fromEnv) return fromEnv;
+  const fromExtra = config?.environments.wikipedia?.extra?.data_dir;
+  if (typeof fromExtra === "string" && fromExtra.trim()) return fromExtra.trim();
+  return undefined;
+}
+
+function resolveSiteDataDir(
+  site: string,
+  container: string,
+  exec: ExecDocker,
+  options?: { config?: WebArenaConfig; dataDir?: string | null; env?: NodeJS.ProcessEnv },
+): string | undefined {
+  if (site !== "wikipedia") return undefined;
+  const explicit = options?.dataDir?.trim();
+  if (explicit) return explicit;
+  try {
+    const mountOut = exec("docker", ["inspect", "--format", "{{json .Mounts}}", container]);
+    const existing = parseDataDirMount(mountOut);
+    if (existing) return existing;
+  } catch {
+    // Container may not exist yet.
+  }
+  const configured = configuredWikipediaDataDir(options?.config, options?.env);
+  if (configured) return configured;
+  throw new WebArenaError(
+    'WebArena site "wikipedia" requires --data-dir (set WEBARENA_WIKIPEDIA_DATA_DIR, environments.wikipedia.extra.data_dir, or pass --data-dir PATH)',
+  );
+}
+
 /** Runs `env start` for one site, keeping the ports its container already binds when there is one. */
-function startSiteExec(site: string, exec: ExecDocker, ports: { port?: number; envCtrlPort?: number }): void {
+function startSiteExec(
+  site: string,
+  exec: ExecDocker,
+  ports: { port?: number; envCtrlPort?: number },
+  dataDir?: string,
+): void {
   const startArgs = ["webarena-verified", "env", "start", "--site", site];
   if (ports.port !== undefined) startArgs.push("--port", String(ports.port));
   if (ports.envCtrlPort !== undefined) startArgs.push("--env-ctrl-port", String(ports.envCtrlPort));
+  if (dataDir) startArgs.push("--data-dir", dataDir);
   try {
     exec("uvx", startArgs);
   } catch (error) {
@@ -178,23 +246,24 @@ function startSiteExec(site: string, exec: ExecDocker, ports: { port?: number; e
   }
 }
 
-function siteResult(site: string, container: string, ports: { port?: number; envCtrlPort?: number }) {
+function siteResult(site: string, container: string, ports: { port?: number; envCtrlPort?: number }, dataDir?: string) {
   return {
     site,
     container,
     ...(ports.port !== undefined ? { port: ports.port } : {}),
     ...(ports.envCtrlPort !== undefined ? { envCtrlPort: ports.envCtrlPort } : {}),
+    ...(dataDir ? { dataDir } : {}),
   };
 }
 
 /**
  * Recreates the Docker container for a WebArena site via `uvx webarena-verified env stop` + `env start`,
- * preserving existing host port bindings when the container currently exists.
+ * preserving existing host port bindings (and `/data` mount for `wikipedia`) when the container currently exists.
  */
 export function resetSiteContainer(
   site: string,
-  options?: { exec?: ExecDocker; config?: WebArenaConfig },
-): { site: string; container: string; port?: number; envCtrlPort?: number } {
+  options?: { exec?: ExecDocker; config?: WebArenaConfig; dataDir?: string | null; env?: NodeJS.ProcessEnv },
+): { site: string; container: string; port?: number; envCtrlPort?: number; dataDir?: string } {
   const normalizedSite = normalizeSiteKey(site);
   if (!SITES_BY_ID.has(normalizedSite)) {
     throw new WebArenaError(`Unknown WebArena site "${site}"`);
@@ -202,6 +271,7 @@ export function resetSiteContainer(
   const container = `webarena_verified_${normalizedSite}`;
   const exec = options?.exec ?? defaultExecDocker;
   const ports = sitePorts(normalizedSite, container, exec, options?.config);
+  const dataDir = resolveSiteDataDir(normalizedSite, container, exec, options);
 
   try {
     exec("uvx", ["webarena-verified", "env", "stop", "--site", normalizedSite]);
@@ -209,22 +279,68 @@ export function resetSiteContainer(
     const message = error instanceof Error ? error.message : String(error);
     throw new WebArenaError(`Failed to stop WebArena site "${normalizedSite}": ${message}`);
   }
-  startSiteExec(normalizedSite, exec, ports);
-  return siteResult(normalizedSite, container, ports);
+  startSiteExec(normalizedSite, exec, ports, dataDir);
+  return siteResult(normalizedSite, container, ports, dataDir);
 }
 
 /** Starts a WebArena site's container via `env start` (no stop): the start half of a reset, for a site that is down. */
 export function startSiteContainer(
   site: string,
-  options?: { exec?: ExecDocker; config?: WebArenaConfig },
-): { site: string; container: string; port?: number; envCtrlPort?: number } {
+  options?: { exec?: ExecDocker; config?: WebArenaConfig; dataDir?: string | null; env?: NodeJS.ProcessEnv },
+): { site: string; container: string; port?: number; envCtrlPort?: number; dataDir?: string } {
   const normalizedSite = normalizeSiteKey(site);
   if (!SITES_BY_ID.has(normalizedSite)) {
     throw new WebArenaError(`Unknown WebArena site "${site}"`);
   }
-  const container = `webarena_verified_${normalizedSite}`;
+  const container = `${CONTAINER_PREFIX}${normalizedSite}`;
   const exec = options?.exec ?? defaultExecDocker;
   const ports = sitePorts(normalizedSite, container, exec, options?.config);
-  startSiteExec(normalizedSite, exec, ports);
-  return siteResult(normalizedSite, container, ports);
+  const dataDir = resolveSiteDataDir(normalizedSite, container, exec, options);
+  startSiteExec(normalizedSite, exec, ports, dataDir);
+  return siteResult(normalizedSite, container, ports, dataDir);
+}
+
+/** Returns known WebArena site IDs whose `webarena_verified_<site>` container is currently running. */
+export function listRunningWebArenaSites(options?: { exec?: ExecDocker }): string[] {
+  const exec = options?.exec ?? defaultExecDocker;
+  try {
+    const out = exec("docker", ["ps", "--format", "{{.Names}}"]);
+    const sites: string[] = [];
+    for (const raw of out.split(/\r?\n/)) {
+      const name = raw.trim();
+      if (!name.startsWith(CONTAINER_PREFIX)) continue;
+      const site = name.slice(CONTAINER_PREFIX.length);
+      if (SITES_BY_ID.has(site) && !sites.includes(site)) sites.push(site);
+    }
+    return sites;
+  } catch {
+    return [];
+  }
+}
+
+/** Stops and removes one WebArena site container via `uvx webarena-verified env stop --site <site>`. */
+export function stopSiteContainer(site: string, options?: { exec?: ExecDocker }): { site: string; container: string } {
+  const normalizedSite = normalizeSiteKey(site);
+  if (!SITES_BY_ID.has(normalizedSite)) {
+    throw new WebArenaError(`Unknown WebArena site "${site}"`);
+  }
+  const exec = options?.exec ?? defaultExecDocker;
+  try {
+    exec("uvx", ["webarena-verified", "env", "stop", "--site", normalizedSite]);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new WebArenaError(`Failed to stop WebArena site "${normalizedSite}": ${message}`);
+  }
+  return { site: normalizedSite, container: `${CONTAINER_PREFIX}${normalizedSite}` };
+}
+
+/** Stops running WebArena site containers not listed in `keepSites`. */
+export function stopUnusedSiteContainers(
+  keepSites: string[],
+  options?: { exec?: ExecDocker },
+): Array<{ site: string; container: string }> {
+  const keep = new Set(keepSites.map(normalizeSiteKey));
+  return listRunningWebArenaSites(options)
+    .filter((site) => !keep.has(site))
+    .map((site) => stopSiteContainer(site, options));
 }

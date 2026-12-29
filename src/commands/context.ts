@@ -33,7 +33,7 @@ const unsetPolicy: PolicyFactory = () => {
   throw new Error("JevPolicy is not loaded");
 };
 
-/** What tests replace: Jev, and how Chrome starts. */
+/** What tests replace: Jev and how Chrome starts. */
 export const deps = {
   policy: unsetPolicy,
   startChrome: async (...args: Parameters<typeof session.startChrome>) =>
@@ -60,6 +60,8 @@ export interface Hooks {
   meta?: Record<string, unknown>;
   /** Checks the final page before Chrome closes. */
   verify?: (browser: Browser, state: session.State) => Promise<Verdict>;
+  /** The HAR leaves static files out (research: the evaluator never reads them). */
+  harSkipStatic?: boolean;
   /** When true, verify() still writes run_end.verified to the log, but verified is omitted from SessionResult. */
   hideVerified?: boolean;
 }

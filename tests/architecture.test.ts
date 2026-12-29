@@ -17,9 +17,7 @@ const DEFAULT_MAX_LINES = 350;
 const LEGACY_LINE_CAPS: Readonly<Record<string, number>> = {
   "src/browser/index.ts": 505,
   "src/engines/local.ts": 380,
-  "src/service/do-session.ts": 410,
   "src/service/playbook.ts": 365,
-  "src/service/session.ts": 490,
   "src/storage/playbook.ts": 470,
   "src/storage/playbook/distill.ts": 400,
   "src/storage/playbook/format.ts": 400,

@@ -141,7 +141,7 @@
   };
   if (reader[spec.kind]) reader[spec.kind]();
   const frames = [...document.querySelectorAll('iframe,frame')].filter(shown).length;
-  const canvases = document.querySelectorAll('canvas').length;
+  const canvases = [...document.querySelectorAll('canvas')].filter(e => !e.closest('.monaco-editor,.ace_editor,.CodeMirror')).length;
   const objects = document.querySelectorAll('object,embed').length;
   return {
     url: location.href, title: document.title, ready: document.readyState === 'complete',

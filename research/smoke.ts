@@ -6,7 +6,7 @@ import { Budget, GOAL_REPORTED, runAgent } from "../src/agent/index.ts";
 import { Browser } from "../src/browser/index.ts";
 import { describeError, show, stamp } from "../src/core/format.ts";
 import { gitState, Recorder, summarize } from "../src/core/metrics.ts";
-import type { Verdict } from "../src/core/types.ts";
+import type { Plan, Verdict } from "../src/core/types.ts";
 import { ScriptedPolicy } from "../src/policies/scripted.ts";
 import { listTasks, loadTask, type Task } from "./tasks.ts";
 
@@ -41,7 +41,7 @@ async function runOnce(taskName: string, task: Task, repeat: number, folder: str
   let result: Record<string, unknown> = { status: "error", reason: null };
   let verdict: Verdict = { success: false, evidence: null };
   try {
-    const policy = new ScriptedPolicy(task.SCRIPT);
+    const policy = new ScriptedPolicy(task.SCRIPT, task.ASKS);
     browser = await Browser.open(task.startUrl(ROOT), { headless: !options.headed });
     recorder.event("run_start", {
       task: taskName,
@@ -53,7 +53,7 @@ async function runOnce(taskName: string, task: Task, repeat: number, folder: str
       git: gitState(),
       started_at: new Date().toISOString(),
     });
-    const plan = { goal: task.GOAL, steps: [], values: [] };
+    const plan: Plan = { goal: task.GOAL, values: [] };
     const { page: _page, ...outcome } = await runAgent(
       browser,
       policy,

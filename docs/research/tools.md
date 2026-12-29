@@ -58,6 +58,30 @@ npm run batch -- [--tasks A,B,webarena/0] [--webarena 0,11] [--model MODEL] --ou
 - 20 分で `run_end` がない実行は記録して次へ進み、再試行しません。
 - 実行に持ち込まれるファイル（docs・tests・指示ファイル・サイト記憶などを除く）に未コミット変更・未追跡ファイルがある場合と、DIR の行や次の実行の commit が違う場合は停止します。DIR はリポジトリ外か git の無視対象にします。
 
+### クラウドで実行する（`--remote claude-cloud`）
+
+```bash
+node research/batch.ts --webarena 453,454,458,471 --serial webarena/453,webarena/454,webarena/458,webarena/471 \
+  --reset-serial --model sonnet --remote claude-cloud --workers 4 --out runs/webarena/NAME
+```
+
+書き込み系のタスクは同じサイトのコンテナを使うので、1台では1件ずつになります。`--remote claude-cloud` は Claude Code のクラウドセッションを `--workers` 台（既定は4）起動し、タスクを順に配ります。各セッションは VM と Docker を1つずつ持ち、`research/batch/remote/worker.sh` が準備、通常の batch の実行、`--out` の送り返しを行います。手元は届いた順に `--out` へ取り込み、通常の batch と同じ形（`results.jsonl` とタスクのフォルダ）にしてから採点と集計をします。
+
+- **実行の切り替え:** 違うのは実行の仕方（`research/batch/local/` と `research/batch/remote/`）だけで、タスクの指定、`results.jsonl` との突き合わせ、集計は共通です。同じ `--out` をもう一度渡すと、行がないタスクだけを作ります。
+- **混ぜない:** クラウドの行には `executor: "claude-cloud"` が付きます。手元の行がある `--out` は使えません。クラウドの VM は IPv6 が無効なので、nginx の `listen [::]:80` を消した派生イメージを使います。手元の結果とは条件が違います。
+- **範囲:** 確認できているのは `shopping_admin` の WebArena タスクだけで、ほかのサイトと `tasks/` は指定できません。ホストは claude だけです。
+- **受け渡し:** 手元で受信サーバーと cloudflared の一時トンネルを起動し、各セッションが `tar.gz`（1件100MBまで）を送ります。受け付けるのは乱数のトークンを含むアドレスへの `PUT` だけです。実行中は手元をスリープさせないでください。
+- **時間の上限:** 1台の batch は2時間までです（セッションのバックグラウンドタスクの上限）。135分届かない担当は打ち切り、その分は行なしになります。
+- **利用枠:** セッションは手元と同じサブスクの利用枠を使います。
+
+事前に必要なもの:
+
+| 場所 | 必要なもの |
+|---|---|
+| 手元 | `claude`（claude.ai でログイン）、`cloudflared`、`script`、`tar` |
+| GitHub | 連携済みで、今のブランチの HEAD を push してあること |
+| クラウドの環境設定 | 許可ドメイン `api.typesafe.ai` と `*.trycloudflare.com`、環境変数 `TYPESAFE_API_KEY` |
+
 ### ブラウザツールの比較（`--arms`）
 
 ```bash
@@ -128,7 +152,7 @@ npm run batch -- --tasks A,B --arms wiz,chrome --model MODEL --out DIR [--repeat
 並列と出力:
 
 - 並列実行は子プロセスで、各実行の `acpx exec` の出力は `--out` 配下の実行ごとのログファイルに保存します。
-- 並列数は既定では `AutoParallelController`（`research/batch/auto-parallel.ts`）が決めます。`MAX_RUNNING`（`min(物理コア数, 総メモリ / 2GB)`、`research/batch/registry.ts`）から始め、Linux の `MemAvailable` と memory PSI に応じて1件ずつ増減します（実行中の実行は止めません）。増やす上限は `max(MAX_RUNNING, 物理コア数)` で、`--max-parallel N` で変えられます。`--parallel N` を指定すると N に固定し、上限はありません。`--memory warmup` は1件ずつです。
+- 並列数は既定では `AutoParallelController`（`research/batch/local/auto-parallel.ts`）が決めます。`MAX_RUNNING`（`min(物理コア数, 総メモリ / 2GB)`、`research/batch/registry.ts`）から始め、Linux の `MemAvailable` と memory PSI に応じて1件ずつ増減します（実行中の実行は止めません）。増やす上限は `max(MAX_RUNNING, 物理コア数)` で、`--max-parallel N` で変えられます。`--parallel N` を指定すると N に固定し、上限はありません。`--memory warmup` は1件ずつです。
 - 実行が終わるたびに、batch は自分の端末にダッシュボードの表（`research/progress.ts`、[進捗と結果を見る](#進捗と結果を見る)）を出します。ダッシュボードは自動で開かないので、常時表示したい場合は別の端末で `npm run progress` を実行します。
 
 作業コピー:

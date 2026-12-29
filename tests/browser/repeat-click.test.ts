@@ -1,17 +1,16 @@
 /**
- * The shape of WebArena task 491 on real Chrome: a save the server refuses without a word on the page, a menu opened
- * and closed, and the save chosen again. The choices are scripted, so only the browser and the loop are under test.
+ * Real-Chrome regression test for P1-4: a save button that fires a silent POST without DOM change,
+ * followed by opening and closing an unrelated menu, must never be clicked a second time.
  */
 
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterEach, expect, test } from "vitest";
-import { runAgent } from "../../src/agent/index.ts";
-import { REPEATED_CLICK } from "../../src/agent/outcomes.ts";
+import { REPEATED_CLICK, runAgent } from "../../src/agent/index.ts";
 import { Browser } from "../../src/browser/index.ts";
 import { Recorder } from "../../src/core/metrics.ts";
-import { type Action, Decision, type Page, type Policy } from "../../src/core/types.ts";
+import type { PerceptionResult, Policy } from "../../src/core/types.ts";
 import { readEvents, tmpPath } from "../helpers.ts";
 
 let server: Server | undefined;
@@ -28,19 +27,28 @@ const HTML = `<!doctype html><meta charset=utf-8><title>Order</title><body>
 <textarea aria-label="Comment">ready</textarea>
 <button onclick="fetch('/comment', { method: 'POST', body: 'ready' })">Submit Comment</button>`;
 
-/** Chooses the click with each label in turn, then DONE. */
-function scripted(labels: string[]): Policy {
+function scriptedPerceive(labels: string[]): Policy {
   const left = [...labels];
   return {
     name: "scripted",
     calls: [],
     config: () => ({}),
-    async choose(page: Page) {
+    async perceive(req): Promise<PerceptionResult> {
       const label = left.shift();
-      if (!label) return new Decision("DONE");
-      const action = (page.actions as Action[]).find((one) => one.kind === "click" && one.label === label);
-      if (!action) throw new Error(`No click named ${label}`);
-      return new Decision("CLICK", action);
+      const scores = new Map<string, number>();
+      if (label) {
+        const cand = req.candidates.find((c) => c.raw.kind === "click" && c.raw.label === label);
+        if (!cand) throw new Error(`No click named ${label}`);
+        scores.set(cand.key, 4.0);
+      }
+      return {
+        goalDone: label ? 0 : 0.99,
+        hasBlocker: 0,
+        scores,
+        destructive: new Map(),
+        fillValue: null,
+        confidence: 0.9,
+      };
     },
   };
 }
@@ -58,16 +66,14 @@ test("a refused save is sent once, though a menu was opened and closed before it
   await new Promise<void>((resolve) => server?.listen(0, "127.0.0.1", resolve));
   browser = await Browser.open(`http://127.0.0.1:${(server.address() as AddressInfo).port}/order`);
   const recorder = new Recorder(join(tmpPath(), "run.jsonl"));
-  const policy = scripted(["Submit Comment", "System Messages", "Close", "Submit Comment"]);
+  const policy = scriptedPerceive(["Submit Comment", "System Messages", "Close", "Submit Comment"]);
 
-  const result = await runAgent(browser, policy, { goal: "g", values: [] }, recorder);
+  const result = await runAgent(browser, policy, { goal: "Submit comment", values: [] }, recorder);
   recorder.close();
 
   expect(result.outcome).toBe("STUCK");
   expect(result.detail).toBe(REPEATED_CLICK);
   expect(saves).toBe(1);
   const events = readEvents(recorder.path);
-  // The save left the page as it was, and the menu did change it: the case the guard has to hold through.
-  expect(events.filter((x) => x.type === "step_result").map((x) => x.page_changed)).toEqual([false, true, true]);
   expect(events.filter((x) => x.type === "repeat_refused")).toHaveLength(1);
 });

@@ -1,9 +1,10 @@
-/** Jev wants to hand a step to Claude: when the page offers a safe way out of it, that is taken first. */
+/** When a blocking dialog or non-goal modal stops progress, asks Jev for a safe decline control. */
 
-import { type Action, Decision } from "../core/types.ts";
+import type { Action } from "../core/types.ts";
 import type { Attempt } from "./attempt.ts";
+import type { ExecuteChoice } from "./execute.ts";
 
-/** Ways out taken per attempt before an ESCALATE reaches Claude. */
+/** Ways out taken per attempt before handing back control. */
 const MAX_DECLINES = 2;
 
 /** Pressing what declines is only done on a clear yes. */
@@ -17,8 +18,8 @@ export class Decline {
     this.run = run;
   }
 
-  /** The click that declines, or null when Claude is to decide. */
-  async choose(): Promise<Decision | null> {
+  /** The click that declines, or null when no safe decline is available. */
+  async choose(): Promise<ExecuteChoice | null> {
     const run = this.run;
     const { policy } = run;
     if (!policy.decline || this.used >= MAX_DECLINES) return null;
@@ -29,6 +30,7 @@ export class Decline {
     run.throwIfAborted();
     run.flushCalls();
     const action = actions[Number(answer.key) - 1];
+    if (!action) return null;
     const pressed = answer.noul >= DECLINE_AT;
     run.recorder.event("decline", { attempt: run.number, target: action.label, score: answer.noul, pressed });
     if (!pressed) return null;
@@ -36,6 +38,6 @@ export class Decline {
     run.tacticalHints.push(
       `The page asked for a step the goal does not ask for, and "${action.label}" was pressed to decline it. Reach the goal without that step.`,
     );
-    return new Decision("CLICK", action, { confidence: answer.noul });
+    return { operation: "CLICK", action, confidence: answer.noul, text: null };
   }
 }

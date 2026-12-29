@@ -1,6 +1,8 @@
 /** Types shared by the drilldown parts, and the thresholds of Jev's yes/no answers. */
 
-import type { ModelCall, Page, Plan } from "../../core/types.ts";
+import type { ModelCall, Page, Plan, Policy } from "../../core/types.ts";
+
+export type RowFilter = Pick<Policy, "calls" | "scoreNoul">;
 
 /** A Noul at or above this is yes, at or below NOUL_NO is no, and between them unsure. */
 export const NOUL_YES = 0.7;

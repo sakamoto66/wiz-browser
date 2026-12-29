@@ -9,12 +9,10 @@ import {
   executeDo,
   executeInspect,
   executePlaybook,
-  executeRead,
   executeSession,
   executeVerify,
   type InspectInput,
   type PlaybookInput,
-  type ReadInput,
   type SessionInput,
   type VerifyInput,
 } from "../service/index.ts";
@@ -41,15 +39,14 @@ export interface McpToolHooks {
 }
 
 const MCP_DISPATCH: Record<string, (args: Record<string, unknown>, hooks?: Hooks) => Promise<unknown>> = {
-  // via_mcp is server-set (never taken from client args) so a new session's first MCP call
-  // always pauses at needs_plan; see DoInput.via_mcp.
-  browser_do: (args, hooks) => executeDo({ ...(args as unknown as DoInput), via_mcp: true }, hooks),
-  browser_read: (args) => executeRead(args as unknown as ReadInput),
+  browser_do: (args, hooks) => executeDo(args as unknown as DoInput, hooks),
   browser_verify: (args) => executeVerify(args as unknown as VerifyInput),
   browser_inspect: (args) => executeInspect(args as unknown as InspectInput),
   browser_playbook: (args) => executePlaybook(args as unknown as PlaybookInput),
   browser_session: (args, hooks) => executeSession(args as unknown as SessionInput, hooks),
 };
+
+const DEPRECATED_DO_KEYS = ["checklist", "checklist_edits", "completed_items", "items", "item_edits"] as const;
 
 export async function dispatchMcpTool(
   name: string,
@@ -60,13 +57,18 @@ export async function dispatchMcpTool(
     isAbortingShutdown?: () => boolean;
   },
 ): Promise<unknown> {
+  if (name === "browser_read") {
+    throw new CliExit(
+      "`browser_read` was removed in 2.4: use `browser_do` (automatic page/table extraction, drilldown, and Jev Vision) or `browser_verify`.",
+    );
+  }
   const fn = MCP_DISPATCH[name];
   if (!fn) throw new Error(`Unknown wiz-browser MCP tool: ${name}`);
   if (name === "browser_do") {
-    const renamed = ["items", "item_edits"].filter((key) => key in args);
-    if (renamed.length) {
+    const deprecated = DEPRECATED_DO_KEYS.filter((key) => key in args);
+    if (deprecated.length) {
       throw new CliExit(
-        `\`${renamed.join("` and `")}\` ${renamed.length > 1 ? "were" : "was"} renamed in 2.0: use \`checklist\` and \`checklist_edits\`.`,
+        `\`${deprecated.join("`, `")}\` ${deprecated.length > 1 ? "were" : "was"} removed in 2.4: pass \`goal\`, \`values\`, \`checks\`, \`note\`, or \`human_done\` instead.`,
       );
     }
     if (args.har !== undefined && typeof args.har !== "boolean") {
@@ -75,6 +77,15 @@ export async function dispatchMcpTool(
     if (args.screenshots !== undefined && typeof args.screenshots !== "boolean") {
       throw new CliExit("`screenshots` must be a boolean.");
     }
+    if (args.aux !== undefined && typeof args.aux !== "string") {
+      throw new CliExit("`aux` must be a string (aux.json model name or 'off').");
+    }
+    if (args.aux_vision !== undefined && typeof args.aux_vision !== "string") {
+      throw new CliExit("`aux_vision` must be a string (aux.json model name or 'off').");
+    }
+  }
+  if (name === "browser_session" && "exempt_items" in args) {
+    throw new CliExit("`exempt_items` was removed in 2.4 along with checklists; omit it when closing a session.");
   }
   if (!toolHooks?.beforeTool) {
     if (options?.isAbortingShutdown?.()) throw new Error("MCP server is shutting down");

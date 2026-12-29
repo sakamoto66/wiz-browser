@@ -20,8 +20,8 @@ flowchart LR
   H["ホストが渡す教訓"] --> C["候補"]
   D -->|"試してから、ユーザーが承認"| A["承認済みの<br/>facts と手順"]
   C -->|"ユーザーが承認"| A
-  A -->|"facts"| JEV["Jev"]
-  A -->|"facts、手順は suggested_items"| HOST["ホストエージェント"]
+  A -->|"facts と steps（notes）"| JEV["Jev"]
+  A -->|"facts（停止時の site_knowledge）"| HOST["ホストエージェント"]
 ```
 
 ## ファイルの置き場所
@@ -103,11 +103,13 @@ nights = "Number of nights"
 | --- | --- |
 | `id` | `<site>/<name>`。パスと同じ |
 | `title` | `browser_do` に `goal` がないときは、目的にもなる |
-| `status`・`domains`・`allowed_domains`・`viewport`・`facts` | サイトプロファイルと同じ |
+| `kind` | `workflow`（既定・定型作業向け）または `e2e`（UI テスト・回帰記録付き） |
+| `status`・`domains`・`allowed_domains`・`viewport`・`facts` | サイトプロファイルと同じ（サイトプロファイルにも `focus`・`skip` を設定可） |
 | `start_url` | 開始ページ。相対パスは、`.wiz-browser/` があるフォルダから解決する |
 | `mode` | `normal` または `read_only` |
-| `steps` | 順番に並べた手順。`[person] ` で始まる手順は人が行う |
-| `checks` | `browser_verify(playbook)` で使う[期待の書式](tools.ja.md#期待の書式) |
+| `steps` / `[[steps]]` | 順番に並べた手順。文字列配列（`[person] ` で始まる手順は必ず `needs_human` 停止）または構造化テーブル（`id`・`what`・`actor`・`action`・`target`・`role`・`within`・`value`・`checks`）。`action`＋`target` が一意に一致するステップは Layer 3 Fast-Path が 0-Jev で実行し、UI 変化時は Layer 2 Jev へ自動フォールバックする |
+| `checks` | [期待の書式](tools.ja.md#期待の書式) または `visual:...`。`browser_do(playbook)` 実行時に自動評価され、回帰状態も記録される |
+| `[output]` | 任意。成功時の Compact Receipt に含める抽出項目（`fields`・`table`） |
 | `focus`・`skip` | 先に読む領域と、本文から外す領域（その領域の操作も選べなくなる） |
 | `[params]` | パラメーターとその説明。`start_url`・`title`・`steps`・`checks` の `{name}` を置き換える |
 
@@ -115,12 +117,13 @@ nights = "Number of nights"
 
 `playbook` を指定せずに `browser_do` がセッションを開くとき:
 
-- 開始ページのホスト（またはローカルのファイル）に合う承認済みのプロファイルと Playbook が、`facts`、`allowed_domains`、`viewport` を与えます。
-- パラメーターがすべて渡され、ID・題名・手順が目的に最も合う Playbook を1つ選びます。
-- 選んだ Playbook の手順は、`needs_plan` の `suggested_items` として返ります。ホストが画面に合わせて直し、`checklist` として送ります。手順がそのまま実行されることはありません。
-- 下書きは一致しません。試すときは `playbook` と `allow_draft: true` を指定します。
+- 開始ページのホスト（またはローカルのファイル）に合う承認済みの**サイトプロファイル**が、`facts`、`allowed_domains`、`viewport`、`focus`、`skip` を自動適用します。
+- 承認済みの Playbook は**自動実行しません**（意図しない手順の誤爆防止）。URL と目的に合う承認済み Playbook がある場合は、返答の `suggested_playbook` で ID を知らせます。
+- 明示的に `browser_do(playbook: "<id>", params: ..., close: true)` を呼ぶと、構造化 `[[steps]]` の Layer 3 Fast-Path ＋ Layer 2 Jev ハイブリッド実行、`[person]` / `actor = "human"` での確実な `needs_human` 停止、`checks` の自動評価と回帰記録、および成功時の **Compact Receipt**（全文 `text` を省いた軽量レシート）が 1 回の呼び出しで完結します。
+- 大量実行や E2E スイート実行には `browser_playbook(action: "run_batch", ...)` を使います（1 Playbook × 複数 `items`、複数 `playbooks`、または `site` 指定の E2E 一括実行を 1 ホストターンで完了）。
+- 下書きは自動一致・`run_batch` の対象になりません。試すときは `browser_do(playbook, allow_draft: true)` を指定すると `trial_diagnostics`（ステップごとの Fast-Path / Jev フォールバック記録と `skip` 候補）が返ります。
 
-facts は、ホストに計画を求めるたびに、今のページでも探し直します。途中で移ったログイン先や決済先の facts も加わります。`allowed_domains` と `read_only` は、開始時のまま変わりません。
+facts は、実行が停止したときに今のページでも探し直して `site_knowledge` に加えます。途中で移ったログイン先や決済先の facts も加わります。`allowed_domains` と `read_only` は、開始時のまま変わりません。
 
 TOML が壊れたファイルは、`allowed_domains` も含めて使われず、実行は続きます。ファイル名と行番号は、返答の `broken_files`、`browser_playbook(action: "list")`、`wiz-browser doctor` に出ます。
 

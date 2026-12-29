@@ -4,6 +4,7 @@
  * and HAR path, as `webarena.ts start --task-id` does, without saying so. Every other command is wiz-browser's own.
  */
 
+import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { UsageError } from "../src/args.ts";
@@ -16,6 +17,7 @@ import { DEFAULT_ID } from "../src/storage/session-paths.ts";
 const loadSession = () => import("../src/storage/session.ts");
 const loadReaper = () => import("./session-reaper.ts");
 const loadCommands = () => import("./webarena/commands.ts");
+const loadHar = () => import("./webarena/har.ts");
 const loadHarTrim = () => import("./webarena/har-trim.ts");
 async function ensureResearchBrowsers() {
   const { registerResearchBrowsers } = await import("./lib/cloakbrowser.ts");
@@ -52,6 +54,7 @@ async function materializeFromMeta(meta: unknown): Promise<void> {
  * HAR recording, `wiz-browser.jsonl` logging, pre-authentication, idle-browser watching, and canonical HAR materialization.
  */
 export function createWebArenaMcpHooks(taskIdRaw?: string, outDirRaw?: string): McpToolHooks {
+  const runId = randomBytes(6).toString("hex");
   return {
     async beforeTool(name, args) {
       const sid = typeof args.session === "string" && args.session.trim() ? args.session.trim() : DEFAULT_ID;
@@ -94,6 +97,8 @@ export function createWebArenaMcpHooks(taskIdRaw?: string, outDirRaw?: string): 
         watch: true,
         sessionId: sid,
       });
+      const { recordRunHarFile } = await loadHar();
+      recordRunHarFile(prepared.taskDir, runId, prepared.harPath);
       return {
         args: { ...args, har: prepared.harPath },
         hooks: prepared.hooks,

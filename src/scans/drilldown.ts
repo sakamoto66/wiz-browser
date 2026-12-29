@@ -10,26 +10,37 @@ import { hostAllowed } from "../core/hosts.ts";
 import type { Recorder } from "../core/metrics.ts";
 import type { Page, Plan } from "../core/types.ts";
 import * as extract from "../extract/index.ts";
-import type { Collector } from "./collect.ts";
+import { fallbackDateMatchedRows } from "./drilldown/date-match.ts";
 import { detailExtractExpression } from "./drilldown/detail-extract.ts";
 import { fieldPicker } from "./drilldown/field-picker.ts";
 import { linkPicker } from "./drilldown/link-picker.ts";
 import { listLinksExpression } from "./drilldown/list-links.ts";
 import { type NextControl, nextControlExpression } from "./drilldown/next-control.ts";
-import type {
-  Detail,
-  DetailTables,
-  DrilldownItem,
-  DrilldownResult,
-  FieldJudge,
-  LinkChooser,
-  ListRow,
+import {
+  type Detail,
+  type DetailTables,
+  type DrilldownItem,
+  type DrilldownResult,
+  type FieldJudge,
+  type LinkChooser,
+  type ListRow,
+  NOUL_YES,
+  type RowFilter,
 } from "./drilldown/types.ts";
 import { type LoadMore, MAX_PAGES } from "./list-scanner.ts";
 
-export type { DrilldownResult, FieldJudge, FieldMatch, LabelView, LinkChooser, LinkView } from "./drilldown/types.ts";
+export type {
+  DrilldownResult,
+  FieldJudge,
+  FieldMatch,
+  LabelView,
+  LinkChooser,
+  LinkView,
+  RowFilter,
+} from "./drilldown/types.ts";
 
 const BATCH = 40;
+const MAX_COLLECT_ROWS = 500;
 export const DEFAULT_MAX_ITEMS = 20;
 export const HARD_MAX_ITEMS = 100;
 
@@ -42,6 +53,8 @@ interface DrilldownOptions {
   /** Also read the tables of each detail page. */
   tables?: TableOptions | null;
   maxItems?: number;
+  /** Minimum noul score for `match` filtering (defaults to NOUL_YES = 0.7). Lower values preserve recall. */
+  minMatchScore?: number;
   allowedDomains?: string[] | null;
   loadMore?: LoadMore | null;
   attempt?: number;
@@ -128,22 +141,45 @@ function mainRows(rows: ListRow[], linkText: string | null): ListRow[] {
 
 /** The rows Jev says meet the condition. */
 async function matchingRows(
-  collector: Collector,
+  rowFilter: RowFilter,
   page: Page,
   plan: Plan,
   match: string,
   rows: ListRow[],
   recorder: Recorder,
+  minScore = NOUL_YES,
 ): Promise<ListRow[]> {
-  const kept: ListRow[] = [];
+  if (!rowFilter.scoreNoul) {
+    throw new Error("A Jev chooser with scoreNoul is required to filter drilldown rows with --match");
+  }
+  const scored: { row: ListRow; score: number }[] = [];
   for (let start = 0; start < rows.length; start += BATCH) {
     const chunk = rows.slice(start, start + BATCH);
-    const asked = chunk.map((c, i) => ({ key: String(start + i + 1), text: c.row }));
-    const keys = await collector.collect(page, plan, match, asked);
-    recorder.flushCalls(collector);
-    kept.push(...chunk.filter((_, i) => keys.has(String(start + i + 1))));
+    const items = chunk.map((c, i) => ({
+      key: String(start + i + 1),
+      instructions: {
+        question:
+          "Does this list row match the criterion? Treat equivalent date formats as matching (e.g. April 19, 2023 = 4/19/23 = 04/19/2023 = 2023-04-19).",
+        criterion: match,
+        row: c.row,
+      },
+    }));
+    const state = {
+      goal: plan.goal,
+      url: page.url,
+      title: page.title,
+      criterion: match,
+    };
+    const scores = await rowFilter.scoreNoul(state, items, "drilldown_match");
+    recorder.flushCalls(rowFilter);
+    for (let i = 0; i < chunk.length; i++) {
+      const score = scores.get(String(start + i + 1)) ?? 0;
+      if (score >= minScore) scored.push({ row: chunk[i], score });
+    }
   }
-  return kept;
+  if (minScore < NOUL_YES) scored.sort((a, b) => b.score - a.score);
+  if (scored.length > 0) return scored.map((s) => s.row);
+  return fallbackDateMatchedRows(match, rows);
 }
 
 /** Visits each chosen link, reads its fields, and returns to the list page, also after a failure. */
@@ -188,7 +224,7 @@ async function visitDetails(
 /** Collects candidate links across the current list (and optional --more pages), filters via Jev, and visits detail pages read-only. */
 export async function drilldownScan(
   browser: Driver,
-  collector: Collector | null,
+  rowFilter: RowFilter | null,
   plan: Plan,
   options: DrilldownOptions,
   recorder: Recorder,
@@ -202,10 +238,12 @@ export async function drilldownScan(
   const pickFields = fields ? fieldPicker(options.fieldJudge as FieldJudge, fields, plan, recorder, attempt) : null;
 
   let page: Page = await browser.observe();
+  const listPage = page;
   const listUrl = String(page.url ?? "");
   const seenRows = new Set<string>();
   /** Matched rows whose link is not picked yet. */
   const pending: ListRow[] = [];
+  const collected: ListRow[] = [];
   const links = linkPicker(options.linkChooser ?? null, linkText, listUrl, recorder, attempt);
   const toVisit: Visit[] = [];
   const chosen = new Set<string>();
@@ -216,22 +254,7 @@ export async function drilldownScan(
   let skippedSide = 0;
   const opened = new Set([listUrl]);
 
-  while (true) {
-    const raw = await browser.evaluate(listLinksExpression(linkText));
-    const found = freshRows(raw, seenRows, listUrl, options);
-    const fresh = mainRows(found, linkText);
-    skippedSide += found.length - fresh.length;
-    totalSeen += fresh.length;
-    for (const row of fresh) links.see(row);
-
-    let kept = fresh;
-    if (match) {
-      if (!collector) throw new Error("A Jev chooser is required to filter drilldown rows with --match");
-      kept = await matchingRows(collector, page, plan, match, fresh, recorder);
-    }
-    matched += kept.length;
-    pending.push(...kept);
-
+  const pickPending = async () => {
     while (pending.length && toVisit.length < maxItems) {
       const row = pending.shift() as ListRow;
       const link = await links.pick(row);
@@ -241,8 +264,25 @@ export async function drilldownScan(
         toVisit.push({ row: row.row, ...link });
       }
     }
+  };
 
-    if (toVisit.length >= maxItems || pages >= MAX_PAGES) break;
+  while (true) {
+    const raw = await browser.evaluate(listLinksExpression(linkText));
+    const found = freshRows(raw, seenRows, listUrl, options);
+    const fresh = mainRows(found, linkText);
+    skippedSide += found.length - fresh.length;
+    totalSeen += fresh.length;
+    for (const row of fresh) links.see(row);
+
+    if (match) {
+      collected.push(...fresh);
+      if (totalSeen >= MAX_COLLECT_ROWS || pages >= MAX_PAGES) break;
+    } else {
+      matched += fresh.length;
+      pending.push(...fresh);
+      await pickPending();
+      if (toVisit.length >= maxItems || pages >= MAX_PAGES) break;
+    }
     const loaded = options.loadMore
       ? await options.loadMore(page)
       : await followNext(browser, listUrl, opened, options.allowedDomains);
@@ -251,11 +291,29 @@ export async function drilldownScan(
     page = loaded;
   }
 
+  if (match) {
+    if (!rowFilter?.scoreNoul) {
+      throw new Error("A Jev chooser is required to filter drilldown rows with --match");
+    }
+    const kept = await matchingRows(
+      rowFilter,
+      listPage,
+      plan,
+      match,
+      collected,
+      recorder,
+      options.minMatchScore ?? NOUL_YES,
+    );
+    matched = kept.length;
+    pending.push(...kept);
+    await pickPending();
+  }
+
   // Left over when the limit stopped the reading, or when more of the list needs a press.
   const next = await nextControl(browser);
   if (!toVisit.length && pages && listUrl) await browser.goto?.(listUrl);
 
-  const items = await visitDetails(browser, toVisit, listUrl, page, pickFields, options.tables ?? null);
+  const items = await visitDetails(browser, toVisit, listUrl, listPage, pickFields, options.tables ?? null);
 
   const result: DrilldownResult = {
     list_url: listUrl,

@@ -7,7 +7,6 @@ import type {
   Browser as PlaywrightBrowser,
   Page as PlaywrightPage,
 } from "playwright-core";
-import { sleep } from "../core/format.ts";
 import type { Downloaded } from "../core/types.ts";
 import { type Action, type Page, StalePage, type TextLine } from "../core/types.ts";
 import type { StorageState } from "../storage/auth.ts";
@@ -15,7 +14,7 @@ import { dispatchAction } from "./actions/index.ts";
 import { DownloadTracker } from "./downloads.ts";
 import { FrameRegistry, frameOf } from "./frames.ts";
 import { staleParts } from "./freshness.ts";
-import { type HarResult, stopHar } from "./har.ts";
+import { type HarResult, settleWithin, stopHar } from "./har.ts";
 import { openAttachedBrowser, openThrowawayBrowser } from "./open.ts";
 import { PageCloseMonitor } from "./page-close.ts";
 import { PendingTracker } from "./pending.ts";
@@ -36,7 +35,7 @@ import {
   UNSEEN,
 } from "./scripts/index.ts";
 import { SentTracker } from "./sent.ts";
-import { settlePage } from "./settle.ts";
+import { formatExceptionDetails, observeWithRetry, settlePage } from "./settle.ts";
 import { asset, READ_STATE, readState, type ViewChoice } from "./snapshot.ts";
 import { readStorageState, restoreStorageState } from "./storage.ts";
 import { TabManager } from "./tabs.ts";
@@ -321,7 +320,9 @@ export class Browser {
         throw new StalePage("Document changed during evaluation");
       throw error;
     }
-    if (response.exceptionDetails) throw new StalePage("Document changed during evaluation");
+    if (response.exceptionDetails) {
+      throw new StalePage("Document changed during evaluation", [formatExceptionDetails(response.exceptionDetails)]);
+    }
     return response.result?.value ?? null;
   }
 
@@ -345,29 +346,21 @@ export class Browser {
 
   async observe(): Promise<Page> {
     await this.ensureOpenTab();
-    for (let i = 0; i < 10; i++) {
-      let state: Page | null;
-      try {
+    return observeWithRetry(async () => {
+      await settlePage(this.page, this.pending, (expr, opts) => this.evaluate(expr, opts));
+      if (!this.tracksWindows && (await this.tabs.awaitNewTabs(this.context))) {
         await settlePage(this.page, this.pending, (expr, opts) => this.evaluate(expr, opts));
-        if (!this.tracksWindows && (await this.tabs.awaitNewTabs(this.context))) {
-          await settlePage(this.page, this.pending, (expr, opts) => this.evaluate(expr, opts));
-        }
-        if (this.compat) await this.evaluate(COMPAT);
-        if (this.tracksWindows) await this.evaluate(TRACK_WINDOWS);
-        state = await this.evaluate(readState(this.view));
-        if (state !== null) {
-          state.status = await this.evaluate(STATUS);
-          await this.frameRegistry.observe(this.page, state, this.view, this.compat);
-          await this.tabs.offerTabs(this.context, this.page, state);
-        }
-      } catch (error) {
-        if (!(error instanceof StalePage)) throw error;
-        state = null;
       }
-      if (state !== null) return state;
-      await sleep(20);
-    }
-    throw new StalePage("Page did not settle");
+      if (this.compat) await this.evaluate(COMPAT);
+      if (this.tracksWindows) await this.evaluate(TRACK_WINDOWS);
+      const state: Page | null = await this.evaluate(readState(this.view));
+      if (state !== null) {
+        state.status = await this.evaluate(STATUS);
+        await this.frameRegistry.observe(this.page, state, this.view, this.compat);
+        await this.tabs.offerTabs(this.context, this.page, state);
+      }
+      return state;
+    });
   }
 
   async fresh(page: Page, action: Action | null = null): Promise<boolean> {
@@ -490,14 +483,14 @@ export class Browser {
       if (this.browser) {
         // Closing the connection ends its sessions. Detaching an intercepting tab session first makes Lightpanda 1.1.0
         // nightly answer out of turn. An ownContext is closed as a context without ending the shared endpoint.
-        if (this.ownContext) await this.context?.close().catch(() => {});
-        else if (this.attached && !this.guarded) await this.cdp?.detach().catch(() => {});
+        if (this.ownContext) await settleWithin(this.context?.close());
+        else if (this.attached && !this.guarded) await settleWithin(this.cdp?.detach(), 3_000);
         this.contextGuard?.close();
         this.contextGuard = null;
         // Detach before close so the browser-wide guard drops while the CDP connection is still open.
-        await this.browserCdp?.detach().catch(() => {});
+        await settleWithin(this.browserCdp?.detach(), 3_000);
         this.browserCdp = null;
-        await this.browser.close().catch(() => {});
+        await settleWithin(this.browser.close());
       }
     }
   }

@@ -10,7 +10,6 @@ import { afterEach, expect, test, vi } from "vitest";
 import { Browser } from "../src/browser/index.ts";
 import { deps } from "../src/commands/context.ts";
 import { sleep } from "../src/core/format.ts";
-import { Decision } from "../src/core/types.ts";
 import * as engines from "../src/engines/index.ts";
 import { compactJson } from "../src/mcp/format.ts";
 import { createMcpServer, newMcpSessionId, runMcpStdioServer } from "../src/mcp/server.ts";
@@ -47,18 +46,17 @@ test("MCP server exposes exactly 7 compact browser_* tools and concise instructi
     expect(playbookProps).not.toHaveProperty("keep_approved");
     expect(listed.tools.map((t) => t.name)).toEqual([
       "browser_do",
-      "browser_read",
       "browser_verify",
       "browser_inspect",
       "browser_playbook",
       "browser_session",
     ]);
     expect(SERVER_INSTRUCTIONS.length).toBeLessThan(1550);
-    expect(SERVER_INSTRUCTIONS).toContain("checklist_edits");
+    expect(SERVER_INSTRUCTIONS).toContain("browser_do");
+    expect(SERVER_INSTRUCTIONS).toContain("checks");
+    expect(SERVER_INSTRUCTIONS).not.toContain("checklist_edits");
     expect(SERVER_INSTRUCTIONS).not.toContain("resume: true");
     expect(SERVER_INSTRUCTIONS).toContain("allow_draft");
-    // The checklist schema is part of browser_do now; keep the whole tool list compact without it.
-    // download_dir has no other way in since the CLI's `do` was removed.
     expect(JSON.stringify(MCP_TOOLS).length).toBeLessThan(11900);
     const playbookDesc = listed.tools.find((t) => t.name === "browser_playbook")?.description ?? "";
     expect(playbookDesc).toContain("record_start");
@@ -70,11 +68,24 @@ test("MCP server exposes exactly 7 compact browser_* tools and concise instructi
     >;
     expect(doProps?.screenshots?.type).toBe("boolean");
     expect(doProps?.har?.type).toBe("boolean");
-    expect(doProps?.checklist?.type).toBe("array");
-    expect(doProps?.checklist_edits?.type).toBe("object");
-    expect(doProps?.completed_items?.type).toBe("array");
-    for (const legacy of ["steps", "expect", "list_mode", "items", "item_edits"])
+    expect(doProps?.checks?.type).toBe("array");
+    for (const legacy of [
+      "checklist",
+      "checklist_edits",
+      "completed_items",
+      "steps",
+      "expect",
+      "list_mode",
+      "items",
+      "item_edits",
+    ]) {
       expect(doProps).not.toHaveProperty(legacy);
+    }
+    const sessionProps = listed.tools.find((t) => t.name === "browser_session")?.inputSchema.properties as Record<
+      string,
+      unknown
+    >;
+    expect(sessionProps).not.toHaveProperty("exempt_items");
 
     // Call browser_playbook(save -> list -> approve) over live MCP JSON-RPC
     const saved = await client.callTool({
@@ -180,16 +191,6 @@ test("MCP server exposes exactly 7 compact browser_* tools and concise instructi
     });
     expect(badShots.isError).toBe(true);
     expect((badShots.content as { text: string }[])[0].text).toContain("`screenshots` must be a boolean");
-
-    // 1.0 names say what they became instead of being ignored
-    const oldNames = await client.callTool({
-      name: "browser_do",
-      arguments: { goal: "x", url: "https://example.test", items: [], item_edits: {} },
-    });
-    expect(oldNames.isError).toBe(true);
-    expect((oldNames.content as { text: string }[])[0].text).toContain(
-      "`items` and `item_edits` were renamed in 2.0: use `checklist` and `checklist_edits`.",
-    );
   } finally {
     await client.close();
     await server.close();
@@ -231,7 +232,6 @@ test("wiz-browser mcp stays alive over stdio and handles initialize, listTools, 
     const listed = await client.listTools();
     expect(listed.tools.map((t) => t.name)).toEqual([
       "browser_do",
-      "browser_read",
       "browser_verify",
       "browser_inspect",
       "browser_playbook",
@@ -307,12 +307,7 @@ test("createMcpServer disabledTools hides tools, rejects calls, and uses custom 
     const playbookProps = listed.tools.find((t) => t.name === "browser_playbook")?.inputSchema.properties ?? {};
     expect(playbookProps).not.toHaveProperty("dry_run");
     expect(playbookProps).not.toHaveProperty("keep_approved");
-    expect(listed.tools.map((t) => t.name)).toEqual([
-      "browser_do",
-      "browser_read",
-      "browser_playbook",
-      "browser_session",
-    ]);
+    expect(listed.tools.map((t) => t.name)).toEqual(["browser_do", "browser_playbook", "browser_session"]);
     expect(client.getInstructions()).toBe("restricted instructions");
     const refused = await client.callTool({ name: "browser_inspect", arguments: { what: "tabs" } });
     expect(refused.isError).toBe(true);
@@ -576,8 +571,7 @@ test("runMcpStdioServer waits for browser_do(close: true) >500ms (including befo
         values: [],
         notes: [],
         attempt: 1,
-        items: [{ id: "goal", what: "Goal", done_when: "text:ok" }],
-        checklist: { done: [] },
+        checks: ["text:ok"],
       },
       history: [],
       decisions: 0,
@@ -604,7 +598,14 @@ test("runMcpStdioServer waits for browser_do(close: true) >500ms (including befo
       name: "stub",
       calls: [],
       config: () => ({ chooser: "stub" }),
-      choose: async () => new Decision("DONE"),
+      perceive: async () => ({
+        goalDone: 1,
+        hasBlocker: 0,
+        scores: new Map(),
+        destructive: new Map(),
+        fillValue: null,
+        confidence: 1,
+      }),
     }) as never;
 
   let verifyEntered = () => {};
@@ -698,8 +699,7 @@ test("runMcpStdioServer aborts mid-runAgent (>500ms) without concurrent performC
         values: [],
         notes: [],
         attempt: 1,
-        items: [{ id: "goal", what: "Goal", done_when: "text:This never appears" }],
-        checklist: { done: [] },
+        checks: ["text:This never appears"],
       },
       history: [],
       decisions: 0,
@@ -733,12 +733,19 @@ test("runMcpStdioServer aborts mid-runAgent (>500ms) without concurrent performC
       name: "stub",
       calls: [],
       config: () => ({ chooser: "stub" }),
-      choose: async () => {
+      perceive: async () => {
         inChoose = true;
         chooseEntered();
         await sleep(650);
         inChoose = false;
-        return new Decision("DONE");
+        return {
+          goalDone: 1,
+          hasBlocker: 0,
+          scores: new Map(),
+          destructive: new Map(),
+          fillValue: null,
+          confidence: 1,
+        };
       },
     }) as never;
 
@@ -806,8 +813,7 @@ test("Round 3: slow policy exceeding shutdown budget does not append events afte
         values: [],
         notes: [],
         attempt: 1,
-        items: [{ id: "goal", what: "Goal", done_when: "text:This never appears" }],
-        checklist: { done: [] },
+        checks: ["text:This never appears"],
       },
       history: [],
       decisions: 0,
@@ -841,13 +847,27 @@ test("Round 3: slow policy exceeding shutdown budget does not append events afte
     ({
       name: "stub",
       calls: [
-        { provider: "typesafe", model: "jev-1", purpose: "choose", latency_ms: 10, input_tokens: 1, output_tokens: 1 },
+        {
+          provider: "typesafe",
+          model: "jev-1",
+          purpose: "perceive",
+          latency_ms: 10,
+          input_tokens: 1,
+          output_tokens: 1,
+        },
       ],
       config: () => ({ chooser: "stub" }),
-      choose: async () => {
+      perceive: async () => {
         chooseEntered();
         await chooseRelease;
-        return new Decision("DONE");
+        return {
+          goalDone: 1,
+          hasBlocker: 0,
+          scores: new Map(),
+          destructive: new Map(),
+          fillValue: null,
+          confidence: 1,
+        };
       },
     }) as never;
 
@@ -1005,7 +1025,6 @@ test("MCP allocates a fresh session per browser_do(url/playbook) without session
     for (const [name, args] of [
       ["browser_do", { goal: "continue without session" }],
       ["browser_do", { goal: "whitespace url", url: "   ", session: "   " }],
-      ["browser_read", { mode: "summary" }],
       ["browser_verify", { checks: ["text:OK"] }],
       ["browser_inspect", { what: "tabs" }],
       ["browser_session", { action: "close" }],

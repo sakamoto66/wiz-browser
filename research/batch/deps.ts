@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { startCloakBrowserContainer } from "../lib/cloakbrowser-container.ts";
 import { manualRoots, newKept, screen } from "../progress/dashboard.ts";
 import { acquireResearchWeb } from "../web.ts";
-import { resetShoppingAdminBookmarks } from "../webarena/commands.ts";
+import { listRunningWebArenaSites, resetShoppingAdminBookmarks } from "../webarena/commands.ts";
 import { loadConfig } from "../webarena/config.ts";
 import { listTasksPublic, loadTaskPublic, resolveDatasetPath } from "../webarena/dataset.ts";
 import { ACPX_VERSION, childEnv, makeRunDir } from "./acpx.ts";
@@ -13,10 +13,12 @@ import { codexHookHash } from "./agents/codex/index.ts";
 import { opencodeParentModel } from "./agents/opencode/index.ts";
 import { piDefaultModel } from "./agents/pi/index.ts";
 import { armBrowser } from "./arm-chrome.ts";
-import { readMemorySnapshot } from "./auto-parallel.ts";
 import { detectCallerAgent } from "./detect.ts";
+import { readMemorySnapshot } from "./local/auto-parallel.ts";
+import { startSharedChrome } from "./local/shared-browser.ts";
 import { registryFile } from "./registry.ts";
-import { startSharedChrome } from "./shared-browser.ts";
+import { launchCloudSession } from "./remote/claude-cloud.ts";
+import { openCollector } from "./remote/collector.ts";
 import type { Deps } from "./types.ts";
 
 let webarenaSitesCache: Map<number, string[]> | null = null;
@@ -58,6 +60,8 @@ export const defaults: Deps = {
   registry: registryFile,
   acpx: runAcpx,
   armBrowser,
+  openCollector,
+  launchCloud: launchCloudSession,
   runDir: (settings, files, workspace, playbooks) => makeRunDir(process.cwd(), settings, files, workspace, playbooks),
   researchWeb: () => acquireResearchWeb(),
   acpxVersion: () => {
@@ -110,6 +114,7 @@ export const defaults: Deps = {
   resetWebArenaBookmarks: () => resetShoppingAdminBookmarks({ allowMissing: true }),
   resetWebArenaSite: (site) => webarenaSiteCommand("resetWebArenaSite", "reset-site", site),
   startWebArenaSite: (site) => webarenaSiteCommand("startWebArenaSite", "start-site", site),
+  listRunningWebArenaSites: () => listRunningWebArenaSites(),
   startCloakBrowser: (options) => startCloakBrowserContainer(options),
   startSharedBrowser: () => startSharedChrome(),
   memorySnapshot: () => readMemorySnapshot(),

@@ -40,6 +40,11 @@
         "password": "hello1234"
       }
     },
+    "wikipedia": {
+      "urls": ["http://localhost:8888"],
+      "active_url_idx": 0,
+      "use_header_login": false
+    },
     "map": {
       "urls": ["http://localhost:3000"],
       "active_url_idx": 0,

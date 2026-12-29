@@ -44,9 +44,9 @@ async function dense(view: Record<string, string[]> | null = null) {
 test("without a view the outline shows what was cut", async () => {
   const page = await (await dense()).observe();
   const outline = regions(page);
-  expect(page.omitted_actions).toBe(191);
+  expect(page.omitted_actions).toBe(190);
   expect([outline["header:Dense shop/nav:Categories"].shown_actions, outline[FORM].shown_actions]).toEqual([250, 0]);
-  expect(outline[FORM].actions).toBe(141);
+  expect(outline[FORM].actions).toBe(140);
   expect(outline["main:Booking/section:Notes"].position).toBe("below");
   expect(page.regions.every((region: object) => !("view" in region))).toBe(true);
   expect(page.text).not.toContain("## ");
@@ -65,7 +65,7 @@ test("a view shows focused regions first and leaves skipped ones out", async () 
   const outline = regions(page);
   expect(outline["header:Dense shop/nav:Categories"].view).toBe("skip");
   expect(outline[FORM].view).toBe("focus");
-  expect(outline[FORM].shown_actions).toBe(141);
+  expect(outline[FORM].shown_actions).toBe(140);
 });
 
 test("the view does not change freshness", async () => {
@@ -259,7 +259,7 @@ test("the plan_lowest task passes verification only for the cheapest plan, and i
   expect((await plans.verify(browser)).success).toBe(false);
   const recorder = new Recorder(join(tmpPath(), "run.jsonl"));
   const plan = { goal: plans.GOAL, steps: [], values: [] };
-  const result = await runAgent(browser, new ScriptedPolicy(plans.SCRIPT), plan, recorder);
+  const result = await runAgent(browser, new ScriptedPolicy(plans.SCRIPT, plans.ASKS), plan, recorder);
   recorder.close();
   expect(result.outcome).toBe("GOAL_REPORTED");
   expect((await plans.verify(browser)).success).toBe(true);

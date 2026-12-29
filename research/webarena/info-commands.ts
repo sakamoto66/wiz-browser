@@ -5,8 +5,10 @@ import { freemem, totalmem } from "node:os";
 import { UsageError } from "../../src/args.ts";
 import type { IO } from "../../src/cli.ts";
 import { OK } from "../../src/commands/context.ts";
+import { loadCohortIndex } from "./cohorts.ts";
 import { inspectSiteConfigs, loadConfig } from "./config.ts";
 import { listTasksPublic, loadTaskPublic, resolveDatasetPath } from "./dataset.ts";
+import { configuredWikipediaDataDir } from "./docker.ts";
 import { writeHtmlReport } from "./html.ts";
 import { parsePositiveInt, parseSitesList, parseTaskId, takeOptions } from "./options.ts";
 import { formatReportMarkdown, summarizeRunDir } from "./report.ts";
@@ -93,14 +95,18 @@ export async function commandDoctor(args: string[], io: IO): Promise<number> {
     if (!probe.reachable || summary.auth_mode === "invalid") ok = false;
     const reachText = probe.reachable ? `reachable (${probe.detail})` : `unreachable (${probe.detail})`;
     const authText = summary.auth_error ? `${summary.auth_mode} (${summary.auth_error})` : summary.auth_mode;
-    io.out(`SITE ${summary.site}: url=${summary.url} reach=${reachText} auth=${authText}\n`);
+    const extraText =
+      summary.site === "wikipedia"
+        ? ` data_dir=${configuredWikipediaDataDir(config) ?? "(unset; set WEBARENA_WIKIPEDIA_DATA_DIR to auto-start)"}`
+        : "";
+    io.out(`SITE ${summary.site}: url=${summary.url} reach=${reachText} auth=${authText}${extraText}\n`);
   }
 
   return ok ? OK : 1;
 }
 
 export async function commandReport(args: string[], io: IO): Promise<number> {
-  const { values, rest } = takeOptions(args, ["output-dir", "out-dir", "format", "config"]);
+  const { values, rest } = takeOptions(args, ["output-dir", "out-dir", "format", "config", "dataset", "studied-tasks"]);
   if (rest.length) throw new UsageError(`unrecognized arguments: ${rest.join(" ")}`);
   const outputDir = values["output-dir"] ?? values["out-dir"];
   if (!outputDir) throw new UsageError("--output-dir is required");
@@ -109,7 +115,12 @@ export async function commandReport(args: string[], io: IO): Promise<number> {
     throw new UsageError(`Invalid --format "${values.format}" (expected md or json)`);
   }
   const { config } = loadConfig(values.config);
-  const report = summarizeRunDir(outputDir, config);
+  const cohorts = loadCohortIndex({
+    config,
+    datasetPath: values.dataset,
+    studiedTasksPath: values["studied-tasks"],
+  });
+  const report = summarizeRunDir(outputDir, config, { cohorts });
   io.out(format === "json" ? `${JSON.stringify(report, null, 2)}\n` : formatReportMarkdown(report));
   return OK;
 }

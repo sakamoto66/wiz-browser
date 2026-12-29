@@ -8,9 +8,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { CHECK_FAIL, deps, OK } from "../../src/commands/context.ts";
-import { Decision, type Page, type Plan } from "../../src/core/types.ts";
+import type { PerceptionRequest } from "../../src/core/types.ts";
 import { createMcpServer } from "../../src/mcp/server.ts";
-import { actionSpace, resolve } from "../../src/policies/base.ts";
 import {
   closeAllPersistentSessions,
   enablePersistentMode,
@@ -24,9 +23,6 @@ import { executeVerify } from "../../src/service/verify.ts";
 import { SiteMemory } from "../../src/storage/memory.ts";
 import { call, command, tmpPath } from "../helpers.ts";
 import { isolate, ScriptedJev } from "../jev.ts";
-
-const GOAL_ITEMS = [{ id: "goal", what: "Achieve the goal", done_when: "The goal is achieved." }];
-const ITEMS_ARG = JSON.stringify(GOAL_ITEMS);
 
 const APP_HTML = `<!doctype html>
 <html>
@@ -79,6 +75,7 @@ const DETAIL_HTML = (id: string) => `<!doctype html>
       <thead><tr><th>Item</th><th>Qty</th><th>Price</th></tr></thead>
       <tbody><tr><td>Seat ${id}</td><td>${id}</td><td>$${id}0</td></tr></tbody>
     </table>
+    <a href="/detail/${id}">Refresh</a>
   </main>
 </body>
 </html>`;
@@ -152,8 +149,6 @@ test("do --close completes a goal in a single turn; Jev's DONE alone does not ma
   ];
   const { code, out } = await command(
     "do",
-    "--checklist",
-    ITEMS_ARG,
     "--url",
     baseUrl,
     "--goal",
@@ -176,7 +171,7 @@ test("do --close completes a goal in a single turn; Jev's DONE alone does not ma
 
 test("read (summary, elements --query, extract) and verify (DOM + Playbook regression)", async () => {
   ScriptedJev.moves = [["DONE", null, null]];
-  const started = await command("do", "--checklist", ITEMS_ARG, "--url", baseUrl, "--goal", "Open shop");
+  const started = await command("do", "--url", baseUrl, "--goal", "Open shop");
   expect(started.code).toBe(OK);
 
   // read summary
@@ -245,20 +240,19 @@ test("persistent MCP mode preserves live console, network, and tab inspection ac
       name: "stub",
       calls: [],
       config: () => ({ chooser: "stub" }),
-      choose: async (p: Page, pl: Plan) => {
+      perceive: async (req: PerceptionRequest) => {
+        const scores = new Map(req.candidates.map((c) => [c.key, 0]));
         if (press) {
-          const [, targets] = actionSpace(p.actions);
-          const index = [...(targets.get("CLICK") ?? [])].find(([, a]) => a.label === press)?.[0];
+          const target = req.candidates.find((c) => c.raw.label === press);
+          if (target) scores.set(target.key, 4);
           press = null;
-          return resolve(p, "CLICK", index);
+          return { goalDone: 0, hasBlocker: 0, scores, destructive: new Map(), fillValue: null, confidence: 0.95 };
         }
-        const decision = new Decision("DONE");
-        decision.itemVerdicts = new Map((pl.ask_done ?? []).map((id) => [id, "MET" as const]));
-        return decision;
+        return { goalDone: 1, hasBlocker: 0, scores, destructive: new Map(), fillValue: null, confidence: 0.95 };
       },
     }) as never;
 
-  const d = await executeDo({ url: baseUrl, goal: "Open demo", checklist: GOAL_ITEMS });
+  const d = await executeDo({ url: baseUrl, goal: "Open demo" });
   expect(d.status).toBe("done");
 
   // Jev presses Trigger Error in persistent mode -> console & network logs captured!
@@ -286,7 +280,7 @@ test("session auth_save and do --auth restore login cookies across sessions", as
     ["CLICK", "Sign In", null],
     ["DONE", null, null],
   ];
-  expect((await command("do", "--checklist", ITEMS_ARG, "--url", baseUrl, "--goal", "Sign in")).code).toBe(OK);
+  expect((await command("do", "--url", baseUrl, "--goal", "Sign in")).code).toBe(OK);
   expect((await command("session", "auth_save", "demo_login")).code).toBe(OK);
   expect((await command("session", "close", "--status", "done")).code).toBe(OK);
 
@@ -296,20 +290,7 @@ test("session auth_save and do --auth restore login cookies across sessions", as
   // New throwaway session restores saved login
   ScriptedJev.moves = [["DONE", null, null]];
   const restored = JSON.parse(
-    (
-      await command(
-        "do",
-        "--checklist",
-        ITEMS_ARG,
-        "--url",
-        baseUrl,
-        "--goal",
-        "Check signed in",
-        "--auth",
-        "demo_login",
-        "--close",
-      )
-    ).out,
+    (await command("do", "--url", baseUrl, "--goal", "Check signed in", "--auth", "demo_login", "--close")).out,
   );
   expect(restored.text).toContain("SignedIn");
 
@@ -318,7 +299,7 @@ test("session auth_save and do --auth restore login cookies across sessions", as
 
 test("read drilldown and verify (RECOVERED/production refusal)", async () => {
   ScriptedJev.moves = [["DONE", null, null]];
-  expect((await command("do", "--checklist", ITEMS_ARG, "--url", baseUrl, "--goal", "Open shop")).code).toBe(OK);
+  expect((await command("do", "--url", baseUrl, "--goal", "Open shop")).code).toBe(OK);
 
   // read drilldown visits detail pages and extracts SKU & Rating fields
   const dd = await call(executeRead, { mode: "drilldown", fields: ["SKU", "Rating"], link_text: "Details" });
@@ -388,20 +369,9 @@ test("MCP browser_do captures screenshots and HAR beside log when screenshots/ha
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
   try {
-    const prime = await client.callTool({
-      name: "browser_do",
-      arguments: { url: baseUrl, goal: "Search Sapporo with artifacts", screenshots: true, har: true },
-    });
-    const primePayload = JSON.parse((prime.content as { text: string }[])[0].text) as {
-      status: string;
-      session: string;
-    };
-    expect(primePayload.status).toBe("needs_plan");
     const res = await client.callTool({
       name: "browser_do",
       arguments: {
-        session: primePayload.session,
-        checklist: GOAL_ITEMS,
         url: baseUrl,
         goal: "Search Sapporo with artifacts",
         values: { City: "Sapporo" },
@@ -450,16 +420,7 @@ test("WIZ_BROWSER_HAR=1 and WIZ_BROWSER_SCREENSHOTS=1 save beside custom WIZ_BRO
   vi.stubEnv("WIZ_BROWSER_SCREENSHOTS", "1");
   try {
     ScriptedJev.moves = [["DONE", null, null]];
-    const { code, out } = await command(
-      "do",
-      "--checklist",
-      ITEMS_ARG,
-      "--url",
-      baseUrl,
-      "--goal",
-      "Inspect start page",
-      "--close",
-    );
+    const { code, out } = await command("do", "--url", baseUrl, "--goal", "Inspect start page", "--close");
     expect(code).toBe(OK);
     const res = JSON.parse(out) as { log: string; har?: string; screenshots?: string };
     expect(res.log).toBe(customLog);
@@ -479,6 +440,6 @@ test("WIZ_BROWSER_HAR=1 and WIZ_BROWSER_SCREENSHOTS=1 save beside custom WIZ_BRO
 
 test("a lesson on the first call of a session is kept", async () => {
   ScriptedJev.moves = [["DONE", null, null]];
-  await command("do", "--url", baseUrl, "--goal", "Look", "--checklist", ITEMS_ARG, "--lesson", "Dates are YYYY-MM-DD");
+  await command("do", "--url", baseUrl, "--goal", "Look", "--lesson", "Dates are YYYY-MM-DD");
   expect(new SiteMemory().candidates(baseUrl)).toEqual(["Dates are YYYY-MM-DD"]);
 });

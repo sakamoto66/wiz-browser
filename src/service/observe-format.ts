@@ -31,6 +31,7 @@ export function compactElements(
     if (el.checked !== undefined) parts.push(`checked=${String(el.checked)}`);
     if (el.selected !== undefined) parts.push(`selected=${String(el.selected)}`);
     if (el.expanded !== undefined) parts.push(`expanded=${String(el.expanded)}`);
+    if (el.code_editor) parts.push("code_editor=replaces_all");
     if (el.at && el.at !== "in view") parts.push(`(${el.at})`);
     if (Array.isArray(el.options) && el.options.length) {
       const shown = el.options
@@ -57,5 +58,5 @@ export function compactPageText(page: Page, maxChars = 4000): string {
   const readText = typeof page?.read?.text === "string" ? page.read.text.trim() : "";
   const combined = readText && !raw.includes(readText.slice(0, 80)) ? `${raw}\n\n[READ]\n${readText}`.trim() : raw;
   if (combined.length <= maxChars) return combined;
-  return `${combined.slice(0, maxChars)}\n...(${combined.length - maxChars} chars truncated; use browser_read extract)`;
+  return `${combined.slice(0, maxChars)}\n...(${combined.length - maxChars} chars truncated)`;
 }
