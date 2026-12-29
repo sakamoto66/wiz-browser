@@ -72,7 +72,7 @@ const MODEL_KIND_SET = new Set<Kind>(MODEL_KINDS);
 const NON_DETERMINISTIC_KIND_SET = new Set<Kind>(["aux", "aux-visual"]);
 
 /** True when a predicate string is evaluated by Jev Vision or an opt-in aux LLM. */
-function isModelBackedKind(kind: Kind): boolean {
+export function isModelBackedKind(kind: Kind): boolean {
   return MODEL_KIND_SET.has(kind);
 }
 

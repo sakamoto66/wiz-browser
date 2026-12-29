@@ -1586,3 +1586,66 @@ test("MCP-exit fallback also closes a session on disk left by a dead MCP process
   session.use(`mcp-${process.ppid}-live0001`);
   session.clear();
 });
+
+test("executeVerify passes policy and recorder for negated model checks (not:visual:, not:aux:, not:aux-visual:)", async () => {
+  seedFakeSession("neg-verify");
+  mockAttach({
+    observe: async () => session.load("neg-verify")?.page,
+    fresh: async () => true,
+    screenshotJpeg: async () => "ZmFrZS1qcGVn",
+  });
+
+  let policyCreated = 0;
+  deps.policy = () => {
+    policyCreated += 1;
+    return {
+      name: "stub-vision",
+      calls: [],
+      config: () => ({ chooser: "stub-vision" }),
+      perceive: async () => ({
+        goalDone: 0,
+        hasBlocker: 0,
+        scores: new Map(),
+        destructive: new Map(),
+        fillValue: null,
+        confidence: 0.9,
+      }),
+      verifyVisualClaims: async (_jpeg: string, claims: string[]) =>
+        new Map<string, { verdict: "MET" | "NOT_MET" | "INCONCLUSIVE"; confidence: number }>(
+          claims.map((c: string) => [
+            c,
+            c === "error banner" ? { verdict: "NOT_MET", confidence: 0.1 } : { verdict: "MET", confidence: 0.95 },
+          ]),
+        ),
+    } as never;
+  };
+
+  // not:visual: receives policy -> NOT_MET becomes PASS, MET becomes FAIL.
+  const visPass = await executeVerify({ session: "neg-verify", checks: ["not:visual:error banner"] });
+  expect(policyCreated).toBe(1);
+  expect(visPass.overall).toBe("ACCEPT");
+  expect(visPass.exit_code).toBe(OK);
+  expect(visPass.items[0]).toMatchObject({ check: "not:visual:error banner", verdict: "PASS" });
+
+  const visFail = await executeVerify({ session: "neg-verify", checks: ["not:visual:loading spinner"] });
+  expect(policyCreated).toBe(2);
+  expect(visFail.overall).toBe("REJECT");
+  expect(visFail.items[0]).toMatchObject({ check: "not:visual:loading spinner", verdict: "FAIL" });
+
+  // not:aux: and not:aux-visual: also trigger policy/recorder creation (not missing-recorder error).
+  const auxInc = await executeVerify({
+    session: "neg-verify",
+    checks: ["not:aux:has typo", "not:aux-visual:broken chart"],
+  });
+  expect(policyCreated).toBe(3);
+  expect(auxInc.overall).toBe("NOT CONFIRMED");
+  expect(auxInc.exit_code).toBe(CHECK_INCONCLUSIVE);
+  expect(auxInc.items[0]).toMatchObject({ check: "not:aux:has typo", verdict: "INCONCLUSIVE", reason: "aux_disabled" });
+  expect(auxInc.items[0].evidence).not.toContain("active recorder");
+  expect(auxInc.items[1]).toMatchObject({
+    check: "not:aux-visual:broken chart",
+    verdict: "INCONCLUSIVE",
+    reason: "aux_disabled",
+  });
+  expect(auxInc.items[1].evidence).not.toContain("active recorder");
+});

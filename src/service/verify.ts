@@ -88,9 +88,10 @@ export async function executeVerify(input: VerifyInput): Promise<VerifyResult> {
     for (const c of pb.checks) rawChecks.push(fillParams(c, params));
   }
   if (!rawChecks.length) throw new CliExit("No checks provided. Pass `checks` or a `playbook` with `checks`.");
+  const parsedChecks: check.Expectation[] = [];
   for (const raw of rawChecks) {
     try {
-      check.validateExpectation(raw);
+      parsedChecks.push(check.validateExpectation(raw));
     } catch (error) {
       if (raw.trim().toLowerCase().startsWith("visual:") && !raw.trim().slice("visual:".length).trim()) {
         throw new CliExit(`Empty visual check: "${raw}"`);
@@ -100,10 +101,7 @@ export async function executeVerify(input: VerifyInput): Promise<VerifyResult> {
   }
 
   const view = input.read_whole ? { ...(state.view ?? {}), read: ["text"] } : state.view;
-  const needsPolicy = rawChecks.some((c) => {
-    const lower = c.trim().toLowerCase();
-    return lower.startsWith("visual:") || lower.startsWith("aux:") || lower.startsWith("aux-visual:");
-  });
+  const needsPolicy = parsedChecks.some((parsed) => check.isModelBackedKind(parsed.kind));
   let items: CheckItemResult[] = [];
   await runSessionOp(sid, async ({ signal }) => {
     const { driver, release } = await attachDriver(state, null, view, sid);

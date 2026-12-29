@@ -102,7 +102,7 @@ export async function handleHumanResumeChecks(
   steps: PlanStep[],
   cursor: number,
   options: AgentOptions,
-): Promise<{ done?: AgentResult; handled?: boolean; cursor: number }> {
+): Promise<{ done?: AgentResult; handled?: boolean; cursor: number; explicitDone?: boolean }> {
   const humanStep = steps[cursor];
   const chk = await evaluateStepPredicates({
     page: run.page,
@@ -129,7 +129,11 @@ export async function handleHumanResumeChecks(
   const jump = applyJump(run.plan, steps, cursor, humanStep.next);
   if (jump === "$stop") return { done: stopForStep(run, cursor, humanStep), cursor };
   const nextCursor = run.plan.step_cursor ?? cursor + 1;
-  return { handled: jump !== "$done" && nextCursor < steps.length, cursor: nextCursor };
+  return {
+    handled: jump !== "$done" && nextCursor < steps.length,
+    cursor: nextCursor,
+    explicitDone: jump === "$done",
+  };
 }
 
 /** Runs strict final `checks` / `assert` once all structured steps have completed. */
@@ -138,6 +142,7 @@ export async function finishAllPlaybookSteps(
   state: AgentState,
   steps: PlanStep[],
   options: AgentOptions,
+  explicitDone = false,
 ): Promise<{ done?: AgentResult }> {
   const allStructured = steps.every(
     (s) =>
@@ -145,7 +150,8 @@ export async function finishAllPlaybookSteps(
       s.actor === "human" ||
       run.stepTraces.some((t) => t.id && s.id && t.id === s.id && t.mode === "skipped"),
   );
-  if (!allStructured) return {};
+  const allPhasesDone = steps.every((s) => s.phase_index !== undefined) && !run.plan.checks?.length;
+  if (!explicitDone && !allStructured && !allPhasesDone) return {};
 
   if (run.plan.checks?.length) {
     if (options.evalChecks) {

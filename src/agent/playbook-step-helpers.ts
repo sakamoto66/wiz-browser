@@ -211,13 +211,19 @@ export function effectiveFallback(plan: Plan): "jev" | "none" {
   return plan.playbook_kind === "e2e" ? "none" : "jev";
 }
 
+export interface AdvanceStepsResult {
+  cursor: number;
+  stoppedStep?: { index: number; step: PlanStep };
+  explicitDone?: boolean;
+}
+
 /** Advances `plan.step_cursor` past a just-finished human step or already-satisfied select/reverted-fill steps. */
 export function advanceCompletedSteps(
   plan: Plan,
   page: Page,
   traces: PlaybookStepTrace[],
   revertedFillLabels?: ReadonlySet<string>,
-): number {
+): AdvanceStepsResult {
   const steps = plan.steps ?? [];
   let cursor = plan.step_cursor ?? 0;
 
@@ -233,11 +239,16 @@ export function advanceCompletedSteps(
     if (!doneStep.checks?.length) {
       traces.push({ index: doneIdx, ...(doneStep.id ? { id: doneStep.id } : {}), what: doneStep.what, mode: "human" });
       plan.human_step_done_cursor = undefined;
-      cursor = doneStep.next
-        ? resolveStepJump(steps, doneStep.next, doneIdx) === "$done"
-          ? steps.length
-          : doneIdx + 1
-        : doneIdx + 1;
+      const dest = resolveStepJump(steps, doneStep.next, doneIdx);
+      if (dest === "$stop") {
+        return { cursor: doneIdx, stoppedStep: { index: doneIdx, step: doneStep } };
+      }
+      if (dest === "$done") {
+        cursor = steps.length;
+        plan.step_cursor = cursor;
+        return { cursor, explicitDone: true };
+      }
+      cursor = dest;
       plan.step_cursor = cursor;
     }
   }
@@ -294,5 +305,5 @@ export function advanceCompletedSteps(
     }
     break;
   }
-  return cursor;
+  return { cursor };
 }

@@ -4,12 +4,13 @@
  * Jev Vision verification, and visual goal answers before calling `finalizeDone`.
  */
 
-import type { Page } from "../core/types.ts";
+import type { Page, PlanStep } from "../core/types.ts";
 import { type Attempt, finalizeDone, pauseForHumanGate } from "./attempt.ts";
 import { answerVisualQuestion, verifyVisualGoalDone } from "./auto-visual.ts";
 import { type AuxVisualCtx, runAuxVisualDoneCheck } from "./aux-visual.ts";
 import { pendingHumanStep } from "./human-gate.ts";
 import { type AgentOptions, type AgentResult, CHECK_FAILED, CHECK_INCONCLUSIVE } from "./outcomes.ts";
+import { applyJump, stopForStep, traceBase } from "./playbook-control.ts";
 import type { AgentState } from "./state.ts";
 
 export interface DoneGateOutcome {
@@ -17,6 +18,30 @@ export interface DoneGateOutcome {
   retry?: boolean;
   beforePage?: Page;
   verifyRejections: number;
+}
+
+function isControlStep(step: PlanStep): boolean {
+  return step.action === "assert" || step.action === "stop" || step.action === "branch";
+}
+
+function findBlockingStep(steps: PlanStep[], cursor: number): { index: number; step: PlanStep } | null {
+  const current = steps[cursor];
+  if (!current) return null;
+  if (isControlStep(current) || current.checks?.length) {
+    return { index: cursor, step: current };
+  }
+  for (let i = cursor + 1; i < steps.length; i += 1) {
+    const step = steps[i];
+    if (
+      isControlStep(step) ||
+      step.action ||
+      step.checks?.length ||
+      (step.phase_index !== undefined && (current.phase_index === undefined || step.phase_index > current.phase_index))
+    ) {
+      return { index: i, step };
+    }
+  }
+  return null;
 }
 
 /** Evaluates all completion gates before accepting `decision.kind === "done"`. */
@@ -35,6 +60,45 @@ export async function runDoneGate(params: {
   const pendingHuman = pendingHumanStep(run.plan);
   if (pendingHuman) {
     return { done: pauseForHumanGate(run, pendingHuman, "playbook_human_done_gate"), verifyRejections };
+  }
+  const steps = run.plan.steps;
+  const cursor = run.plan.step_cursor ?? 0;
+  if (steps?.length && cursor < steps.length) {
+    const blocking = findBlockingStep(steps, cursor);
+    if (blocking) {
+      const current = steps[cursor];
+      if (!current.action && current.actor !== "human" && !current.checks?.length) {
+        if (!run.stepTraces.some((t) => t.index === cursor)) {
+          run.stepTraces.push({ ...traceBase(cursor, current), mode: "jev_fallback" });
+        }
+        const jump = applyJump(run.plan, steps, cursor, current.next);
+        if (jump === "$stop") {
+          return { done: stopForStep(run, cursor, current), verifyRejections };
+        }
+        const nextCursor = run.plan.step_cursor ?? cursor + 1;
+        const nextStep = steps[nextCursor];
+        if (nextStep) {
+          const msg = `Step #${cursor + 1} (${current.what}) completed; remaining step #${nextCursor + 1} (${nextStep.what}) must run before finishing.`;
+          run.pushNote("verify", "PHASE_ADVANCE", msg);
+          if (!isControlStep(nextStep)) {
+            run.tacticalHints.push(`Proceed to next step: ${nextStep.what}`);
+          }
+          return { retry: true, verifyRejections };
+        }
+      } else {
+        const msg = `Remaining step #${blocking.index + 1} (${blocking.step.what}) has not completed yet.`;
+        if (verifyRejections >= 2) {
+          return {
+            done: run.finish(CHECK_FAILED, `Premature completion rejected: ${msg}`),
+            verifyRejections,
+          };
+        }
+        verifyRejections += 1;
+        run.tacticalHints.push(`Cannot finish yet: ${msg}`);
+        run.pushNote("verify", "STEPS_INCOMPLETE", msg);
+        return { retry: true, verifyRejections };
+      }
+    }
   }
   if (options.verifyChecks) {
     const checkRes = await options.verifyChecks(run.page, {

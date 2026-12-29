@@ -11,18 +11,20 @@
  * - E2E regression tracking with `deterministic: false` exclusion & partial run preservation
  */
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { evaluateAuxChecks, evaluateAuxVisualChecks } from "../src/agent/aux-check.ts";
 import * as agent from "../src/agent/index.ts";
 import type { Actor } from "../src/agent/outcomes.ts";
 import * as check from "../src/check/index.ts";
 import { ExpectationError, PlaybookError } from "../src/core/errors.ts";
 import { Recorder } from "../src/core/metrics.ts";
-import type { Page, Plan, Policy } from "../src/core/types.ts";
+import type { Page, Plan, Policy, VisualClaimVerdict } from "../src/core/types.ts";
+import { home } from "../src/core/workspace.ts";
 import { dispatchMcpTool, MCP_TOOLS } from "../src/mcp/tools.ts";
+import { compilePhases } from "../src/service/do-spec.ts";
 import { evaluateUnifiedChecks } from "../src/service/eval-checks.ts";
 import { executePlaybook } from "../src/service/playbook.ts";
 import { applyRegression } from "../src/service/verify.ts";
@@ -436,5 +438,443 @@ describe("aux: / aux-visual: checks, MCP 4 tools, and E2E regression separation"
     const delRes = await executePlaybook({ action: "delete", id: "cc/reg" });
     expect(delRes.deleted).toBe("cc/reg");
     expect(deletePlaybook("cc/reg")).toBe(false);
+  });
+
+  test("not:visual:, not:aux:, and not:aux-visual: invert PASS<->FAIL, keep INCONCLUSIVE, and preserve raw check text", async () => {
+    const dir = mkTmp();
+    const recorder = new Recorder(join(dir, "neg-model.jsonl"));
+    mkdirSync(home(), { recursive: true });
+    writeFileSync(
+      join(home(), "aux.json"),
+      JSON.stringify({
+        default: "luna",
+        default_vision: "luna",
+        models: {
+          luna: {
+            protocol: "openai-responses",
+            model: "gpt-6-luna",
+            api_key: "sk-test-stub",
+            vision: true,
+          },
+        },
+      }),
+    );
+    vi.stubEnv("WIZ_BROWSER_AUX", "");
+    vi.stubEnv("WIZ_BROWSER_AUX_VISION", "");
+
+    const page: Page = { url: "https://example.test/", title: "Demo", text: "Hello", actions: [] };
+    const driver = {
+      view: null,
+      version: "test",
+      observe: async () => page,
+      screenshotJpeg: async () => "ZmFrZS1qcGVn",
+    } as never;
+    const visionPolicy: Policy = {
+      ...stubPolicy,
+      verifyVisualClaims: async (_jpeg, claims) =>
+        new Map<string, VisualClaimVerdict>(
+          claims.map((c) => {
+            if (c === "banner shown") return [c, { verdict: "MET", confidence: 0.92 }];
+            if (c === "error icon shown") return [c, { verdict: "NOT_MET", confidence: 0.12 }];
+            return [c, { verdict: "UNKNOWN", confidence: 0.5 }];
+          }),
+        ),
+    };
+
+    const auxReplies = [
+      JSON.stringify({
+        results: [
+          { claim: "shows discount", verdict: "PASS", evidence: "discount visible" },
+          { claim: "shows out of stock", verdict: "FAIL", evidence: "in stock" },
+          { claim: "unclear text", verdict: "INCONCLUSIVE", evidence: "ambiguous" },
+        ],
+      }),
+      JSON.stringify({
+        results: [
+          { claim: "red badge visible", verdict: "PASS", evidence: "red badge" },
+          { claim: "broken layout", verdict: "FAIL", evidence: "aligned" },
+          { claim: "faint watermark", verdict: "INCONCLUSIVE", evidence: "too faint" },
+        ],
+      }),
+    ];
+    let fetchIdx = 0;
+    const fetchFn = (async () => {
+      const text = auxReplies[fetchIdx++] ?? "";
+      return new Response(JSON.stringify({ output_text: text, usage: { input_tokens: 10, output_tokens: 10 } }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as typeof fetch;
+
+    try {
+      const res = await evaluateUnifiedChecks(
+        page,
+        [
+          "not:visual:banner shown",
+          "not:visual:error icon shown",
+          "not:visual:blurry badge",
+          "not:aux:shows discount",
+          "not:aux:shows out of stock",
+          "not:aux:unclear text",
+          "not:aux-visual:red badge visible",
+          "not:aux-visual:broken layout",
+          "not:aux-visual:faint watermark",
+        ],
+        driver,
+        visionPolicy,
+        recorder,
+        { fetchFn },
+      );
+
+      expect(res.items.map((i) => ({ check: i.check, verdict: i.verdict }))).toEqual([
+        { check: "not:visual:banner shown", verdict: "FAIL" },
+        { check: "not:visual:error icon shown", verdict: "PASS" },
+        { check: "not:visual:blurry badge", verdict: "INCONCLUSIVE" },
+        { check: "not:aux:shows discount", verdict: "FAIL" },
+        { check: "not:aux:shows out of stock", verdict: "PASS" },
+        { check: "not:aux:unclear text", verdict: "INCONCLUSIVE" },
+        { check: "not:aux-visual:red badge visible", verdict: "FAIL" },
+        { check: "not:aux-visual:broken layout", verdict: "PASS" },
+        { check: "not:aux-visual:faint watermark", verdict: "INCONCLUSIVE" },
+      ]);
+
+      // Without policy/recorder, negated checks still stay INCONCLUSIVE and preserve raw text.
+      const noRecorder = await evaluateUnifiedChecks(
+        page,
+        ["not:visual:banner shown", "not:aux:shows discount", "not:aux-visual:red badge visible"],
+        { observe: async () => page } as never,
+        null,
+        null,
+      );
+      expect(noRecorder.items.map((i) => ({ check: i.check, verdict: i.verdict }))).toEqual([
+        { check: "not:visual:banner shown", verdict: "INCONCLUSIVE" },
+        { check: "not:aux:shows discount", verdict: "INCONCLUSIVE" },
+        { check: "not:aux-visual:red badge visible", verdict: "INCONCLUSIVE" },
+      ]);
+    } finally {
+      recorder.close();
+    }
+  });
+});
+
+describe("PR #478 Stage 1/2 P1 regression fixes", () => {
+  test("runDoneGate enforces phase asserts and later phases (cannot skip via premature done)", async () => {
+    const dir = mkTmp();
+    const recorder1 = new Recorder(join(dir, "phases-fail.jsonl"));
+    const recorder2 = new Recorder(join(dir, "phases-pass.jsonl"));
+    const recorder3 = new Recorder(join(dir, "phases-checks.jsonl"));
+    const recorder4 = new Recorder(join(dir, "steps-control.jsonl"));
+
+    const alwaysDonePolicy: Policy = {
+      ...stubPolicy,
+      perceive: async () => ({
+        goalDone: 0.99,
+        hasBlocker: 0,
+        scores: new Map(),
+        destructive: new Map(),
+        fillValue: null,
+        confidence: 0.95,
+      }),
+    };
+
+    try {
+      // 1. Premature done on Phase 1 triggers Phase 1 assert and fails with CHECK_FAILED (never runs Phase 2).
+      const compiledFail = compilePhases([
+        { id: "p1", goal: "Search Tokyo", assert: ["text:Phase1Done"] },
+        { id: "p2", goal: "Open detail", assert: ["text:Phase2Done"] },
+      ]);
+      const browserFail: Actor = {
+        observe: async () => ({
+          url: "https://shop.test/",
+          title: "Home",
+          h: 800,
+          scroll: { y: 0, height: 800 },
+          text: "Home page only",
+          actions: [],
+        }),
+        fresh: async () => true,
+        act: async () => {},
+      };
+      const failPlan: Plan = {
+        goal: "Search Tokyo -> Open detail",
+        values: [],
+        steps: compiledFail.steps,
+        step_cursor: 0,
+      };
+      const failRes = await agent.runAgent(browserFail, alwaysDonePolicy, failPlan, recorder1);
+      expect(failRes.outcome).toBe(agent.CHECK_FAILED);
+      expect(failRes.detail).toContain("Phase 1 assert");
+      expect(failPlan.step_cursor).toBe(1);
+
+      // 2. Completing Phase 1 -> assert passes -> Phase 2 executes -> assert passes -> GOAL_REPORTED.
+      const compiledPass = compilePhases([
+        { id: "p1", goal: "Search Tokyo", assert: ["text:Phase1Done"] },
+        { id: "p2", goal: "Open detail", assert: ["text:Phase2Done"] },
+      ]);
+      let stage = 0;
+      const acts: string[] = [];
+      const browserPass: Actor = {
+        observe: async () => ({
+          url:
+            stage === 0 ? "https://shop.test/" : stage === 1 ? "https://shop.test/search" : "https://shop.test/detail",
+          title: "Shop",
+          h: 800,
+          scroll: { y: 0, height: 800 },
+          text: stage === 0 ? "Start" : stage === 1 ? "Phase1Done" : "Phase1Done\nPhase2Done",
+          actions:
+            stage === 0
+              ? [{ id: "e1", node: 1, role: "button", kind: "click", label: "Run Phase 1" }]
+              : stage === 1
+                ? [{ id: "e2", node: 2, role: "button", kind: "click", label: "Run Phase 2" }]
+                : [],
+        }),
+        fresh: async () => true,
+        act: async (a) => {
+          acts.push(String(a.label));
+          stage += 1;
+        },
+      };
+      const phasePolicy: Policy = {
+        ...stubPolicy,
+        perceive: async (req) => {
+          const btn = req.candidates[0];
+          if (stage === 0 && btn?.raw.label === "Run Phase 1") {
+            return {
+              goalDone: 0,
+              hasBlocker: 0,
+              scores: new Map([[btn.key, 3.8]]),
+              destructive: new Map(),
+              fillValue: null,
+              confidence: 0.9,
+            };
+          }
+          if (
+            stage === 1 &&
+            req.instructions?.some((i) => i.includes("Open detail")) &&
+            btn?.raw.label === "Run Phase 2"
+          ) {
+            return {
+              goalDone: 0,
+              hasBlocker: 0,
+              scores: new Map([[btn.key, 3.8]]),
+              destructive: new Map(),
+              fillValue: null,
+              confidence: 0.9,
+            };
+          }
+          return {
+            goalDone: 0.99,
+            hasBlocker: 0,
+            scores: new Map(),
+            destructive: new Map(),
+            fillValue: null,
+            confidence: 0.95,
+          };
+        },
+      };
+      const passPlan: Plan = {
+        goal: "Search Tokyo -> Open detail",
+        values: [],
+        steps: compiledPass.steps,
+        step_cursor: 0,
+      };
+      const passRes = await agent.runAgent(browserPass, phasePolicy, passPlan, recorder2);
+      expect(passRes.outcome).toBe(agent.GOAL_REPORTED);
+      expect(acts).toEqual(["Run Phase 1", "Run Phase 2"]);
+      expect(passPlan.step_cursor).toBe(4);
+
+      // 3. Phase with `checks` rejects premature done without advancing cursor, then advances once checks pass.
+      const compiledChecks = compilePhases([
+        { id: "p1", goal: "Prepare", checks: ["text:Ready"] },
+        { id: "p2", goal: "Finish", assert: ["text:Finished"] },
+      ]);
+      let ready = false;
+      let finished = false;
+      const browserChecks: Actor = {
+        observe: async () => ({
+          url: "https://shop.test/",
+          title: "Shop",
+          h: 800,
+          scroll: { y: 0, height: 800 },
+          text: finished ? "Ready\nFinished" : ready ? "Ready" : "Waiting",
+          actions: !ready
+            ? [{ id: "e1", node: 1, role: "button", kind: "click", label: "Make Ready" }]
+            : !finished
+              ? [{ id: "e2", node: 2, role: "button", kind: "click", label: "Finish Now" }]
+              : [],
+        }),
+        fresh: async () => true,
+        act: async (a) => {
+          if (a.label === "Make Ready") ready = true;
+          if (a.label === "Finish Now") finished = true;
+        },
+      };
+      let checksTurn = 0;
+      const checksPolicy: Policy = {
+        ...stubPolicy,
+        perceive: async (req) => {
+          checksTurn += 1;
+          // Turn 1 prematurely declares done while `Ready` is not on the page!
+          if (checksTurn === 1) {
+            return {
+              goalDone: 0.99,
+              hasBlocker: 0,
+              scores: new Map(),
+              destructive: new Map(),
+              fillValue: null,
+              confidence: 0.95,
+            };
+          }
+          const btn = req.candidates[0];
+          if (btn) {
+            return {
+              goalDone: 0,
+              hasBlocker: 0,
+              scores: new Map([[btn.key, 3.8]]),
+              destructive: new Map(),
+              fillValue: null,
+              confidence: 0.9,
+            };
+          }
+          return {
+            goalDone: 0.99,
+            hasBlocker: 0,
+            scores: new Map(),
+            destructive: new Map(),
+            fillValue: null,
+            confidence: 0.95,
+          };
+        },
+      };
+      const checksPlan: Plan = { goal: "Prepare -> Finish", values: [], steps: compiledChecks.steps, step_cursor: 0 };
+      const checksRes = await agent.runAgent(browserChecks, checksPolicy, checksPlan, recorder3);
+      expect(checksRes.outcome).toBe(agent.GOAL_REPORTED);
+      expect(ready).toBe(true);
+      expect(finished).toBe(true);
+
+      // 4. Drifted structured step followed by `assert` cannot be bypassed by premature done; prose step followed by `stop` stops cleanly.
+      const stopPlan: Plan = {
+        goal: "Review cart",
+        values: [],
+        steps: [
+          { id: "prep", what: "Open cart", actor: "agent" },
+          { id: "halt", what: "Stop before payment", actor: "agent", action: "stop", reason: "Check cart" },
+        ],
+        step_cursor: 0,
+      };
+      const stopRes = await agent.runAgent(browserFail, alwaysDonePolicy, stopPlan, recorder4);
+      expect(stopRes.outcome).toBe(agent.STOP_CONDITION);
+      expect(stopRes.stopped_by?.step_id).toBe("halt");
+
+      const driftAssertPlan: Plan = {
+        goal: "Submit and verify",
+        values: [],
+        steps: [
+          { id: "s1", what: "Click Missing", actor: "agent", action: "click", target: "Missing" },
+          { id: "s2", what: "Check saved", actor: "agent", action: "assert", checks: ["text:Saved"] },
+        ],
+        step_cursor: 0,
+      };
+      const driftRes = await agent.runAgent(browserFail, alwaysDonePolicy, driftAssertPlan, recorder4);
+      expect(driftRes.outcome).toBe(agent.CHECK_FAILED);
+      expect(driftRes.detail).toContain("Premature completion rejected");
+    } finally {
+      recorder1.close();
+      recorder2.close();
+      recorder3.close();
+      recorder4.close();
+    }
+  });
+
+  test("resuming a [person] step without checks honors step.next forward jump, $done, and $stop", async () => {
+    const dir = mkTmp();
+    const recJump = new Recorder(join(dir, "human-jump.jsonl"));
+    const recDone = new Recorder(join(dir, "human-done.jsonl"));
+    const recStop = new Recorder(join(dir, "human-stop.jsonl"));
+    const clicked: string[] = [];
+    const browser: Actor = {
+      observe: async () => ({
+        url: "https://shop.test/checkout",
+        title: "Checkout",
+        h: 800,
+        scroll: { y: 0, height: 800 },
+        text: "Ready",
+        actions: [
+          { id: "e1", node: 1, role: "button", kind: "click", label: "Skipped Button" },
+          { id: "e2", node: 2, role: "button", kind: "click", label: "Target Button" },
+        ],
+      }),
+      fresh: async () => true,
+      act: async (a) => {
+        clicked.push(String(a.label));
+      },
+    };
+
+    try {
+      // 1. Forward step ID jump: skips `skipped` and runs `final` at 0 Jev calls.
+      const jumpPlan: Plan = {
+        goal: "Human jump",
+        values: [],
+        steps: [
+          { id: "h1", what: "Approve manually", actor: "human", next: "final" },
+          { id: "skipped", what: "Click Skipped", actor: "agent", action: "click", target: "Skipped Button" },
+          { id: "final", what: "Click Target", actor: "agent", action: "click", target: "Target Button" },
+        ],
+        step_cursor: 0,
+        human_step_done_cursor: 0,
+      };
+      const jumpRes = await agent.runAgent(browser, stubPolicy, jumpPlan, recJump);
+      expect(jumpRes.outcome).toBe(agent.GOAL_REPORTED);
+      expect(jumpRes.decisions).toBe(0);
+      expect(clicked).toEqual(["Target Button"]);
+      expect(jumpPlan.step_cursor).toBe(3);
+
+      // 2. `next: "$done"`: finishes cleanly at 0 Jev calls without running following steps (even prose steps).
+      clicked.length = 0;
+      const donePlan: Plan = {
+        goal: "Human done",
+        values: [],
+        steps: [
+          { id: "h1", what: "Approve manually", actor: "human", next: "$done" },
+          { id: "later_prose", what: "Should not run", actor: "agent" },
+          { id: "later_click", what: "Click Skipped", actor: "agent", action: "click", target: "Skipped Button" },
+        ],
+        step_cursor: 0,
+        human_step_done_cursor: 0,
+      };
+      const doneRes = await agent.runAgent(browser, stubPolicy, donePlan, recDone);
+      expect(doneRes.outcome).toBe(agent.GOAL_REPORTED);
+      expect(doneRes.decisions).toBe(0);
+      expect(clicked).toEqual([]);
+      expect(donePlan.step_cursor).toBe(3);
+
+      // 3. `next: "$stop"`: stops cleanly with STOP_CONDITION and awaiting_stop_cursor set.
+      clicked.length = 0;
+      const stopPlan: Plan = {
+        goal: "Human stop",
+        values: [],
+        steps: [
+          { id: "h1", what: "Manual review", actor: "human", next: "$stop", reason: "Hold after manual review" },
+          { id: "later_click", what: "Click Target", actor: "agent", action: "click", target: "Target Button" },
+        ],
+        step_cursor: 0,
+        human_step_done_cursor: 0,
+      };
+      const stopRes = await agent.runAgent(browser, stubPolicy, stopPlan, recStop);
+      expect(stopRes.outcome).toBe(agent.STOP_CONDITION);
+      expect(stopRes.decisions).toBe(0);
+      expect(stopRes.stopped_by).toMatchObject({
+        source: "step_stop",
+        step_id: "h1",
+        step_index: 0,
+        reason: "Hold after manual review",
+      });
+      expect(stopPlan.awaiting_stop_cursor).toBe(0);
+      expect(clicked).toEqual([]);
+    } finally {
+      recJump.close();
+      recDone.close();
+      recStop.close();
+    }
   });
 });

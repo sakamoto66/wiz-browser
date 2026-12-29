@@ -86,18 +86,34 @@ function buildTelemetry(driver: Driver, opts: UnifiedEvalOptions): check.Telemet
   };
 }
 
+interface ModelCheckEntry {
+  raw: string;
+  subject: string;
+  negated: boolean;
+}
+
+function applyModelNegation(item: CheckItemRecord, entry: ModelCheckEntry): CheckItemRecord {
+  let verdict = item.verdict;
+  if (entry.negated) {
+    if (verdict === "PASS") verdict = "FAIL";
+    else if (verdict === "FAIL") verdict = "PASS";
+  }
+  return { ...item, check: entry.raw, verdict };
+}
+
 function partitionChecks(rawChecks: string[]) {
   const dom: Array<{ raw: string; parsed: check.Expectation }> = [];
-  const visual: string[] = [];
-  const aux: string[] = [];
-  const auxVisual: string[] = [];
+  const visual: ModelCheckEntry[] = [];
+  const aux: ModelCheckEntry[] = [];
+  const auxVisual: ModelCheckEntry[] = [];
   const parseErrors: CheckItemRecord[] = [];
   for (const raw of rawChecks) {
     try {
       const parsed = check.parseExpectation(raw);
-      if (parsed.kind === "visual") visual.push(parsed.subject);
-      else if (parsed.kind === "aux") aux.push(parsed.subject);
-      else if (parsed.kind === "aux-visual") auxVisual.push(parsed.subject);
+      const entry: ModelCheckEntry = { raw, subject: parsed.subject, negated: Boolean(parsed.negated) };
+      if (parsed.kind === "visual") visual.push(entry);
+      else if (parsed.kind === "aux") aux.push(entry);
+      else if (parsed.kind === "aux-visual") auxVisual.push(entry);
       else dom.push({ raw, parsed });
     } catch (error) {
       parseErrors.push({
@@ -147,16 +163,16 @@ async function runVisualBatch(
   driver: Driver,
   policy: Policy | null,
   recorder: Recorder | null,
-  claims: string[],
+  entries: ModelCheckEntry[],
   opts: UnifiedEvalOptions,
   cachedJpeg: { value: string | null | undefined },
 ): Promise<CheckItemRecord[]> {
-  if (!claims.length) return [];
+  if (!entries.length) return [];
   if (!driver.screenshotJpeg || !policy?.verifyVisualClaims) {
-    return claims.map((claim) =>
+    return entries.map((entry) =>
       annotate(
         {
-          check: `visual:${claim}`,
+          check: entry.raw,
           verdict: "INCONCLUSIVE",
           reason: "unsupported",
           evidence: "visual verification unsupported",
@@ -170,10 +186,10 @@ async function runVisualBatch(
     cachedJpeg.value = await driver.screenshotJpeg(70).catch(() => null);
   }
   if (!cachedJpeg.value) {
-    return claims.map((claim) =>
+    return entries.map((entry) =>
       annotate(
         {
-          check: `visual:${claim}`,
+          check: entry.raw,
           verdict: "INCONCLUSIVE",
           reason: "unsupported",
           evidence: "failed to capture viewport JPEG for visual check",
@@ -183,21 +199,44 @@ async function runVisualBatch(
       ),
     );
   }
-  const verdicts = await policy.verifyVisualClaims(cachedJpeg.value, claims);
+  const uniqueClaims = [...new Set(entries.map((e) => e.subject))];
+  const verdicts = await policy.verifyVisualClaims(cachedJpeg.value, uniqueClaims);
   recorder?.flushCalls(policy);
-  return claims.map((claim) => {
-    const v = verdicts.get(claim);
-    const verdict: CheckVerdict = v?.verdict === "MET" ? "PASS" : v?.verdict === "NOT_MET" ? "FAIL" : "INCONCLUSIVE";
+  return entries.map((entry) => {
+    const v = verdicts.get(entry.subject);
+    const rawVerdict: CheckVerdict = v?.verdict === "MET" ? "PASS" : v?.verdict === "NOT_MET" ? "FAIL" : "INCONCLUSIVE";
     return annotate(
-      {
-        check: `visual:${claim}`,
-        verdict,
-        evidence: v ? `Jev vision noul=${v.confidence.toFixed(2)}` : "no visual response",
-        deterministic: true,
-      },
+      applyModelNegation(
+        {
+          check: entry.raw,
+          verdict: rawVerdict,
+          evidence: v ? `Jev vision noul=${v.confidence.toFixed(2)}` : "no visual response",
+          deterministic: true,
+        },
+        entry,
+      ),
       opts,
     );
   });
+}
+
+function missingRecorderItems(
+  entries: ModelCheckEntry[],
+  kind: "aux" | "aux-visual",
+  opts: UnifiedEvalOptions,
+): CheckItemRecord[] {
+  return entries.map((entry) =>
+    annotate(
+      {
+        check: entry.raw,
+        verdict: "INCONCLUSIVE",
+        reason: "aux_disabled",
+        evidence: `${kind} check requires an active recorder`,
+        deterministic: false,
+      },
+      opts,
+    ),
+  );
 }
 
 /**
@@ -258,57 +297,35 @@ export async function evaluateUnifiedChecks(
 
   if (!shouldSkipModels) {
     const cachedJpeg: { value: string | null | undefined } = { value: undefined };
+    const auxOpts = { ...opts.aux, signal: opts.signal, fetchFn: opts.fetchFn };
     if (visual.length) {
       items.push(...(await runVisualBatch(driver, policy, recorder, visual, opts, cachedJpeg)));
     }
     if (aux.length && recorder) {
-      const auxRes = await evaluateAuxChecks(page, aux, recorder, {
-        ...opts.aux,
-        signal: opts.signal,
-        fetchFn: opts.fetchFn,
-      });
-      items.push(...auxRes.map((r) => annotate(r, opts)));
+      const auxRes = await evaluateAuxChecks(
+        page,
+        aux.map((e) => e.subject),
+        recorder,
+        auxOpts,
+      );
+      items.push(...auxRes.map((r, idx) => annotate(applyModelNegation(r, aux[idx]), opts)));
     } else if (aux.length) {
-      for (const claim of aux) {
-        items.push(
-          annotate(
-            {
-              check: `aux:${claim}`,
-              verdict: "INCONCLUSIVE",
-              reason: "aux_disabled",
-              evidence: "aux check requires an active recorder",
-              deterministic: false,
-            },
-            opts,
-          ),
-        );
-      }
+      items.push(...missingRecorderItems(aux, "aux", opts));
     }
     if (auxVisual.length && recorder) {
       if (cachedJpeg.value === undefined) {
         cachedJpeg.value = driver.screenshotJpeg ? await driver.screenshotJpeg(70).catch(() => null) : null;
       }
-      const auxVisRes = await evaluateAuxVisualChecks(page, cachedJpeg.value ?? null, auxVisual, recorder, {
-        ...opts.aux,
-        signal: opts.signal,
-        fetchFn: opts.fetchFn,
-      });
-      items.push(...auxVisRes.map((r) => annotate(r, opts)));
+      const auxVisRes = await evaluateAuxVisualChecks(
+        page,
+        cachedJpeg.value ?? null,
+        auxVisual.map((e) => e.subject),
+        recorder,
+        auxOpts,
+      );
+      items.push(...auxVisRes.map((r, idx) => annotate(applyModelNegation(r, auxVisual[idx]), opts)));
     } else if (auxVisual.length) {
-      for (const claim of auxVisual) {
-        items.push(
-          annotate(
-            {
-              check: `aux-visual:${claim}`,
-              verdict: "INCONCLUSIVE",
-              reason: "aux_disabled",
-              evidence: "aux-visual check requires an active recorder",
-              deterministic: false,
-            },
-            opts,
-          ),
-        );
-      }
+      items.push(...missingRecorderItems(auxVisual, "aux-visual", opts));
     }
   }
 

@@ -82,22 +82,28 @@ export async function runPlaybookStepIfReady(params: {
     };
   }
 
-  let cursor = advanceCompletedSteps(run.plan, run.page, run.stepTraces, state.revertedFillLabels);
+  const advanced = advanceCompletedSteps(run.plan, run.page, run.stepTraces, state.revertedFillLabels);
+  if (advanced.stoppedStep) {
+    return { done: stopForStep(run, advanced.stoppedStep.index, advanced.stoppedStep.step) };
+  }
+  let cursor = advanced.cursor;
+  let explicitDone = Boolean(advanced.explicitDone);
 
   if (
     run.plan.human_step_done_cursor !== undefined &&
-    run.plan.human_step_done_cursor === cursor &&
-    cursor < steps.length &&
-    steps[cursor].actor === "human" &&
-    steps[cursor].checks?.length
+    run.plan.human_step_done_cursor >= cursor &&
+    run.plan.human_step_done_cursor < steps.length &&
+    steps[run.plan.human_step_done_cursor].actor === "human" &&
+    steps[run.plan.human_step_done_cursor].checks?.length
   ) {
-    const resumed = await handleHumanResumeChecks(run, steps, cursor, options);
+    const resumed = await handleHumanResumeChecks(run, steps, run.plan.human_step_done_cursor, options);
     if (resumed.done || resumed.handled) return { done: resumed.done, handled: resumed.handled };
     cursor = resumed.cursor;
+    explicitDone = Boolean(resumed.explicitDone);
   }
 
   if (cursor >= steps.length) {
-    return await finishAllPlaybookSteps(run, state, steps, options);
+    return await finishAllPlaybookSteps(run, state, steps, options, explicitDone);
   }
 
   const step = steps[cursor];
