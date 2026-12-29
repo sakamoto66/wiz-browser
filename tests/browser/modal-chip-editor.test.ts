@@ -189,3 +189,40 @@ test("Open <label> click actions are emitted only for picker/combobox fields, Ma
   await browser.act(editorFill as Action, page, "const updated = 2;");
   expect(await browser.evaluate("document.getElementById('monaco-ta').value")).toBe("const updated = 2;");
 });
+
+test("zero-size opacity-1 Monaco textarea is exposed via view-lines and Scott-Kellum / offscreen sr-only spans are excluded", async () => {
+  const url = fixture(
+    "zero_monaco_and_kellum_sr.html",
+    `<!doctype html><style>
+      .kellum { display: inline-block; width: 20px; overflow: hidden; white-space: nowrap; text-indent: 100%; }
+      .offscreen-sr { position: absolute; left: -9999px; top: 0; }
+    </style><body>
+      <button id="content-btn">
+        <span>Content</span>
+        <span class="kellum">Changes have been made to this section that have not been saved.</span>
+        <span class="offscreen-sr">Offscreen screen reader notice</span>
+      </button>
+      <div class="monaco-editor" style="width:420px;height:160px;position:relative">
+        <div class="view-lines" style="width:400px;height:140px"
+          onmousedown="event.preventDefault(); document.getElementById('zero-ta').focus()">&lt;title&gt;old&lt;/title&gt;</div>
+        <textarea id="zero-ta" aria-label="Editor content" style="opacity:1;position:absolute;top:0;left:0;width:0;height:0;border:0;padding:0"></textarea>
+      </div>
+    </body>`,
+  );
+  browser = await Browser.open(url);
+  const page = await browser.observe();
+  const actions = page.actions as Action[];
+  const labels = actions.map((a) => a.label);
+
+  expect(labels).toContain("Content");
+  expect(labels.some((l) => String(l).includes("Changes have been made"))).toBe(false);
+  expect(String(page.text ?? "")).not.toContain("Changes have been made");
+  expect(String(page.text ?? "")).not.toContain("Offscreen screen reader notice");
+
+  const editorFill = actions.find((a) => a.kind === "fill" && a.label === "Editor content");
+  expect(editorFill?.code_editor).toBe(true);
+  expect(editorFill?.offscreen).toBeUndefined();
+  expect(editorFill?.value).toBe("<title>old</title>");
+  await browser.act(editorFill as Action, page, "<title>GIVE ME SPACE</title>");
+  expect(await browser.evaluate("document.getElementById('zero-ta').value")).toBe("<title>GIVE ME SPACE</title>");
+});

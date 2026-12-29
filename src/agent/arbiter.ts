@@ -5,6 +5,7 @@
  */
 
 import type { ActionCandidate, ArbiterDecision, PerceptionResult, Plan, StepFacts } from "../core/types.ts";
+import { allPlanValuesConsumedElsewhere, lookupCachedValue, resolveFillText } from "./fill-resolve.ts";
 import { otherItem, unrequestedChange } from "./goal-intent.ts";
 
 const REMOVE_GOAL_RE = /\b(remove|delete|clear|unassign|revoke|deselect|drop|kick)\b|削除|解除/i;
@@ -39,74 +40,6 @@ export interface ArbiterOptions {
   allActions?: Record<string, unknown>[];
 }
 
-function lookupCachedValue(
-  cache: ReadonlyMap<string, string>,
-  pageUrl: string,
-  raw: Record<string, unknown>,
-): string | null {
-  const label = String(raw.label ?? "");
-  const placeholder = String(raw.placeholder ?? "");
-  for (const key of [`${pageUrl}|${label}`, `${label}|${placeholder}`, label]) {
-    const found = cache.get(key);
-    if (found !== undefined) return found;
-  }
-  return null;
-}
-
-function isSearchFieldAction(raw: Record<string, unknown>): boolean {
-  return (
-    raw.role === "searchbox" || /\bsearch\b|検索/i.test(`${String(raw.label ?? "")} ${String(raw.placeholder ?? "")}`)
-  );
-}
-
-function resolveFillText(
-  perception: PerceptionResult,
-  candidate: ActionCandidate,
-  state: ArbiterStateView,
-  plan: Plan,
-  pageUrl: string,
-  actionPool: Record<string, unknown>[],
-): string | null {
-  if (perception.fillValue !== null && perception.fillValue !== undefined) return perception.fillValue;
-  const cached = lookupCachedValue(state.valueCache, pageUrl, candidate.raw);
-  if (cached !== null) return cached;
-  const labelLower = String(candidate.raw.label ?? "")
-    .trim()
-    .toLowerCase();
-  const phLower = String(candidate.raw.placeholder ?? "")
-    .trim()
-    .toLowerCase();
-  if (labelLower) {
-    const exact = plan.values.find((v) => v.label.trim().toLowerCase() === labelLower);
-    if (exact) return exact.value;
-  }
-  if (phLower) {
-    const byPh = plan.values.find((v) => v.label.trim().toLowerCase() === phLower);
-    if (byPh) return byPh.value;
-  }
-  const fieldText = `${labelLower} ${phLower}`.trim();
-  if (fieldText) {
-    const partial = plan.values.filter((v) => {
-      const vl = v.label.trim().toLowerCase();
-      return vl.length >= 3 && (fieldText.includes(vl) || (labelLower.length >= 3 && vl.includes(labelLower)));
-    });
-    if (partial.length === 1) return partial[0].value;
-  }
-  // Single unfilled non-search field + single unused plan value fallback (e.g. "What's on your mind?" textarea).
-  if (!isSearchFieldAction(candidate.raw) && !String(candidate.raw.value ?? "").trim() && plan.values.length > 0) {
-    const unfilledNonSearch = actionPool.filter(
-      (a) => a.kind === "fill" && !isSearchFieldAction(a) && !String(a.value ?? "").trim(),
-    );
-    const usedValues = new Set<string>([
-      ...state.valueCache.values(),
-      ...actionPool.filter((a) => a.kind === "fill").map((a) => String(a.value ?? "").trim()),
-    ]);
-    const unused = plan.values.filter((v) => v.value.trim() && !usedValues.has(v.value.trim()));
-    if (unfilledNonSearch.length === 1 && unused.length === 1) return unused[0].value;
-  }
-  return null;
-}
-
 function adjustedScore(
   candidate: ActionCandidate,
   perception: PerceptionResult,
@@ -115,8 +48,10 @@ function adjustedScore(
   options: ArbiterOptions,
   searchPending: boolean,
   hasEmptyFill: boolean,
-  goal: string,
+  plan: Plan,
+  actionPool: Record<string, unknown>[],
 ): number {
+  const goal = plan.goal;
   const raw = candidate.raw;
   const kind = String(raw.kind ?? "");
   const label = String(raw.label ?? "");
@@ -149,6 +84,7 @@ function adjustedScore(
   if (kind === "fill") {
     const desired = lookupCachedValue(state.valueCache, pageUrl, raw);
     if (desired !== null && String(raw.value ?? "").trim() === desired) score -= 4.0;
+    else if (!String(raw.value ?? "").trim() && allPlanValuesConsumedElsewhere(raw, plan, actionPool)) score -= 3.0;
   }
   if (kind === "select") {
     const opt = label.split(" → ").pop()?.trim() ?? "";
@@ -238,7 +174,7 @@ export function decideWithArbiter(
   const ranked = candidates
     .map((candidate) => ({
       candidate,
-      score: adjustedScore(candidate, perception, facts, state, options, searchPending, hasEmptyFill, plan.goal),
+      score: adjustedScore(candidate, perception, facts, state, options, searchPending, hasEmptyFill, plan, actionPool),
     }))
     .sort((a, b) => b.score - a.score);
 
@@ -268,7 +204,7 @@ export function decideWithArbiter(
 
   const bestKind = String(best.candidate.raw.kind ?? "");
   if (bestKind === "fill") {
-    const text = resolveFillText(perception, best.candidate, state, plan, pageUrl, actionPool);
+    const text = resolveFillText(perception, best.candidate, state.valueCache, plan, pageUrl, actionPool);
     return text === null
       ? {
           kind: "needs_value",

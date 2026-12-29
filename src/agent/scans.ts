@@ -11,7 +11,7 @@ import type { Action, Page } from "../core/types.ts";
 import { hasScannableList, readEntireList, solveCollectList, solveLowestPrice } from "../scans/auto-scan.ts";
 import { formatScannedList } from "../scans/auto-scan-rows.ts";
 import { type Attempt, finalizeDone } from "./attempt.ts";
-import { isSummaryPreviewWithFullListLink } from "./auto-drilldown.ts";
+import { drilldownCheckKey, isSummaryPreviewWithFullListLink } from "./auto-drilldown.ts";
 import { runAuxAutoDrilldown } from "./aux-drilldown.ts";
 import { runSectionScansWithAux, withAuxListExtract } from "./aux-luna.ts";
 import { findOnLongPage } from "./find.ts";
@@ -46,8 +46,10 @@ async function executeListScanMode(
 ): Promise<{ done: AgentResult } | null> {
   const { browser, plan, recorder } = run;
   const pageUrl = String(run.page.url ?? "");
-  const key = mode === "read_list" ? `${mode}\n${pageUrl}` : `${mode}\n${plan.goal}`;
+  const listKey = drilldownCheckKey(pageUrl);
+  const key = mode === "read_list" ? `read_list\n${listKey}` : `${mode}\n${plan.goal}`;
   if (plan.scanned?.includes(key)) return null;
+  if (mode === "read_list" && (plan.scanned ?? []).filter((s) => s.startsWith("read_list\n")).length >= 2) return null;
   state.listScanDone = true;
   plan.scanned = [...(plan.scanned ?? []), key]; // Before pressing: an uncertain press is never made again.
   const res =
@@ -122,14 +124,15 @@ export async function runPrePerceptionScans(
   const ddOut = await runAuxAutoDrilldown(run, state, step, allowedDomains, refuse);
   if (ddOut) return ddOut;
 
+  const listCheckKey = drilldownCheckKey(pageUrl);
   if (
     !state.listScanDone &&
     state.scanMode === "read_list" &&
-    !state.listCheckedUrls.has(pageUrl) &&
+    !state.listCheckedUrls.has(listCheckKey) &&
     !isPureNavigationFilterGoal(plan.goal) &&
     !isSummaryPreviewWithFullListLink(plan.goal, pageUrl, run.page)
   ) {
-    state.listCheckedUrls.add(pageUrl);
+    state.listCheckedUrls.add(listCheckKey);
     const actionable = await listOnThisPage(run.policy, plan.goal, run.page);
     run.throwIfAborted();
     if (actionable) {

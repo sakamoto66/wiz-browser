@@ -6,6 +6,7 @@ import type { ScanMode } from "./goal-intent.ts";
 
 const SORT_URL_PARAMS = new Set(["product_list_dir", "product_list_order", "dir", "sort", "order"]);
 const SORT_DIR_SIG_RE = /^click:set (ascending|descending) direction$/i;
+const SUBMIT_CLICK_SIG_RE = /^click:(?:invite|save|submit|confirm|add|create|send)\b/i;
 
 function sortBaseUrl(url: string): string {
   try {
@@ -29,6 +30,7 @@ export class AgentState {
   readonly pressCounts = new Map<string, number>();
   readonly presses = new Map<string, number>();
   readonly valueCache = new Map<string, string>();
+  private readonly urlValueKeys = new Map<string, Set<string>>();
   readonly revertedFillLabels = new Set<string>();
   readonly signInBlockedUrls = new Set<string>();
   /** Jev's reading of the goal, asked once a page calls for it (goal-intent.ts). */
@@ -58,6 +60,19 @@ export class AgentState {
   readonly cycles = new CycleMemory();
   /** Address and goal pairs already searched for the control the goal names. */
   readonly searched = new Set<string>();
+
+  /** Clears cached fill values associated with `url` once an option is selected or a form is submitted. */
+  clearValueCacheForUrl(url: string): void {
+    const keys = this.urlValueKeys.get(url);
+    if (keys) {
+      for (const k of keys) this.valueCache.delete(k);
+      this.urlValueKeys.delete(url);
+    }
+    const prefix = `${url}|`;
+    for (const key of [...this.valueCache.keys()]) {
+      if (key.startsWith(prefix)) this.valueCache.delete(key);
+    }
+  }
 
   /** Resets non-"Open " click penalties on `url` once form progress (`fill`/`select`/`option`) advances the workflow. */
   resetClicksForUrl(url: string): void {
@@ -115,6 +130,7 @@ export class AgentState {
     if (kind === "click") {
       const clickKey = `${url}|${sig}`;
       this.clickedOnce.set(clickKey, (this.clickedOnce.get(clickKey) ?? 0) + 1);
+      if (SUBMIT_CLICK_SIG_RE.test(sig)) this.clearValueCacheForUrl(url);
       if (SORT_DIR_SIG_RE.test(sig)) {
         const base = sortBaseUrl(url);
         this.sortDirClicks.set(base, (this.sortDirClicks.get(base) ?? 0) + 1);
@@ -176,8 +192,20 @@ export class AgentState {
   }
 
   setCachedValue(label: unknown, placeholder: unknown, value: string, url?: unknown): void {
-    this.valueCache.set(this.valueKey(label, placeholder), value);
-    if (url) this.valueCache.set(this.valueKey(label, placeholder, url), value);
+    const bare = this.valueKey(label, placeholder);
+    this.valueCache.set(bare, value);
+    if (url) {
+      const u = String(url);
+      const scoped = this.valueKey(label, placeholder, u);
+      this.valueCache.set(scoped, value);
+      let keys = this.urlValueKeys.get(u);
+      if (!keys) {
+        keys = new Set();
+        this.urlValueKeys.set(u, keys);
+      }
+      keys.add(bare);
+      keys.add(scoped);
+    }
   }
 
   noteFill(action: Record<string, unknown>, value: string, url?: string): void {
@@ -194,6 +222,7 @@ export class AgentState {
     }
     if (action.role === "option" && url) {
       this.resetClicksForUrl(url);
+      this.clearValueCacheForUrl(url);
     }
   }
 }

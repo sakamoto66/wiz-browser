@@ -233,6 +233,11 @@
   };
 
   const resolveElementBox = (element, file) => {
+    // Code editors keep their real <textarea> 0x0/1x1 or offscreen even when opacity=1; always use the editor surface box.
+    if (element.tagName === "TEXTAREA") {
+      const editorRect = el.codeEditorBox(element);
+      if (editorRect) return { rect: editorRect, hidden: null };
+    }
     if (el.isVisible(element)) return { rect: element.getBoundingClientRect(), hidden: null };
     if (file) {
       const hidden = el.fileTrigger(element);
@@ -241,7 +246,6 @@
     if (el.isToggleInput(element) && !closestDeep(element, C.HIDDEN_SELECTOR)) {
       return { rect: el.labelBoxOf(element), hidden: null };
     }
-    if (element.tagName === "TEXTAREA") return { rect: el.codeEditorBox(element), hidden: null };
     return null;
   };
 

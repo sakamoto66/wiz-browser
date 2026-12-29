@@ -922,5 +922,29 @@ describe("aux-drilldown, aux-visual, and do-extract (opt-in Aux LLM)", () => {
     expect(await runAuxAutoDrilldown(r1, new AgentState(), 1, null, null, { fetchFn: stubFetch })).toBeNull();
     expect(await runAuxAutoDrilldown(r2, new AgentState(), 1, null, null, { fetchFn: stubFetch })).toBeNull();
     expect(auxCalls).toBe(1);
+
+    // 4. Single-item checkout/edit sub-goals and product_list_limit param are skipped/normalized; 2 executed drilldowns cap session
+    expect(drilldownCheckKey("http://shop.test/cat?product_list_limit=36&product_list_mode=list")).toBe(
+      "http://shop.test/cat",
+    );
+    const checkoutRun = makeAttempt(
+      { url: "http://shop.test/cat", title: "Shoes", actions: [] },
+      { goal: "Select any available size and color variant, quantity 1, add to cart", values: [] },
+      browser,
+      policy,
+    );
+    expect(await runAuxAutoDrilldown(checkoutRun, new AgentState(), 1, null, null, { fetchFn: stubFetch })).toBeNull();
+    const cappedRun = makeAttempt(
+      { url: "http://shop.test/cat3", title: "Cat 3", actions: [] },
+      {
+        goal: "Compare all shoes",
+        values: [],
+        scanned: ["drilldown\nhttp://shop.test/cat1", "drilldown\nhttp://shop.test/cat2"],
+      },
+      browser,
+      policy,
+    );
+    expect(await runAuxAutoDrilldown(cappedRun, new AgentState(), 1, null, null, { fetchFn: stubFetch })).toBeNull();
+    expect(auxCalls).toBe(1);
   });
 });

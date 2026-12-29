@@ -18,6 +18,7 @@ import {
   drilldownCheckedCount,
   drilldownCheckedMarker,
   drilldownCheckKey,
+  drilldownExecutedCount,
   isPureMutateGoal,
   isRootHomepageWithSearch,
   isSummaryPreviewWithFullListLink,
@@ -80,10 +81,12 @@ async function planAuxDrilldown(
   const fields = Array.isArray(p.fields)
     ? p.fields.filter((f): f is string => typeof f === "string" && Boolean(f.trim())).slice(0, 8)
     : null;
-  const defaultMax = hasMorePages && after === "answer" ? 50 : 25;
+  const isOrderHistory = /order/i.test(pageUrl);
+  const maxCap = isOrderHistory || !hasMorePages ? 60 : 25;
+  const defaultMax = hasMorePages && after === "answer" && isOrderHistory ? 50 : 25;
   const maxItems =
     typeof p.max_items === "number" && Number.isFinite(p.max_items)
-      ? Math.max(5, Math.min(60, Math.round(p.max_items)))
+      ? Math.max(5, Math.min(maxCap, Math.round(p.max_items)))
       : defaultMax;
   return {
     shouldDrilldown: Boolean(p.should_drilldown),
@@ -156,7 +159,7 @@ export async function runAuxAutoDrilldown(
   const pageUrl = String(run.page.url ?? "");
   const checkKey = drilldownCheckKey(pageUrl);
   const checkedMarker = drilldownCheckedMarker(plan.goal, checkKey);
-  const scanKey = `drilldown\n${pageUrl}`;
+  const scanKey = `drilldown\n${checkKey}`;
   if (
     run.page.status?.kind === "dialog" ||
     isPureMutateGoal(plan.goal) ||
@@ -165,7 +168,8 @@ export async function runAuxAutoDrilldown(
     state.drilldownCheckedUrls.size >= 4 ||
     plan.scanned?.includes(scanKey) ||
     plan.scanned?.includes(checkedMarker) ||
-    drilldownCheckedCount(plan.scanned, plan.goal) >= 4
+    drilldownCheckedCount(plan.scanned, plan.goal) >= 4 ||
+    drilldownExecutedCount(plan.scanned) >= 2
   ) {
     return null;
   }

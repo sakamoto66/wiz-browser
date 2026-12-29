@@ -10,6 +10,7 @@ import {
   solveCollectList,
   solveLowestPrice,
 } from "../src/scans/auto-scan.ts";
+import { fallbackDateMatchedRows } from "../src/scans/drilldown/date-match.ts";
 import { scanPaginatedSectionIfPresent } from "../src/scans/paginated-section.ts";
 
 describe("auto-scan unit tests", () => {
@@ -340,5 +341,18 @@ describe("paginated-section unit tests", () => {
     const stuck = await scanPaginatedSectionIfPresent(stuckBrowser, "reviews", null, 80);
     expect(stuck.scanned).toBe(true);
     expect(stuck.complete).toBe(false);
+  });
+
+  test("fallbackDateMatchedRows matches equivalent numeric and named-month date formats deterministically", () => {
+    const rows = [
+      { row: "000180 4/19/23 $42.50 Complete", links: [{ href: "/o/180", name: "View" }] },
+      { row: "000181 04/19/2023 $18.00 Complete", links: [{ href: "/o/181", name: "View" }] },
+      { row: "000182 2023-04-19 $9.99 Complete", links: [{ href: "/o/182", name: "View" }] },
+      { row: "000183 4/20/23 $100.00 Complete", links: [{ href: "/o/183", name: "View" }] },
+      { row: "000184 4/19/22 $55.00 Complete", links: [{ href: "/o/184", name: "View" }] },
+    ];
+    const matched = fallbackDateMatchedRows("Orders placed on April 19, 2023", rows);
+    expect(matched.map((r) => r.links[0].href)).toEqual(["/o/180", "/o/181", "/o/182"]);
+    expect(fallbackDateMatchedRows("Orders with status Canceled", rows)).toEqual([]);
   });
 });

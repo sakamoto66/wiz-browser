@@ -44,8 +44,14 @@
     }
     const hiddenOverflow =
       style.overflow === "hidden" || (style.overflowX === "hidden" && style.overflowY === "hidden");
+    const rect = element.getBoundingClientRect?.() ?? null;
     const indent = parseFloat(style.textIndent);
-    if (Number.isFinite(indent) && (indent <= -5000 || (hiddenOverflow && indent <= -999))) {
+    if (
+      Number.isFinite(indent) &&
+      (indent <= -5000 ||
+        (hiddenOverflow &&
+          (indent <= -999 || (style.whiteSpace === "nowrap" && rect && rect.width > 0 && indent >= rect.width))))
+    ) {
       if (!element.querySelector?.("img,svg,canvas")) return true;
     }
     if (
@@ -54,8 +60,15 @@
     ) {
       return true;
     }
-    if (hiddenOverflow) {
-      const rect = element.getBoundingClientRect();
+    if (
+      rect &&
+      (style.position === "absolute" || style.position === "fixed") &&
+      (rect.right <= -500 || rect.bottom <= -500) &&
+      !element.querySelector?.("img,svg,canvas")
+    ) {
+      return true;
+    }
+    if (hiddenOverflow && rect) {
       if (rect.width <= 1 && rect.height <= 1) return true;
       if ((style.position === "absolute" || style.position === "fixed") && (rect.width <= 1 || rect.height <= 1)) {
         return true;

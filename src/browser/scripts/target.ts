@@ -22,7 +22,7 @@ export const RESOLVE_TARGET = `(action => {
     return null;
   };
   let covered=null;
-  if (ownVisible) {
+  if (ownVisible && !(editorVisible && editor)) {
     for (const r of [e.getBoundingClientRect(), ...e.getClientRects()]) {
       if (!r.width || !r.height) continue;
       const hit=tryPoint(r.x+r.width/2, r.y+r.height/2);

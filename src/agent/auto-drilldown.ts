@@ -27,9 +27,19 @@ const SORT_URL_PARAM_RE = /[?&](product_list_order|product_list_dir|sort|order|d
 const ORDER_GOAL_RE = /\b(orders?|purchases?|bought|spent|shopping\s+history)\b|注文|購入履歴/i;
 const FULL_LIST_LINK_RE = /^(?:view\s+all|see\s+all|show\s+all|all\s+orders|my\s+orders|order\s+history)$/i;
 const VIEW_ALL_ONLY_RE = /^(?:view\s+all|see\s+all|show\s+all)$/i;
-const IGNORED_DD_PARAMS = new Set(["product_list_order", "product_list_dir", "p", "page", "sort", "order", "dir"]);
+const IGNORED_DD_PARAMS = new Set([
+  "product_list_order",
+  "product_list_dir",
+  "product_list_limit",
+  "product_list_mode",
+  "p",
+  "page",
+  "sort",
+  "order",
+  "dir",
+]);
 const PURE_MUTATE_GOAL_RE =
-  /\b(invite|add\s+(?:member|members|user|users|collaborator|collaborators)|create\s+(?:a\s+)?(?:new\s+)?(?:project|repo|repository|issue|branch|file|post|forum|account)|rename|upload|subscribe|unsubscribe|follow|unfollow|star|unstar|fork|merge|approve|reject|sign\s*out|log\s*out)\b/i;
+  /\b(invite|add\s+(?:member|members|user|users|collaborator|collaborators|to\s+cart)|create\s+(?:a\s+)?(?:new\s+)?(?:project|repo|repository|issue|branch|file|post|forum|account)|edit|update|change|modify|fill\s+out|save|commit|checkout|place\s+order|select\s+any\s+available|rename|upload|subscribe|unsubscribe|follow|unfollow|star|unstar|fork|merge|approve|reject|sign\s*out|log\s*out)\b/i;
 const DRILLDOWN_READ_CUE_RE =
   /\b(find|search|cheapest|lowest|highest|most|least|latest|newest|oldest|compare|which|how\s+many|count|total|sum|average|list\s+all|all\s+|every|each|between|matching|capacity|specs?|reviews?|rating|orders?)\b/i;
 
@@ -46,6 +56,10 @@ export function drilldownCheckedMarker(goal: string, checkKey: string): string {
 export function drilldownCheckedCount(scanned: string[] | undefined, goal: string): number {
   const prefix = `drilldown_checked\n${goal}\n`;
   return (scanned ?? []).filter((entry) => entry.startsWith(prefix)).length;
+}
+
+export function drilldownExecutedCount(scanned: string[] | undefined): number {
+  return (scanned ?? []).filter((entry) => entry.startsWith("drilldown\n")).length;
 }
 
 /** Normalizes a URL for drilldown check deduplication so sort/page query toggles do not re-trigger planning. */
@@ -199,7 +213,7 @@ export async function runJevAutoDrilldown(
   const pageUrl = String(run.page.url ?? "");
   const checkKey = drilldownCheckKey(pageUrl);
   const checkedMarker = drilldownCheckedMarker(plan.goal, checkKey);
-  const scanKey = `drilldown\n${pageUrl}`;
+  const scanKey = `drilldown\n${checkKey}`;
   if (
     run.page.status?.kind === "dialog" ||
     isPureMutateGoal(plan.goal) ||
@@ -208,7 +222,8 @@ export async function runJevAutoDrilldown(
     state.drilldownCheckedUrls.size >= 4 ||
     plan.scanned?.includes(scanKey) ||
     plan.scanned?.includes(checkedMarker) ||
-    drilldownCheckedCount(plan.scanned, plan.goal) >= 4
+    drilldownCheckedCount(plan.scanned, plan.goal) >= 4 ||
+    drilldownExecutedCount(plan.scanned) >= 2
   ) {
     return null;
   }

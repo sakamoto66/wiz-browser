@@ -696,4 +696,61 @@ describe("Layer 3b decideWithArbiter", () => {
     );
     expect(scDec.candidate?.raw.id).toBe("next");
   });
+
+  test("guards email/cross-field value pollution and clears valueCache after option select or form submit", () => {
+    // 1. Refund message already filled in textarea must not pollute Email or Name even if perception.fillValue picks it
+    const msg = "I need a refund. Order: 000123. Amount: $19.99. Reason: broke after three days.";
+    const contactActions: Action[] = [
+      { id: "msg", kind: "fill", node: 1, role: "textbox", label: "What's on your mind?", value: msg },
+      { id: "email", kind: "fill", node: 2, role: "textbox", type: "email", label: "Email", value: "" },
+      { id: "name", kind: "fill", node: 3, role: "textbox", label: "Name", value: "" },
+    ];
+    const cCands = buildAllUsableCandidates(contactActions, "Fill contact form comment; do not submit");
+    const cKey = (id: string) => cCands.find((c) => c.raw.id === id)?.key ?? "";
+    const emailDec = decideWithArbiter(
+      {
+        goalDone: 0,
+        hasBlocker: 0,
+        scores: new Map([[cKey("email"), 3.9]]),
+        destructive: new Map(),
+        fillValue: msg,
+        confidence: 0.9,
+      },
+      baseFacts,
+      cCands,
+      new AgentState(),
+      { goal: "Fill contact form comment; do not submit", values: [{ label: "Message", value: msg }] },
+      { doNotSubmit: true, pageUrl: "https://shop.test/contact", allActions: contactActions },
+    );
+    expect(emailDec.kind).toBe("needs_value");
+
+    const nameDec = decideWithArbiter(
+      {
+        goalDone: 0,
+        hasBlocker: 0,
+        scores: new Map([[cKey("name"), 3.9]]),
+        destructive: new Map(),
+        fillValue: msg,
+        confidence: 0.9,
+      },
+      baseFacts,
+      cCands,
+      new AgentState(),
+      { goal: "Fill contact form comment; do not submit", values: [{ label: "Message", value: msg }] },
+      { doNotSubmit: true, pageUrl: "https://shop.test/contact", allActions: contactActions },
+    );
+    expect(nameDec.kind).toBe("needs_value");
+
+    // 2. Selecting an autocomplete option or submitting clears valueCache so multi-member invite does not re-type first user
+    const url = "https://git.test/proj/-/project_members";
+    const st = new AgentState();
+    st.noteFill({ label: "Username or email address", placeholder: "" }, "Abishek", url);
+    expect(st.getCachedValue("Username or email address", "", url)).toBe("Abishek");
+    st.noteClick({ kind: "click", role: "option", label: "Abishek S abisubramanya27" }, url);
+    expect(st.getCachedValue("Username or email address", "", url)).toBeUndefined();
+
+    st.noteFill({ label: "Username or email address", placeholder: "" }, "Vinta", url);
+    st.noteStepDiff(url, "click:Invite", "click", { pageChanged: true, newlyAppearedSigs: [] });
+    expect(st.getCachedValue("Username or email address", "", url)).toBeUndefined();
+  });
 });

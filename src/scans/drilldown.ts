@@ -10,6 +10,7 @@ import { hostAllowed } from "../core/hosts.ts";
 import type { Recorder } from "../core/metrics.ts";
 import type { Page, Plan } from "../core/types.ts";
 import * as extract from "../extract/index.ts";
+import { fallbackDateMatchedRows } from "./drilldown/date-match.ts";
 import { detailExtractExpression } from "./drilldown/detail-extract.ts";
 import { fieldPicker } from "./drilldown/field-picker.ts";
 import { linkPicker } from "./drilldown/link-picker.ts";
@@ -177,7 +178,8 @@ async function matchingRows(
     }
   }
   if (minScore < NOUL_YES) scored.sort((a, b) => b.score - a.score);
-  return scored.map((s) => s.row);
+  if (scored.length > 0) return scored.map((s) => s.row);
+  return fallbackDateMatchedRows(match, rows);
 }
 
 /** Visits each chosen link, reads its fields, and returns to the list page, also after a failure. */
