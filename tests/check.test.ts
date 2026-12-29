@@ -34,9 +34,21 @@ describe("parseExpectation", () => {
     expect(parseExpectation("field:合計 = 15,000").subject).toBe("合計");
     expect(parseExpectation("field:a=b=c")).toMatchObject({ subject: "a=b", expected: "c" });
     expect(parseExpectation("checked:同意 = true").expected).toBe("true");
-    expect(parseExpectation("count:行 = 3").expected).toBe("3");
+    expect(parseExpectation("count:listitem = 3").expected).toBe("3");
   });
-  it.each(["nope:x", "text:", "field:x", "checked:a=maybe", "count:button=two"])("rejects %s", (raw) => {
+  it.each([
+    "nope:x",
+    "text:",
+    "field:x",
+    "checked:a=maybe",
+    "count:button=two",
+    "count:.btn=0",
+    "count:#main=0",
+    "count:div>span=0",
+    "count:unknownrole=1",
+    "not:not:text:x",
+    "in:a|in:b|text:x",
+  ])("rejects %s", (raw) => {
     expect(() => parseExpectation(raw)).toThrow(ExpectationError);
   });
 });

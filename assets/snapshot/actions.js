@@ -250,6 +250,7 @@
   };
 
   const beyond = [];
+  const disabledActions = [];
 
   const collectActions = () => {
     const actions = [];
@@ -257,7 +258,19 @@
       if (element.type === "password") state.everPassword?.add(element);
       const role = el.targetRole(element);
       const file = el.isFileInput(element);
-      if (!role || !(el.isObservableInput(element) || file) || el.isDisabled(element)) continue;
+      if (!role || !(el.isObservableInput(element) || file)) continue;
+      if (el.isDisabled(element)) {
+        if (element.type !== "password" && el.isVisible(element)) {
+          const region = regionOf(element);
+          disabledActions.push({
+            role,
+            label: el.accessibleName(element) || "",
+            region: region.key,
+            disabled: true,
+          });
+        }
+        continue;
+      }
       const box = resolveElementBox(element, file);
       if (!box?.rect || !isTarget(element, role, box.rect)) continue;
       const { rect, hidden } = box;
@@ -476,5 +489,5 @@
     return { actions: visibleActions, activeDialogs };
   };
 
-  return { collectActions, scopeToActiveDialogs, attachDuplicateContexts, takeCapped, beyond };
+  return { collectActions, scopeToActiveDialogs, attachDuplicateContexts, takeCapped, beyond, disabledActions };
 };

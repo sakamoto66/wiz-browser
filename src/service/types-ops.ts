@@ -1,10 +1,11 @@
 /** Typed contracts for verify, inspect, playbook, and session service operations. */
 
 import type { ConsoleEntry, NetworkEntry } from "../browser/index.ts";
-import type { Downloaded } from "../core/types.ts";
+import type { CheckItemRecord, Downloaded, StopRule } from "../core/types.ts";
 import type {
   DistillSummary,
   Playbook,
+  PlaybookFallback,
   PlaybookKind,
   PlaybookMode,
   PlaybookOutput,
@@ -13,7 +14,10 @@ import type {
   SiteLogin,
   SitePage,
   SiteProfile,
+  StopRuleInput,
 } from "../storage/playbook.ts";
+
+export type CheckItemResult = CheckItemRecord;
 
 export interface VerifyInput {
   session?: string;
@@ -23,14 +27,8 @@ export interface VerifyInput {
   allow_draft?: boolean;
   production?: boolean;
   read_whole?: boolean;
-}
-
-export interface CheckItemResult {
-  check: string;
-  verdict: "PASS" | "FAIL" | "INCONCLUSIVE";
-  evidence: string;
-  previous?: "PASS" | "FAIL" | "INCONCLUSIVE";
-  regression?: "NEW FAIL" | "STILL FAILING" | "RECOVERED" | "PASS" | "INCONCLUSIVE" | "CHANGED";
+  aux?: string;
+  aux_vision?: string;
 }
 
 export interface VerifyResult {
@@ -65,17 +63,56 @@ export interface InspectResult {
 }
 
 export type PlaybookAction =
-  "list" | "get" | "save" | "approve" | "record" | "record_start" | "record_stop" | "memory" | "runs" | "run_batch";
+  | "list"
+  | "get"
+  | "save"
+  | "approve"
+  | "delete"
+  | "record"
+  | "record_start"
+  | "record_stop"
+  | "memory"
+  | "runs"
+  | "run_batch";
+
+/** Nested definition object for `browser_playbook(action: "save", spec: {...})`. */
+interface PlaybookSaveSpec {
+  kind?: PlaybookKind;
+  title?: string;
+  description?: string;
+  url?: string;
+  start_url?: string;
+  base_url?: string;
+  domains?: string[];
+  allowed_domains?: string[];
+  mode?: PlaybookMode;
+  fallback?: PlaybookFallback;
+  wait_ms?: number;
+  viewport?: string;
+  focus?: string[];
+  skip?: string[];
+  facts?: string[];
+  params?: Record<string, string>;
+  stop_if?: StopRuleInput[];
+  steps?: PlaybookStepInput[];
+  checks?: string[];
+  output?: PlaybookOutput;
+  pages?: SitePage[];
+  login?: SiteLogin;
+}
 
 export interface PlaybookInput {
   action: PlaybookAction;
   id?: string;
-  kind?: "playbook" | "site";
+  target_type?: "playbook" | "site";
+  kind?: "playbook" | "site" | PlaybookKind;
   /** Playbook purpose: `"workflow"` (default, fast) or `"e2e"` (strict UI test + regression tracking). */
   playbook_kind?: PlaybookKind;
   session?: string;
   scope?: PlaybookScope;
-  /** save options */
+  /** Nested save specification (preferred MCP schema). */
+  spec?: PlaybookSaveSpec;
+  /** save options (flat form kept for CLI/internal callers) */
   from_session?: boolean;
   from_log?: string;
   title?: string;
@@ -85,11 +122,14 @@ export interface PlaybookInput {
   domains?: string[];
   allowed_domains?: string[];
   mode?: PlaybookMode;
+  fallback?: PlaybookFallback;
+  wait_ms?: number;
   viewport?: string;
   focus?: string[];
   skip?: string[];
   facts?: string[];
   params?: Record<string, string>;
+  stop_if?: StopRuleInput[];
   steps?: PlaybookStepInput[];
   checks?: string[];
   output?: PlaybookOutput;
@@ -117,6 +157,7 @@ export interface PlaybookInput {
   aux?: string;
   aux_vision?: string;
   stop_on_error?: boolean;
+  stop_on_stopped?: boolean;
   stop_on_uncertain?: boolean;
 }
 
@@ -124,7 +165,7 @@ export interface PlaybookBatchItemResult {
   index: number;
   playbook: string;
   status: string;
-  verified?: boolean;
+  verified?: boolean | null;
   regression?: "ACCEPT" | "REJECT" | "NO REGRESSION" | "REGRESSION" | "NOT CONFIRMED";
   output?: Record<string, unknown>;
   why?: string;
@@ -136,6 +177,10 @@ export interface PlaybookBatchSummary {
   total: number;
   ran: number;
   passed: number;
+  stopped: number;
+  check_failed: number;
+  check_inconclusive: number;
+  exec_failed: number;
   failed: number;
   uncertain: number;
   needs_human: number;
@@ -184,10 +229,12 @@ export interface PlaybookResult {
     allowed_domains?: string[];
     params: string[];
     checks: number;
+    stop_if?: StopRule[];
     scope: string;
   }>;
   playbook?: Playbook;
   site?: SiteProfile;
+  deleted?: string;
   site_playbooks?: string[];
   /** Playbooks and site profiles left out because they cannot be read. */
   broken_files?: string[];
@@ -204,12 +251,20 @@ export interface PlaybookResult {
 }
 
 export type SessionAction =
-  "close" | "list" | "profile_login" | "profile_list" | "profile_delete" | "auth_save" | "auth_list" | "auth_delete";
+  | "close"
+  | "list"
+  | "diagnostics"
+  | "profile_login"
+  | "profile_list"
+  | "profile_delete"
+  | "auth_save"
+  | "auth_list"
+  | "auth_delete";
 
 export interface SessionInput {
   action: SessionAction;
   session?: string;
-  status?: "done" | "blocked" | "budget" | "error" | "abandoned";
+  status?: "done" | "stopped" | "failed" | "blocked" | "budget" | "error" | "abandoned";
   reason?: string;
   /** A non-PII lesson from this session, kept as a candidate for the user to approve. */
   lesson?: string;
@@ -219,6 +274,9 @@ export interface SessionInput {
   keep_results?: boolean;
   name?: string;
   url?: string;
+  /** Diagnostics options (`action: "diagnostics"`). */
+  what?: "console" | "network";
+  filter?: string;
   /** The browser whose saved profiles the `profile_*` actions work on. Default: as `browser_do` would choose. */
   browser?: string;
   chrome?: string;
@@ -242,6 +300,9 @@ export interface SessionResult {
   har?: string;
   screenshots?: string;
   verified?: unknown;
+  what?: "console" | "network";
+  console?: ConsoleEntry[];
+  network?: NetworkEntry[];
   sessions?: Array<{ id: string; url: string; goal: string; attempt: number }>;
   profiles?: string[];
   auths?: string[];

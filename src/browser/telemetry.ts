@@ -16,7 +16,7 @@ export interface NetworkEntry {
   ts: number;
 }
 
-const MAX_LOG_ENTRIES = 100;
+const MAX_LOG_ENTRIES = 300;
 
 function pushRing<T>(buf: T[], entry: T): void {
   if (buf.length >= MAX_LOG_ENTRIES) buf.shift();
@@ -51,15 +51,12 @@ export class TelemetryTracker {
         void dialog.dismiss().catch(() => {});
       });
       p.on("response", (res) => {
-        const status = res.status();
-        if (status >= 400 || this.networkLog.length < MAX_LOG_ENTRIES) {
-          pushRing(this.networkLog, {
-            method: res.request().method(),
-            url: res.url().slice(0, 300),
-            status,
-            ts: Date.now(),
-          });
-        }
+        pushRing(this.networkLog, {
+          method: res.request().method(),
+          url: res.url().slice(0, 300),
+          status: res.status(),
+          ts: Date.now(),
+        });
       });
       p.on("requestfailed", (req) => {
         pushRing(this.networkLog, {
@@ -75,18 +72,18 @@ export class TelemetryTracker {
     context.on("page", attachPage);
   }
 
-  consoleMessages(filter?: string): ConsoleEntry[] {
-    if (!filter) return [...this.consoleLog];
+  consoleMessages(filter?: string, sinceTs?: number): ConsoleEntry[] {
+    const base = sinceTs !== undefined ? this.consoleLog.filter((e) => e.ts >= sinceTs) : [...this.consoleLog];
+    if (!filter) return base;
     const needle = filter.toLowerCase();
-    return this.consoleLog.filter(
-      (e) => e.level.toLowerCase().includes(needle) || e.text.toLowerCase().includes(needle),
-    );
+    return base.filter((e) => e.level.toLowerCase().includes(needle) || e.text.toLowerCase().includes(needle));
   }
 
-  networkRequests(filter?: string): NetworkEntry[] {
-    if (!filter) return [...this.networkLog];
+  networkRequests(filter?: string, sinceTs?: number): NetworkEntry[] {
+    const base = sinceTs !== undefined ? this.networkLog.filter((e) => e.ts >= sinceTs) : [...this.networkLog];
+    if (!filter) return base;
     const needle = filter.toLowerCase();
-    return this.networkLog.filter(
+    return base.filter(
       (e) =>
         e.url.toLowerCase().includes(needle) ||
         e.method.toLowerCase().includes(needle) ||

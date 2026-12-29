@@ -1,11 +1,19 @@
 /**
- * Structured Playbook v2.4 step, kind, and output schemas, normalization, and TOML serialization.
+ * Structured Playbook step, kind, stop_if, and output schemas, normalization, and TOML serialization.
  * Supports both structured `[[steps]]` tables and legacy string `steps = [...]` arrays (including `[person]`).
  */
 
+import type { StopRule } from "../../core/types-v3.ts";
+import { parseFallback, parseWaitMs } from "./validate.ts";
+
+export type { StopRule };
+export { parseFallback, parseWaitMs };
+
 export type PlaybookKind = "workflow" | "e2e";
+export type PlaybookFallback = "jev" | "none";
 type PlaybookStepActor = "agent" | "human";
-type PlaybookStepAction = "click" | "fill" | "select" | "upload" | "goto";
+type PlaybookStepAction = "click" | "fill" | "select" | "upload" | "goto" | "assert" | "stop" | "branch";
+export type StopRuleInput = string | StopRule;
 
 export interface PlaybookStep {
   id?: string;
@@ -17,6 +25,13 @@ export interface PlaybookStep {
   within?: string;
   value?: string;
   checks?: string[];
+  when?: string[];
+  on_inconclusive?: "stop" | "skip";
+  then_goto?: string;
+  else_goto?: string;
+  next?: string;
+  reason?: string;
+  wait_ms?: number;
 }
 
 export type PlaybookStepInput = string | (Partial<PlaybookStep> & { what?: string });
@@ -26,7 +41,7 @@ export interface PlaybookOutput {
   table?: boolean;
 }
 
-const VALID_ACTIONS = new Set<string>(["click", "fill", "select", "upload", "goto"]);
+const VALID_ACTIONS = new Set<string>(["click", "fill", "select", "upload", "goto", "assert", "stop", "branch"]);
 const PERSON_PREFIX = /^\[person\]\s+/i;
 
 function trimOrUndefined(value: unknown): string | undefined {
@@ -39,6 +54,34 @@ function stringList(value: unknown): string[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const list = value.map((v) => String(v).trim()).filter(Boolean);
   return list.length ? list : undefined;
+}
+
+/** Normalizes string shorthand or object entries into canonical StopRule objects. */
+export function parseStopIf(raw: unknown): StopRule[] {
+  if (!Array.isArray(raw)) return [];
+  const out: StopRule[] = [];
+  for (const item of raw) {
+    if (typeof item === "string") {
+      const cond = item.trim();
+      if (cond) out.push({ when: [cond], reason: `stop_if matched: ${cond}` });
+      continue;
+    }
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const rec = item as Record<string, unknown>;
+    const when = stringList(rec.when);
+    if (!when?.length) continue;
+    const id = trimOrUndefined(rec.id);
+    const reason = trimOrUndefined(rec.reason);
+    const onInconclusive =
+      rec.on_inconclusive === "stop" || rec.on_inconclusive === "continue" ? rec.on_inconclusive : undefined;
+    out.push({
+      ...(id ? { id } : {}),
+      when,
+      ...(reason ? { reason } : {}),
+      ...(onInconclusive ? { on_inconclusive: onInconclusive } : {}),
+    });
+  }
+  return out;
 }
 
 /** Normalizes a single string or structured step object into a canonical PlaybookStep. */
@@ -54,7 +97,6 @@ function normalizeStep(raw: unknown): PlaybookStep | null {
   }
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const rec = raw as Record<string, unknown>;
-  const rawWhat = trimOrUndefined(rec.what);
   const rawAction = trimOrUndefined(rec.action)?.toLowerCase();
   const action = rawAction && VALID_ACTIONS.has(rawAction) ? (rawAction as PlaybookStepAction) : undefined;
   const target = trimOrUndefined(rec.target);
@@ -63,15 +105,26 @@ function normalizeStep(raw: unknown): PlaybookStep | null {
   const value = typeof rec.value === "string" ? rec.value : undefined;
   const id = trimOrUndefined(rec.id);
   const checks = stringList(rec.checks);
+  const when = stringList(rec.when);
+  const on_inconclusive =
+    rec.on_inconclusive === "skip" || rec.on_inconclusive === "stop" ? rec.on_inconclusive : undefined;
+  const then_goto = trimOrUndefined(rec.then_goto);
+  const else_goto = trimOrUndefined(rec.else_goto);
+  const next = trimOrUndefined(rec.next);
+  const reason = trimOrUndefined(rec.reason);
+  const wait_ms = rec.wait_ms !== undefined ? parseWaitMs(rec.wait_ms) : undefined;
 
   let actor: PlaybookStepActor = rec.actor === "human" ? "human" : "agent";
-  let what = rawWhat ?? "";
+  let what = trimOrUndefined(rec.what) ?? "";
   if (PERSON_PREFIX.test(what)) {
     actor = "human";
     what = what.replace(PERSON_PREFIX, "").trim();
   }
   if (!what) {
-    if (action && target) what = `${action} "${target}"${value ? ` with ${value}` : ""}`;
+    if (action === "assert") what = `Assert ${checks?.join(", ") ?? ""}`.trim();
+    else if (action === "stop") what = reason ? `Stop: ${reason}` : "Stop condition";
+    else if (action === "branch") what = `Branch on ${when?.join(", ") ?? ""}`.trim();
+    else if (action && target) what = `${action} "${target}"${value ? ` with ${value}` : ""}`;
     else if (action === "goto" && value) what = `Navigate to ${value}`;
     else return null;
   }
@@ -86,6 +139,13 @@ function normalizeStep(raw: unknown): PlaybookStep | null {
     ...(within ? { within } : {}),
     ...(value !== undefined ? { value } : {}),
     ...(checks ? { checks } : {}),
+    ...(when ? { when } : {}),
+    ...(on_inconclusive ? { on_inconclusive } : {}),
+    ...(then_goto ? { then_goto } : {}),
+    ...(else_goto ? { else_goto } : {}),
+    ...(next ? { next } : {}),
+    ...(reason ? { reason } : {}),
+    ...(wait_ms !== undefined ? { wait_ms } : {}),
   };
 }
 
@@ -141,13 +201,13 @@ export function stepToSummary(step: PlaybookStep): string {
 
 /** Extracts all strings within a step that may contain `{param}` placeholders. */
 export function stepParamTexts(step: PlaybookStep): string[] {
-  return [step.what, step.target, step.value, ...(step.checks ?? [])].filter(
+  return [step.what, step.target, step.value, step.reason, ...(step.when ?? []), ...(step.checks ?? [])].filter(
     (s): s is string => typeof s === "string" && s.length > 0,
   );
 }
 
 /** True when a step carries structured fields beyond plain prose / `[person]`. */
-function isStructuredStep(step: PlaybookStep): boolean {
+export function isStructuredStep(step: PlaybookStep): boolean {
   return Boolean(
     step.id ||
       step.action ||
@@ -155,7 +215,14 @@ function isStructuredStep(step: PlaybookStep): boolean {
       step.role ||
       step.within ||
       step.value !== undefined ||
-      step.checks?.length,
+      step.checks?.length ||
+      step.when?.length ||
+      step.on_inconclusive ||
+      step.then_goto ||
+      step.else_goto ||
+      step.next ||
+      step.reason ||
+      step.wait_ms !== undefined,
   );
 }
 
@@ -178,6 +245,18 @@ function tomlStr(value: string): string {
   return JSON.stringify(value);
 }
 
+/** Serializes `[[stop_if]]` tables into TOML lines. */
+export function serializeStopIf(lines: string[], stopIf?: StopRule[]): void {
+  if (!stopIf?.length) return;
+  for (const rule of stopIf) {
+    lines.push("", "[[stop_if]]");
+    if (rule.id) lines.push(`id = ${tomlStr(rule.id)}`);
+    lines.push(`when = [${rule.when.map(tomlStr).join(", ")}]`);
+    if (rule.reason) lines.push(`reason = ${tomlStr(rule.reason)}`);
+    if (rule.on_inconclusive) lines.push(`on_inconclusive = ${tomlStr(rule.on_inconclusive)}`);
+  }
+}
+
 /** Serializes steps as `[[steps]]` when any step is structured, else compact `steps = [...]`. */
 export function serializeSteps(lines: string[], steps: PlaybookStep[]): void {
   if (!steps.length) return;
@@ -192,11 +271,18 @@ export function serializeSteps(lines: string[], steps: PlaybookStep[]): void {
     if (s.id) lines.push(`id = ${tomlStr(s.id)}`);
     lines.push(`what = ${tomlStr(s.what)}`);
     if (s.actor === "human") lines.push(`actor = "human"`);
+    if (s.when?.length) lines.push(`when = [${s.when.map(tomlStr).join(", ")}]`);
+    if (s.on_inconclusive) lines.push(`on_inconclusive = ${tomlStr(s.on_inconclusive)}`);
     if (s.action) lines.push(`action = ${tomlStr(s.action)}`);
     if (s.target) lines.push(`target = ${tomlStr(s.target)}`);
     if (s.role) lines.push(`role = ${tomlStr(s.role)}`);
     if (s.within) lines.push(`within = ${tomlStr(s.within)}`);
     if (s.value !== undefined) lines.push(`value = ${tomlStr(s.value)}`);
+    if (s.then_goto) lines.push(`then_goto = ${tomlStr(s.then_goto)}`);
+    if (s.else_goto) lines.push(`else_goto = ${tomlStr(s.else_goto)}`);
+    if (s.next) lines.push(`next = ${tomlStr(s.next)}`);
+    if (s.reason) lines.push(`reason = ${tomlStr(s.reason)}`);
+    if (s.wait_ms !== undefined) lines.push(`wait_ms = ${s.wait_ms}`);
     if (s.checks?.length) lines.push(`checks = [${s.checks.map(tomlStr).join(", ")}]`);
   }
 }

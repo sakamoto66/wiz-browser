@@ -197,6 +197,38 @@ export interface ScannedListSummary {
   truncated?: boolean;
 }
 
+export type CheckVerdict = "PASS" | "FAIL" | "INCONCLUSIVE";
+
+export interface CheckItemRecord {
+  check: string;
+  verdict: CheckVerdict;
+  evidence: string;
+  reason?: string;
+  step_id?: string;
+  step_index?: number;
+  phase_index?: number;
+  deterministic?: boolean;
+  model?: string;
+  previous?: CheckVerdict;
+  regression?: "NEW FAIL" | "STILL FAILING" | "RECOVERED" | "PASS" | "INCONCLUSIVE" | "CHANGED";
+}
+
+export interface StopRule {
+  id?: string;
+  when: string[];
+  reason?: string;
+  on_inconclusive?: "continue" | "stop";
+}
+
+export interface StoppedByInfo {
+  source: "stop_if" | "step_stop";
+  rule_id?: string;
+  step_id?: string;
+  step_index?: number;
+  reason: string;
+  matched: CheckItemRecord[];
+}
+
 export type RunLogEntry =
   | {
       type: "zone_route";

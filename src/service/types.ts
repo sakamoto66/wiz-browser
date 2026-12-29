@@ -3,9 +3,9 @@
  * Both the MCP server (`src/mcp/`) and the 9-command CLI (`src/commands/`) call directly into `src/service/`.
  */
 
-import type { PlaybookStepTrace, ScannedListSummary } from "../core/types.ts";
+import type { Downloaded, PlaybookStepTrace, ScannedListSummary, StoppedByInfo } from "../core/types.ts";
 import type { Format as ExtractFormat, Kind as ExtractKind, Rows as ExtractRows } from "../extract/index.ts";
-import type { PlaybookKind } from "../storage/playbook.ts";
+import type { PlaybookKind, StopRuleInput } from "../storage/playbook.ts";
 
 export type {
   CheckItemResult,
@@ -34,11 +34,30 @@ export interface SiteKnowledge {
 
 export type SessionMode = "normal" | "read_only";
 
+export interface DoPhaseInput {
+  id?: string;
+  goal: string;
+  checks?: string[];
+  assert?: string[];
+  stop_if?: StopRuleInput[];
+  wait_ms?: number;
+}
+
 export interface DoInput {
   goal?: string;
   url?: string;
-  /** Optional deterministic DOM or `visual:` checks evaluated before reporting `done`. */
+  /** Optional deterministic DOM, telemetry, download, `visual:`, or `aux:` completion-gate checks (up to 2 retries). */
   checks?: string[];
+  /** Optional strict assertions evaluated immediately on completion (no Jev retry). */
+  assert?: string[];
+  /** Optional global deterministic stop rules (OR across rules, AND inside `when`). */
+  stop_if?: StopRuleInput[];
+  /** Optional multi-phase ad-hoc checkpoints executed sequentially within 1 call. */
+  phases?: DoPhaseInput[];
+  /** Read-only observe polling timeout (ms, 0..10000) for async assertions. */
+  wait_ms?: number;
+  /** Resume past an `action="stop"` pause step to continue with the next step. */
+  resume_stop?: boolean;
   values?: Record<string, string>;
   files?: Record<string, string>;
   playbook?: string;
@@ -74,6 +93,9 @@ export interface DoInput {
 
 export type DoStatus =
   | "done"
+  | "stopped"
+  | "check_failed"
+  | "check_inconclusive"
   | "needs_value"
   | "needs_human"
   | "escalate"
@@ -108,6 +130,9 @@ export interface DoPlaybookStats {
   fast_path_steps: number;
   jev_fallback_steps: number;
   human_steps: number;
+  assert_steps?: number;
+  branch_steps?: number;
+  skipped_steps?: number;
   jev_calls: number;
   elapsed_ms: number;
 }
@@ -163,10 +188,14 @@ export interface DoResult {
   suggested_playbook?: string;
   /** Playbook kind (`"workflow"` or `"e2e"`). */
   kind?: PlaybookKind;
-  /** True when inline / Playbook `checks` all passed. */
-  verified?: boolean;
-  /** Detailed check verdicts when Playbook checks ran. */
+  /** True when all checks passed, false when any failed, null when none failed and any was inconclusive. */
+  verified?: boolean | null;
+  /** Detailed check verdicts when checks or assertions ran (ad-hoc or Playbook). */
   checks?: CheckItemResult[];
+  /** Stop details when `status` is `"stopped"`. */
+  stopped_by?: StoppedByInfo;
+  /** Completed downloads captured during this call/session. */
+  downloads?: Downloaded[];
   /** Regression status when an `e2e` / checked Playbook ran. */
   regression?: "ACCEPT" | "REJECT" | "NO REGRESSION" | "REGRESSION" | "NOT CONFIRMED";
   /** Structured values extracted according to the Playbook's `[output]` spec. */

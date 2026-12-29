@@ -3,10 +3,10 @@
 import type { Recorder } from "../core/metrics.ts";
 import { type Action, type Page, type Plan, type Policy, StalePage } from "../core/types.ts";
 import { decideWithArbiter } from "./arbiter.ts";
-import { Attempt, finalizeDone, needsValue, pauseForHumanGate, routeZonesIfLarge, throwIfAborted } from "./attempt.ts";
-import { answerVisualQuestion, detectVisualIntent } from "./auto-visual.ts";
+import { Attempt, needsValue, pauseForHumanGate, routeZonesIfLarge, throwIfAborted } from "./attempt.ts";
+import { detectVisualIntent } from "./auto-visual.ts";
 import { tryAuxNeedsValue } from "./aux-luna.ts";
-import { type AuxVisualOutcome, runAuxReplanStep, runAuxVisualStuck } from "./aux-visual.ts";
+import { type AuxVisualOutcome, runAuxReplanStep } from "./aux-visual.ts";
 import { DeadEnd } from "./dead-end.ts";
 import { Decline } from "./decline.ts";
 import { runDoneGate } from "./done-gate.ts";
@@ -33,6 +33,7 @@ import { pressAsAsked } from "./press-run.ts";
 import { refusal } from "./readonly.ts";
 import { runPrePerceptionScans } from "./scans.ts";
 import { AgentState } from "./state.ts";
+import { evaluateGlobalStopIf, recoverFromStuck } from "./stop-if.ts";
 import { ValueGuard } from "./value-guard.ts";
 import { VisionFallback } from "./vision-fallback.ts";
 
@@ -54,15 +55,23 @@ export async function runAgent(
   const initialPage = options.page || (await browser.observe());
   throwIfAborted(options.signal);
 
-  const runBase = { browser, policy, plan, recorder, history: options.history ?? [] };
-  const runOpts = { onChange: options.onChange ?? (() => {}), onDecision: options.onDecision, started };
+  if (plan.attempt_started_ts === undefined) plan.attempt_started_ts = (options.now ?? Date.now)();
   const run = new Attempt({
-    ...runBase,
-    ...runOpts,
+    browser,
+    policy,
+    plan,
+    recorder,
+    history: options.history ?? [],
+    onChange: options.onChange ?? (() => {}),
+    onDecision: options.onDecision,
+    started,
     page: initialPage,
     decisions: options.decisions ?? 0,
     signal: options.signal,
     aux: options.aux,
+    stepTraces: options.stepTraces,
+    checkItems: options.checkItems,
+    downloads: options.downloads,
   });
   const [state, runDecline, runDeadEnd] = [new AgentState(), new Decline(run), new DeadEnd(run)];
   const auxTriedFields = new Set<string>();
@@ -86,18 +95,9 @@ export async function runAgent(
     return o;
   };
   const recoverStuck = async (reason: string): Promise<AgentResult | "retry"> => {
-    const v = await vision.recover(run, state, visCtx);
-    if (v?.result) return v.result;
-    if (v?.beforePage) {
-      prevPage = v.beforePage;
-      return "retry";
-    }
-    const av = handleVis(await runAuxVisualStuck(run, state, visCtx));
-    if (av.done) return av.done;
-    if (av.retry) return "retry";
-    const visualAns = await answerVisualQuestion(run, state, run.page);
-    if (visualAns) return finalizeDone(run, state, "visual_goal_answer", { visual: visualAns });
-    return run.finish(STUCK, reason);
+    const out = await recoverFromStuck(run, state, visCtx, reason);
+    if (out.beforePage) prevPage = out.beforePage;
+    return out.retry ? "retry" : (out.result as AgentResult);
   };
 
   while (true) {
@@ -120,6 +120,9 @@ export async function runAgent(
         run.throwIfAborted();
         run.onChange(run.page);
       }
+      const stopGuard = await evaluateGlobalStopIf(run, options, "observe");
+      if (stopGuard.done) return stopGuard.done;
+
       const pageUrl = String(run.page.url ?? "");
       state.cycles.observe(run.page);
 
@@ -209,21 +212,19 @@ export async function runAgent(
       if (usable.length > 34 && policy.scoreZones) candidates = await routeZonesIfLarge(run, usable, step);
       const doNotSubmit = DO_NOT_SUBMIT_RE.test(plan.goal);
       const attemptHistory = run.history.filter((h) => (h.attempt ?? 1) === run.number);
-      const reqA = {
+      const perception = await policy.perceive({
         goal: plan.goal,
         page: run.page,
         facts,
         candidates,
         history: attemptHistory,
         values: plan.values ?? [],
-      };
-      const reqB = {
         files: plan.files,
         goalAllowsDestructive: DESTRUCTIVE_RE.test(plan.goal),
         doNotSubmit,
         notes: plan.notes,
-      };
-      const perception = await policy.perceive({ ...reqA, ...reqB, instructions: run.activePlan().instructions });
+        instructions: run.activePlan().instructions,
+      });
       await notePressCounts(policy, plan.goal, candidates, state);
       run.throwIfAborted();
       run.flushCalls();
@@ -237,15 +238,12 @@ export async function runAgent(
         numericMismatch,
       });
       const top = decision.rankedPreview?.[0];
-      const pm = {
-        type: "perceive" as const,
+      recorder.metric({
+        type: "perceive",
         attempt: run.number,
         step,
         goal_done: perception.goalDone,
         has_blocker: perception.hasBlocker,
-      };
-      recorder.metric({
-        ...pm,
         candidates: candidates.length,
         top_key: top?.key ?? null,
         top_score: top?.score ?? decision.score,

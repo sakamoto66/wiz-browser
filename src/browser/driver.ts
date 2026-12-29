@@ -2,6 +2,7 @@ import type { Actor } from "../agent/outcomes.ts";
 import type { Downloaded } from "../core/types.ts";
 import type { StorageState } from "../storage/auth.ts";
 import type { PageCheck, PointInfo, ViewChoice } from "./index.ts";
+import type { ConsoleEntry, NetworkEntry } from "./telemetry.ts";
 
 /** What a command needs of a browser. Browser is the one implementation; tests stand in their own. */
 export interface Driver extends Actor {
@@ -31,6 +32,10 @@ export interface Driver extends Actor {
   stopHar?(): Promise<{ entries: number; error?: string } | null>;
   /** Files the last act downloaded, once. */
   takeDownloads?(): Downloaded[] | Promise<Downloaded[]>;
+  /** Console messages/errors recorded by the browser (local Chromium only). */
+  getConsoleMessages?(filter?: string, sinceTs?: number): ConsoleEntry[];
+  /** Network requests/responses recorded by the browser (local Chromium only). */
+  getNetworkRequests?(filter?: string, sinceTs?: number): NetworkEntry[];
   /** Refuses document requests outside these hosts, for as long as it is connected. */
   guardDocuments(allow: string[]): Promise<void>;
   close(): Promise<void>;

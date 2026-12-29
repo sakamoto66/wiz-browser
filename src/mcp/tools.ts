@@ -1,5 +1,5 @@
 /**
- * Compact MCP tool dispatch (7 verbs) and concise server instructions (~250 tokens).
+ * Compact MCP tool dispatch (4 tools) and concise server instructions.
  * Powered by Jev autonomous execution + Vision fallback.
  */
 
@@ -7,11 +7,9 @@ import { CliExit, type Hooks } from "../commands/context.ts";
 import {
   type DoInput,
   executeDo,
-  executeInspect,
   executePlaybook,
   executeSession,
   executeVerify,
-  type InspectInput,
   type PlaybookInput,
   type SessionInput,
   type VerifyInput,
@@ -41,7 +39,6 @@ export interface McpToolHooks {
 const MCP_DISPATCH: Record<string, (args: Record<string, unknown>, hooks?: Hooks) => Promise<unknown>> = {
   browser_do: (args, hooks) => executeDo(args as unknown as DoInput, hooks),
   browser_verify: (args) => executeVerify(args as unknown as VerifyInput),
-  browser_inspect: (args) => executeInspect(args as unknown as InspectInput),
   browser_playbook: (args) => executePlaybook(args as unknown as PlaybookInput),
   browser_session: (args, hooks) => executeSession(args as unknown as SessionInput, hooks),
 };
@@ -62,8 +59,18 @@ export async function dispatchMcpTool(
       "`browser_read` was removed in 2.4: use `browser_do` (automatic page/table extraction, drilldown, and Jev Vision) or `browser_verify`.",
     );
   }
+  if (name === "browser_inspect") {
+    throw new CliExit(
+      '`browser_inspect` was removed: use predicates (`console-errors=0`, `no-network-error`, `network:<substr>=<status>`, `downloaded:<substr>`) in `browser_do`/`browser_verify`, `DoResult.downloads` for completed downloads, or `browser_session(action: "diagnostics", what: "console"|"network")` for raw debug logs.',
+    );
+  }
   const fn = MCP_DISPATCH[name];
   if (!fn) throw new Error(`Unknown wiz-browser MCP tool: ${name}`);
+  if (name === "browser_playbook" && args.action === "record") {
+    throw new CliExit(
+      '`browser_playbook(action: "record")` was removed from MCP (blocking timeout risk): use `record_start` and `record_stop` instead.',
+    );
+  }
   if (name === "browser_do") {
     const deprecated = DEPRECATED_DO_KEYS.filter((key) => key in args);
     if (deprecated.length) {

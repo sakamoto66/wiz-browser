@@ -4,6 +4,8 @@ import type { Recorder } from "../core/metrics.ts";
 import {
   type Action,
   type ActionCandidate,
+  type CheckItemRecord,
+  type Downloaded,
   type HistoryEntry,
   MutationUncertain,
   type Page,
@@ -11,6 +13,7 @@ import {
   type PlaybookStepTrace,
   type Policy,
   PolicyError,
+  type StoppedByInfo,
   type Value,
   type ZoneKind,
 } from "../core/types.ts";
@@ -68,7 +71,10 @@ export class Attempt {
   page: Page;
   decisions: number;
   readonly tacticalHints: string[] = [];
-  readonly stepTraces: PlaybookStepTrace[] = [];
+  readonly stepTraces: PlaybookStepTrace[];
+  readonly checkItems: CheckItemRecord[];
+  readonly downloads: Downloaded[];
+  stoppedBy?: StoppedByInfo;
   private readonly started: number;
 
   constructor(init: {
@@ -84,6 +90,9 @@ export class Attempt {
     started: number;
     signal?: AbortSignal;
     aux?: AuxSelection;
+    stepTraces?: PlaybookStepTrace[];
+    checkItems?: CheckItemRecord[];
+    downloads?: Downloaded[];
   }) {
     this.browser = init.browser;
     this.policy = init.policy;
@@ -98,6 +107,9 @@ export class Attempt {
     this.started = init.started;
     this.signal = init.signal;
     this.aux = init.aux;
+    this.stepTraces = init.stepTraces ?? [];
+    this.checkItems = init.checkItems ?? [];
+    this.downloads = init.downloads ?? [];
   }
 
   throwIfAborted(): void {
@@ -131,11 +143,17 @@ export class Attempt {
   finish(outcome: string, detail: string | null = null, extra: Partial<AgentResult> = {}): AgentResult {
     const base = { outcome, detail, page: this.page, actions: actionsIn(this.history, this.number).length };
     const traces = this.stepTraces.length ? { step_traces: this.stepTraces } : {};
+    const checks = this.checkItems.length ? { check_items: this.checkItems } : {};
+    const downloads = this.downloads.length ? { downloads: this.downloads } : {};
+    const stoppedBy = this.stoppedBy ? { stopped_by: this.stoppedBy } : {};
     return {
       ...base,
       decisions: this.decisions,
       elapsed_ms: Math.round(performance.now() - this.started),
       ...traces,
+      ...checks,
+      ...downloads,
+      ...stoppedBy,
       ...extra,
     };
   }

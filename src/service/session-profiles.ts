@@ -5,7 +5,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { recordedEntries } from "../browser/har.ts";
-import type { Browser } from "../browser/index.ts";
+import { Browser } from "../browser/index.ts";
 import { CliExit, deps, type Hooks } from "../commands/context.ts";
 import { quote } from "../core/format.ts";
 import { PROFILE_NAME, profileNames } from "../engines/chrome.ts";
@@ -20,6 +20,8 @@ import {
   registerInteractiveAbort,
   requireActiveSession,
   resolveEngine,
+  runSessionOp,
+  throwIfOpAborted,
 } from "./runtime.ts";
 import type { SessionInput, SessionResult } from "./types.ts";
 
@@ -158,4 +160,39 @@ export async function handleAuthSave(input: SessionInput): Promise<SessionResult
   } finally {
     releaseLock();
   }
+}
+
+/** Read-only raw console/network diagnostics for local Chromium debugging. */
+export async function handleDiagnostics(input: SessionInput): Promise<SessionResult> {
+  if (input.what !== "console" && input.what !== "network") {
+    throw new CliExit('`what` must be "console" or "network" for action="diagnostics".');
+  }
+  const state = requireActiveSession(input.session);
+  const sid = session.id();
+  const what = input.what;
+  return await runSessionOp(sid, async ({ signal }) => {
+    const { driver, release } = await attachDriver(state, null, state.view, sid);
+    try {
+      throwIfOpAborted(signal);
+      if (!(driver instanceof Browser)) {
+        return {
+          action: "diagnostics",
+          session: sid,
+          what,
+          [what]: [],
+          note: `${what} diagnostics are only available on local Chromium/Chrome sessions.`,
+        };
+      }
+      return {
+        action: "diagnostics",
+        session: sid,
+        what,
+        ...(what === "console"
+          ? { console: driver.getConsoleMessages(input.filter) }
+          : { network: driver.getNetworkRequests(input.filter) }),
+      };
+    } finally {
+      await release();
+    }
+  });
 }

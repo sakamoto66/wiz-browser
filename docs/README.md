@@ -16,7 +16,7 @@ wiz-browser 3.0 の文書です。設計と研究の文書は日本語だけで�
 
 | English | 日本語 | Contents / 内容 |
 | --- | --- | --- |
-| [Tools](reference/tools.md) | [ツール](reference/tools.ja.md) | The 6 tools, 1-call `browser_do`, statuses / 6つのツール、1コール実行、status |
+| [Tools](reference/tools.md) | [ツール](reference/tools.ja.md) | The 4 tools, 1-call `browser_do`, statuses / 4つのツール、1コール実行、status |
 | [Playbooks and site memory](reference/playbooks.md) | [Playbook とサイト記憶](reference/playbooks.ja.md) | TOML files, matching, approval / TOML の形式、照合、承認 |
 | [Browsers](reference/browsers.md) | [ブラウザ](reference/browsers.ja.md) | Built-in browsers, `browsers.json`, WSL / 内蔵ブラウザ、`browsers.json`、WSL |
 | [Configuration](reference/configuration.md) | [設定](reference/configuration.ja.md) | Files, sign-in, environment variables, logs / 保存場所、ログイン、環境変数、ログ |
@@ -40,6 +40,7 @@ wiz-browser 3.0 の文書です。設計と研究の文書は日本語だけで�
 | [ブラウザの定義と接続](design/browsers.md) | 定義の型、起動、CDP 接続、移動先の制限 |
 | [セッションの終了](design/session-lifecycle.md) | 閉じる順序、異常時の後始末、HAR |
 | [AI レビュー体制と決定論的品質ゲート](design/ai-review.md) | 決定論ゲート、2 段階 AI レビュー、無限指摘防止、自動マージ |
+| [検証・アサート・停止条件・分岐](design/checks-and-control-flow.md) | 統一条件式、4つの意味論、4ツール化 |
 
 ## Research / 研究
 

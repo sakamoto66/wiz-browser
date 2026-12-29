@@ -1,13 +1,14 @@
 /**
- * `browser_verify`: deterministic DOM checks + Jev Vision `visual:` checks +
- * Playbook regression tracking (`NEW FAIL`, `STILL FAILING`, `RECOVERED`).
+ * `browser_verify`: unified predicate verification (DOM, telemetry, downloads, `visual:`, `aux:`, `aux-visual:`)
+ * and Playbook regression tracking (`NEW FAIL`, `STILL FAILING`, `RECOVERED`).
  */
 
-import type { Driver } from "../browser/driver.ts";
+import { validateAuxSelection } from "../agent/aux-config.ts";
 import * as check from "../check/index.ts";
 import { CHECK_FAIL, CHECK_INCONCLUSIVE, CliExit, OK } from "../commands/context.ts";
 import { fillParams, loadCheckRecord, type Playbook, saveCheckRecord } from "../storage/playbook.ts";
 import * as session from "../storage/session.ts";
+import { evaluateUnifiedChecks } from "./eval-checks.ts";
 import {
   attachDriver,
   loadCheckedPlaybook,
@@ -18,8 +19,6 @@ import {
   withPolicyRecorder,
 } from "./runtime.ts";
 import type { CheckItemResult, VerifyInput, VerifyResult } from "./types.ts";
-
-const VISUAL_PREFIX = "visual:";
 
 function classifyRegression(
   now: "PASS" | "FAIL" | "INCONCLUSIVE",
@@ -34,80 +33,46 @@ function classifyRegression(
   return now === "FAIL" ? "STILL FAILING" : now;
 }
 
-function splitChecks(rawChecks: string[]): { domChecks: string[]; visualChecks: string[] } {
-  const domChecks: string[] = [];
-  const visualChecks: string[] = [];
-  for (const c of rawChecks) {
-    if (!c.toLowerCase().startsWith(VISUAL_PREFIX)) {
-      domChecks.push(c);
-      continue;
-    }
-    const claim = c.slice(VISUAL_PREFIX.length).trim();
-    if (!claim) throw new CliExit(`Empty visual check: "${c}"`);
-    visualChecks.push(claim);
-  }
-  return { domChecks, visualChecks };
+/** Builds a stable regression record key (step-scoped when `step_id` or `step_index` is present). */
+function recordKeyFor(item: CheckItemResult): string {
+  if (item.step_id) return `step:${item.step_id}:${item.check}`;
+  if (item.step_index !== undefined) return `step:#${item.step_index + 1}:${item.check}`;
+  return item.check;
 }
 
-function inconclusiveVisualItems(claims: string[], evidence: string): CheckItemResult[] {
-  return claims.map((claim) => ({ check: `${VISUAL_PREFIX}${claim}`, verdict: "INCONCLUSIVE", evidence }));
-}
-
-async function runVisualChecks(
-  driver: Driver,
-  logPath: string,
-  claims: string[],
-  signal: AbortSignal,
-  sid: string,
-): Promise<CheckItemResult[]> {
-  if (!claims.length) return [];
-  if (!driver.screenshotJpeg) {
-    return inconclusiveVisualItems(claims, "Engine does not support JPEG screenshots for visual checks");
-  }
-  const screenshotJpeg = driver.screenshotJpeg.bind(driver);
-  return await withPolicyRecorder(
-    logPath,
-    async (policy, recorder) => {
-      if (!policy.verifyVisualClaims) {
-        return inconclusiveVisualItems(claims, "Active policy does not support visual checks");
-      }
-      const jpeg = await screenshotJpeg(70);
-      throwIfOpAborted(signal);
-      const verdicts = await policy.verifyVisualClaims(jpeg, claims);
-      throwIfOpAborted(signal);
-      recorder.flushCalls(policy);
-      return claims.map((claim) => {
-        const v = verdicts.get(claim);
-        const verdict = v?.verdict === "MET" ? "PASS" : v?.verdict === "NOT_MET" ? "FAIL" : "INCONCLUSIVE";
-        return {
-          check: `${VISUAL_PREFIX}${claim}`,
-          verdict,
-          evidence: v ? `Jev vision noul=${v.confidence.toFixed(2)}` : "no visual response",
-        };
-      });
-    },
-    { signal, sessionId: sid },
-  );
-}
-
+/**
+ * Compares and persists check verdicts for a Playbook.
+ * - Preserves unreached prior results when `sameDigest` is true (partial evaluation on early stop/fail).
+ * - Excludes non-deterministic checks (`deterministic === false`, e.g. `aux:` / `aux-visual:`) from triggering `REGRESSION`.
+ */
 export function applyRegression(pb: Playbook, items: CheckItemResult[]): VerifyResult["overall"] {
   const prev = loadCheckRecord(pb);
   const sameDigest = Boolean(prev && prev.digest === pb.digest);
-  const nextResults: Record<string, "PASS" | "FAIL" | "INCONCLUSIVE"> = {};
+  const nextResults: Record<string, "PASS" | "FAIL" | "INCONCLUSIVE"> = sameDigest && prev ? { ...prev.results } : {};
+  let hasDeterministicRegression = false;
+
   for (const item of items) {
-    const prevVerdict = prev?.results[item.check];
+    const key = recordKeyFor(item);
+    const prevVerdict = prev?.results[key];
     item.previous = prevVerdict;
-    item.regression = classifyRegression(item.verdict, prevVerdict, sameDigest);
-    nextResults[item.check] = item.verdict;
+    const isDeterministic = item.deterministic !== false;
+    if (isDeterministic) {
+      item.regression = classifyRegression(item.verdict, prevVerdict, sameDigest);
+      if (item.regression === "NEW FAIL") hasDeterministicRegression = true;
+      nextResults[key] = item.verdict;
+    } else if (item.verdict === "PASS" || item.verdict === "INCONCLUSIVE") {
+      item.regression = item.verdict;
+    }
   }
   saveCheckRecord({ id: pb.id, digest: pb.digest, timestamp: new Date().toISOString(), results: nextResults }, pb);
-  if (items.some((i) => i.regression === "NEW FAIL")) return "REGRESSION";
+  if (hasDeterministicRegression) return "REGRESSION";
   if (items.some((i) => i.verdict === "INCONCLUSIVE")) return "NOT CONFIRMED";
   if (prev && !sameDigest) return "NOT CONFIRMED";
   return "NO REGRESSION";
 }
 
 export async function executeVerify(input: VerifyInput): Promise<VerifyResult> {
+  validateAuxSelection({ aux: input.aux, auxVision: input.aux_vision });
   const state = requireActiveSession(input.session);
   const sid = session.id();
   const rawChecks: string[] = [...(input.checks ?? [])];
@@ -123,22 +88,52 @@ export async function executeVerify(input: VerifyInput): Promise<VerifyResult> {
     for (const c of pb.checks) rawChecks.push(fillParams(c, params));
   }
   if (!rawChecks.length) throw new CliExit("No checks provided. Pass `checks` or a `playbook` with `checks`.");
+  for (const raw of rawChecks) {
+    try {
+      check.validateExpectation(raw);
+    } catch (error) {
+      if (raw.trim().toLowerCase().startsWith("visual:") && !raw.trim().slice("visual:".length).trim()) {
+        throw new CliExit(`Empty visual check: "${raw}"`);
+      }
+      throw error;
+    }
+  }
 
-  const { domChecks, visualChecks } = splitChecks(rawChecks);
   const view = input.read_whole ? { ...(state.view ?? {}), read: ["text"] } : state.view;
-  const items: CheckItemResult[] = [];
+  const needsPolicy = rawChecks.some((c) => {
+    const lower = c.trim().toLowerCase();
+    return lower.startsWith("visual:") || lower.startsWith("aux:") || lower.startsWith("aux-visual:");
+  });
+  let items: CheckItemResult[] = [];
   await runSessionOp(sid, async ({ signal }) => {
     const { driver, release } = await attachDriver(state, null, view, sid);
     try {
       throwIfOpAborted(signal);
-      state.page = await driver.observe();
+      const currentPage = await driver.observe();
+      state.page = currentPage;
       throwIfOpAborted(signal);
-      saveActiveSession(sid, state);
-      for (const raw of domChecks) {
-        const outcome = check.evaluate(state.page, check.parseExpectation(raw));
-        items.push({ check: raw, verdict: outcome.verdict, evidence: outcome.evidence || outcome.reason || "" });
+      const evalOpts = {
+        sinceTs: state.plan?.attempt_started_ts,
+        allowedDomains: state.allowed_domains ?? null,
+        downloads: Array.isArray(state.downloads) ? state.downloads : [],
+        downloadDirSet: Boolean(state.download_dir),
+        aux: { aux: input.aux, auxVision: input.aux_vision },
+        signal,
+      };
+      if (needsPolicy) {
+        const res = await withPolicyRecorder(
+          state.log,
+          async (policy, recorder) => evaluateUnifiedChecks(currentPage, rawChecks, driver, policy, recorder, evalOpts),
+          { signal, sessionId: sid },
+        );
+        state.page = res.page;
+        items = res.items;
+      } else {
+        const res = await evaluateUnifiedChecks(currentPage, rawChecks, driver, null, null, evalOpts);
+        state.page = res.page;
+        items = res.items;
       }
-      items.push(...(await runVisualChecks(driver, state.log, visualChecks, signal, sid)));
+      saveActiveSession(sid, state);
     } finally {
       await release();
     }

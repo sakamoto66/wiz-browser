@@ -1,0 +1,121 @@
+/** Static predicate, step-id, and DAG forward-jump validation for Playbooks. */
+
+import * as check from "../../check/index.ts";
+import { ExpectationError, PlaybookError } from "../../core/errors.ts";
+import type { StopRule } from "../../core/types-v3.ts";
+
+type PlaybookFallback = "jev" | "none";
+interface ValidatableStep {
+  id?: string;
+  what?: string;
+  actor?: "agent" | "human";
+  action?: string;
+  target?: string;
+  when?: string[];
+  checks?: string[];
+  then_goto?: string;
+  else_goto?: string;
+  next?: string;
+  wait_ms?: number;
+}
+
+const RESERVED_TARGETS = new Set<string>(["$done", "$stop"]);
+const MAX_WAIT_MS = 10_000;
+
+export function parseWaitMs(raw: unknown): number | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 0 || n > MAX_WAIT_MS) {
+    throw new PlaybookError(`wait_ms must be between 0 and ${MAX_WAIT_MS}, got ${String(raw)}`);
+  }
+  return Math.round(n);
+}
+
+export function parseFallback(raw: unknown): PlaybookFallback | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (raw === "jev" || raw === "none") return raw;
+  throw new PlaybookError(`fallback must be "jev" or "none", got ${String(raw)}`);
+}
+
+/** Statically validates predicates, step ids, DAG forward jumps, and action-specific required fields. */
+export function validatePlaybookRules(input: {
+  checks?: string[];
+  stop_if?: StopRule[];
+  steps?: ValidatableStep[];
+  wait_ms?: number;
+  fallback?: PlaybookFallback;
+}): void {
+  const wrap = (fn: () => void) => {
+    try {
+      fn();
+    } catch (error) {
+      if (error instanceof ExpectationError) throw new PlaybookError(error.message);
+      throw error;
+    }
+  };
+  if (input.wait_ms !== undefined) parseWaitMs(input.wait_ms);
+  if (input.fallback !== undefined) parseFallback(input.fallback);
+
+  for (const c of input.checks ?? []) {
+    wrap(() => check.validateExpectation(c, { allowParams: true }));
+  }
+  for (const rule of input.stop_if ?? []) {
+    if (!rule.when?.length) throw new PlaybookError("stop_if rule requires a non-empty `when` array.");
+    for (const w of rule.when) {
+      wrap(() => check.validateExpectation(w, { allowParams: true, forbidModel: true }));
+    }
+  }
+
+  const steps = input.steps ?? [];
+  const indexById = new Map<string, number>();
+  for (let i = 0; i < steps.length; i += 1) {
+    const step = steps[i];
+    if (step.id) {
+      if (step.id.startsWith("$")) {
+        throw new PlaybookError(`Step id "${step.id}" cannot start with reserved prefix "$".`);
+      }
+      if (indexById.has(step.id)) {
+        throw new PlaybookError(`Duplicate step id "${step.id}".`);
+      }
+      indexById.set(step.id, i);
+    }
+  }
+
+  const validateJump = (fromIdx: number, field: string, target?: string) => {
+    if (!target || RESERVED_TARGETS.has(target)) return;
+    const targetIdx = indexById.get(target);
+    if (targetIdx === undefined) {
+      throw new PlaybookError(`Step #${fromIdx + 1} ${field}="${target}" references an unknown step id.`);
+    }
+    if (targetIdx <= fromIdx) {
+      throw new PlaybookError(
+        `Step #${fromIdx + 1} ${field}="${target}" must jump forward (target index ${targetIdx + 1} <= ${fromIdx + 1}); loops are forbidden.`,
+      );
+    }
+  };
+
+  for (let i = 0; i < steps.length; i += 1) {
+    const step = steps[i];
+    if (step.wait_ms !== undefined) parseWaitMs(step.wait_ms);
+    for (const w of step.when ?? []) {
+      wrap(() => check.validateExpectation(w, { allowParams: true }));
+    }
+    for (const c of step.checks ?? []) {
+      wrap(() => check.validateExpectation(c, { allowParams: true }));
+    }
+    if (step.action === "assert" && !step.checks?.length) {
+      throw new PlaybookError(`Step #${i + 1} (action="assert") requires non-empty \`checks\`.`);
+    }
+    if (step.action === "branch") {
+      if (!step.when?.length) {
+        throw new PlaybookError(`Step #${i + 1} (action="branch") requires non-empty \`when\`.`);
+      }
+      if (!step.then_goto && !step.else_goto) {
+        throw new PlaybookError(`Step #${i + 1} (action="branch") requires \`then_goto\` or \`else_goto\`.`);
+      }
+    }
+    validateJump(i, "then_goto", step.then_goto);
+    validateJump(i, "else_goto", step.else_goto);
+    validateJump(i, "next", step.next);
+  }
+}

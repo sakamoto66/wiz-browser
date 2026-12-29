@@ -39,7 +39,7 @@ export function newMcpSessionId(): string {
   return `mcp-${process.pid}-${randomBytes(4).toString("hex")}`;
 }
 
-const SESSION_REQUIRED_TOOLS = new Set(["browser_verify", "browser_inspect"]);
+const SESSION_REQUIRED_TOOLS = new Set(["browser_verify"]);
 
 function hasText(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
@@ -47,7 +47,9 @@ function hasText(value: unknown): value is string {
 
 function requiresSession(name: string, args: Record<string, unknown>): boolean {
   if (SESSION_REQUIRED_TOOLS.has(name)) return true;
-  if (name === "browser_session") return args.action === "close" || args.action === "auth_save";
+  if (name === "browser_session") {
+    return args.action === "close" || args.action === "auth_save" || args.action === "diagnostics";
+  }
   if (name === "browser_playbook") return args.action === "save" && Boolean(args.from_session);
   return false;
 }

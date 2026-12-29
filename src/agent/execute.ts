@@ -85,6 +85,7 @@ export async function execute(
     values?: Value[];
     memory?: AgentOptions["memory"];
     screenshots?: boolean;
+    downloads?: AgentOptions["downloads"];
   },
 ): Promise<Page> {
   const onChange = options.onChange ?? (() => {});
@@ -106,7 +107,10 @@ export async function execute(
     page_changed: null,
   };
   const downloads = (await browser.takeDownloads?.()) ?? [];
-  if (downloads.length) step.downloads = downloads;
+  if (downloads.length) {
+    step.downloads = downloads;
+    options.downloads?.push(...downloads);
+  }
   history.push(step);
   recorder.event("step", logged(step, action, options.values ?? []));
   onChange(page);
@@ -239,6 +243,7 @@ export async function runStepExecution(
     values,
     memory: options.memory,
     screenshots: options.screenshots,
+    downloads: run.downloads,
   };
   let nextPage = await execute(run.browser, before, choice, run.history, run.recorder, execOpts);
   run.throwIfAborted();
