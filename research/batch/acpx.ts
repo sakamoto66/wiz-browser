@@ -169,6 +169,7 @@ const NOT_COPIED = new Set([
   "mcp_config.json",
   "runs",
   "state",
+  "experiments",
   "coverage",
   "tests",
   "docs",

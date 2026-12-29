@@ -2743,6 +2743,7 @@ describe("the clean check and the run copy", () => {
       "tests/t.ts",
       "AGENTS.md",
       "state/x.json",
+      "experiments/x.json",
       ".env",
       "pkg/.env.local",
       ".claude/settings.local.json",

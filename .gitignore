@@ -6,6 +6,7 @@
 # 実行時の生成物（ページ本文やプロファイルを含む）
 runs/
 state/
+experiments/
 # WIZ_BROWSER_HOME をこのリポジトリにしたときのユーザー単位の Playbook（プロジェクト単位は .wiz-browser/playbooks）
 /playbooks/
 /playbooks-state/
