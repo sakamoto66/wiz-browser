@@ -24,7 +24,7 @@
 
 | コミット | 区分 | 内容 |
 |---|---|---|
-| `956b276` | 基盤＋本体 | `research/batch.ts` での `aux.json` 自動引き継ぎ（[shared.ts](../../research/batch/shared.ts)・[runner.ts](../../research/batch/runner.ts)）、`config.json` への `wikipedia` 追加・`map` ポート整合（`:3000`）、候補優先度での `media=`（`-12`）・`ext=`（`-6`）減点（[candidates.ts](../../src/agent/facts/candidates.ts)）、`read_list` 上限拡張（`maxPages=30`, `maxRows=500`、[auto-scan.ts](../../src/scans/auto-scan.ts)） |
+| `956b276` | 基盤＋本体 | `research/batch.ts` での `aux.json` 自動引き継ぎ（[shared.ts](../../research/batch/shared.ts)・[runner.ts](../../research/batch/local/runner.ts)）、`config.json` への `wikipedia` 追加・`map` ポート整合（`:3000`）、候補優先度での `media=`（`-12`）・`ext=`（`-6`）減点（[candidates.ts](../../src/agent/facts/candidates.ts)）、`read_list` 上限拡張（`maxPages=30`, `maxRows=500`、[auto-scan.ts](../../src/scans/auto-scan.ts)） |
 | `f92a26a` | 整理 | 実験レポートを `docs/research/` へ集約、`experiments/` を `.gitignore` と `NOT_COPIED` に追加 |
 | `3728408` | 基盤 | `wikipedia` の `--data-dir` 解決・フェイルファスト、`--reset-serial` 時の読み取り専用サイト（`wikipedia`・`map`）再作成スキップ |
 | `e19ed4c` | 運用 | `gitlab` の自動逐次化（`EXCLUSIVE_SITES`）、`stop-site` サブコマンド（`--site` / `--unused` / `--all`）と不要コンテナ警告、[report.ts](../../research/webarena/report.ts) の `unseen` / `studied` / `excluded` コホート自動分離集計（[cohorts.ts](../../research/webarena/cohorts.ts)） |

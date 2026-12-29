@@ -34,12 +34,13 @@ import { redactedWriter, runAcpx, stopGroup } from "../research/batch/acpx-run.t
 import { CLAUDE_ADAPTER, claudeSettings } from "../research/batch/agents/claude/index.ts";
 import { CODEX_ADAPTER, CODEX_MCP_ENV_VARS } from "../research/batch/agents/codex/index.ts";
 import { pi, piDefaultModel } from "../research/batch/agents/pi/index.ts";
-import { AutoParallelController, parseMemAvailable, parsePsiSomeAvg10 } from "../research/batch/auto-parallel.ts";
+import { cleanCommit } from "../research/batch/commit.ts";
 import { defaults } from "../research/batch/deps.ts";
+import { AutoParallelController, parseMemAvailable, parsePsiSomeAvg10 } from "../research/batch/local/auto-parallel.ts";
+import { isLiveMcpLine, usageAndModel, waitForOpenMcpShutdown } from "../research/batch/local/runner.ts";
+import { SHARED_BROWSER_NAME, sharedBrowserConfig } from "../research/batch/local/shared-browser.ts";
 import { MAX_RUNNING, readBatches, register } from "../research/batch/registry.ts";
-import { cleanCommit, isLiveMcpLine, usageAndModel, waitForOpenMcpShutdown } from "../research/batch/runner.ts";
 import { runCleanOf, taskVerifiedOf } from "../research/batch/sessions.ts";
-import { SHARED_BROWSER_NAME, sharedBrowserConfig } from "../research/batch/shared-browser.ts";
 import type { Json, RunFile } from "../research/batch/types.ts";
 import { batch, type Deps, detectCallerAgent } from "../research/batch.ts";
 import { batchSessions } from "../research/batch-sessions.ts";

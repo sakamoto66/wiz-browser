@@ -3,18 +3,19 @@
 import { randomUUID } from "node:crypto";
 import { appendFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { writeFileAtomic } from "../../src/core/fs.ts";
-import { reapSession } from "../session-reaper.ts";
-import { releaseResearchWeb } from "../web.ts";
-import { ACPX_VERSION } from "./acpx.ts";
-import { type ArmName, armMetrics, armRun } from "./browser-arms.ts";
-import { cleanCommit, leaseWeb, runTask } from "./runner.ts";
+import { writeFileAtomic } from "../../../src/core/fs.ts";
+import { reapSession } from "../../session-reaper.ts";
+import { releaseResearchWeb } from "../../web.ts";
+import { ACPX_VERSION } from "../acpx.ts";
+import { type ArmName, armMetrics, armRun } from "../browser-arms.ts";
+import { cleanCommit } from "../commit.ts";
+import { trySessions } from "../sessions.ts";
+import { list } from "../shared.ts";
+import type { Batch, Queued } from "../state.ts";
+import { sourceFor } from "../tasks/index.ts";
+import type { AgentAdapter, ArmRun, Deps, Job, Json } from "../types.ts";
+import { leaseWeb, runTask } from "./runner.ts";
 import { checkNg, evalNow } from "./score.ts";
-import { trySessions } from "./sessions.ts";
-import { list } from "./shared.ts";
-import type { Batch, Queued } from "./state.ts";
-import { sourceFor } from "./tasks/index.ts";
-import type { AgentAdapter, ArmRun, Deps, Job, Json } from "./types.ts";
 
 /** What a row says about how its host was started, which is the same for every run of the batch. */
 function describeLaunch(adapter: AgentAdapter, deps: Deps, guarded = false, full = false): Json {

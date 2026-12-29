@@ -1,18 +1,18 @@
 /** Takes the batch's place in the machine's queue, then runs its runs when its turn comes. */
 
-import { resolveEngine } from "../../src/service/runtime.ts";
+import { resolveEngine } from "../../../src/service/runtime.ts";
+import { type Registration, register } from "../registry.ts";
+import type { Batch, Queued } from "../state.ts";
+import { TASK_SOURCES } from "../tasks/index.ts";
+import type { Deps, Job } from "../types.ts";
 import {
   AUTO_PARALLEL_POLL_MS,
   AutoParallelController,
   formatScaleEvent,
   readMemorySnapshot,
 } from "./auto-parallel.ts";
-import { type Registration, register } from "./registry.ts";
 import { cleanLeftSessions, runQueued } from "./run-one.ts";
 import { SHARED_BROWSER_NAME } from "./shared-browser.ts";
-import type { Batch, Queued } from "./state.ts";
-import { TASK_SOURCES } from "./tasks/index.ts";
-import type { Deps, Job } from "./types.ts";
 
 const QUEUE_POLL_MS = 2_000;
 

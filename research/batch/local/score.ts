@@ -1,7 +1,7 @@
 /** Scores a batch's runs as they finish, and stops the batch once --max-ng of them are NG. */
 
-import type { Batch } from "./state.ts";
-import { sourceFor, TASK_SOURCES } from "./tasks/index.ts";
+import type { Batch } from "../state.ts";
+import { sourceFor, TASK_SOURCES } from "../tasks/index.ts";
 
 /** Scores the runs made since the last time, so a weak batch shows early; a failed eval does not stop the batch. */
 export function evalNow(batch: Batch): void {

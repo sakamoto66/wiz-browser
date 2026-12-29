@@ -16,5 +16,5 @@
     "tests/**/*.test.ts"
   ],
   "project": ["src/**/*.ts", "tests/**/*.ts", "tasks/**/*.ts", "research/**/*.ts", "scripts/**/*.ts"],
-  "ignoreBinaries": ["uvx", "opencode", "codex"]
+  "ignoreBinaries": ["script", "cloudflared", "uvx", "opencode", "codex"]
 }
