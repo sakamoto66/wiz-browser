@@ -178,3 +178,83 @@
    - `RETRIEVE`（**78.6%**）と `NAVIGATE`（**75.0%**）は未見テンプレートでも高水準を維持。
    - `shopping` は `12 / 18`（**66.7%**）で前回（60.0%）を上回り、マルチ URL（3 `start_urls`）の `431` や `NOT_FOUND_ERROR` 判定（`313, 368, 376`）、`auto_scan` / `aux_drilldown` 連携が安定して効いた。
    - 運用面では `stop-site --all`・`gitlab` 自動逐次化・コホート分離集計のいずれも全 7 バッチでエラーなく稼働し、全 54 件が `run_end` に到達した。
+
+---
+
+## 6. 本体改善ラウンド（`2dfaf99` → `de8ae1b`）と旧 NG 全 24 件の再検証結果
+
+上記 54 件の検証で NG だった 24 件の `wiz-browser.jsonl`（`eval_result.json` は全件未開封のまま）から本体不具合とボトルネックを抽出し、4 コミット（`2dfaf99`・`6793c03`・`1cbd7ed`・`de8ae1b`）を段階実装して同条件（`--agent claude --model sonnet --shared-browser`、MUTATE は `--serial --reset-serial`、補助 LLM `luna`、各バッチ後に `stop-site --all`）で再検証した。
+
+### 6.1 適用した改善コミット一覧
+
+| コミット | 主な修正内容 |
+|---|---|
+| `2dfaf99` | モーダル前面スコープ化（`scopeToActiveDialogs`）、トークンチップ削除識別（`token_remove` / `-8.0` veto）＋オートコンプリート `blur()` 抑止、コードエディタ `code_editor` 識別＆ `<canvas>` の `unseen.canvases` 除外、`read_only` セッションでの `mode` 変更明示エラー化、`isSrOnly()` 導入、`drilldown` の `match` 全ページ収集先行＆ `max_items` 拡張、ソート昇降順トグル往復抑止 |
+| `6793c03` | `fill`/`select`/`role="option"` 前進時の `clickedOnce` リセット、`paginated-section` の固定待機を AJAX ポーリング待機へ置換＋レビュー重複キー強化、ゴール明示 `<select>` 優先（`pendingSelects`）、`aux_drilldown_plan` のダイアログ中／純 MUTATE 抑止＋`plan.scanned` 永続化、`Open <label>` 生成の picker/combobox 限定、`observe()` の段階バックオフ＋JS 例外詳細保持、`resolveFillText` フォールバック＆ `aux_replan` 後 `auxTriedFields` クリア、`isSrOnly()` 拡張、`drilldown_match` 日付等価明記、コードエディタ表面読取＋非同期フォーカス待機、スクロール往復減点＋中規模長大ページ `findOnLongPage` 拡充 |
+| `1cbd7ed` | 0×0 / `opacity: 1` の Monaco `<textarea>` を常に `.view-lines` 表面で露出、メール欄誤入力＆入力済み `plan.values` の他欄汚染ガード（`fill-resolve.ts`）、`option` 選択・送信後の `valueCache` クリア、`read_list`/`drilldown` の正規化 URL 化＋セッション上限 2 回＋カタログ `max_items` 上限 25、Scott Kellum／画面外 `sr-only` 検出追加、`drilldown_match` の決定論的カレンダー日付フォールバック（`date-match.ts`） |
+| `de8ae1b` | `code_editor` への `Open <label>` クリック生成抑止、および Jev・ホスト双方への全置換 `FILL` 明示（`CODE_EDITOR_REPLACES_ALL` / `code_editor=replaces_all`） |
+
+### 6.2 再検証結果サマリー（`verify()`・実行健全性・効率指標）
+
+- **`2dfaf99` での旧 NG 全 24 件再実行**（`runs/webarena/{smoke,rerun}-2dfaf99-{shopping,admin,reddit-shopping,gitlab,gitlab-reddit}`）:
+  - **`verify()`:** **+2 / 24 OK**（`411`, `684` が NG→OK）。54 テンプレート累積 **`32 / 54`（59.3%）**、154 テンプレート合算 **`106 / 154`（68.8%、`unseen`: `99 / 143` = 69.2%）**。
+- **`de8ae1b` での残余 NG 全 22 件再実行**（`runs/webarena/rerun-de8ae1b-{shopping,reddit-shopping,admin,gitlab,gitlab-reddit}` ＋ `smoke-de8ae1b-gitlab` [`441`]）:
+  - **`verify()`:** **0 / 22 OK**（`success=0, failure=21, error=1 [699], unevaluated=0`）。`run_end` **22 / 22（100%）**、`needs_input` **0 件**。
+  - 累積合格数は **54 テンプレート `32 / 54`（59.3%） / 154 テンプレート `106 / 154`（68.8%）**（`eval_result.json` 全件未開封）。
+
+#### 残余 22 タスク合算の挙動・効率変化（`373d84d` → `2dfaf99` → `de8ae1b`）
+
+| 指標 | `373d84d`（基準） | `2dfaf99`（R1） | `de8ae1b`（最新） | 基準比変化 |
+|---|---:|---:|---:|---:|
+| `status=done` 件数 | 12 / 22 | 16 / 22 | **19 / 22** | **+7 件** |
+| `status=blocked` 件数 | 8 / 22 | 4 / 22 | **3 / 22** | **-62.5%** |
+| `run_end` 到達 | 22 / 22 | 20 / 22 | **22 / 22** | 100% 維持 |
+| `stale` / `decision_dropped` 計 | 254 | 26 | **11** | **-95.7%** |
+| `Open <label>` クリック計 | 217 | 97 | **31** | **-85.7%** |
+| チップ自己削除（`chipClose`） | 65 | 0 | **0** | **-100.0%** |
+| `aux_drilldown_plan` 発火計 | 133 | 146 | **109** | **-18.0%** |
+| 総ステップ数 | 1,315 | 1,208 | **1,163** | **-11.6%** |
+| 総トークン数 | 8,828,911 | 7,547,266 | **7,013,437** | **-20.6%** |
+
+#### GitLab メンバー招待 6 件（`480, 481, 576, 742, 747, 799`）の変化
+
+| 指標 | `373d84d`（基準） | `2dfaf99`（R1） | `de8ae1b`（最新） | 基準比変化 |
+|---|---:|---:|---:|---:|
+| `status=done` / `blocked` | 1 done / 5 blocked | 6 done / 0 blocked | **6 done / 0 blocked** | `blocked` 全解消 |
+| `stale` 発生回数 | 199 | 7 | **3** | **-98.5%** |
+| `Open <label>` クリック | 164 | 13 | **15** | **-90.9%** |
+| `aux_drilldown_plan` 発火 | 71 | 45 | **31** | **-56.3%** |
+| 総ステップ数 | 759 | 371 | **379** | **-50.1%** |
+| 総トークン数 | 4,842,816 | 1,111,487 | **1,040,834** | **-78.5%** |
+
+### 6.3 残余 22 件のタスク別変化（`373d84d` → `de8ae1b`）
+
+| ID | サイト | `status`（基準→最新） | steps（基準→最新） | tokens（基準→最新） | `Open`（基準→最新） | `stale`（基準→最新） | `verify()` |
+|---:|---|---|---:|---:|---:|---:|---|
+| 319 | `shopping` | `done` → `done` | 2 → 3 | 72k → 72k | 0 → 0 | 0 → 0 | 0 |
+| 329 | `shopping` | `done` → `done` | 2 → 2 | 108k → 72k | 0 → 0 | 0 → 0 | 0 |
+| 351 | `shopping` | `done` → `done` | 40 → **4** | 95k → **50k** | 0 → 0 | 1 → 0 | 0 |
+| 386 | `shopping` | `done` → `done` | 4 → 4 | 51k → 51k | 0 → 0 | 2 → 0 | 0 |
+| 509 | `shopping` | `abandoned` → `blocked` | 30 → 52 | 96k → 1,048k | 0 → 0 | 0 → 1 | 0 |
+| 528 | `shopping` | `done` → `done` | 3 → **2** | 72k → 89k | 0 → 0 | 0 → 0 | 0 |
+| 671 | `reddit+shopping` | `done` → `done` | 48 → 103 | 674k → 829k | 0 → 1 | 1 → 0 | 0 |
+| 464 | `shopping_admin` | `blocked` → `blocked` | 125 → **97** | 655k → 616k | 12 → 6 | 23 → **2** | 0 |
+| 547 | `shopping_admin` | `done` → `blocked` | 60 → 151 | 205k → 509k | 0 → 0 | 11 → **2** | 0 |
+| 694 | `shopping_admin` | `blocked` → **`done`** | 142 → 184 | 768k → 1,312k | 38 → **8** | 17 → **3** | 0 |
+| 699 | `shopping_admin` | `done` → `done` | 30 → 30 | 98k → 112k | 0 → 0 | 0 → 0 | 0 (`error`) |
+| 772 | `shopping_admin` | `abandoned` → **`done`** | 27 → **12** | 199k → **148k** | 0 → 0 | 0 → 0 | 0 |
+| 258 | `gitlab` | `done` → `done` | 5 → 7 | 75k → 95k | 0 → 0 | 0 → 0 | 0 |
+| 441 | `gitlab` | `blocked` → **`done`** | 9 → 97 | 304k → 489k | 2 → 1 | 0 → 0 | 0 |
+| 480 | `gitlab` | `blocked` → **`done`** | 127 → **29** | 1,056k → **70k** | 17 → **0** | 34 → **0** | 0 |
+| 481 | `gitlab` | `blocked` → **`done`** | 43 → **9** | 576k → **69k** | 9 → **0** | 20 → **0** | 0 |
+| 576 | `gitlab` | `done` → `done` | 121 → **23** | 385k → **70k** | 29 → **2** | 9 → **0** | 0 |
+| 742 | `gitlab` | `blocked` → **`done`** | 162 → 134 | 1,203k → **341k** | 41 → **9** | 45 → **2** | 0 |
+| 747 | `gitlab` | `blocked` → **`done`** | 90 → **47** | 185k → 167k | 13 → **0** | 11 → **1** | 0 |
+| 799 | `gitlab` | `blocked` → **`done`** | 216 → **137** | 1,439k → **324k** | 55 → **4** | 80 → **0** | 0 |
+| 562 | `gitlab+reddit` | `done` → `done` | 19 → 22 | 304k → 262k | 1 → 0 | 0 → 0 | 0 |
+| 681 | `gitlab+reddit` | `done` → `done` | 10 → 14 | 209k → 218k | 0 → 0 | 0 → 0 | 0 |
+
+### 6.4 考察と次フェーズの判断材料
+
+- **UI 操作層のボトルネックは大半が解消された:** `stale` -95.7%・`Open` -85.7%・`chipClose` -100%・GitLab 招待 6 件のトークン -78.5%・`status=done` 12/22 → **19/22**（`441` の実 Monaco 全文置換コミット、`694`/`772` の `done` 到達、`480`/`481`/`576`/`742`/`747`/`799` の全件 `done` 化）により、操作不能に陥るタスクは `464`・`547`・`509` の **3 件**のみとなった。
+- **残る 19 件は「操作完走済みだが `verify() = 0`」:** 画面操作の詰まりではなく、回答書式・選択ロール／リポ・フィルタ条件・投稿書式・評価器エラー（`699`）といったタスク仕様／評価判定側の差分が主因とみられる。これ以上の改善は、`eval_result.json` 未開封のまま UI 推測を続けるよりも、対象を絞って `studied-tasks.md` に記録したうえで `eval_result.json` を確認し、一般化可能なルールと評価器固有の差分を切り分ける段階に入っている。
