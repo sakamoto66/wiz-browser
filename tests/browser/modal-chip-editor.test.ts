@@ -2,8 +2,11 @@
 
 import { afterEach, expect, test } from "vitest";
 import { blurVerifyAfterFill } from "../../src/agent/blur-verify.ts";
+import { buildAllUsableCandidates } from "../../src/agent/facts/candidates.ts";
 import { Browser } from "../../src/browser/index.ts";
 import type { Action } from "../../src/core/types.ts";
+import { render } from "../../src/output.ts";
+import { compactElements } from "../../src/service/observe-format.ts";
 import { fixture } from "./support.ts";
 
 let browser: Browser | null = null;
@@ -205,7 +208,7 @@ test("zero-size opacity-1 Monaco textarea is exposed via view-lines and Scott-Ke
       <div class="monaco-editor" style="width:420px;height:160px;position:relative">
         <div class="view-lines" style="width:400px;height:140px"
           onmousedown="event.preventDefault(); document.getElementById('zero-ta').focus()">&lt;title&gt;old&lt;/title&gt;</div>
-        <textarea id="zero-ta" aria-label="Editor content" style="opacity:1;position:absolute;top:0;left:0;width:0;height:0;border:0;padding:0"></textarea>
+        <textarea id="zero-ta" aria-label="Editor content" aria-autocomplete="both" style="opacity:1;position:absolute;top:0;left:0;width:0;height:0;border:0;padding:0"></textarea>
       </div>
     </body>`,
   );
@@ -215,6 +218,7 @@ test("zero-size opacity-1 Monaco textarea is exposed via view-lines and Scott-Ke
   const labels = actions.map((a) => a.label);
 
   expect(labels).toContain("Content");
+  expect(labels).not.toContain("Open Editor content");
   expect(labels.some((l) => String(l).includes("Changes have been made"))).toBe(false);
   expect(String(page.text ?? "")).not.toContain("Changes have been made");
   expect(String(page.text ?? "")).not.toContain("Offscreen screen reader notice");
@@ -223,6 +227,11 @@ test("zero-size opacity-1 Monaco textarea is exposed via view-lines and Scott-Ke
   expect(editorFill?.code_editor).toBe(true);
   expect(editorFill?.offscreen).toBeUndefined();
   expect(editorFill?.value).toBe("<title>old</title>");
+  expect(buildAllUsableCandidates(actions, "Edit title").find((c) => c.raw.code_editor)?.summary).toContain(
+    "CODE_EDITOR_REPLACES_ALL",
+  );
+  expect(compactElements(page).items.some((line) => line.includes("code_editor=replaces_all"))).toBe(true);
+  expect(render(page)).toContain("code_editor=replaces_all");
   await browser.act(editorFill as Action, page, "<title>GIVE ME SPACE</title>");
   expect(await browser.evaluate("document.getElementById('zero-ta').value")).toBe("<title>GIVE ME SPACE</title>");
 });

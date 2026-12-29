@@ -31,6 +31,7 @@ export function compactElements(
     if (el.checked !== undefined) parts.push(`checked=${String(el.checked)}`);
     if (el.selected !== undefined) parts.push(`selected=${String(el.selected)}`);
     if (el.expanded !== undefined) parts.push(`expanded=${String(el.expanded)}`);
+    if (el.code_editor) parts.push("code_editor=replaces_all");
     if (el.at && el.at !== "in view") parts.push(`(${el.at})`);
     if (Array.isArray(el.options) && el.options.length) {
       const shown = el.options

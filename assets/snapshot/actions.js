@@ -224,7 +224,7 @@
     if (sec?.isSecret(element, el.accessibleName(element))) value = sec.maskValue(value);
     const hinted = editable ? { ...base, ...formatHints(element, base.label) } : base;
     const actions = [{ ...hinted, kind: editable ? "fill" : "click", value }];
-    if (editable && needsOpenClick(element, role)) {
+    if (editable && !base.code_editor && needsOpenClick(element, role)) {
       actions.push({ ...hinted, kind: "click", value, label: `Open ${base.label}` });
     } else if (!editable && isHoverTrigger(element, role)) {
       actions.push({ ...base, kind: "hover", value: "" });

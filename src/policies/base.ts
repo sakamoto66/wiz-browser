@@ -59,6 +59,7 @@ export function actionSpace(actions: Action[]): [Element[], Targets, Controls] {
         "expanded",
         "at",
         "context",
+        "code_editor",
       ]) {
         if (key in action) element[key] = action[key];
       }

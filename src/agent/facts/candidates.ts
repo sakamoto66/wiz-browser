@@ -100,6 +100,7 @@ function formatSummary(action: Action, newlyRevealed: boolean, failCount: number
   if (failCount > 0) meta.push(`FAILED_${failCount}x`);
   if (revertedOnBlur) meta.push("REVERTED_ON_BLUR_DO_NOT_TYPE");
   if (action.token_remove) meta.push("SELECTED_CHIP_REMOVE");
+  if (action.code_editor) meta.push("CODE_EDITOR_REPLACES_ALL");
   const kindLabel = String(action.kind ?? "action").toUpperCase();
   const target = JSON.stringify(action.label ?? action.id ?? "");
   return `${kindLabel} ${target}${meta.length ? ` (${meta.join(", ")})` : ""}`;
