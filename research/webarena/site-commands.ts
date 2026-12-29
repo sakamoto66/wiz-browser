@@ -26,21 +26,22 @@ export async function commandResetBookmarks(args: string[], io: IO): Promise<num
 }
 
 export async function commandResetSite(args: string[], io: IO): Promise<number> {
-  const { values, rest } = takeOptions(args, ["site", "config"]);
+  const { values, rest } = takeOptions(args, ["site", "config", "data-dir"]);
   if (rest.length) throw new UsageError(`unrecognized arguments: ${rest.join(" ")}`);
   const site = values.site?.trim();
   if (!site) throw new UsageError("--site is required");
   const { config } = loadConfig(values.config);
-  const res = resetSiteContainer(site, { config });
+  const res = resetSiteContainer(site, { config, dataDir: values["data-dir"] });
   const portPart = res.port !== undefined ? ` port=${res.port}` : "";
   const ctrlPart = res.envCtrlPort !== undefined ? ` env_ctrl_port=${res.envCtrlPort}` : "";
-  io.out(`RESET_SITE site=${res.site} container=${res.container}${portPart}${ctrlPart}\n`);
+  const dataPart = res.dataDir ? ` data_dir=${res.dataDir}` : "";
+  io.out(`RESET_SITE site=${res.site} container=${res.container}${portPart}${ctrlPart}${dataPart}\n`);
   return OK;
 }
 
 /** Starts a site's container when it is not reachable yet; a reachable site is left as it is. */
 export async function commandStartSite(args: string[], io: IO): Promise<number> {
-  const { values, rest } = takeOptions(args, ["site", "config", "timeout-ms"]);
+  const { values, rest } = takeOptions(args, ["site", "config", "timeout-ms", "data-dir"]);
   if (rest.length) throw new UsageError(`unrecognized arguments: ${rest.join(" ")}`);
   const site = values.site?.trim();
   if (!site) throw new UsageError("--site is required");
@@ -54,9 +55,10 @@ export async function commandStartSite(args: string[], io: IO): Promise<number> 
       return OK;
     }
   }
-  const res = startSiteContainer(site, { config });
+  const res = startSiteContainer(site, { config, dataDir: values["data-dir"] });
   const portPart = res.port !== undefined ? ` port=${res.port}` : "";
   const ctrlPart = res.envCtrlPort !== undefined ? ` env_ctrl_port=${res.envCtrlPort}` : "";
-  io.out(`START_SITE site=${res.site} container=${res.container}${portPart}${ctrlPart}\n`);
+  const dataPart = res.dataDir ? ` data_dir=${res.dataDir}` : "";
+  io.out(`START_SITE site=${res.site} container=${res.container}${portPart}${ctrlPart}${dataPart}\n`);
   return OK;
 }

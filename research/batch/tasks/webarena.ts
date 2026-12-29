@@ -9,6 +9,8 @@ import { answerOf } from "../../webarena/answer.ts";
 import type { Deps, Job, Json, TaskGuard, TaskSource } from "../types.ts";
 
 const WEBARENA_ID = /^\d+$/;
+/** Static/read-only WebArena sites that hold no per-task mutable state and need not be recreated on --reset-serial. */
+const READ_ONLY_SITES = new Set(["wikipedia", "map"]);
 
 /** The folder of a WebArena run's log and score, one per task in the batch's out. */
 export const webarenaDir = (out: string, task: string): string => join(out, task.slice("webarena_".length));
@@ -161,6 +163,7 @@ export const webarenaSource: TaskSource = {
   beforeRun(job, { parallel, serial, exclusive, firstOfKind, resetSerial }, deps) {
     if (serial && resetSerial && deps.resetWebArenaSite) {
       for (const site of deps.webarenaTaskSites?.(idOf(job)) ?? []) {
+        if (READ_ONLY_SITES.has(site)) continue;
         deps.resetWebArenaSite(site);
         deps.out(`RESET_SITE site=${site}`);
       }

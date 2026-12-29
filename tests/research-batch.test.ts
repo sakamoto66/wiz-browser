@@ -1786,6 +1786,22 @@ describe("research/batch.ts", () => {
     );
     expect(skippedCalls).toEqual([]);
     expect(withoutReset.output.some((line) => line.startsWith("RESET_SITE"))).toBe(false);
+
+    // Read-only static sites (wikipedia, map) are skipped during --reset-serial on multi-site tasks.
+    const multiOut = tmpPath();
+    const multi = fake({});
+    const multiResets: string[] = [];
+    await batch(["--webarena", "423", "--serial", "423", "--reset-serial", "--model", "m", "--out", multiOut], {
+      ...multi.deps,
+      webarenaTaskSites: () => ["gitlab", "wikipedia", "map"],
+      resetWebArenaSite: (site) => {
+        multiResets.push(site);
+      },
+    });
+    expect(multiResets).toEqual(["gitlab"]);
+    expect(multi.output).toContain("RESET_SITE site=gitlab");
+    expect(multi.output).not.toContain("RESET_SITE site=wikipedia");
+    expect(multi.output).not.toContain("RESET_SITE site=map");
   });
 
   it("stops the batch when resetWebArenaSite throws during --reset-serial and skips remaining serial runs", async () => {

@@ -474,16 +474,19 @@ describe("startSiteContainer", () => {
     ]);
   });
 
-  test("parses 8080/tcp HTTP port and 8874/tcp env-ctrl port for wikipedia containers", () => {
+  test("parses 8080/tcp HTTP port, 8874/tcp env-ctrl port, and /data mount for wikipedia containers", () => {
     const calls: Array<{ file: string; args: string[] }> = [];
     const result = startSiteContainer("wikipedia", {
       exec: (file, args) => {
         calls.push({ file, args });
-        if (file === "docker" && args[0] === "inspect") {
+        if (file === "docker" && args[0] === "inspect" && args[2] === "{{json .HostConfig.PortBindings}}") {
           return JSON.stringify({
             "8874/tcp": [{ HostIp: "0.0.0.0", HostPort: "8889" }],
             "8080/tcp": [{ HostIp: "0.0.0.0", HostPort: "8888" }],
           });
+        }
+        if (file === "docker" && args[0] === "inspect" && args[2] === "{{json .Mounts}}") {
+          return JSON.stringify([{ Destination: "/data", Source: "/srv/webarena/wikipedia" }]);
         }
         return "";
       },
@@ -493,11 +496,69 @@ describe("startSiteContainer", () => {
       container: "webarena_verified_wikipedia",
       port: 8888,
       envCtrlPort: 8889,
+      dataDir: "/srv/webarena/wikipedia",
     });
-    expect(calls[1]).toEqual({
+    expect(calls[2]).toEqual({
       file: "uvx",
-      args: ["webarena-verified", "env", "start", "--site", "wikipedia", "--port", "8888", "--env-ctrl-port", "8889"],
+      args: [
+        "webarena-verified",
+        "env",
+        "start",
+        "--site",
+        "wikipedia",
+        "--port",
+        "8888",
+        "--env-ctrl-port",
+        "8889",
+        "--data-dir",
+        "/srv/webarena/wikipedia",
+      ],
     });
+  });
+
+  test("resolves wikipedia --data-dir from env or config.extra and fails fast before stop/start when missing", () => {
+    const startCalls: Array<{ file: string; args: string[] }> = [];
+    const viaEnv = startSiteContainer("wikipedia", {
+      env: { WEBARENA_WIKIPEDIA_DATA_DIR: "/data/wiki-env" },
+      exec: (file, args) => {
+        startCalls.push({ file, args });
+        if (file === "docker") throw new Error("no container");
+        return "";
+      },
+    });
+    expect(viaEnv.dataDir).toBe("/data/wiki-env");
+    expect(startCalls.at(-1)?.args).toContain("--data-dir");
+    expect(startCalls.at(-1)?.args).toContain("/data/wiki-env");
+
+    const viaExtra = startSiteContainer("wikipedia", {
+      env: {},
+      config: {
+        environments: {
+          wikipedia: { urls: ["http://localhost:8888"], extra: { data_dir: "/data/wiki-cfg" } },
+        },
+        agent_response_file_name: "agent_response.json",
+        trace_file_name: "network.har",
+        eval_result_file_name: "eval_result.json",
+      },
+      exec: (file) => {
+        if (file === "docker") throw new Error("no container");
+        return "";
+      },
+    });
+    expect(viaExtra.dataDir).toBe("/data/wiki-cfg");
+
+    const missingCalls: Array<{ file: string; args: string[] }> = [];
+    expect(() =>
+      resetSiteContainer("wikipedia", {
+        env: {},
+        exec: (file, args) => {
+          missingCalls.push({ file, args });
+          if (file === "docker") throw new Error("no container");
+          return "";
+        },
+      }),
+    ).toThrow(/requires --data-dir/);
+    expect(missingCalls.some((c) => c.file === "uvx")).toBe(false);
   });
 
   test("throws WebArenaError on unknown site without invoking exec", () => {
