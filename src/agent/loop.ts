@@ -3,7 +3,7 @@
 import type { Recorder } from "../core/metrics.ts";
 import { type Action, type Page, type Plan, type Policy, StalePage } from "../core/types.ts";
 import { decideWithArbiter } from "./arbiter.ts";
-import { Attempt, finalizeDone, needsValue, routeZonesIfLarge, throwIfAborted } from "./attempt.ts";
+import { Attempt, finalizeDone, needsValue, pauseForHumanGate, routeZonesIfLarge, throwIfAborted } from "./attempt.ts";
 import { answerVisualQuestion, detectVisualIntent, verifyVisualGoalDone } from "./auto-visual.ts";
 import { tryAuxNeedsValue } from "./aux-luna.ts";
 import { type AuxVisualOutcome, runAuxReplanStep, runAuxVisualDoneCheck, runAuxVisualStuck } from "./aux-visual.ts";
@@ -16,6 +16,7 @@ import { extractDomFacts } from "./facts/dom-facts.ts";
 import { runFastPathIfReady } from "./fast-path.ts";
 import { asksSeparateJobs, DO_NOT_SUBMIT_RE, notePressCounts } from "./goal-intent.ts";
 import { executed, stopReason } from "./guards.ts";
+import { crossesHumanBoundary, pendingHumanStep } from "./human-gate.ts";
 import { type Actor, type AgentOptions, type AgentResult, ATTEMPT_BUDGET, BLOCKED, Budget, STUCK } from "./outcomes.ts";
 import { runPlaybookStepIfReady } from "./playbook-runner.ts";
 import { pressAsAsked } from "./press-run.ts";
@@ -68,28 +69,18 @@ export async function runAgent(
   };
   const execStep = (c: ExecuteChoice, sig: string, by: string) =>
     runStepExecution(run, state, c, sig, step, by, allValues, options);
-  const tryVision = async (): Promise<{ done?: AgentResult; ok?: boolean }> => {
-    const v = await vision.recover(run, state, {
-      readOnly: ro,
-      memory: options.memory,
-      screenshots: options.screenshots,
-    });
-    if (v?.result) return { done: v.result };
-    if (v?.beforePage) {
-      prevPage = v.beforePage;
-      return { ok: true };
-    }
-    return {};
-  };
   const visCtx = { vision, readOnly: ro, memory: options.memory, screenshots: options.screenshots };
   const handleVis = (o: AuxVisualOutcome) => {
     if (o.beforePage) prevPage = o.beforePage;
     return o;
   };
   const recoverStuck = async (reason: string): Promise<AgentResult | "retry"> => {
-    const v = await tryVision();
-    if (v.done) return v.done;
-    if (v.ok) return "retry";
+    const v = await vision.recover(run, state, visCtx);
+    if (v?.result) return v.result;
+    if (v?.beforePage) {
+      prevPage = v.beforePage;
+      return "retry";
+    }
     const av = handleVis(await runAuxVisualStuck(run, state, visCtx));
     if (av.done) return av.done;
     if (av.retry) return "retry";
@@ -252,6 +243,8 @@ export async function runAgent(
       const fillText = decision.text ?? null;
 
       if (decision.kind === "done") {
+        const pendingHuman = pendingHumanStep(run.plan);
+        if (pendingHuman) return pauseForHumanGate(run, pendingHuman, "playbook_human_done_gate");
         if (options.verifyChecks) {
           const check = await options.verifyChecks(run.page);
           run.throwIfAborted();
@@ -316,6 +309,11 @@ export async function runAgent(
         };
       }
 
+      const pendingHuman = pendingHumanStep(run.plan);
+      const destScore = chosenCandidate ? (perception.destructive.get(chosenCandidate.key) ?? 0) : 0;
+      if (pendingHuman && crossesHumanBoundary(run.plan, pendingHuman, attemptedChoice.action, destScore)) {
+        return pauseForHumanGate(run, pendingHuman, "playbook_human_boundary");
+      }
       const sig = chosenCandidate ? chosenCandidate.sig : actionSig(attemptedChoice.action);
       const res = await pressAsAsked(run, state, budget, attemptedChoice, sig, execStep);
       if (res.refusedResult) return res.refusedResult;

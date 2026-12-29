@@ -114,7 +114,7 @@ export async function openNewSession(
   const rawHar = typeof input.har === "string" ? input.har.trim() || undefined : (input.har ?? undefined);
   const requestedHar = rawHar !== undefined ? rawHar : process.env.WIZ_BROWSER_HAR === "1" ? true : undefined;
   const effectiveAllowed = [...new Set([...(input.allow_domains ?? []), ...allowedDomains])];
-  assertEngineCapabilities(input, engine, effectiveAllowed);
+  assertEngineCapabilities(input, engine, effectiveAllowed, steps);
 
   if (!process.env.TYPESAFE_API_KEY?.trim()) {
     throw new CliExit(

@@ -13,15 +13,22 @@ import * as extract from "../extract/index.ts";
 import { fillParams, type Playbook, type PlaybookOutput } from "../storage/playbook.ts";
 import type * as session from "../storage/session.ts";
 import type { CheckItemResult, DoInput, DoPlaybookStats, DoResult, DoTrialDiagnostics } from "./types.ts";
+import { validateUploadPath } from "./upload-path.ts";
 import { applyRegression } from "./verify.ts";
 
 const VISUAL_PREFIX = "visual:";
 export const NO_FILES = "`files` needs a browser on this machine: a remote browser cannot read your files";
 
 /** Validates that the chosen browser engine supports files, download_dir, and allow_domains. */
-export function assertEngineCapabilities(input: DoInput, engine: string, effectiveAllowed: string[]): void {
+export function assertEngineCapabilities(
+  input: DoInput,
+  engine: string,
+  effectiveAllowed: string[],
+  steps?: PlanStep[],
+): void {
   const engineDef = engineFor(engine);
-  if (input.files && Object.keys(input.files).length > 0 && !engineDef.capabilities.files) {
+  const hasUploadStep = Boolean(steps?.some((s) => s.action === "upload"));
+  if (((input.files && Object.keys(input.files).length > 0) || hasUploadStep) && !engineDef.capabilities.files) {
     throw new CliExit(NO_FILES);
   }
   if (input.download_dir && !engineDef.capabilities.downloads) {
@@ -50,16 +57,20 @@ export function validateChecks(checks: string[]): string[] {
   });
 }
 
-/** Expands `{param}` placeholders across structured Playbook steps. */
+/** Expands `{param}` placeholders across structured Playbook steps and validates upload paths. */
 export function expandPlaybookSteps(pb: Playbook, params: Record<string, string>): PlanStep[] | undefined {
   if (!pb.step_specs.length) return undefined;
-  return pb.step_specs.map((s) => ({
-    ...s,
-    what: fillParams(s.what, params).trim(),
-    ...(s.target ? { target: fillParams(s.target, params).trim() } : {}),
-    ...(s.value !== undefined ? { value: fillParams(s.value, params) } : {}),
-    ...(s.checks?.length ? { checks: s.checks.map((c) => fillParams(c, params)) } : {}),
-  }));
+  return pb.step_specs.map((s) => {
+    const rawValue = s.value !== undefined ? fillParams(s.value, params) : undefined;
+    const value = s.action === "upload" && rawValue !== undefined ? validateUploadPath(rawValue) : rawValue;
+    return {
+      ...s,
+      what: fillParams(s.what, params).trim(),
+      ...(s.target ? { target: fillParams(s.target, params).trim() } : {}),
+      ...(value !== undefined ? { value } : {}),
+      ...(s.checks?.length ? { checks: s.checks.map((c) => fillParams(c, params)) } : {}),
+    };
+  });
 }
 
 /** Evaluates inline DOM + `visual:` checks before accepting `GOAL_REPORTED`. */

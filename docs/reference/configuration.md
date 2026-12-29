@@ -45,7 +45,7 @@ Calling `browser_do` with `url` or `playbook` and without `session` opens a new 
 
 ## Auxiliary models (`aux.json`)
 
-Auxiliary LLM (`aux_value`, `aux_extract`, stall-only `aux_replan`, `aux_drilldown`) and auxiliary Vision (`aux_visual_read`) are off by default. Define named models in `~/.wiz-browser/aux.json` or the nearest `.wiz-browser/aux.json` (project entries replace user entries of the same name whole, and project defaults override user defaults; files are re-read on each call).
+Auxiliary LLM (`aux_value`, `aux_extract`, stall-only `aux_replan`, `aux_drilldown`) and auxiliary Vision (`aux_visual_read`) are off by default. Define named models in `~/.wiz-browser/aux.json` (user home only — project-level `.wiz-browser/aux.json` is ignored so repositories cannot silently enable external endpoints; the file is re-read on each call).
 
 Selection precedence (matching `browsers.json`):
 

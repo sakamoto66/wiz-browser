@@ -45,7 +45,7 @@ browser_do(auth: "work", goal: "...", url: "https://example.com/")
 
 ## 補助モデル（`aux.json`）
 
-補助 LLM（`aux_value`・`aux_extract`・停滞時のみの `aux_replan`・`aux_drilldown`）と補助 Vision（`aux_visual_read`）は既定で無効です。`~/.wiz-browser/aux.json` または最も近い `.wiz-browser/aux.json` にモデルを定義します（プロジェクト側の同名定義はユーザー側を丸ごと置き換え、既定値も上書きします。呼び出しごとに再読込します）。
+補助 LLM（`aux_value`・`aux_extract`・停滞時のみの `aux_replan`・`aux_drilldown`）と補助 Vision（`aux_visual_read`）は既定で無効です。`~/.wiz-browser/aux.json` にモデルを定義します（リポジトリ側が外部送信を勝手に有効化できないようユーザーホームのみを読み込み、プロジェクトの `.wiz-browser/aux.json` は無視します。呼び出しごとに再読込します）。
 
 優先順位は `browsers.json` と同じです：
 

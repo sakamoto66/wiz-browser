@@ -7,9 +7,10 @@
  */
 
 import type { Action, NormalizedBox, Page } from "../core/types.ts";
-import type { Attempt } from "./attempt.ts";
+import { type Attempt, pauseForHumanGate } from "./attempt.ts";
 import { execute } from "./execute.ts";
 import { actionSig, computeLastActionDiff } from "./facts/diff.ts";
+import { crossesHumanBoundary, pendingHumanStep } from "./human-gate.ts";
 import { type AgentOptions, type AgentResult, READ_ONLY } from "./outcomes.ts";
 import { type ReadOnly, refusal } from "./readonly.ts";
 import type { AgentState } from "./state.ts";
@@ -123,6 +124,11 @@ export class VisionFallback {
         run.recorder.event("read_only_refused", { attempt: run.number, kind: action.kind, target: label });
         return { handled: true, result: run.finish(READ_ONLY, `read-only: ${why}`) };
       }
+    }
+
+    const pendingHuman = pendingHumanStep(plan);
+    if (pendingHuman && crossesHumanBoundary(plan, pendingHuman, action)) {
+      return { handled: true, result: pauseForHumanGate(run, pendingHuman, "playbook_human_vision_boundary") };
     }
 
     const beforePage = run.page;

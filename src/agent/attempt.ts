@@ -18,11 +18,13 @@ import type { AuxSelection } from "./aux-config.ts";
 import { selectBalancedCandidates, summarizeZones } from "./facts/candidates.ts";
 import { withSkipped } from "./goal-intent.ts";
 import { actionsIn } from "./guards.ts";
+import { type PendingHumanGate, pendingHumanStep } from "./human-gate.ts";
 import {
   type Actor,
   type AgentResult,
   GOAL_REPORTED,
   JEV_FAILED,
+  NEEDS_HUMAN,
   NEEDS_VALUE,
   READ_ONLY,
   UNCERTAIN,
@@ -145,12 +147,21 @@ export class Attempt {
   }
 }
 
+/** Pauses execution at an uncompleted `actor === "human"` (`[person]`) step and returns `NEEDS_HUMAN`. */
+export function pauseForHumanGate(run: Attempt, gate: PendingHumanGate, rule: string): AgentResult {
+  run.plan.awaiting_human_cursor = gate.index;
+  run.recorder.event("fast_path", { attempt: run.number, rule, step: gate.index, target: gate.step.what });
+  return run.finish(NEEDS_HUMAN, `Manual step required: ${gate.step.what}`);
+}
+
 export function finalizeDone(
   run: Attempt,
   state: AgentState,
   detail: string | null,
   extra: Partial<AgentResult> = {},
 ): AgentResult {
+  const pendingHuman = pendingHumanStep(run.plan);
+  if (pendingHuman) return pauseForHumanGate(run, pendingHuman, "playbook_human_done_gate");
   return run.finish(GOAL_REPORTED, withSkipped(detail, state.signInBlockedUrls), extra);
 }
 

@@ -4,6 +4,7 @@ import { quote } from "../core/format.ts";
 import { pageEvent, type Recorder, type ScreenshotAfter, safeUrl } from "../core/metrics.ts";
 import { type Action, type HistoryEntry, type Page, StalePage, type Value } from "../core/types.ts";
 import { dateShape } from "../core/value-shape.ts";
+import { validateUploadPath } from "../service/upload-path.ts";
 import type { Attempt } from "./attempt.ts";
 import { blurVerifyAfterFill } from "./blur-verify.ts";
 import { addedOffscreenText, computeLastActionDiff } from "./facts/diff.ts";
@@ -226,6 +227,9 @@ export async function runStepExecution(
     const moved = await intoView(run.browser, page, choice, run.recorder, run.number);
     run.throwIfAborted();
     [page, choice] = [moved.page, moved.choice];
+  }
+  if (choice.action.kind === "upload" && choice.text !== null && choice.text !== undefined) {
+    choice = { ...choice, text: validateUploadPath(choice.text) };
   }
   const before = page;
   const execOpts = {

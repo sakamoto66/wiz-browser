@@ -1,8 +1,8 @@
 // biome-ignore-all lint/suspicious/noTemplateCurlyInString: ${VAR} is aux.json syntax.
 /**
- * aux.json: auxiliary LLM and Vision model definitions, structured like browsers.json.
- * User: $WIZ_BROWSER_HOME/aux.json. Project: the nearest .wiz-browser/aux.json.
- * A project entry replaces the user's entry of the same name whole; project defaults override user defaults.
+ * aux.json: auxiliary LLM and Vision model definitions, loaded strictly from user home ($WIZ_BROWSER_HOME/aux.json).
+ * Project-level `.wiz-browser/aux.json` is intentionally ignored so untrusted repositories cannot silently
+ * auto-enable aux endpoints or exfiltrate host environment variables, logged-in pages, or screenshots.
  *
  * Definitions are kept unexpanded: `${VAR}` is filled in only right before sending a request, so secrets are
  * never written to session state, run logs, or IPC arguments.
@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { SessionError } from "../core/errors.ts";
 import { quote } from "../core/format.ts";
 import { isFile } from "../core/fs.ts";
-import { home, projectRoot } from "../core/workspace.ts";
+import { home } from "../core/workspace.ts";
 
 const AUX_PROTOCOLS = ["openai-responses", "openai-chat", "anthropic", "google"] as const;
 export type AuxProtocol = (typeof AUX_PROTOCOLS)[number];
@@ -123,9 +123,27 @@ const FILE_SHAPE = shape({
   models: anything,
 });
 
+function validateAuxUrl(raw: string, where: string): string {
+  const trimmed = raw.trim();
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed.replace(/\{model\}/g, "model"));
+  } catch {
+    throw new SessionError(`${where} must be a valid http(s) URL`);
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new SessionError(`${where} must use http: or https: protocol (got ${quote(parsed.protocol)})`);
+  }
+  return trimmed;
+}
+
 function checkModelDef(value: unknown, where: string): AuxModelDef {
   MODEL_SHAPE(value, where);
-  return value as AuxModelDef;
+  const def = value as AuxModelDef;
+  if (def.url !== undefined && !def.url.includes("${")) {
+    validateAuxUrl(def.url, `${where}.url`);
+  }
+  return def;
 }
 
 // --- Loading ---------------------------------------------------------------------------------
@@ -160,12 +178,10 @@ function readConfigFile(path: string, into: AuxConfig): void {
 }
 
 function configPaths(): string[] {
-  const project = projectRoot();
-  const user = join(home(), "aux.json");
-  return project ? [...new Set([user, join(project, "aux.json")])] : [user];
+  return [join(home(), "aux.json")];
 }
 
-/** Reads ~/.wiz-browser/aux.json and .wiz-browser/aux.json on each call so edits apply without restart. */
+/** Reads ~/.wiz-browser/aux.json on each call so edits apply without restart (never reads project aux.json). */
 export function loadAuxConfig(): AuxConfig {
   const config: AuxConfig = { entries: new Map(), fallback: null, visionFallback: null };
   for (const path of configPaths()) readConfigFile(path, config);
@@ -201,7 +217,7 @@ export function expandAuxModel(
   env: NodeJS.ProcessEnv = process.env,
 ): { apiKey: string; url?: string; headers: Record<string, string> } {
   const apiKey = def.api_key ? expandAux(def.api_key, env).trim() : "";
-  const url = def.url ? expandAux(def.url, env).trim() : undefined;
+  const url = def.url ? validateAuxUrl(expandAux(def.url, env), "aux.json url") : undefined;
   const headers = expandAuxHeaders(def.headers, env);
   return { apiKey, ...(url ? { url } : {}), headers };
 }

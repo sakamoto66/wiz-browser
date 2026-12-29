@@ -7,10 +7,12 @@
 import * as check from "../check/index.ts";
 import type { Recorder } from "../core/metrics.ts";
 import type { Action, Page, Plan, PlanStep, PlaybookStepTrace } from "../core/types.ts";
+import { validateUploadPath } from "../service/upload-path.ts";
 import type { Attempt } from "./attempt.ts";
 import { finalizeDone } from "./attempt.ts";
 import type { ExecuteChoice } from "./execute.ts";
 import { actionSig } from "./facts/diff.ts";
+import { pendingHumanStep } from "./human-gate.ts";
 import { type Actor, type AgentOptions, type AgentResult, NEEDS_HUMAN, READ_ONLY } from "./outcomes.ts";
 import type { AgentState } from "./state.ts";
 
@@ -105,12 +107,19 @@ async function evaluatePlaybookStep(params: {
 
   let cursor = plan.step_cursor ?? 0;
 
-  // Advance past a `[person]` step that the user just completed via `human_done: true`.
-  while (cursor < steps.length && steps[cursor].actor === "human" && plan.human_step_done_cursor === cursor) {
-    const doneStep = steps[cursor];
-    traces.push({ index: cursor, ...(doneStep.id ? { id: doneStep.id } : {}), what: doneStep.what, mode: "human" });
+  // Advance past a `[person]` step that the user just completed via `human_done: true`
+  // (including when preceding prose/fallback steps left `step_cursor` behind it).
+  if (
+    plan.human_step_done_cursor !== undefined &&
+    plan.human_step_done_cursor >= cursor &&
+    plan.human_step_done_cursor < steps.length &&
+    steps[plan.human_step_done_cursor].actor === "human"
+  ) {
+    const doneIdx = plan.human_step_done_cursor;
+    const doneStep = steps[doneIdx];
+    traces.push({ index: doneIdx, ...(doneStep.id ? { id: doneStep.id } : {}), what: doneStep.what, mode: "human" });
     plan.human_step_done_cursor = undefined;
-    cursor += 1;
+    cursor = doneIdx + 1;
     plan.step_cursor = cursor;
   }
 
@@ -151,6 +160,12 @@ async function evaluatePlaybookStep(params: {
       }
       const needsText = step.action === "fill" || step.action === "select" || step.action === "upload";
       if (!needsText || step.value !== undefined) {
+        const safeText =
+          step.action === "upload" && step.value !== undefined
+            ? validateUploadPath(step.value)
+            : needsText
+              ? (step.value ?? null)
+              : null;
         recorder.event("fast_path", {
           attempt,
           rule: "playbook_step",
@@ -163,7 +178,7 @@ async function evaluatePlaybookStep(params: {
           choice: {
             operation: OPERATION_FOR[step.action],
             action: matched,
-            text: needsText ? (step.value ?? null) : null,
+            text: safeText,
             confidence: 1,
           },
           stepIndex: cursor,
@@ -183,11 +198,15 @@ async function evaluatePlaybookStep(params: {
         reason,
       });
     }
-    return { handled: false, stepIndex: cursor, fallbackHint: `Current playbook step: ${step.what}` };
+    const upcomingHuman = pendingHumanStep(plan);
+    const humanNote = upcomingHuman ? ` Stop before manual human step: ${upcomingHuman.step.what}` : "";
+    return { handled: false, stepIndex: cursor, fallbackHint: `Current playbook step: ${step.what}.${humanNote}` };
   }
 
   // 4. Prose-only agent step: hand off to Layer 2 Jev (remaining human steps later still gate execution).
-  return { handled: false, stepIndex: cursor, fallbackHint: `Current playbook step: ${step.what}` };
+  const upcomingHuman = pendingHumanStep(plan);
+  const humanNote = upcomingHuman ? ` Stop before manual human step: ${upcomingHuman.step.what}` : "";
+  return { handled: false, stepIndex: cursor, fallbackHint: `Current playbook step: ${step.what}.${humanNote}` };
 }
 
 /** High-level loop integration: runs one structured Playbook step (or `[person]` gate) if active. */

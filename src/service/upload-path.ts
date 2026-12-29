@@ -1,13 +1,15 @@
 /** Upload paths the host agent may name: inside the workspace and not a common secret file. */
 
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import { basename, relative, resolve } from "node:path";
 import { CliExit } from "../commands/context.ts";
 
 const SECRET_FILE = /(^\.env(\.|$)|id_rsa|id_ed25519|\.pem$|\.key$|credentials|secrets?\.json$)/i;
+const AUTH_STATE_PATH = /(?:^|[\\/])\.wiz-browser[\\/]state[\\/]auth(?:[\\/]|$)/i;
 
 /** Ensures an upload path exists, is inside the current workspace, and is not a common secret file. */
 export function validateUploadPath(rawPath: string, cwd = process.cwd()): string {
+  if (!rawPath?.trim()) throw new CliExit("Upload file path must be a non-empty path.");
   const abs = resolve(cwd, rawPath);
   if (!existsSync(abs)) throw new CliExit(`Upload file not found: ${rawPath}`);
   const root = realpathSync(cwd);
@@ -16,7 +18,10 @@ export function validateUploadPath(rawPath: string, cwd = process.cwd()): string
   if (rel.startsWith("..") || rel.startsWith("/") || /^[A-Za-z]:/.test(rel)) {
     throw new CliExit(`Upload file must be inside the current working directory: ${rawPath}`);
   }
-  if (SECRET_FILE.test(basename(real))) {
+  if (!statSync(real).isFile()) {
+    throw new CliExit(`Upload path must be a regular file: ${rawPath}`);
+  }
+  if (SECRET_FILE.test(basename(real)) || AUTH_STATE_PATH.test(real)) {
     throw new CliExit(`Refusing to upload potential secret file: ${basename(real)}`);
   }
   return real;
