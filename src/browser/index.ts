@@ -7,7 +7,6 @@ import type {
   Browser as PlaywrightBrowser,
   Page as PlaywrightPage,
 } from "playwright-core";
-import { sleep } from "../core/format.ts";
 import type { Downloaded } from "../core/types.ts";
 import { type Action, type Page, StalePage, type TextLine } from "../core/types.ts";
 import type { StorageState } from "../storage/auth.ts";
@@ -36,7 +35,7 @@ import {
   UNSEEN,
 } from "./scripts/index.ts";
 import { SentTracker } from "./sent.ts";
-import { settlePage } from "./settle.ts";
+import { formatExceptionDetails, observeWithRetry, settlePage } from "./settle.ts";
 import { asset, READ_STATE, readState, type ViewChoice } from "./snapshot.ts";
 import { readStorageState, restoreStorageState } from "./storage.ts";
 import { TabManager } from "./tabs.ts";
@@ -321,7 +320,9 @@ export class Browser {
         throw new StalePage("Document changed during evaluation");
       throw error;
     }
-    if (response.exceptionDetails) throw new StalePage("Document changed during evaluation");
+    if (response.exceptionDetails) {
+      throw new StalePage("Document changed during evaluation", [formatExceptionDetails(response.exceptionDetails)]);
+    }
     return response.result?.value ?? null;
   }
 
@@ -345,29 +346,21 @@ export class Browser {
 
   async observe(): Promise<Page> {
     await this.ensureOpenTab();
-    for (let i = 0; i < 10; i++) {
-      let state: Page | null;
-      try {
+    return observeWithRetry(async () => {
+      await settlePage(this.page, this.pending, (expr, opts) => this.evaluate(expr, opts));
+      if (!this.tracksWindows && (await this.tabs.awaitNewTabs(this.context))) {
         await settlePage(this.page, this.pending, (expr, opts) => this.evaluate(expr, opts));
-        if (!this.tracksWindows && (await this.tabs.awaitNewTabs(this.context))) {
-          await settlePage(this.page, this.pending, (expr, opts) => this.evaluate(expr, opts));
-        }
-        if (this.compat) await this.evaluate(COMPAT);
-        if (this.tracksWindows) await this.evaluate(TRACK_WINDOWS);
-        state = await this.evaluate(readState(this.view));
-        if (state !== null) {
-          state.status = await this.evaluate(STATUS);
-          await this.frameRegistry.observe(this.page, state, this.view, this.compat);
-          await this.tabs.offerTabs(this.context, this.page, state);
-        }
-      } catch (error) {
-        if (!(error instanceof StalePage)) throw error;
-        state = null;
       }
-      if (state !== null) return state;
-      await sleep(20);
-    }
-    throw new StalePage("Page did not settle");
+      if (this.compat) await this.evaluate(COMPAT);
+      if (this.tracksWindows) await this.evaluate(TRACK_WINDOWS);
+      const state: Page | null = await this.evaluate(readState(this.view));
+      if (state !== null) {
+        state.status = await this.evaluate(STATUS);
+        await this.frameRegistry.observe(this.page, state, this.view, this.compat);
+        await this.tabs.offerTabs(this.context, this.page, state);
+      }
+      return state;
+    });
   }
 
   async fresh(page: Page, action: Action | null = null): Promise<boolean> {

@@ -199,7 +199,9 @@ export async function runAgent(
       run.throwIfAborted();
       run.flushCalls();
 
+      const hintsBefore = run.tacticalHints.length;
       const rep = handleVis(await runAuxReplanStep(run, state, replanState, visCtx, pageUrl, step, noEffectCount));
+      if (run.tacticalHints.length > hintsBefore) auxTriedFields.clear();
       if (rep.done) return rep.done;
       if (rep.retry) continue;
 
@@ -329,7 +331,7 @@ export async function runAgent(
         run.page = await browser.observe();
         run.throwIfAborted();
         if (attemptedChoice) noteRefused(recorder, run.history, attemptedChoice, error, observed, run.page, run.number);
-        else noteDropped(recorder, run.number, null, error.message);
+        else noteDropped(recorder, run.number, null, error.message, error.changed.length ? error.changed : undefined);
         run.onChange(run.page);
         continue;
       }

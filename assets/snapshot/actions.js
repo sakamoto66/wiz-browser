@@ -183,7 +183,26 @@
     return hints;
   };
 
-  // A fill for editable fields (plus a click to open them), otherwise a click (plus hover on submenu triggers).
+  const OPEN_CLICK_INPUT_TYPES = new Set(["date", "datetime-local", "month", "time", "week"]);
+  const OPEN_CLICK_CONTAINER_SELECTOR =
+    '[role="combobox"],.select2,.select2-container,[class*="datepicker" i],[class*="date-picker" i],[class*="autocomplete" i],[class*="token-selector" i],[class*="dropdown" i]';
+
+  // Only editable widgets that can open a picker/listbox on click need a duplicate "Open <label>" click action.
+  const needsOpenClick = (element, role) => {
+    if (role === "combobox" || OPEN_CLICK_INPUT_TYPES.has(element.type)) return true;
+    if (
+      element.hasAttribute?.("aria-haspopup") ||
+      element.hasAttribute?.("aria-autocomplete") ||
+      element.hasAttribute?.("aria-controls") ||
+      element.hasAttribute?.("aria-owns") ||
+      element.hasAttribute?.("list")
+    ) {
+      return true;
+    }
+    return Boolean(closestDeep(element, OPEN_CLICK_CONTAINER_SELECTOR));
+  };
+
+  // A fill for editable fields (plus a click to open picker/combobox fields), otherwise a click (plus hover on submenu triggers).
   const otherActions = (element, role, base) => {
     if (el.isFileInput(element)) return [{ ...base, kind: "upload" }];
     const editable = el.isEditable(element, role);
@@ -191,11 +210,25 @@
     if ("value" in element) value = String(element.value);
     // biome-ignore lint/performance/useDomNodeTextContent: rendered text (excludes hidden CSS) is required for editable/combobox values.
     else if (element.isContentEditable || role === "combobox") value = element.innerText.trim();
+    if (base.code_editor && !value) {
+      const editor = closestDeep(element, C.CODE_EDITOR_SELECTOR);
+      const surface = editor?.querySelector?.(C.CODE_EDITOR_SURFACE_SELECTOR);
+      if (surface) {
+        // biome-ignore lint/performance/useDomNodeTextContent: rendered code-editor lines exclude hidden styling/markers.
+        value = surface.innerText
+          .replace(/\u00a0/g, " ")
+          .trim()
+          .slice(0, 500);
+      }
+    }
     if (sec?.isSecret(element, el.accessibleName(element))) value = sec.maskValue(value);
     const hinted = editable ? { ...base, ...formatHints(element, base.label) } : base;
     const actions = [{ ...hinted, kind: editable ? "fill" : "click", value }];
-    if (editable) actions.push({ ...hinted, kind: "click", value, label: `Open ${base.label}` });
-    else if (isHoverTrigger(element, role)) actions.push({ ...base, kind: "hover", value: "" });
+    if (editable && needsOpenClick(element, role)) {
+      actions.push({ ...hinted, kind: "click", value, label: `Open ${base.label}` });
+    } else if (!editable && isHoverTrigger(element, role)) {
+      actions.push({ ...base, kind: "hover", value: "" });
+    }
     return actions;
   };
 

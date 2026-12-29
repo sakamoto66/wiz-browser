@@ -36,14 +36,30 @@
     const style = getComputedStyle(element);
     if (
       style.clip === "rect(0px, 0px, 0px, 0px)" ||
+      style.clip === "rect(1px, 1px, 1px, 1px)" ||
       style.clipPath === "inset(50%)" ||
       style.clipPath === "inset(100%)"
     ) {
       return true;
     }
-    if (style.overflow === "hidden" && (style.position === "absolute" || style.position === "fixed")) {
+    const hiddenOverflow =
+      style.overflow === "hidden" || (style.overflowX === "hidden" && style.overflowY === "hidden");
+    const indent = parseFloat(style.textIndent);
+    if (Number.isFinite(indent) && (indent <= -5000 || (hiddenOverflow && indent <= -999))) {
+      if (!element.querySelector?.("img,svg,canvas")) return true;
+    }
+    if (
+      parseFloat(style.fontSize) === 0 &&
+      !element.querySelector?.("img,svg,canvas,picture,video,input,select,textarea,button,a")
+    ) {
+      return true;
+    }
+    if (hiddenOverflow) {
       const rect = element.getBoundingClientRect();
       if (rect.width <= 1 && rect.height <= 1) return true;
+      if ((style.position === "absolute" || style.position === "fixed") && (rect.width <= 1 || rect.height <= 1)) {
+        return true;
+      }
     }
     return false;
   };

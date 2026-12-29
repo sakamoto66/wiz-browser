@@ -1,8 +1,39 @@
 /** Waits for pending network requests and DOM mutations to settle before observing a page. */
 
 import type { Page as PlaywrightPage } from "playwright-core";
+import { sleep } from "../core/format.ts";
+import { StalePage } from "../core/types.ts";
 import type { PendingTracker } from "./pending.ts";
 import { SETTLE_ACTIVE_CAP_MS, SETTLE_CAP_MS, settleScript } from "./scripts/index.ts";
+
+const OBSERVE_BACKOFF_MS = [50, 100, 150, 200, 250, 300, 400, 500, 500, 500];
+
+/** Extracts a concise diagnostic string from CDP Runtime.ExceptionDetails for run logs. */
+export function formatExceptionDetails(details: unknown): string {
+  if (!details || typeof details !== "object") return "js_exception";
+  const d = details as { text?: unknown; exception?: { description?: unknown; value?: unknown } };
+  const raw = d.exception?.description ?? d.exception?.value ?? d.text ?? "js_exception";
+  const firstLine = String(raw).split("\n")[0]?.trim() || "js_exception";
+  return `js_exception:${firstLine.slice(0, 160)}`;
+}
+
+/** Retries page observation with progressive backoff and surfaces the last StalePage detail on exhaustion. */
+export async function observeWithRetry<T>(attempt: () => Promise<T | null>): Promise<T> {
+  let lastChanged: string[] = [];
+  for (const delayMs of OBSERVE_BACKOFF_MS) {
+    let state: T | null = null;
+    try {
+      state = await attempt();
+    } catch (error) {
+      if (!(error instanceof StalePage)) throw error;
+      if (error.changed.length) lastChanged = error.changed;
+    }
+    if (state !== null) return state;
+    await sleep(delayMs);
+  }
+  const suffix = lastChanged.length ? `: ${lastChanged[0]}` : "";
+  throw new StalePage(`Page did not settle${suffix}`, lastChanged);
+}
 
 export async function settlePage(
   page: PlaywrightPage,

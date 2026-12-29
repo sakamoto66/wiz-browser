@@ -137,3 +137,55 @@ test("visually-hidden helper spans (clip: rect(0,0,0,0)) do not pollute button l
   expect(String(page.text ?? "")).not.toContain("Changes have been made");
   expect(String(page.text ?? "")).not.toContain("Hidden status note");
 });
+
+test("Open <label> click actions are emitted only for picker/combobox fields, Magento sr-only patterns are filtered, and Monaco fill waits for async editor focus", async () => {
+  const url = fixture(
+    "open_click_sr_monaco.html",
+    `<!doctype html><style>
+      .fz0 { font-size: 0; line-height: 0; }
+      .indent-hide { text-indent: -9999px; overflow: hidden; display: inline-block; width: 10px; }
+      .clip1 { overflow: hidden; position: absolute; width: 1px; height: 20px; }
+    </style><body>
+      <label>Product Name <input id="plain-name" type="text"></label>
+      <label>Notes <textarea id="plain-notes"></textarea></label>
+      <label>Assignee <input id="combo" type="text" role="combobox" aria-haspopup="listbox"></label>
+      <div class="datepicker"><label>Due Date <input id="due" type="text"></label></div>
+      <button id="seo">
+        <span>Search Engine Optimization</span>
+        <span class="fz0">Changes have been made to this section that have not been saved.</span>
+        <span class="indent-hide">Hidden tooltip text</span>
+        <span class="clip1">Clipped helper notice</span>
+      </button>
+      <div class="monaco-editor" style="width:400px;height:140px;position:relative">
+        <div class="view-lines" style="width:360px;height:120px"
+          onmousedown="setTimeout(() => document.getElementById('monaco-ta').focus(), 90)">const initial = 1;</div>
+        <textarea id="monaco-ta" aria-label="File editor" style="opacity:0;width:1px;height:1px"></textarea>
+      </div>
+    </body>`,
+  );
+  browser = await Browser.open(url);
+  const page = await browser.observe();
+  const actions = page.actions as Action[];
+  const labels = actions.map((a) => a.label);
+
+  // Plain inputs/textareas have no duplicate "Open <label>" click action; combobox & datepicker inputs keep theirs.
+  expect(labels).toContain("Product Name");
+  expect(labels).not.toContain("Open Product Name");
+  expect(labels).toContain("Notes");
+  expect(labels).not.toContain("Open Notes");
+  expect(labels).toContain("Open Assignee");
+  expect(labels).toContain("Open Due Date");
+
+  // Magento-style visually hidden spans do not pollute button label or page text.
+  expect(labels).toContain("Search Engine Optimization");
+  expect(labels.some((l) => String(l).includes("Changes have been made"))).toBe(false);
+  expect(String(page.text ?? "")).not.toContain("Hidden tooltip text");
+  expect(String(page.text ?? "")).not.toContain("Clipped helper notice");
+
+  // Monaco surface text is exposed as action.value and fill waits for async surface->textarea focus (>50ms).
+  const editorFill = actions.find((a) => a.kind === "fill" && a.label === "File editor");
+  expect(editorFill?.code_editor).toBe(true);
+  expect(editorFill?.value).toBe("const initial = 1;");
+  await browser.act(editorFill as Action, page, "const updated = 2;");
+  expect(await browser.evaluate("document.getElementById('monaco-ta').value")).toBe("const updated = 2;");
+});

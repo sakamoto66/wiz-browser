@@ -43,8 +43,8 @@ export const RESOLVE_TARGET = `(action => {
     const r=surface.getBoundingClientRect();
     if (r.width && r.height) {
       for (const [x, y] of [
+        [r.x+Math.min(24, r.width/4), r.y+Math.min(18, r.height/4)],
         [r.x+r.width/2, r.y+r.height/2],
-        [r.x+Math.min(24, r.width/4), r.y+Math.min(24, r.height/4)],
       ]) {
         if (x<0 || y<0 || x>=innerWidth || y>=innerHeight) continue;
         const top=c.top(x, y);

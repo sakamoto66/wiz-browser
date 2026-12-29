@@ -12,6 +12,7 @@ const AVATAR_REMOVE_RE = /^avatar\b[\s\S]*\b(?:close|remove|delete)\s*$/i;
 const ASC_GOAL_RE = /\b(ascending|lowest|cheapest|least expensive)\b|最安/i;
 const DESC_GOAL_RE = /\b(descending|highest|most expensive|most recent|newest|latest)\b|最高|最新/i;
 const SORT_DIR_LABEL_RE = /set (ascending|descending) direction/i;
+const SUBMIT_CONFIRM_RE = /\b(invite|save|submit|confirm|create|update|add|apply|place order)\b/i;
 
 /** Lightweight state view so arbiter.ts compiles independently of AgentState implementation. */
 export interface ArbiterStateView {
@@ -25,6 +26,8 @@ export interface ArbiterStateView {
   presses?: ReadonlyMap<string, number>;
   cycles: { readonly vetoed: ReadonlySet<string> };
   sortToggleCount?: (url: string) => number;
+  lastScrollDir?: ReadonlyMap<string, number>;
+  scrollReversals?: ReadonlyMap<string, number>;
   searchBoxFilled: boolean;
   searchSubmitted: boolean;
 }
@@ -50,12 +53,19 @@ function lookupCachedValue(
   return null;
 }
 
+function isSearchFieldAction(raw: Record<string, unknown>): boolean {
+  return (
+    raw.role === "searchbox" || /\bsearch\b|検索/i.test(`${String(raw.label ?? "")} ${String(raw.placeholder ?? "")}`)
+  );
+}
+
 function resolveFillText(
   perception: PerceptionResult,
   candidate: ActionCandidate,
   state: ArbiterStateView,
   plan: Plan,
   pageUrl: string,
+  actionPool: Record<string, unknown>[],
 ): string | null {
   if (perception.fillValue !== null && perception.fillValue !== undefined) return perception.fillValue;
   const cached = lookupCachedValue(state.valueCache, pageUrl, candidate.raw);
@@ -63,9 +73,36 @@ function resolveFillText(
   const labelLower = String(candidate.raw.label ?? "")
     .trim()
     .toLowerCase();
+  const phLower = String(candidate.raw.placeholder ?? "")
+    .trim()
+    .toLowerCase();
   if (labelLower) {
-    const matched = plan.values.find((v) => v.label.trim().toLowerCase() === labelLower);
-    if (matched) return matched.value;
+    const exact = plan.values.find((v) => v.label.trim().toLowerCase() === labelLower);
+    if (exact) return exact.value;
+  }
+  if (phLower) {
+    const byPh = plan.values.find((v) => v.label.trim().toLowerCase() === phLower);
+    if (byPh) return byPh.value;
+  }
+  const fieldText = `${labelLower} ${phLower}`.trim();
+  if (fieldText) {
+    const partial = plan.values.filter((v) => {
+      const vl = v.label.trim().toLowerCase();
+      return vl.length >= 3 && (fieldText.includes(vl) || (labelLower.length >= 3 && vl.includes(labelLower)));
+    });
+    if (partial.length === 1) return partial[0].value;
+  }
+  // Single unfilled non-search field + single unused plan value fallback (e.g. "What's on your mind?" textarea).
+  if (!isSearchFieldAction(candidate.raw) && !String(candidate.raw.value ?? "").trim() && plan.values.length > 0) {
+    const unfilledNonSearch = actionPool.filter(
+      (a) => a.kind === "fill" && !isSearchFieldAction(a) && !String(a.value ?? "").trim(),
+    );
+    const usedValues = new Set<string>([
+      ...state.valueCache.values(),
+      ...actionPool.filter((a) => a.kind === "fill").map((a) => String(a.value ?? "").trim()),
+    ]);
+    const unused = plan.values.filter((v) => v.value.trim() && !usedValues.has(v.value.trim()));
+    if (unfilledNonSearch.length === 1 && unused.length === 1) return unused[0].value;
   }
   return null;
 }
@@ -138,7 +175,24 @@ function adjustedScore(
   if (facts.numericTarget && !facts.numericTarget.targetReached && /save|place order|confirm/i.test(label)) {
     score -= 3.5;
   }
+  if (facts.pendingSelects?.length) {
+    if (kind === "select") {
+      const pending = facts.pendingSelects.find((ps) => ps.sigs.includes(candidate.sig));
+      if (pending) score += pending.sigs.length === 1 ? 2.5 : 1.5;
+    } else if (kind === "click" && SUBMIT_CONFIRM_RE.test(label)) {
+      score -= 3.5;
+    }
+  }
   const isScroll = kind === "scroll" || kind === "scroll_element";
+  if (isScroll) {
+    const delta = Number(raw.delta ?? 0);
+    const dir = delta > 0 || /scroll down/i.test(label) ? 1 : delta < 0 || /scroll up/i.test(label) ? -1 : 0;
+    const lastDir = state.lastScrollDir?.get(pageUrl) ?? 0;
+    const reversals = state.scrollReversals?.get(pageUrl) ?? 0;
+    if (dir !== 0 && lastDir !== 0 && dir !== lastDir) {
+      score -= reversals === 0 ? 1.2 : 3.5 * reversals;
+    }
+  }
   const clickKey = `${pageUrl}|${candidate.sig}`;
   const isRepeatable =
     isScroll ||
@@ -214,7 +268,7 @@ export function decideWithArbiter(
 
   const bestKind = String(best.candidate.raw.kind ?? "");
   if (bestKind === "fill") {
-    const text = resolveFillText(perception, best.candidate, state, plan, pageUrl);
+    const text = resolveFillText(perception, best.candidate, state, plan, pageUrl, actionPool);
     return text === null
       ? {
           kind: "needs_value",

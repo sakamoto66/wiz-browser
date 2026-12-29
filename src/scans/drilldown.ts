@@ -157,7 +157,8 @@ async function matchingRows(
     const items = chunk.map((c, i) => ({
       key: String(start + i + 1),
       instructions: {
-        question: "Does this list row match the criterion?",
+        question:
+          "Does this list row match the criterion? Treat equivalent date formats as matching (e.g. April 19, 2023 = 4/19/23 = 04/19/2023 = 2023-04-19).",
         criterion: match,
         row: c.row,
       },

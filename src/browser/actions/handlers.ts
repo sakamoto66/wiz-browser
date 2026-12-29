@@ -194,10 +194,16 @@ const ACTION_HANDLERS: Record<string, ActionHandler> = {
       }
       const { x, y, widget } = point as ClickPoint;
       await click(ctx, x, y);
-      if (widget) {
-        await sleep(50);
-        const focused = await ctx.evaluateFor(action.node, `${IS_FOCUSED}(${JSON.stringify(action.node)})`);
-        if (focused !== true) throw new MutationUncertain("Editor did not receive focus after click");
+      if (widget || action.code_editor) {
+        let focused = false;
+        for (let i = 0; i < 5; i++) {
+          await sleep(50);
+          if ((await ctx.evaluateFor(action.node, `${IS_FOCUSED}(${JSON.stringify(action.node)})`)) === true) {
+            focused = true;
+            break;
+          }
+        }
+        if (!focused) throw new MutationUncertain("Editor did not receive focus after click");
       }
       await replaceText(ctx, text);
     },

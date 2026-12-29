@@ -15,7 +15,10 @@ import type { Attempt } from "./attempt.ts";
 import { finalizeDone } from "./attempt.ts";
 import {
   detectLinkListRows,
+  drilldownCheckedCount,
+  drilldownCheckedMarker,
   drilldownCheckKey,
+  isPureMutateGoal,
   isRootHomepageWithSearch,
   isSummaryPreviewWithFullListLink,
   runJevAutoDrilldown,
@@ -50,7 +53,7 @@ async function planAuxDrilldown(
     "Rules:",
     "- Set should_drilldown=true ONLY when answering/completing the goal requires details that are NOT shown in sample_rows and live across multiple items' detail pages (e.g. product capacity/specs/reviews across search results, order items/totals/dates across orders).",
     "- Set should_drilldown=false if this is a homepage/category menu, if 1 obvious item can be clicked directly, if sample_rows already contain everything needed, if the goal asks to edit/update/submit/add a comment on one specific item already identifiable in sample_rows (or on sub-tabs of an open detail page), or if the goal only asks to navigate to / view / open a list or overview page that is already open.",
-    "- row_filter_criteria: when rows span multiple pages or have obvious disqualifiers (e.g. wrong status/year/month visible in SAMPLE_ROWS), write an inclusive filter matching the exact date/status format shown in SAMPLE_ROWS (e.g. 'Status is Canceled and date in April 2022 such as 4/*/22 or 04/*/2022'); keep it broad so valid candidates whose specs live only on detail pages are NOT excluded; use null only when all rows across pages should be visited.",
+    "- row_filter_criteria: when rows span multiple pages or have obvious disqualifiers (e.g. wrong status/year/month visible in SAMPLE_ROWS), write an inclusive filter matching both named and numeric date formats shown in SAMPLE_ROWS (e.g. 'Date is April 19, 2023 / 4/19/23 / 04/19/2023' or 'Status is Canceled and date in April 2022 such as 4/*/22 or 04/*/2022'); keep it broad so valid candidates whose specs live only on detail pages are NOT excluded; use null only when all rows across pages should be visited.",
     "- max_items: between 5 and 60. When HAS_MORE_PAGES is true and after='answer' aggregates across all matching rows (orders/counts/totals), set max_items high enough (e.g. 50-60) so matches on later pages are not truncated.",
     "- fields: 2-6 short field names to extract if specific attributes are needed, else null (extracts all fields + tables).",
     '- after="answer" for retrieve/count/sum/list goals; "navigate_best" to open the single best item page; "extract_and_continue" when extracted facts are needed for a later form/action.',
@@ -152,12 +155,17 @@ export async function runAuxAutoDrilldown(
   const { browser, policy, plan, recorder } = run;
   const pageUrl = String(run.page.url ?? "");
   const checkKey = drilldownCheckKey(pageUrl);
+  const checkedMarker = drilldownCheckedMarker(plan.goal, checkKey);
   const scanKey = `drilldown\n${pageUrl}`;
   if (
+    run.page.status?.kind === "dialog" ||
+    isPureMutateGoal(plan.goal) ||
     state.drilldownDone ||
     state.drilldownCheckedUrls.has(checkKey) ||
     state.drilldownCheckedUrls.size >= 4 ||
-    plan.scanned?.includes(scanKey)
+    plan.scanned?.includes(scanKey) ||
+    plan.scanned?.includes(checkedMarker) ||
+    drilldownCheckedCount(plan.scanned, plan.goal) >= 4
   ) {
     return null;
   }
@@ -171,6 +179,7 @@ export async function runAuxAutoDrilldown(
   if (rows.length < 2) return null;
 
   state.drilldownCheckedUrls.add(checkKey);
+  plan.scanned = [...(plan.scanned ?? []), checkedMarker];
   const nextCtrl = await browser.evaluate(nextControlExpression()).catch(() => null);
   const hasMorePages = Boolean(nextCtrl && typeof (nextCtrl as { name?: unknown }).name === "string");
   const ddPlan = await planAuxDrilldown(

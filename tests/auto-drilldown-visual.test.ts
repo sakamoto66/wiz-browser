@@ -857,4 +857,70 @@ describe("aux-drilldown, aux-visual, and do-extract (opt-in Aux LLM)", () => {
     const out = await runAuxAutoDrilldown(run, new AgentState(), 1, null, null, { fetchFn: stubFetch });
     expect(out).toEqual({ reobserve: true });
   });
+
+  test("runAuxAutoDrilldown skips dialogs, pure mutate goals, and URLs already checked in plan.scanned", async () => {
+    enableAux();
+    let auxCalls = 0;
+    const stubFetch = (async () => {
+      auxCalls += 1;
+      return new Response(
+        JSON.stringify({
+          choices: [
+            { message: { content: JSON.stringify({ should_drilldown: false, reason: "no", after: "answer" }) } },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }) as unknown as typeof fetch;
+
+    const browser: Actor = {
+      observe: async () => ({ url: "http://git.test/members", title: "Members", actions: [] }),
+      fresh: async () => true,
+      act: async () => {},
+      goto: async () => {},
+      evaluate: async () => [
+        { row: "Alice", links: [{ href: "http://git.test/u/alice", name: "Alice" }] },
+        { row: "Bob", links: [{ href: "http://git.test/u/bob", name: "Bob" }] },
+      ],
+    };
+    const policy = { name: "stub", calls: [] } as unknown as Policy;
+
+    // 1. Active dialog -> skipped without calling aux LLM
+    const dialogRun = makeAttempt(
+      { url: "http://git.test/members", title: "Members", status: { kind: "dialog" }, actions: [] },
+      { goal: "Find who has Maintainer access", values: [] },
+      browser,
+      policy,
+    );
+    expect(await runAuxAutoDrilldown(dialogRun, new AgentState(), 1, null, null, { fetchFn: stubFetch })).toBeNull();
+    expect(auxCalls).toBe(0);
+
+    // 2. Pure mutate goal -> skipped without calling aux LLM
+    const mutateRun = makeAttempt(
+      { url: "http://git.test/members", title: "Members", actions: [] },
+      { goal: "Invite Vinta as Maintainer", values: [] },
+      browser,
+      policy,
+    );
+    expect(await runAuxAutoDrilldown(mutateRun, new AgentState(), 1, null, null, { fetchFn: stubFetch })).toBeNull();
+    expect(auxCalls).toBe(0);
+
+    // 3. Same goal+URL across fresh AgentState instances -> checked only once via plan.scanned
+    const sharedPlan = { goal: "Compare member profiles", values: [] as { label: string; value: string }[] };
+    const r1 = makeAttempt(
+      { url: "http://git.test/members", title: "Members", actions: [] },
+      sharedPlan,
+      browser,
+      policy,
+    );
+    const r2 = makeAttempt(
+      { url: "http://git.test/members", title: "Members", actions: [] },
+      sharedPlan,
+      browser,
+      policy,
+    );
+    expect(await runAuxAutoDrilldown(r1, new AgentState(), 1, null, null, { fetchFn: stubFetch })).toBeNull();
+    expect(await runAuxAutoDrilldown(r2, new AgentState(), 1, null, null, { fetchFn: stubFetch })).toBeNull();
+    expect(auxCalls).toBe(1);
+  });
 });

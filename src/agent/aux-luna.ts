@@ -113,7 +113,7 @@ export async function generateValueWithAuxLuna(
   pageText: string,
   field: Action,
   recorder: Recorder,
-  options: AuxOptions = {},
+  options: AuxOptions & { hints?: string[] } = {},
 ): Promise<string | null> {
   if (!isAuxEnabled(options, options.env) || field.kind === "upload") return null;
   const label = String(field.label ?? field.name ?? "");
@@ -133,7 +133,8 @@ export async function generateValueWithAuxLuna(
     placeholder: field.placeholder ?? null,
     options: field.options ?? null,
   });
-  const input = `GOAL:\n${goal}\n\nURL:\n${pageUrl}\n\nTARGET FIELD:\n${fieldInfo}\n\nPAGE TEXT:\n${pageText}`;
+  const hintsBlock = options.hints?.length ? `\n\nHINTS:\n${options.hints.slice(-4).join("\n")}` : "";
+  const input = `GOAL:\n${goal}\n\nURL:\n${pageUrl}\n\nTARGET FIELD:\n${fieldInfo}${hintsBlock}\n\nPAGE TEXT:\n${pageText}`;
   const out = await callAuxLlm("aux_value", instructions, input, recorder, options);
   if (!out || out.toUpperCase() === "NONE") return null;
   return out;
@@ -147,7 +148,11 @@ export async function tryAuxNeedsValue(
   triedFields: Set<string>,
 ): Promise<string | null> {
   const fieldKey = `${pageUrl}|${raw.kind}|${raw.label ?? raw.name ?? ""}`;
-  const auxOpts: AuxOptions = { ...run.aux, signal: run.signal };
+  const auxOpts: AuxOptions & { hints?: string[] } = {
+    ...run.aux,
+    signal: run.signal,
+    ...(run.tacticalHints.length ? { hints: run.tacticalHints } : {}),
+  };
   if (!isAuxEnabled(auxOpts) || triedFields.has(fieldKey)) return null;
   triedFields.add(fieldKey);
   const pageText = String((run.page as { text?: string }).text ?? "");
@@ -240,5 +245,8 @@ export async function maybeAuxReplan(
     ...(verdict.target ? { target: verdict.target } : {}),
   });
   if (verdict.action === "continue" && verdict.hint) run.tacticalHints.push(`Replan hint: ${verdict.hint}`);
+  if (verdict.action === "continue" && verdict.fillText) {
+    run.plan.values = [...(run.plan.values ?? []), { label: verdict.target || "replan", value: verdict.fillText }];
+  }
   return verdict;
 }

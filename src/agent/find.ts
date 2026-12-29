@@ -8,8 +8,11 @@
 import type { Policy } from "../core/types.ts";
 import type { Attempt } from "./attempt.ts";
 
-/** The observation already offers up to this many controls beyond the viewport, so fewer need no search. */
+/** The observation already offers up to this many controls beyond the viewport, so fewer need no Jev search. */
 const MIN_ROWS = 200;
+/** Medium-long pages (>=3 viewports tall) still benefit from deterministic word-only jumping (0 Jev calls). */
+const MEDIUM_MIN_ROWS = 30;
+const MEDIUM_MIN_IDF_SCORE = 2.5;
 const MAX_ROWS = 5000;
 // Jev is asked about this many rows a request, and at most this many requests run at once.
 const BATCH = 40;
@@ -25,7 +28,7 @@ const FIND_ROWS = String.raw`(() => {
   window.__wizFind = [];
   const controls =
     "button, input:not([type=hidden]), select, textarea, a[href], [role=button], " +
-    "[role=link], summary, [contenteditable]:not([contenteditable=false]), tr[data-href]";
+    "[role=link], [role=tab], [aria-expanded], summary, [contenteditable]:not([contenteditable=false]), tr[data-href]";
   const clean = (text) => (text || "").replace(/\s+/g, " ").trim().slice(0, 100);
   const texts = new Map();
   const textOf = (el) => {
@@ -65,7 +68,11 @@ const FIND_ROWS = String.raw`(() => {
     rows.push({ text, y: Math.round(top) });
     if (rows.length >= ${MAX_ROWS}) break;
   }
-  return { rows, height: innerHeight };
+  return {
+    rows,
+    height: innerHeight,
+    scrollHeight: Math.max(document.documentElement?.scrollHeight || 0, document.body?.scrollHeight || 0),
+  };
 })()`;
 
 const findReveal = (index: number) =>
@@ -138,12 +145,31 @@ async function askedRow(policy: Policy, goal: string, rows: FindRow[], screen: n
 /** True when the page was scrolled to the row that matches the goal. Each address is searched once for a goal. */
 export async function findOnLongPage(run: Attempt, searched: Set<string>): Promise<boolean> {
   const { browser, recorder, page, plan, number: attempt } = run;
+  if (page.status?.kind === "dialog") return false;
   const key = `${page.url}\n${plan.goal}`;
   if (!browser.evaluate || searched.has(key) || !(await browser.fresh(page))) return false;
   searched.add(key);
-  const found = (await browser.evaluate(FIND_ROWS)) as { rows: FindRow[]; height: number } | null | undefined;
+  const found = (await browser.evaluate(FIND_ROWS)) as
+    | { rows: FindRow[]; height: number; scrollHeight?: number }
+    | null
+    | undefined;
   run.throwIfAborted();
-  if (!found?.rows || found.rows.length <= MIN_ROWS) return false;
+  if (!found?.rows) return false;
+
+  if (found.rows.length <= MIN_ROWS) {
+    const scrollHeight = found.scrollHeight ?? Number(page.scroll?.height ?? 0);
+    if (found.rows.length <= MEDIUM_MIN_ROWS || scrollHeight < found.height * 3) return false;
+    const scores = scoreRows(plan.goal, found.rows);
+    const best = onePlace(scores, found.rows, found.height, 0);
+    if (best === null || scores[best] < MEDIUM_MIN_IDF_SCORE || found.rows[best].y < found.height * 1.5) return false;
+    const target = found.rows[best].text.slice(0, 80);
+    recorder.event("find", { attempt, rows: found.rows.length, by: "words_medium", target });
+    if (!(await browser.fresh(page))) return false;
+    await browser.evaluate(findReveal(best));
+    run.throwIfAborted();
+    return true;
+  }
+
   let best = bestRow(plan.goal, found.rows, found.height);
   const by = best === null ? "jev" : "words";
   best ??= await askedRow(run.policy, plan.goal, found.rows, found.height);

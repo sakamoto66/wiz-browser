@@ -41,9 +41,45 @@ const EXTRACT_REVIEWS_JS = `(() => {
       ratings ? 'Rating: ' + ratings : '',
       body ? 'Content: ' + body : '',
     ].filter(Boolean).join(' | ');
-    return { key: title + '|' + author + '|' + date + '|' + body.slice(0, 60), line };
+    return { key: title + '|' + author + '|' + date + '|' + ratings + '|' + body, line };
   });
 })()`;
+
+const IS_LOADING_JS = `(() => {
+  const sels = '[aria-busy="true"], .loading-mask, .loader, [data-role="loader"]';
+  return [...document.querySelectorAll(sels)].some((el) => {
+    const s = getComputedStyle(el);
+    if (s.display === 'none' || s.visibility === 'hidden' || Number(s.opacity) === 0) return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  });
+})()`;
+
+async function waitForPageChange(
+  browser: Actor,
+  extractJs: string,
+  prevSig: string,
+  prevUrl: string,
+  maxWaitMs: number,
+): Promise<void> {
+  if (!browser.evaluate || maxWaitMs <= 0) return;
+  const deadline = Date.now() + maxWaitMs;
+  await sleep(Math.min(100, maxWaitMs));
+  while (Date.now() < deadline) {
+    try {
+      const loading = Boolean(await browser.evaluate(IS_LOADING_JS).catch(() => false));
+      const rows = (await browser.evaluate(extractJs)) as { key: string }[] | null;
+      const sig = (rows ?? []).map((r) => r.key).join("\n");
+      const curUrl = String((await browser.evaluate("location.href").catch(() => "")) ?? "");
+      if (!loading && rows && rows.length > 0 && (sig !== prevSig || (curUrl && curUrl !== prevUrl))) {
+        return;
+      }
+    } catch (error) {
+      if (!(error instanceof StalePage)) throw error;
+    }
+    await sleep(150);
+  }
+}
 
 const EXTRACT_ORDERS_JS = `(() => {
   return [...document.querySelectorAll('.table-wrapper.orders-history tbody tr')].map((tr) => {
@@ -159,6 +195,7 @@ export async function scanPaginatedSectionIfPresent(
   browser: Actor,
   kind: SectionKind,
   refuse: ((action: Action) => string | null) | null = null,
+  maxWaitMs = 4000,
 ): Promise<PaginatedSectionResult> {
   if (!browser.evaluate) {
     return { scanned: false, kind, rows: 0, pages: 0 };
@@ -175,7 +212,7 @@ export async function scanPaginatedSectionIfPresent(
 
   const startPage = await browser.observe();
   const startUrl = String(startPage.url ?? "");
-  const maxPages = kind === "reviews" ? 6 : 5;
+  const maxPages = 10;
   const extractJs = kind === "reviews" ? EXTRACT_REVIEWS_JS : EXTRACT_ORDERS_JS;
   const seen = new Set<string>();
   const lines: string[] = [];
@@ -185,6 +222,7 @@ export async function scanPaginatedSectionIfPresent(
   for (let p = 0; p < maxPages; p++) {
     pages += 1;
     const extracted = (await browser.evaluate(extractJs)) as { key: string; line?: string }[] | null;
+    const pageSig = (extracted ?? []).map((r) => r.key).join("\n");
     const before = seen.size;
     for (const r of extracted ?? []) {
       if (r.key && !seen.has(r.key)) {
@@ -192,18 +230,19 @@ export async function scanPaginatedSectionIfPresent(
         lines.push(`[p${pages}] ${r.line ?? r.key}`);
       }
     }
-    if (p > 0 && seen.size === before) {
-      complete = true;
-      break;
-    }
 
     const nextHint = (await browser.evaluate(findNextSelectorJs(kind))) as { label: string; title: string } | null;
+    if (p > 0 && seen.size === before) {
+      complete = !nextHint;
+      break;
+    }
     if (!nextHint) {
       complete = true;
       break;
     }
 
     const page = await browser.observe();
+    const curUrl = String(page.url ?? "");
     const nextAction = matchNextAction((page.actions ?? []) as Action[], nextHint);
     if (!nextAction) break;
 
@@ -214,7 +253,7 @@ export async function scanPaginatedSectionIfPresent(
       }
       break;
     }
-    await sleep(kind === "reviews" ? 700 : 600);
+    await waitForPageChange(browser, extractJs, pageSig, curUrl, maxWaitMs);
   }
 
   if (pages > 1) {

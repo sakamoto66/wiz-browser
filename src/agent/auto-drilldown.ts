@@ -28,6 +28,25 @@ const ORDER_GOAL_RE = /\b(orders?|purchases?|bought|spent|shopping\s+history)\b|
 const FULL_LIST_LINK_RE = /^(?:view\s+all|see\s+all|show\s+all|all\s+orders|my\s+orders|order\s+history)$/i;
 const VIEW_ALL_ONLY_RE = /^(?:view\s+all|see\s+all|show\s+all)$/i;
 const IGNORED_DD_PARAMS = new Set(["product_list_order", "product_list_dir", "p", "page", "sort", "order", "dir"]);
+const PURE_MUTATE_GOAL_RE =
+  /\b(invite|add\s+(?:member|members|user|users|collaborator|collaborators)|create\s+(?:a\s+)?(?:new\s+)?(?:project|repo|repository|issue|branch|file|post|forum|account)|rename|upload|subscribe|unsubscribe|follow|unfollow|star|unstar|fork|merge|approve|reject|sign\s*out|log\s*out)\b/i;
+const DRILLDOWN_READ_CUE_RE =
+  /\b(find|search|cheapest|lowest|highest|most|least|latest|newest|oldest|compare|which|how\s+many|count|total|sum|average|list\s+all|all\s+|every|each|between|matching|capacity|specs?|reviews?|rating|orders?)\b/i;
+
+/** True when the goal is a direct UI mutation with no list-to-detail lookup or aggregation cues. */
+export function isPureMutateGoal(goal: string): boolean {
+  return PURE_MUTATE_GOAL_RE.test(goal) && !DRILLDOWN_READ_CUE_RE.test(goal);
+}
+
+/** Session-scoped `plan.scanned` marker so drilldown planning runs at most once per (goal, normalized URL). */
+export function drilldownCheckedMarker(goal: string, checkKey: string): string {
+  return `drilldown_checked\n${goal}\n${checkKey}`;
+}
+
+export function drilldownCheckedCount(scanned: string[] | undefined, goal: string): number {
+  const prefix = `drilldown_checked\n${goal}\n`;
+  return (scanned ?? []).filter((entry) => entry.startsWith(prefix)).length;
+}
 
 /** Normalizes a URL for drilldown check deduplication so sort/page query toggles do not re-trigger planning. */
 export function drilldownCheckKey(pageUrl: string): string {
@@ -179,12 +198,17 @@ export async function runJevAutoDrilldown(
   const { browser, policy, plan, recorder } = run;
   const pageUrl = String(run.page.url ?? "");
   const checkKey = drilldownCheckKey(pageUrl);
+  const checkedMarker = drilldownCheckedMarker(plan.goal, checkKey);
   const scanKey = `drilldown\n${pageUrl}`;
   if (
+    run.page.status?.kind === "dialog" ||
+    isPureMutateGoal(plan.goal) ||
     state.drilldownDone ||
     state.drilldownCheckedUrls.has(checkKey) ||
     state.drilldownCheckedUrls.size >= 4 ||
-    plan.scanned?.includes(scanKey)
+    plan.scanned?.includes(scanKey) ||
+    plan.scanned?.includes(checkedMarker) ||
+    drilldownCheckedCount(plan.scanned, plan.goal) >= 4
   ) {
     return null;
   }
@@ -198,6 +222,7 @@ export async function runJevAutoDrilldown(
   if (rows.length < 2) return null;
 
   state.drilldownCheckedUrls.add(checkKey);
+  plan.scanned = [...(plan.scanned ?? []), checkedMarker];
   const ok = await shouldAutoDrilldown(policy, plan.goal, pageUrl, String(run.page.title ?? ""), rows);
   run.throwIfAborted();
   run.flushCalls();

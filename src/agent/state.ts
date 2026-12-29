@@ -48,6 +48,9 @@ export class AgentState {
   readonly drilldownCheckedUrls = new Set<string>();
   readonly sortDeferCount = new Map<string, number>();
   readonly sortDirClicks = new Map<string, number>();
+  /** Last non-zero scroll direction (+1 down, -1 up) and consecutive direction reversals per URL. */
+  readonly lastScrollDir = new Map<string, number>();
+  readonly scrollReversals = new Map<string, number>();
   visualIntent?: { needsVisual: boolean; visualQuestion: boolean };
   visualDoneRejects = 0;
   auxVisionCalls = 0;
@@ -55,6 +58,16 @@ export class AgentState {
   readonly cycles = new CycleMemory();
   /** Address and goal pairs already searched for the control the goal names. */
   readonly searched = new Set<string>();
+
+  /** Resets non-"Open " click penalties on `url` once form progress (`fill`/`select`/`option`) advances the workflow. */
+  resetClicksForUrl(url: string): void {
+    const prefix = `${url}|`;
+    for (const key of [...this.clickedOnce.keys()]) {
+      if (key.startsWith(prefix) && !key.slice(prefix.length).startsWith("click:Open ")) {
+        this.clickedOnce.delete(key);
+      }
+    }
+  }
 
   /** Updates state-scoped failure memory from an executed step's diff. */
   noteStepDiff(
@@ -65,6 +78,8 @@ export class AgentState {
       Partial<Pick<LastActionDiff, "disappearedSigs" | "urlChanged" | "titleChanged" | "tabsDelta">> & {
         /** False when `pageChanged` came only from `sent_request` or an off-viewport AJAX append. */
         domChanged?: boolean;
+        /** Wheel/container scroll delta (>0 down, <0 up) when `kind` is scroll/scroll_element. */
+        scrollDelta?: number;
       },
   ): void {
     this.lastSig = sig;
@@ -80,6 +95,23 @@ export class AgentState {
     }
     this.noEffectCount.clear();
     this.consecutiveNoChange = 0;
+    if (kind === "scroll" || kind === "scroll_element") {
+      const delta = diff.scrollDelta ?? 0;
+      const dir = delta > 0 || /scroll down/i.test(sig) ? 1 : delta < 0 || /scroll up/i.test(sig) ? -1 : 0;
+      if (dir !== 0) {
+        const prevDir = this.lastScrollDir.get(url) ?? 0;
+        if (prevDir !== 0 && prevDir !== dir) {
+          this.scrollReversals.set(url, (this.scrollReversals.get(url) ?? 0) + 1);
+        }
+        this.lastScrollDir.set(url, dir);
+      }
+      return;
+    }
+    this.lastScrollDir.delete(url);
+    this.scrollReversals.delete(url);
+    if (kind === "fill" || kind === "select") {
+      this.resetClicksForUrl(url);
+    }
     if (kind === "click") {
       const clickKey = `${url}|${sig}`;
       this.clickedOnce.set(clickKey, (this.clickedOnce.get(clickKey) ?? 0) + 1);
@@ -156,9 +188,12 @@ export class AgentState {
     }
   }
 
-  noteClick(action: Record<string, unknown>): void {
+  noteClick(action: Record<string, unknown>, url?: string): void {
     if (this.searchBoxFilled && /find|search/i.test(String(action.label ?? ""))) {
       this.searchSubmitted = true;
+    }
+    if (action.role === "option" && url) {
+      this.resetClicksForUrl(url);
     }
   }
 }

@@ -13,6 +13,7 @@ import type {
 import type { Actor } from "../outcomes.ts";
 import type { AgentState } from "../state.ts";
 import { shownDiff } from "./diff.ts";
+import { extractPendingSelects } from "./select-facts.ts";
 
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 
@@ -280,6 +281,8 @@ export async function extractDomFacts(options: ExtractDomFactsOptions): Promise<
 
   const numericTarget = extractNumericTarget(goal, actions);
   const dateFacts = extractDateFacts(goal, actions);
+  const activeDialog = page.status?.kind === "dialog";
+  const pendingSelects = extractPendingSelects(goal, actions, activeDialog);
   const askedPresses = state.pressFacts();
   const needsReviewsTab =
     /\breview/i.test(goal) &&
@@ -291,7 +294,7 @@ export async function extractDomFacts(options: ExtractDomFactsOptions): Promise<
     candidates.some((c) => /set ascending direction/i.test(String(c.raw.label ?? "")));
 
   return {
-    activeDialog: page.status?.kind === "dialog",
+    activeDialog,
     signInGate: isStrictSignInGate(page),
     unseenCanvases: Number(page.status?.unseen?.canvases ?? 0),
     unseenFrames: Number(page.status?.unseen?.frames ?? 0),
@@ -303,6 +306,7 @@ export async function extractDomFacts(options: ExtractDomFactsOptions): Promise<
     revertedOnBlurFields: [...state.revertedFillLabels],
     ...(numericTarget ? { numericTarget } : {}),
     ...(dateFacts ? { dateFacts } : {}),
+    ...(pendingSelects ? { pendingSelects } : {}),
     ...(documentBottomExcerpt ? { documentBottomExcerpt } : {}),
     ...(state.signInBlockedUrls.size > 0 ? { signInBlockedUrls: [...state.signInBlockedUrls] } : {}),
     ...(lastActionDiff ? { lastActionDiff: shownDiff(lastActionDiff) } : {}),

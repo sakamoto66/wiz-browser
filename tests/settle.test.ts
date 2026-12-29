@@ -2,6 +2,8 @@
 
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { SETTLE_ACTIVE_CAP_MS, SETTLE_CAP_MS, settleScript } from "../src/browser/scripts/index.ts";
+import { formatExceptionDetails, observeWithRetry } from "../src/browser/settle.ts";
+import { StalePage } from "../src/core/types.ts";
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -39,5 +41,21 @@ describe("settleScript", () => {
   test("honors WIZ_BROWSER_SETTLE_QUIET_MS environment override", () => {
     vi.stubEnv("WIZ_BROWSER_SETTLE_QUIET_MS", "25");
     expect(settleScript()).toContain("now - last >= 25");
+  });
+
+  test("formatExceptionDetails extracts concise error detail and observeWithRetry retries StalePage", async () => {
+    expect(
+      formatExceptionDetails({ exception: { description: "TypeError: Cannot read properties of null\n    at foo" } }),
+    ).toBe("js_exception:TypeError: Cannot read properties of null");
+    expect(formatExceptionDetails({ text: "Uncaught SyntaxError" })).toBe("js_exception:Uncaught SyntaxError");
+
+    let calls = 0;
+    const recovered = await observeWithRetry(async () => {
+      calls += 1;
+      if (calls < 3) throw new StalePage("Document changed during evaluation", ["js_exception:transient"]);
+      return { ok: true };
+    });
+    expect(recovered).toEqual({ ok: true });
+    expect(calls).toBe(3);
   });
 });

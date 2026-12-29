@@ -569,4 +569,131 @@ describe("Layer 3b decideWithArbiter", () => {
     );
     expect(d2.candidate?.raw.id).toBe("item");
   });
+
+  test("resets submit clickedOnce on fill/select progress, enforces pendingSelects, resolves fallback fill text, and penalizes scroll reversals", async () => {
+    // 1. Multi-member invite: filling/selecting resets non-"Open " clickedOnce on the same URL
+    const inviteUrl = "https://git.test/proj/-/project_members";
+    const inviteActions: Action[] = [
+      { id: "invite", kind: "click", node: 1, role: "button", label: "Invite" },
+      { id: "close", kind: "click", node: 2, role: "button", label: "Close" },
+      {
+        id: "role_dev",
+        kind: "select",
+        node: 3,
+        role: "combobox",
+        label: "Select a role → Developer",
+        current_value: "Guest",
+      },
+      {
+        id: "role_mnt",
+        kind: "select",
+        node: 3,
+        role: "combobox",
+        label: "Select a role → Maintainer",
+        current_value: "Guest",
+      },
+    ];
+    const invState = new AgentState();
+    invState.noteStepDiff(inviteUrl, "click:Invite", "click", { pageChanged: true, newlyAppearedSigs: ["click:ok1"] });
+    invState.noteStepDiff(inviteUrl, "click:Invite", "click", { pageChanged: true, newlyAppearedSigs: ["click:ok2"] });
+    invState.noteStepDiff(inviteUrl, "click:Open Member", "click", { pageChanged: true, newlyAppearedSigs: [] });
+    invState.noteStepDiff(inviteUrl, "fill:Username", "fill", { pageChanged: true, newlyAppearedSigs: [] });
+    expect(invState.clickedOnce.get(`${inviteUrl}|click:Invite`)).toBeUndefined();
+    expect(invState.clickedOnce.get(`${inviteUrl}|click:Open Member`)).toBe(1);
+
+    // 2. Pending <select> in goal boosts the target select and penalizes Invite until selected
+    const invCands = buildAllUsableCandidates(inviteActions, "Invite Vinta as Maintainer");
+    const iKey = (id: string) => invCands.find((c) => c.raw.id === id)?.key ?? "";
+    const invFacts = await extractDomFacts({
+      page: { url: inviteUrl, status: { kind: "dialog" }, actions: inviteActions },
+      goal: "Invite Vinta as Maintainer",
+      candidates: invCands,
+      state: invState,
+    });
+    expect(invFacts.pendingSelects?.[0]?.options).toEqual(["Maintainer"]);
+    const pickRole = decideWithArbiter(
+      {
+        goalDone: 0,
+        hasBlocker: 0,
+        scores: new Map([
+          [iKey("invite"), 3.8],
+          [iKey("role_mnt"), 2.2],
+        ]),
+        destructive: new Map(),
+        fillValue: null,
+        confidence: 0.9,
+      },
+      invFacts,
+      invCands,
+      invState,
+      { goal: "Invite Vinta as Maintainer", values: [] },
+      { pageUrl: inviteUrl, allActions: inviteActions },
+    );
+    expect(pickRole.candidate?.raw.id).toBe("role_mnt");
+
+    // 3. Single unfilled non-search textarea resolves single unused plan value
+    const postActions: Action[] = [
+      { id: "search", kind: "fill", node: 1, role: "searchbox", label: "Search", value: "" },
+      { id: "body", kind: "fill", node: 2, role: "textbox", label: "What's on your mind?", value: "" },
+    ];
+    const postCands = buildAllUsableCandidates(postActions, "Post update");
+    const bodyKey = postCands.find((c) => c.raw.id === "body")?.key ?? "";
+    const fillDec = decideWithArbiter(
+      {
+        goalDone: 0,
+        hasBlocker: 0,
+        scores: new Map([[bodyKey, 3.5]]),
+        destructive: new Map(),
+        fillValue: null,
+        confidence: 0.9,
+      },
+      baseFacts,
+      postCands,
+      new AgentState(),
+      { goal: "Post update", values: [{ label: "Post text", value: "Hello everyone!" }] },
+      { pageUrl: "https://forum.test/submit", allActions: postActions },
+    );
+    expect(fillDec.kind).toBe("act");
+    expect(fillDec.text).toBe("Hello everyone!");
+
+    // 4. Repeated scroll reversals are penalized on the same URL until non-scroll progress occurs
+    const scrollUrl = "https://admin.test/list";
+    const scrollActions: Action[] = [
+      { id: "down", kind: "scroll", label: "Scroll down", delta: 560 },
+      { id: "up", kind: "scroll", label: "Scroll up", delta: -560 },
+      { id: "next", kind: "click", node: 9, role: "button", label: "Open Product" },
+    ];
+    const scrollCands = buildAllUsableCandidates(scrollActions, "Open Product");
+    const scKey = (id: string) => scrollCands.find((c) => c.raw.id === id)?.key ?? "";
+    const scState = new AgentState();
+    scState.noteStepDiff(scrollUrl, "scroll:Scroll down", "scroll", {
+      pageChanged: true,
+      newlyAppearedSigs: [],
+      scrollDelta: 560,
+    });
+    scState.noteStepDiff(scrollUrl, "scroll:Scroll up", "scroll", {
+      pageChanged: true,
+      newlyAppearedSigs: [],
+      scrollDelta: -560,
+    });
+    const scDec = decideWithArbiter(
+      {
+        goalDone: 0,
+        hasBlocker: 0,
+        scores: new Map([
+          [scKey("down"), 3.5],
+          [scKey("next"), 2.0],
+        ]),
+        destructive: new Map(),
+        fillValue: null,
+        confidence: 0.9,
+      },
+      baseFacts,
+      scrollCands,
+      scState,
+      { goal: "Open Product", values: [] },
+      { pageUrl: scrollUrl },
+    );
+    expect(scDec.candidate?.raw.id).toBe("next");
+  });
 });

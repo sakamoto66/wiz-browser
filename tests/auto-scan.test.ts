@@ -281,4 +281,64 @@ describe("paginated-section unit tests", () => {
     expect(res.pages).toBe(2);
     expect(gotos).toEqual(["https://shop.test/orders?p=1"]);
   });
+
+  test("polls until delayed AJAX reviews replace the page and marks incomplete if next button stalls", async () => {
+    let pageNo = 1;
+    let ajaxReady = false;
+    const browser: Actor = {
+      observe: async () => ({
+        url: "https://shop.test/product#reviews",
+        title: "Product",
+        actions: pageNo === 1 ? [{ id: "next", kind: "click", node: 1, label: "Next" }] : [],
+      }),
+      fresh: async () => true,
+      act: async (a) => {
+        if (a.label === "Next") {
+          setTimeout(() => {
+            pageNo = 2;
+            ajaxReady = true;
+          }, 180);
+        }
+      },
+      goto: async () => {},
+      evaluate: async (js: string) => {
+        if (js.includes(".length")) return 1;
+        if (js.includes("loading-mask")) return !ajaxReady && pageNo === 1;
+        if (js.includes("review-item")) {
+          return pageNo === 1
+            ? [{ key: "r1", line: "Title: Good | Content: First" }]
+            : [{ key: "r2", line: "Title: Great | Content: Second" }];
+        }
+        if (js.includes("action.next")) return pageNo === 1 ? { label: "Next", title: "Next" } : null;
+        return null;
+      },
+    };
+
+    const res = await scanPaginatedSectionIfPresent(browser, "reviews", null, 1500);
+    expect(res.scanned).toBe(true);
+    expect(res.rows).toBe(2);
+    expect(res.pages).toBe(2);
+    expect(res.complete).toBe(true);
+
+    // If clicking Next never changes the rows while Next remains present, complete must be false
+    const stuckBrowser: Actor = {
+      observe: async () => ({
+        url: "https://shop.test/product#reviews",
+        title: "Product",
+        actions: [{ id: "next", kind: "click", node: 1, label: "Next" }],
+      }),
+      fresh: async () => true,
+      act: async () => {},
+      goto: async () => {},
+      evaluate: async (js: string) => {
+        if (js.includes(".length")) return 1;
+        if (js.includes("review-item")) return [{ key: "r1", line: "Title: Same" }];
+        if (js.includes("action.next")) return { label: "Next", title: "Next" };
+        return null;
+      },
+    };
+    const stuck = await scanPaginatedSectionIfPresent(stuckBrowser, "reviews", null, 80);
+    expect(stuck.scanned).toBe(true);
+    expect(stuck.complete).toBe(false);
+  });
 });

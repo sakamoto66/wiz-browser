@@ -101,6 +101,13 @@ export interface LastActionDiff {
   disappearedSigs: string[];
 }
 
+export interface PendingSelectFact {
+  field: string;
+  currentValue: string;
+  options: string[];
+  sigs: string[];
+}
+
 export interface StepFacts {
   activeDialog: boolean;
   signInGate: boolean;
@@ -114,6 +121,7 @@ export interface StepFacts {
   revertedOnBlurFields: string[];
   numericTarget?: NumericTargetFact;
   dateFacts?: DateFact[];
+  pendingSelects?: PendingSelectFact[];
   documentBottomExcerpt?: string;
   signInBlockedUrls?: string[];
   lastActionDiff?: LastActionDiff;

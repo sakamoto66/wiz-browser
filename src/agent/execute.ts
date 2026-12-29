@@ -254,7 +254,7 @@ export async function runStepExecution(
       return { page: nextPage, before, progressed: false };
     }
     state.noteFill(act, choice.text, pageUrl);
-  } else if (act.kind === "click") state.noteClick(act);
+  } else if (act.kind === "click") state.noteClick(act, pageUrl);
   const rawDiff = computeLastActionDiff(before, nextPage);
   const clickKey = `${pageUrl}|${sig}`;
   // Background POSTs (e.g. GraphQL) or silent repeats must not mask a stuck click loop on the same control.
@@ -269,10 +269,11 @@ export async function runStepExecution(
       ? addedOffscreenText(before, nextPage)
       : null;
   if (added) run.pushNote("recovery", "OFFSCREEN_UPDATE", added);
+  const scrollDelta = typeof act.delta === "number" ? act.delta : undefined;
   const postDiff =
     ran?.page_changed && !rawDiff.pageChanged
-      ? { ...rawDiff, pageChanged: true, domChanged: false }
-      : { ...rawDiff, domChanged: rawDiff.pageChanged && !added };
+      ? { ...rawDiff, pageChanged: true, domChanged: false, scrollDelta }
+      : { ...rawDiff, domChanged: rawDiff.pageChanged && !added, scrollDelta };
   state.noteStepDiff(pageUrl, sig, String(act.kind ?? ""), postDiff);
   return { page: nextPage, before, progressed: postDiff.pageChanged || postDiff.newlyAppearedSigs.length > 0 };
 }
