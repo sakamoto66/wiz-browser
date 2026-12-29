@@ -9,6 +9,7 @@ const STRUCTURAL_SORT_RE = /set (ascending|descending) direction/i;
 const MEDIA_GOAL_RE =
   /\b(image|images|photo|photos|picture|pictures|pic|pics|img|jpg|jpeg|png|gif|webp|pdf|download)\b|画像|写真|PDF/i;
 const EXTERNAL_GOAL_RE = /\b(external|outside|source|article|website|site|visit)\b|外部/i;
+const REMOVE_GOAL_RE = /\b(remove|delete|clear|unassign|revoke|deselect|drop|kick)\b|削除|解除/i;
 
 function isPasswordField(action: Action): boolean {
   return PASSWORD_HINT_RE.test([action.role, action.type, action.label, action.placeholder].filter(Boolean).join(" "));
@@ -98,6 +99,7 @@ function formatSummary(action: Action, newlyRevealed: boolean, failCount: number
   if (action.context) meta.push(`ctx=${JSON.stringify(String(action.context).slice(0, 60))}`);
   if (failCount > 0) meta.push(`FAILED_${failCount}x`);
   if (revertedOnBlur) meta.push("REVERTED_ON_BLUR_DO_NOT_TYPE");
+  if (action.token_remove) meta.push("SELECTED_CHIP_REMOVE");
   const kindLabel = String(action.kind ?? "action").toUpperCase();
   const target = JSON.stringify(action.label ?? action.id ?? "");
   return `${kindLabel} ${target}${meta.length ? ` (${meta.join(", ")})` : ""}`;
@@ -192,6 +194,7 @@ function candidatePriority(
   const structuralBoost = STRUCTURAL_SORT_RE.test(label) ? 30 : 0;
   const zoneBoost = (zoneWeights?.[candidate.zone] ?? 0) * 20;
   const blurPenalty = candidate.revertedOnBlur ? -25 : 0;
+  const tokenRemovePenalty = a.token_remove && !REMOVE_GOAL_RE.test(goalLower) ? -45 : 0;
   const mediaPenalty = a.media && !MEDIA_GOAL_RE.test(goalLower) ? -12 : 0;
   const extPenalty =
     a.ext && !goalLower.includes(String(a.ext).toLowerCase()) && !EXTERNAL_GOAL_RE.test(goalLower) ? -6 : 0;
@@ -204,6 +207,7 @@ function candidatePriority(
     structuralBoost +
     zoneBoost +
     blurPenalty +
+    tokenRemovePenalty +
     mediaPenalty +
     extPenalty +
     viewportBias

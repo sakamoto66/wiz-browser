@@ -4,6 +4,21 @@ import type { LastActionDiff } from "../core/types.ts";
 import { CycleMemory } from "./cycles.ts";
 import type { ScanMode } from "./goal-intent.ts";
 
+const SORT_URL_PARAMS = new Set(["product_list_dir", "product_list_order", "dir", "sort", "order"]);
+const SORT_DIR_SIG_RE = /^click:set (ascending|descending) direction$/i;
+
+function sortBaseUrl(url: string): string {
+  try {
+    const parsed = new URL(url);
+    for (const key of [...parsed.searchParams.keys()]) {
+      if (SORT_URL_PARAMS.has(key.toLowerCase())) parsed.searchParams.delete(key);
+    }
+    return parsed.href;
+  } catch {
+    return url.split("?")[0] ?? url;
+  }
+}
+
 /** Tracks per-attempt progress, state-scoped no-effect memory and blur reverts. */
 export class AgentState {
   readonly noEffectCount = new Map<string, number>();
@@ -32,6 +47,7 @@ export class AgentState {
   drilldownDone = false;
   readonly drilldownCheckedUrls = new Set<string>();
   readonly sortDeferCount = new Map<string, number>();
+  readonly sortDirClicks = new Map<string, number>();
   visualIntent?: { needsVisual: boolean; visualQuestion: boolean };
   visualDoneRejects = 0;
   auxVisionCalls = 0;
@@ -67,6 +83,10 @@ export class AgentState {
     if (kind === "click") {
       const clickKey = `${url}|${sig}`;
       this.clickedOnce.set(clickKey, (this.clickedOnce.get(clickKey) ?? 0) + 1);
+      if (SORT_DIR_SIG_RE.test(sig)) {
+        const base = sortBaseUrl(url);
+        this.sortDirClicks.set(base, (this.sortDirClicks.get(base) ?? 0) + 1);
+      }
       const inPlaceTextUpdate =
         (diff.domChanged ?? diff.pageChanged) &&
         diff.urlChanged === false &&
@@ -76,6 +96,10 @@ export class AgentState {
         diff.disappearedSigs?.length === 0;
       if (inPlaceTextUpdate) this.inPlaceRepeatable.add(clickKey);
     }
+  }
+
+  sortToggleCount(url: string): number {
+    return this.sortDirClicks.get(sortBaseUrl(url)) ?? 0;
   }
 
   /** A control not to press again: it led to a sign-in wall, or was pressed as often as the goal asks. */

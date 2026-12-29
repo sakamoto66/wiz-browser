@@ -7,6 +7,12 @@
 import type { ActionCandidate, ArbiterDecision, PerceptionResult, Plan, StepFacts } from "../core/types.ts";
 import { otherItem, unrequestedChange } from "./goal-intent.ts";
 
+const REMOVE_GOAL_RE = /\b(remove|delete|clear|unassign|revoke|deselect|drop|kick)\b|削除|解除/i;
+const AVATAR_REMOVE_RE = /^avatar\b[\s\S]*\b(?:close|remove|delete)\s*$/i;
+const ASC_GOAL_RE = /\b(ascending|lowest|cheapest|least expensive)\b|最安/i;
+const DESC_GOAL_RE = /\b(descending|highest|most expensive|most recent|newest|latest)\b|最高|最新/i;
+const SORT_DIR_LABEL_RE = /set (ascending|descending) direction/i;
+
 /** Lightweight state view so arbiter.ts compiles independently of AgentState implementation. */
 export interface ArbiterStateView {
   valueCache: ReadonlyMap<string, string>;
@@ -18,6 +24,7 @@ export interface ArbiterStateView {
   pressCounts?: ReadonlyMap<string, number>;
   presses?: ReadonlyMap<string, number>;
   cycles: { readonly vetoed: ReadonlySet<string> };
+  sortToggleCount?: (url: string) => number;
   searchBoxFilled: boolean;
   searchSubmitted: boolean;
 }
@@ -88,6 +95,9 @@ function adjustedScore(
   // Never press more often than the goal asks: a press is not undone.
   if (kind === "click" && asked && made >= asked) score -= 8.0;
   if (kind === "click" && (unrequestedChange(label, goal) || otherItem(label, goal))) score -= 8.0;
+  if (kind === "click" && (raw.token_remove || AVATAR_REMOVE_RE.test(label.trim())) && !REMOVE_GOAL_RE.test(goal)) {
+    score -= 8.0;
+  }
 
   const dest = perception.destructive.get(candidate.key) ?? 0;
   if (options.doNotSubmit && (dest >= 0.5 || (kind === "click" && /^(submit|send)$/i.test(label.trim())))) {
@@ -118,6 +128,13 @@ function adjustedScore(
     if (/^view\b|^open\b/i.test(label)) score -= 3.0;
   }
   if (facts.needsAscendingToggle && /set ascending direction/i.test(label)) score += 2.5;
+  if (kind === "click" && SORT_DIR_LABEL_RE.test(label)) {
+    const wantsAsc = ASC_GOAL_RE.test(goal);
+    const wantsDesc = DESC_GOAL_RE.test(goal);
+    if (/set descending direction/i.test(label) && wantsAsc && !wantsDesc) score -= 4.0;
+    else if (/set ascending direction/i.test(label) && wantsDesc && !wantsAsc) score -= 4.0;
+    if ((state.sortToggleCount?.(pageUrl) ?? 0) >= 2) score -= 5.0;
+  }
   if (facts.numericTarget && !facts.numericTarget.targetReached && /save|place order|confirm/i.test(label)) {
     score -= 3.5;
   }
@@ -129,7 +146,10 @@ function adjustedScore(
     /\+|increase|decrease|next|prev|scroll/i.test(candidate.summary) ||
     Boolean(state.inPlaceRepeatable?.has(clickKey));
   if (!isRepeatable && !counting && kind === "click" && raw.role !== "checkbox") {
-    if ((state.clickedOnce.get(clickKey) ?? 0) >= 1 && !hasEmptyFill) score -= 1.8;
+    const clicks = state.clickedOnce.get(clickKey) ?? 0;
+    const isOpenField = /^Open\s+/.test(label);
+    if (clicks >= 1 && (!hasEmptyFill || isOpenField)) score -= 1.8 * clicks;
+    else if (clicks >= 2) score -= 2.5 * (clicks - 1);
   }
   return score;
 }

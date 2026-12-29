@@ -7,6 +7,7 @@
 
 import type { Driver } from "../browser/driver.ts";
 import type { Action } from "../core/types.ts";
+import { nextControlExpression } from "../scans/drilldown/next-control.ts";
 import { tableFile } from "../scans/drilldown/table-file.ts";
 import type { FieldJudge, LinkChooser } from "../scans/drilldown/types.ts";
 import { type DrilldownResult, drilldownScan } from "../scans/drilldown.ts";
@@ -40,15 +41,17 @@ async function planAuxDrilldown(
   pageUrl: string,
   sampleRows: string[],
   totalRows: number,
+  hasMorePages: boolean,
   options: AuxOptions = {},
 ): Promise<DrilldownPlan | null> {
   const instructions = [
-    "You decide whether a browser agent on a list/search/orders page should run read-only list-to-detail drilldown (visiting each row's detail page via GET and extracting fields/tables).",
+    "You decide whether a browser agent on a list/search/orders page should run read-only list-to-detail drilldown (collecting all paginated rows first, filtering, then visiting each matched row's detail page via GET).",
     'Respond ONLY with JSON: {"should_drilldown":boolean,"reason":"short","row_filter_criteria":string|null,"fields":string[]|null,"max_items":number,"after":"answer"|"navigate_best"|"extract_and_continue"}',
     "Rules:",
     "- Set should_drilldown=true ONLY when answering/completing the goal requires details that are NOT shown in sample_rows and live across multiple items' detail pages (e.g. product capacity/specs/reviews across search results, order items/totals/dates across orders).",
     "- Set should_drilldown=false if this is a homepage/category menu, if 1 obvious item can be clicked directly, if sample_rows already contain everything needed, if the goal asks to edit/update/submit/add a comment on one specific item already identifiable in sample_rows (or on sub-tabs of an open detail page), or if the goal only asks to navigate to / view / open a list or overview page that is already open.",
-    "- row_filter_criteria: keep broad so valid candidates whose specs live on detail pages are NOT excluded; use null when total_rows <= 20 unless obvious disqualifiers exist (e.g. exclude Canceled orders or wrong year).",
+    "- row_filter_criteria: when rows span multiple pages or have obvious disqualifiers (e.g. wrong status/year/month visible in SAMPLE_ROWS), write an inclusive filter matching the exact date/status format shown in SAMPLE_ROWS (e.g. 'Status is Canceled and date in April 2022 such as 4/*/22 or 04/*/2022'); keep it broad so valid candidates whose specs live only on detail pages are NOT excluded; use null only when all rows across pages should be visited.",
+    "- max_items: between 5 and 60. When HAS_MORE_PAGES is true and after='answer' aggregates across all matching rows (orders/counts/totals), set max_items high enough (e.g. 50-60) so matches on later pages are not truncated.",
     "- fields: 2-6 short field names to extract if specific attributes are needed, else null (extracts all fields + tables).",
     '- after="answer" for retrieve/count/sum/list goals; "navigate_best" to open the single best item page; "extract_and_continue" when extracted facts are needed for a later form/action.',
     "No markdown or code fences.",
@@ -57,7 +60,8 @@ async function planAuxDrilldown(
     `GOAL:\n${run.plan.goal}`,
     `URL:\n${pageUrl}`,
     `TITLE:\n${String(run.page.title ?? "")}`,
-    `TOTAL_ROWS: ${totalRows}`,
+    `TOTAL_ROWS_ON_PAGE: ${totalRows}`,
+    `HAS_MORE_PAGES: ${hasMorePages}`,
     `SAMPLE_ROWS:\n${sampleRows.map((r, i) => `${i + 1}. ${r}`).join("\n")}`,
   ].join("\n\n");
   const raw = await callAuxLlm("aux_drilldown_plan", instructions, input, run.recorder, {
@@ -73,10 +77,11 @@ async function planAuxDrilldown(
   const fields = Array.isArray(p.fields)
     ? p.fields.filter((f): f is string => typeof f === "string" && Boolean(f.trim())).slice(0, 8)
     : null;
+  const defaultMax = hasMorePages && after === "answer" ? 50 : 25;
   const maxItems =
     typeof p.max_items === "number" && Number.isFinite(p.max_items)
-      ? Math.max(5, Math.min(25, Math.round(p.max_items)))
-      : 20;
+      ? Math.max(5, Math.min(60, Math.round(p.max_items)))
+      : defaultMax;
   return {
     shouldDrilldown: Boolean(p.should_drilldown),
     reason: typeof p.reason === "string" ? p.reason.slice(0, 200) : "",
@@ -166,11 +171,14 @@ export async function runAuxAutoDrilldown(
   if (rows.length < 2) return null;
 
   state.drilldownCheckedUrls.add(checkKey);
+  const nextCtrl = await browser.evaluate(nextControlExpression()).catch(() => null);
+  const hasMorePages = Boolean(nextCtrl && typeof (nextCtrl as { name?: unknown }).name === "string");
   const ddPlan = await planAuxDrilldown(
     run,
     pageUrl,
     rows.slice(0, 8).map((r) => r.row.slice(0, 220)),
     rows.length,
+    hasMorePages,
     auxOptions,
   );
   run.throwIfAborted();

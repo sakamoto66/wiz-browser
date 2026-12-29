@@ -286,7 +286,8 @@ export async function extractDomFacts(options: ExtractDomFactsOptions): Promise<
     !state.reviewsScanned &&
     candidates.some((c) => c.raw.kind === "click" && /\breviews?\b/i.test(String(c.raw.label ?? "")));
   const needsAscendingToggle =
-    /\b(ascending|lowest|cheapest)\b/i.test(goal) &&
+    /\b(ascending|lowest|cheapest|least expensive)\b/i.test(goal) &&
+    state.sortToggleCount(String(page.url ?? "")) < 2 &&
     candidates.some((c) => /set ascending direction/i.test(String(c.raw.label ?? "")));
 
   return {

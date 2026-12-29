@@ -1,6 +1,6 @@
 (view, C, dom, el, reg) => {
   const { walkDeep, queryAllDeep, closestDeep } = dom;
-  const { isVisible, accessibleName, roleOf, where, squash } = el;
+  const { isVisible, isVisuallyHidden, accessibleName, roleOf, where, squash } = el;
   const { regionOf, decide, readable } = reg;
 
   const intersectsViewport = (rect) =>
@@ -21,7 +21,10 @@
       const parent = node.parentElement;
       if (!value || !parent) continue;
       if (!visibleParents.has(parent)) {
-        visibleParents.set(parent, !parent.closest(C.NON_CONTENT_SELECTOR) && isVisible(parent));
+        visibleParents.set(
+          parent,
+          !parent.closest(C.NON_CONTENT_SELECTOR) && isVisible(parent) && !isVisuallyHidden?.(parent),
+        );
       }
       if (!visibleParents.get(parent)) continue;
       range.selectNodeContents(node);

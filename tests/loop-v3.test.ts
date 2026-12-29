@@ -57,6 +57,42 @@ describe("blur-verify & intoView", () => {
     );
     expect(pwdRes.reverted).toBe(false);
     expect(evalSpy).not.toHaveBeenCalled();
+
+    // Code editor virtual textarea -> skipped without blur evaluation
+    const editor: Action = {
+      id: "ed",
+      kind: "fill",
+      node: 4,
+      role: "textbox",
+      label: "Editor content",
+      value: "",
+      code_editor: true,
+    };
+    const editorEvalSpy = vi.fn();
+    const editorRes = await blurVerifyAfterFill(
+      {
+        evaluate: editorEvalSpy,
+        observe: async () => ({ url: "u", actions: [{ ...editor, value: "line fragment" }] }),
+      },
+      editor,
+      "full multi-line file content",
+      4,
+    );
+    expect(editorRes.reverted).toBe(false);
+    expect(editorEvalSpy).not.toHaveBeenCalled();
+
+    // Non-input element where LEAVE_AND_BLUR_JS returns "none" (e.g. textarea / contenteditable) -> not treated as blur-reverted
+    const textarea: Action = { id: "ta", kind: "fill", node: 5, role: "textbox", label: "Notes", value: "" };
+    const noneRes = await blurVerifyAfterFill(
+      {
+        evaluate: async () => "none",
+        observe: async () => ({ url: "u", actions: [{ ...textarea, value: "partial" }] }),
+      },
+      textarea,
+      "full notes",
+      5,
+    );
+    expect(noneRes.reverted).toBe(false);
   });
 
   test("intoView reveals offscreen target and throws StalePage if target is missing after reveal", async () => {

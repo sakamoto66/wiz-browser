@@ -43,16 +43,18 @@ export const STATUS = `(() => {
   const kind = http >= 400 ? 'error' : signs.length ? 'check' : any('input[type="password"]') ? 'sign_in'
     : any('dialog[open],[role="dialog"],[role="alertdialog"],[aria-modal="true"]') ? 'dialog' : 'ready';
   const count = selector => [...document.querySelectorAll(selector)].filter(shown).length;
+  const canvases = [...document.querySelectorAll('canvas')].filter(e => shown(e) && !e.closest('.monaco-editor,.ace_editor,.CodeMirror')).length;
   const framed = [...document.querySelectorAll('iframe,frame')].filter(e => { const r=e.getBoundingClientRect(); return r.width>=${MIN_FRAME_SIDE} && r.height>=${MIN_FRAME_SIDE} && getComputedStyle(e).visibility !== 'hidden'; }).length;
-  const unseen = {frames: framed, canvases: count('canvas'), objects: count('object,embed')};
+  const unseen = {frames: framed, canvases, objects: count('object,embed')};
   return {kind, ...(http ? {http_status: http} : {}), ...(signs.length ? {signs} : {}), unseen};
 })()`;
 
 export const UNSEEN = `(() => {
   const shown = e => { const r=e.getBoundingClientRect(); return r.width>0 && r.height>0; };
   const count = selector => [...document.querySelectorAll(selector)].filter(shown).length;
+  const canvases = [...document.querySelectorAll('canvas')].filter(e => shown(e) && !e.closest('.monaco-editor,.ace_editor,.CodeMirror')).length;
   const framed = [...document.querySelectorAll('iframe,frame')].filter(e => { const r=e.getBoundingClientRect(); return r.width>=${MIN_FRAME_SIDE} && r.height>=${MIN_FRAME_SIDE}; }).length;
-  return {frames: framed, canvases: count('canvas'), objects: count('object,embed')};
+  return {frames: framed, canvases, objects: count('object,embed')};
 })()`;
 
 /** Full rendered body text, used to detect revisited pages during paginated scans regardless of scroll offset. */

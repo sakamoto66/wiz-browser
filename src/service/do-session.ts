@@ -286,6 +286,12 @@ export function recordHostLesson(state: session.State, input: DoInput): void {
 }
 
 export function applySessionUpdates(state: session.State, input: DoInput): void {
+  const currentMode: SessionMode = state.read_only ? "read_only" : "normal";
+  if (input.mode && input.mode !== currentMode) {
+    throw new CliExit(
+      `Cannot change session mode from "${currentMode}" to "${input.mode}" on an existing session. Close this session and start a new session with mode: "${input.mode}".`,
+    );
+  }
   const plan: Plan = state.plan;
   if (input.values) plan.values = mergeValues(plan.values ?? [], valuesFromRecord(input.values));
   if (input.files) {

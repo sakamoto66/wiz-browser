@@ -14,7 +14,8 @@
   const { regions, pageRegion, regionOf, actionRegions, viewing, decide, positionOf } = reg;
   const { beyond } = actMod;
 
-  const actions = actMod.collectActions();
+  const rawActions = actMod.collectActions();
+  const { actions, activeDialogs } = actMod.scopeToActiveDialogs(rawActions);
   const scrollActions = scrolls.collect();
   const nestedScrollPositions = [
     ...new Map(scrollActions.map((action) => [action.scroll_id, action.target_state.scrollTop])),
@@ -84,6 +85,11 @@
         (a, b) =>
           decide(actionRegions.get(a.action)).order - decide(actionRegions.get(b.action)).order || a.index - b.index,
       )
+      .map(({ action }) => action);
+  } else if (activeDialogs.length) {
+    chosen = actions
+      .map((action, index) => ({ action, index, order: decide(actionRegions.get(action)).order }))
+      .sort((a, b) => a.order - b.order || a.index - b.index)
       .map(({ action }) => action);
   }
   chosen = actMod.takeCapped(chosen, C.MAX_ACTIONS, (action) => action);

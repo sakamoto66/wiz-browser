@@ -1038,7 +1038,7 @@ describe("research/webarena CLI integration", () => {
     expect(repMd.code).toBe(0);
     expect(repMd.out).toContain("verify() (WebArena eval)");
     expect(repMd.out).toContain("**1 / 1** (100.0%)");
-    expect(repMd.out).toContain("| 101 | `done` | `NAVIGATE` | `SUCCESS` | 1 | `1` (success) |");
+    expect(repMd.out).toContain("| 101 | `unseen` | `done` | `NAVIGATE` | `SUCCESS` | 1 | `1` (success) |");
     expect(repMd.out).not.toContain("DO_NOT_LEAK");
 
     const repJson = await wa("report", "--out-dir", outDir, "--format", "json", "--config", configPath);

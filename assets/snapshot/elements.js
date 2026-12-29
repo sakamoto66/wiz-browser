@@ -29,6 +29,32 @@
     !closestDeep(element, C.HIDDEN_SELECTOR) &&
     element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
 
+  const isSrOnly = (element) => {
+    if (typeof getComputedStyle !== "function" || typeof Element !== "function" || !(element instanceof Element)) {
+      return false;
+    }
+    const style = getComputedStyle(element);
+    if (
+      style.clip === "rect(0px, 0px, 0px, 0px)" ||
+      style.clipPath === "inset(50%)" ||
+      style.clipPath === "inset(100%)"
+    ) {
+      return true;
+    }
+    if (style.overflow === "hidden" && (style.position === "absolute" || style.position === "fixed")) {
+      const rect = element.getBoundingClientRect();
+      if (rect.width <= 1 && rect.height <= 1) return true;
+    }
+    return false;
+  };
+
+  const isVisuallyHidden = (element) => {
+    for (let cur = element; cur instanceof Element && cur.tagName !== "BODY"; cur = flatParent(cur)) {
+      if (isSrOnly(cur)) return true;
+    }
+    return false;
+  };
+
   // `<slot>` and `display:contents` wrappers have no CSS box, so `checkVisibility` is false even when their children are visible.
   const isNameVisible = (element) =>
     isVisible(element) ||
@@ -193,22 +219,24 @@
     if (alt) return alt;
 
     if (!["INPUT", "SELECT", "TEXTAREA"].includes(element.tagName)) {
-      const content = flatChildren(element)
-        .map((child) => {
-          if (child.nodeType === Node.TEXT_NODE) return child.textContent;
-          if (
-            child.nodeType === Node.ELEMENT_NODE &&
-            !NON_CONTENT_TAGS.has(child.tagName) &&
-            child.getAttribute("aria-hidden") !== "true" &&
-            (fromRef || isNameVisible(child))
-          ) {
-            return nameOf(child);
-          }
-          return "";
-        })
-        .filter(Boolean)
-        .join(" ")
-        .trim();
+      const visibleParts = [];
+      const srParts = [];
+      for (const child of flatChildren(element)) {
+        if (child.nodeType === Node.TEXT_NODE) {
+          if (child.textContent.trim()) visibleParts.push(child.textContent);
+        } else if (
+          child.nodeType === Node.ELEMENT_NODE &&
+          !NON_CONTENT_TAGS.has(child.tagName) &&
+          child.getAttribute("aria-hidden") !== "true" &&
+          (fromRef || isNameVisible(child))
+        ) {
+          const part = nameOf(child);
+          if (!part) continue;
+          if (!fromRef && isSrOnly(child)) srParts.push(part);
+          else visibleParts.push(part);
+        }
+      }
+      const content = (visibleParts.length ? visibleParts : srParts).join(" ").trim();
       if (content) return content;
     }
 
@@ -281,6 +309,7 @@
 
   const isClickable = (element) => {
     if (
+      isVisuallyHidden(element) ||
       C.NOT_CLICKABLE_TAGS.includes(element.tagName) ||
       isTableContainer(element) ||
       element.matches(C.INTERACTIVE_SELECTOR)
@@ -329,6 +358,8 @@
     isCodeEditorInput,
     fileTrigger,
     isVisible,
+    isSrOnly,
+    isVisuallyHidden,
     isDisabled,
     accessibleName,
     roleOf,

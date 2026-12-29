@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { chromium } from "playwright-core";
 import { expect, test, vi } from "vitest";
+import { refusal } from "../src/agent/readonly.ts";
 import { stopHar } from "../src/browser/har.ts";
 import { Browser } from "../src/browser/index.ts";
 import { openAttachedBrowser } from "../src/browser/open.ts";
@@ -210,4 +211,41 @@ test("applySessionUpdates enforces and merges allow_domains on an existing sessi
   } as never;
   applySessionUpdates(state, { allow_domains: ["localhost"], restart: true });
   expect((state as { allowed_domains: string[] | null }).allowed_domains).toEqual(["localhost"]);
+});
+
+test("applySessionUpdates rejects switching session mode in place and refusal() explains starting a normal session", () => {
+  const roState = {
+    engine: "chrome",
+    browser: null,
+    plan: { goal: "Browse", values: [], attempt: 1 },
+    max_attempts: 3,
+    read_only: { allow: [] },
+    checks_passed: false,
+    decisions: 0,
+    page: { url: "http://localhost:9999/" },
+  } as never;
+  expect(() => applySessionUpdates(roState, { mode: "read_only" })).not.toThrow();
+  expect(() => applySessionUpdates(roState, { mode: "normal" })).toThrow(
+    /Cannot change session mode from "read_only" to "normal"/,
+  );
+
+  const normalState = {
+    engine: "chrome",
+    browser: null,
+    plan: { goal: "Edit", values: [], attempt: 1 },
+    max_attempts: 3,
+    read_only: null,
+    checks_passed: false,
+    decisions: 0,
+    page: { url: "http://localhost:9999/" },
+  } as never;
+  expect(() => applySessionUpdates(normalState, { mode: "normal" })).not.toThrow();
+  expect(() => applySessionUpdates(normalState, { mode: "read_only" })).toThrow(
+    /Cannot change session mode from "normal" to "read_only"/,
+  );
+
+  expect(refusal({ kind: "click", label: "Create submission", change: "form" }, { allow: [] })).toContain(
+    'mode: "normal"',
+  );
+  expect(refusal({ kind: "upload", label: "Attachment" }, { allow: [] })).toContain('mode: "normal"');
 });

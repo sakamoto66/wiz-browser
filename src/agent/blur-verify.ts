@@ -13,8 +13,17 @@ export const LEAVE_AND_BLUR_JS = `(() => {
   const field = document.activeElement;
   if (!field || field.tagName !== "INPUT") return "none";
   if (!["text", "number", "tel"].includes(field.type) || field.list) return "skip";
-  const popup = ["aria-autocomplete", "aria-haspopup", "aria-controls", "aria-expanded"];
+  const popup = ["aria-autocomplete", "aria-haspopup", "aria-controls", "aria-expanded", "aria-owns", "aria-activedescendant"];
   if (field.getAttribute("role") === "combobox" || popup.some((name) => field.hasAttribute(name))) return "skip";
+  if (field.closest('[role="combobox"],[aria-haspopup],[aria-expanded="true"],[class*="token-selector" i],[class*="autocomplete" i],[class*="typeahead" i],[class*="combobox" i],[class*="select2" i]')) return "skip";
+  const scope = field.closest('.dropdown,.gl-token-selector,dialog,[role="dialog"],form') || field.parentElement?.parentElement;
+  if (scope) {
+    const openMenu = [...scope.querySelectorAll('[role="listbox"],[role="option"],.dropdown-menu.show')].some((el) => {
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== "hidden";
+    });
+    if (openMenu) return "skip";
+  }
   field.blur();
   return "blurred";
 })()`;
@@ -39,7 +48,7 @@ export async function blurVerifyAfterFill(
   typedText: string,
   step: number,
 ): Promise<BlurVerifyResult> {
-  if (isPasswordAction(filledAction)) {
+  if (isPasswordAction(filledAction) || filledAction.code_editor === true) {
     return { reverted: false, page: await actor.observe() };
   }
 
@@ -47,7 +56,7 @@ export async function blurVerifyAfterFill(
   if (blurred && actor.evaluate) {
     try {
       const outcome = await actor.evaluate(LEAVE_AND_BLUR_JS);
-      if (outcome === "skip") blurred = false;
+      if (outcome !== "blurred") blurred = false;
     } catch {
       // Ignore evaluation errors if FILL triggered navigation or closed the element.
     }

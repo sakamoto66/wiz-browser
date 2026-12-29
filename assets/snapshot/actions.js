@@ -1,7 +1,7 @@
 (C, nodes, dom, el, reg, sec) => {
   const { state, nodeId } = nodes;
-  const { walkDeep, closestDeep, flatParent } = dom;
-  const { regionOf, actionRegions } = reg;
+  const { walkDeep, queryAllDeep, closestDeep, flatParent, deepElementFromPoint } = dom;
+  const { regionOf, actionRegions, viewing, decide } = reg;
 
   const centerOf = (rect) => ({ x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 });
   const centerInViewport = (rect) => {
@@ -12,8 +12,56 @@
   // The element has a role and a nonempty box.
   const isTarget = (element, role, rect) => {
     if (!role || rect.width <= 0 || rect.height <= 0) return false;
+    if (el.isVisuallyHidden?.(element) && rect.width <= 1 && rect.height <= 1) return false;
     // A grid cell that holds a button is acted on through the button.
     return !(role === "gridcell" && element.querySelector('button,[role="button"]'));
+  };
+
+  const TOKEN_CLOSE_CLASS_RE =
+    /(?:^|[\s_-])(?:token|chip|tag|pill|choice)[_-]?(?:close|remove|delete)\b|select2-selection__choice__remove/i;
+  const TOKEN_CONTAINER_SELECTOR =
+    '.gl-token,.select2-selection__choice,[class*="gl-token"],[class*="token-item" i],[class*="chip" i],[class*="tag-item" i]';
+  const AVATAR_CLOSE_RE = /^avatar\s+(.+?)\s+(?:close|remove|delete)$/i;
+  const CLOSE_ONLY_RE = /^(?:close|remove|delete|×|✕|✖|x)$/i;
+  const TRAILING_CLOSE_RE = /\s+(?:close|remove|delete|×|✕|✖)$/i;
+  const NON_CHIP_CONTAINER_SELECTOR =
+    'dialog,[role="dialog"],[role="alertdialog"],[aria-modal="true"],.modal,.alert,.toast,.banner';
+
+  const tokenRemoveLabel = (element, role, rawLabel) => {
+    if (["textbox", "searchbox", "spinbutton", "combobox"].includes(role)) return null;
+    const flat = el.squash(rawLabel, 120);
+    const avatarMatch = AVATAR_CLOSE_RE.exec(flat);
+    if (avatarMatch) return `Remove selected: ${avatarMatch[1].trim()}`;
+
+    const cls = typeof element.className === "string" ? element.className : "";
+    const testId = element.getAttribute("data-testid") || "";
+    const isExplicitClose = TOKEN_CLOSE_CLASS_RE.test(cls) || TOKEN_CLOSE_CLASS_RE.test(testId);
+    const parentEl = flatParent(element);
+    const parentChip = parentEl instanceof Element ? closestDeep(parentEl, TOKEN_CONTAINER_SELECTOR) : null;
+    const validParentChip = parentChip && !parentChip.matches(NON_CHIP_CONTAINER_SELECTOR);
+
+    if (isExplicitClose || (validParentChip && CLOSE_ONLY_RE.test(flat))) {
+      const container = validParentChip ? parentChip : element.parentElement;
+      const rawChipText = container ? el.squash(el.accessibleName(container), 100) : "";
+      const cleaned = rawChipText
+        .replace(/^avatar\s+/i, "")
+        .replace(TRAILING_CLOSE_RE, "")
+        .trim();
+      return cleaned ? `Remove selected: ${cleaned}` : "Remove selected item";
+    }
+    const selfChip = element.matches(TOKEN_CONTAINER_SELECTOR) && !element.matches(NON_CHIP_CONTAINER_SELECTOR);
+    if (
+      selfChip &&
+      TRAILING_CLOSE_RE.test(flat) &&
+      element.querySelector('[aria-label="Close" i],[aria-label="Remove" i],[class*="close" i],[class*="remove" i]')
+    ) {
+      const cleaned = flat
+        .replace(/^avatar\s+/i, "")
+        .replace(TRAILING_CLOSE_RE, "")
+        .trim();
+      if (cleaned) return `Remove selected: ${cleaned}`;
+    }
+    return null;
   };
 
   // What a read-only session needs to refuse: non-GET form submits (including methodless JS forms with no action
@@ -54,12 +102,16 @@
   };
 
   const baseAction = (element, role, rect) => {
+    const rawLabel = el.accessibleName(element) || role;
+    const chipRemove = tokenRemoveLabel(element, role, rawLabel);
     const base = {
       node: nodeId(element),
       role,
-      label: el.accessibleName(element) || role,
+      label: chipRemove || rawLabel,
       rect: { x: rect.x, y: rect.y, w: rect.width, h: rect.height },
     };
+    if (chipRemove) base.token_remove = true;
+    if (el.isCodeEditorInput(element)) base.code_editor = true;
     const dest = linkDestHint(element);
     if (dest?.ext) base.ext = dest.ext;
     if (dest?.media) base.media = dest.media;
@@ -299,5 +351,93 @@
     return out;
   };
 
-  return { collectActions, attachDuplicateContexts, takeCapped, beyond };
+  const DIALOG_SELECTOR = 'dialog[open],[role="dialog"],[role="alertdialog"],[aria-modal="true"]';
+  const safeMatchesModal = (d) => {
+    try {
+      return d.tagName === "DIALOG" && d.matches(":modal");
+    } catch {
+      return false;
+    }
+  };
+  const isBackdropLayer = (elNode) => {
+    for (let cur = elNode; cur instanceof Element && cur.tagName !== "BODY"; cur = flatParent(cur)) {
+      if (getComputedStyle(cur).position === "fixed") {
+        const r = cur.getBoundingClientRect();
+        if (r.width >= innerWidth * 0.7 && r.height >= innerHeight * 0.7) return true;
+      }
+    }
+    return false;
+  };
+
+  const scopeToActiveDialogs = (actions) => {
+    const openDialogs = queryAllDeep(DIALOG_SELECTOR).filter(
+      (d) => el.isVisible(d) && el.boxOf(d) && (!viewing || decide(regionOf(d)).view !== "skip"),
+    );
+    if (!openDialogs.length) return { actions, activeDialogs: [] };
+
+    const actionDialogOf = (action) => {
+      const element = state.nodes.get(action.node);
+      if (!element) return null;
+      return (
+        openDialogs.find((d) => d === element || d.contains(element) || closestDeep(element, DIALOG_SELECTOR) === d) ||
+        null
+      );
+    };
+
+    const withActions = new Set();
+    for (const a of actions) {
+      const d = actionDialogOf(a);
+      if (d) withActions.add(d);
+    }
+    for (const entry of beyond) {
+      const d = actionDialogOf(entry.action);
+      if (d) withActions.add(d);
+    }
+    const activeDialogs = openDialogs.filter((d) => withActions.has(d));
+    if (!activeDialogs.length) return { actions, activeDialogs: [] };
+
+    const inActive = (action) => {
+      const d = actionDialogOf(action);
+      return Boolean(d && withActions.has(d));
+    };
+
+    const hasModal =
+      activeDialogs.some((d) => {
+        if (d.getAttribute("aria-modal") === "true" || safeMatchesModal(d)) return true;
+        if (getComputedStyle(d).position === "fixed") {
+          const r = d.getBoundingClientRect();
+          if (r.width * r.height >= innerWidth * innerHeight * 0.5) return true;
+        }
+        return false;
+      }) ||
+      [
+        [4, 4],
+        [innerWidth - 5, 4],
+        [4, innerHeight - 5],
+        [innerWidth - 5, innerHeight - 5],
+      ].some(([x, y]) => {
+        const top = deepElementFromPoint(x, y);
+        return Boolean(top && (activeDialogs.some((d) => d.contains(top)) || isBackdropLayer(top)));
+      });
+
+    if (hasModal) {
+      const keptBeyond = beyond.filter((entry) => inActive(entry.action));
+      beyond.length = 0;
+      beyond.push(...keptBeyond);
+      const modalActions = actions.filter(inActive);
+      return { actions: modalActions, activeDialogs };
+    }
+
+    // Non-modal dialog with actions: drop only background viewport controls physically occluded by the dialog.
+    const visibleActions = actions.filter((action) => {
+      if (inActive(action)) return true;
+      const { x, y } = centerOf(action.rect);
+      const top = deepElementFromPoint(x, y);
+      if (!top) return true;
+      return !activeDialogs.some((d) => d.contains(top));
+    });
+    return { actions: visibleActions, activeDialogs };
+  };
+
+  return { collectActions, scopeToActiveDialogs, attachDuplicateContexts, takeCapped, beyond };
 };

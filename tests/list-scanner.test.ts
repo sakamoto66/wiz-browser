@@ -180,4 +180,76 @@ describe("drilldownScan row filtering via RowFilter.scoreNoul", () => {
     expect(result.matched).toBe(2);
     expect(result.items.map((i) => i.url)).toEqual(["https://example.test/tuff", "https://example.test/flax"]);
   });
+
+  test("collects all paginated rows before filtering so a higher-scoring match on a later page wins under maxItems", async () => {
+    let at = "https://example.test/orders";
+    let pageNum = 1;
+    const browser = {
+      observe: async () => makePage({ url: at }),
+      goto: async (url: string) => {
+        at = url;
+      },
+      evaluate: async () => {
+        if (at === "https://example.test/orders") {
+          return pageNum === 1
+            ? [
+                {
+                  row: "Order #101 03/10/22 Complete",
+                  links: [{ href: "https://example.test/order/101", name: "View", at: "a:1" }],
+                },
+              ]
+            : [
+                {
+                  row: "Order #205 04/12/22 Canceled",
+                  links: [{ href: "https://example.test/order/205", name: "View", at: "a:1" }],
+                },
+              ];
+        }
+        return { url: at, title: at.split("/").pop(), fields: { total: "$42.00" } };
+      },
+    } as unknown as Driver;
+
+    const loadMore = vi.fn(async (p: Page) => {
+      if (pageNum > 1) return null;
+      pageNum = 2;
+      return p;
+    });
+
+    const rowFilter = {
+      calls: [],
+      scoreNoul: vi.fn(async (_state: Record<string, unknown>, items: { key: string; instructions: unknown }[]) => {
+        const scores = new Map<string, number>();
+        for (const item of items) {
+          const rowText = String((item.instructions as { row?: string }).row ?? "");
+          scores.set(item.key, rowText.includes("04/12/22") ? 0.95 : 0.4);
+        }
+        return scores;
+      }),
+    };
+
+    const recorder = new Recorder(join(tmpPath(), "run-rank.jsonl"));
+    const result = await drilldownScan(
+      browser,
+      rowFilter,
+      { goal: "Find April 2022 canceled order total", values: [], attempt: 1 },
+      {
+        match: "April 2022 Canceled",
+        maxItems: 1,
+        minMatchScore: 0.35,
+        loadMore,
+        linkChooser: {
+          calls: [],
+          detailLink: async (_row, links) => ({ key: links[0].key, noul: 0.95 }),
+        },
+      },
+      recorder,
+    );
+    recorder.close();
+
+    expect(result.seen).toBe(2);
+    expect(result.matched).toBe(2);
+    expect(result.truncated).toBe(true);
+    expect(result.items.map((i) => i.url)).toEqual(["https://example.test/order/205"]);
+    expect(rowFilter.scoreNoul).toHaveBeenCalledTimes(1);
+  });
 });

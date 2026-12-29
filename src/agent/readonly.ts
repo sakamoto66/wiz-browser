@@ -28,9 +28,13 @@ const normalize = (text: string) => text.replace(/\s+/g, " ").trim().toLowerCase
 /** Why a read-only session refuses this action; null when it may run. */
 export function refusal(action: Action, readOnly: ReadOnly): string | null {
   const name = quote(action.label);
-  if (action.kind === "upload") return `${name} attaches a file`;
+  if (action.kind === "upload") {
+    return `${name} attaches a file; close this read-only session and start a new session with mode: "normal" to upload`;
+  }
   if (PASSIVE_KINDS.has(action.kind)) return null;
-  if (action.change === "form") return `${name} submits a form that is not a plain GET`;
+  if (action.change === "form") {
+    return `${name} submits a form that is not a plain GET; close this read-only session and start a new session with mode: "normal" to submit`;
+  }
   if (action.change === "control") {
     const allowed = readOnly.allow.map(normalize);
     const label = normalize(String(action.label));

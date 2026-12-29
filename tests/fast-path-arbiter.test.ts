@@ -3,7 +3,7 @@
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { decideWithArbiter } from "../src/agent/arbiter.ts";
-import { buildAllUsableCandidates } from "../src/agent/facts/candidates.ts";
+import { buildAllUsableCandidates, selectBalancedCandidates } from "../src/agent/facts/candidates.ts";
 import { extractDomFacts } from "../src/agent/facts/dom-facts.ts";
 import { evaluateFastPath } from "../src/agent/fast-path.ts";
 import { type Actor, GOAL_REPORTED, NEEDS_HUMAN, READ_ONLY } from "../src/agent/outcomes.ts";
@@ -414,5 +414,159 @@ describe("Layer 3b decideWithArbiter", () => {
         { goal: "g", values: [] },
       ).kind,
     ).toBe("decline");
+  });
+
+  test("vetoes selected token-chip remove controls unless goal asks to remove, and stops repeated Open/toggle/sort oscillation", async () => {
+    // 1. Selected chip remove button (token_remove) is deprioritized and vetoed for invite/add goals, allowed for remove goals
+    const chipActions: Action[] = [
+      { id: "chip", kind: "click", node: 1, role: "button", label: "Remove selected: yjlou", token_remove: true },
+      { id: "invite", kind: "click", node: 2, role: "button", label: "Invite" },
+    ];
+    const inviteCands = buildAllUsableCandidates(chipActions, "Invite yjlou as Developer");
+    expect(inviteCands[0]?.summary).toContain("SELECTED_CHIP_REMOVE");
+    const rankedInvite = selectBalancedCandidates(inviteCands, "Invite yjlou as Developer", 10);
+    expect(rankedInvite[0]?.raw.id).toBe("invite");
+
+    const chipKey = inviteCands.find((c) => c.raw.id === "chip")?.key ?? "";
+    const inviteKey = inviteCands.find((c) => c.raw.id === "invite")?.key ?? "";
+    const chipPerception: PerceptionResult = {
+      goalDone: 0,
+      hasBlocker: 0,
+      scores: new Map([
+        [chipKey, 4.0],
+        [inviteKey, 1.5],
+      ]),
+      destructive: new Map(),
+      fillValue: null,
+      confidence: 0.9,
+    };
+    expect(
+      decideWithArbiter(chipPerception, baseFacts, inviteCands, new AgentState(), {
+        goal: "Invite yjlou as Developer",
+        values: [],
+      }).candidate?.raw.id,
+    ).toBe("invite");
+    expect(
+      decideWithArbiter(chipPerception, baseFacts, inviteCands, new AgentState(), {
+        goal: "Remove yjlou from the invite list",
+        values: [],
+      }).candidate?.raw.id,
+    ).toBe("chip");
+
+    // 2. Repeated "Show / Hide Editor" & "Open ..." clicks are penalized even when empty form fields exist
+    const formActions: Action[] = [
+      { id: "empty", kind: "fill", node: 1, role: "textbox", label: "SKU", value: "" },
+      { id: "open", kind: "click", node: 2, role: "textbox", label: "Open Username or email address" },
+      { id: "toggle", kind: "click", node: 3, role: "button", label: "Show / Hide Editor" },
+      { id: "save", kind: "click", node: 4, role: "button", label: "Save" },
+    ];
+    const formCands = buildAllUsableCandidates(formActions, "Update product and save");
+    const byId = (id: string) => formCands.find((c) => c.raw.id === id)?.key ?? "";
+    const formState = new AgentState();
+    formState.noteStepDiff("https://admin.test/edit", "click:Open Username or email address", "click", {
+      pageChanged: true,
+      newlyAppearedSigs: ["click:x"],
+    });
+    formState.noteStepDiff("https://admin.test/edit", "click:Show / Hide Editor", "click", {
+      pageChanged: true,
+      newlyAppearedSigs: ["click:a"],
+    });
+    formState.noteStepDiff("https://admin.test/edit", "click:Show / Hide Editor", "click", {
+      pageChanged: true,
+      newlyAppearedSigs: ["click:b"],
+    });
+    const formDec = decideWithArbiter(
+      {
+        goalDone: 0,
+        hasBlocker: 0,
+        scores: new Map([
+          [byId("open"), 3.0],
+          [byId("toggle"), 3.2],
+          [byId("save"), 2.0],
+        ]),
+        destructive: new Map(),
+        fillValue: null,
+        confidence: 0.9,
+      },
+      baseFacts,
+      formCands,
+      formState,
+      { goal: "Update product and save", values: [] },
+      { pageUrl: "https://admin.test/edit", allActions: formActions },
+    );
+    expect(formDec.candidate?.raw.id).toBe("save");
+
+    // 3. Opposite sort direction penalty and 2-toggle oscillation cap across sort query params
+    const sortActions: Action[] = [
+      { id: "desc", kind: "click", node: 1, role: "link", label: "Set Descending Direction" },
+      { id: "asc", kind: "click", node: 2, role: "link", label: "Set Ascending Direction" },
+      { id: "item", kind: "click", node: 3, role: "link", label: "Cheapest Adapter" },
+    ];
+    const sortCands = buildAllUsableCandidates(sortActions, "Find the least expensive adapter");
+    const sId = (id: string) => sortCands.find((c) => c.raw.id === id)?.key ?? "";
+    const sortState = new AgentState();
+    // Goal asks for least expensive -> Set Descending Direction is penalized (-4.0)
+    const d1 = decideWithArbiter(
+      {
+        goalDone: 0,
+        hasBlocker: 0,
+        scores: new Map([
+          [sId("desc"), 3.5],
+          [sId("item"), 2.0],
+        ]),
+        destructive: new Map(),
+        fillValue: null,
+        confidence: 0.9,
+      },
+      baseFacts,
+      sortCands,
+      sortState,
+      { goal: "Find the least expensive adapter", values: [] },
+      { pageUrl: "https://shop.test/cat?product_list_order=price" },
+    );
+    expect(d1.candidate?.raw.id).toBe("item");
+
+    // After 2 sort-direction toggles across ?product_list_dir=desc / asc, needsAscendingToggle turns off and further toggling is vetoed
+    sortState.noteStepDiff(
+      "https://shop.test/cat?product_list_order=price",
+      "click:Set Descending Direction",
+      "click",
+      {
+        pageChanged: true,
+        newlyAppearedSigs: [],
+      },
+    );
+    sortState.noteStepDiff(
+      "https://shop.test/cat?product_list_order=price&product_list_dir=desc",
+      "click:Set Ascending Direction",
+      "click",
+      { pageChanged: true, newlyAppearedSigs: [] },
+    );
+    const sortFacts = await extractDomFacts({
+      page: { url: "https://shop.test/cat?product_list_order=price&product_list_dir=desc", actions: sortActions },
+      goal: "Find the least expensive adapter",
+      candidates: sortCands,
+      state: sortState,
+    });
+    expect(sortFacts.needsAscendingToggle).toBeUndefined();
+    const d2 = decideWithArbiter(
+      {
+        goalDone: 0,
+        hasBlocker: 0,
+        scores: new Map([
+          [sId("asc"), 4.0],
+          [sId("item"), 1.5],
+        ]),
+        destructive: new Map(),
+        fillValue: null,
+        confidence: 0.9,
+      },
+      sortFacts,
+      sortCands,
+      sortState,
+      { goal: "Find the least expensive adapter", values: [] },
+      { pageUrl: "https://shop.test/cat?product_list_order=price&product_list_dir=desc" },
+    );
+    expect(d2.candidate?.raw.id).toBe("item");
   });
 });
