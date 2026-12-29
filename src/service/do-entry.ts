@@ -98,9 +98,13 @@ export function laterCall(loaded: session.State, input: DoInput): session.State 
   return loaded;
 }
 
-/** The page this call opens before the loop: the start page on a restart, or a new `url`. */
+/** The page this call opens before the loop: on a restart the `url` given with it or else the start page, or a new `url`. */
 export function targetUrlFor(input: DoInput, state: session.State): string | null {
-  const rawTargetUrl = input.restart ? state.start_url : input.url && input.url !== state.page?.url ? input.url : null;
+  const rawTargetUrl = input.restart
+    ? input.url || state.start_url
+    : input.url && input.url !== state.page?.url
+      ? input.url
+      : null;
   return rawTargetUrl && !/^[A-Za-z][A-Za-z0-9+.-]*:/.test(rawTargetUrl)
     ? resolvePlaybookUrl(rawTargetUrl, process.cwd(), { mustExist: true })
     : rawTargetUrl;
