@@ -6,7 +6,12 @@
 
 import type { Recorder } from "../core/metrics.ts";
 import type { Action, FastPathResult, Page, StepFacts } from "../core/types.ts";
-import { type Actor, GOAL_REPORTED, NEEDS_HUMAN, READ_ONLY } from "./outcomes.ts";
+import type { Attempt } from "./attempt.ts";
+import { finalizeDone } from "./attempt.ts";
+import type { ExecuteChoice } from "./execute.ts";
+import { actionSig } from "./facts/diff.ts";
+import { type Actor, type AgentResult, GOAL_REPORTED, NEEDS_HUMAN, READ_ONLY } from "./outcomes.ts";
+import type { AgentState } from "./state.ts";
 
 export interface FastPathInput {
   browser: Actor;
@@ -134,4 +139,70 @@ export async function evaluateFastPath(input: FastPathInput): Promise<FastPathRe
   }
 
   return { handled: false };
+}
+
+/** High-level loop helper: runs Layer 3a fast-path and executes its outcome/navigation/action. */
+export async function runFastPathIfReady(params: {
+  run: Attempt;
+  state: AgentState;
+  prevPage: Page | null;
+  facts: StepFacts;
+  startUrl: string;
+  step: number;
+  separateJobs: () => Promise<boolean>;
+  refuse: ((action: Action) => string | null) | null;
+  reobserve: () => Promise<void>;
+  execStep: (
+    choice: ExecuteChoice,
+    sig: string,
+    by: string,
+  ) => Promise<{ refusedResult?: AgentResult; page: Page; before: Page }>;
+  onAttemptedChoice: (choice: ExecuteChoice) => void;
+}): Promise<{ done?: AgentResult; handled?: boolean; page?: Page; before?: Page }> {
+  const { run, state, prevPage, facts, startUrl, step, separateJobs, refuse, reobserve, execStep, onAttemptedChoice } =
+    params;
+  const fp = await evaluateFastPath({
+    browser: run.browser,
+    page: run.page,
+    prevPage,
+    facts,
+    goal: run.plan.goal,
+    startUrl,
+    step,
+    signInBlockedUrls: state.signInBlockedUrls,
+    separateJobs,
+    refuse,
+    recorder: run.recorder,
+    attempt: run.number,
+  });
+  run.throwIfAborted();
+  if (fp.rule === "sign_in_back_to_start") state.noteWall();
+  if (!fp.handled) return {};
+  run.recorder.metric({
+    type: "fast_path",
+    attempt: run.number,
+    step,
+    rule: fp.rule ?? "unknown",
+    ...(fp.outcome ? { outcome: fp.outcome } : {}),
+  });
+  if (fp.outcome === GOAL_REPORTED) return { done: finalizeDone(run, state, fp.detail ?? null) };
+  if (fp.outcome) return { done: run.finish(fp.outcome, fp.detail ?? null) };
+  if (fp.reobserve) {
+    if (fp.historyLabel) run.pushNote("recovery", "FAST_PATH", fp.historyLabel, fp.pageChanged ?? true);
+    await reobserve();
+    return { handled: true };
+  }
+  if (fp.action) {
+    const choice: ExecuteChoice = {
+      operation: String(fp.action.kind ?? "ACT").toUpperCase(),
+      action: fp.action,
+      text: fp.text ?? null,
+      confidence: 1,
+    };
+    onAttemptedChoice(choice);
+    const res = await execStep(choice, actionSig(fp.action), "fast_path");
+    if (res.refusedResult) return { done: res.refusedResult };
+    return { handled: true, page: res.page, before: res.before };
+  }
+  return {};
 }

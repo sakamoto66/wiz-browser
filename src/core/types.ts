@@ -72,6 +72,26 @@ export class Decision {
   }
 }
 
+export interface PlanStep {
+  id?: string;
+  what: string;
+  actor: "agent" | "human";
+  action?: "click" | "fill" | "select" | "upload" | "goto";
+  target?: string;
+  role?: string;
+  within?: string;
+  value?: string;
+  checks?: string[];
+}
+
+export interface PlaybookStepTrace {
+  index: number;
+  id?: string;
+  what: string;
+  mode: "fast_path" | "jev_fallback" | "human" | "failed";
+  reason?: string;
+}
+
 export interface Plan {
   goal: string;
   values: Value[];
@@ -84,6 +104,16 @@ export interface Plan {
   service?: { description: string; facts: string[] } | null;
   /** Optional deterministic / visual checks to verify before reporting GOAL_REPORTED. */
   checks?: string[];
+  /** Structured Playbook steps for Layer 3 Fast-Path + `[person]` human gates + Layer 2 Jev fallback. */
+  steps?: PlanStep[];
+  /** Next Playbook step index to execute (0-based). */
+  step_cursor?: number;
+  /** Playbook step index currently paused at `NEEDS_HUMAN`. */
+  awaiting_human_cursor?: number;
+  /** Playbook step index just completed by `human_done: true`. */
+  human_step_done_cursor?: number;
+  /** Playbook kind (`"workflow"` or `"e2e"`). */
+  playbook_kind?: "workflow" | "e2e";
   /** URLs where a previous attempt replanned without navigating away; never sent to Jev. */
   whole_urls?: string[];
   /** List scans that pressed or sent for a goal, so a later call does not do it again; never sent to Jev. */

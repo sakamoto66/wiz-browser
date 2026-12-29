@@ -13,19 +13,11 @@ import { type ExecuteChoice, noteDropped, noteRefused, runStepExecution } from "
 import { buildAllUsableCandidates, selectBalancedCandidates } from "./facts/candidates.ts";
 import { actionSig, computeLastActionDiff } from "./facts/diff.ts";
 import { extractDomFacts } from "./facts/dom-facts.ts";
-import { evaluateFastPath } from "./fast-path.ts";
+import { runFastPathIfReady } from "./fast-path.ts";
 import { asksSeparateJobs, DO_NOT_SUBMIT_RE, notePressCounts } from "./goal-intent.ts";
 import { executed, stopReason } from "./guards.ts";
-import {
-  type Actor,
-  type AgentOptions,
-  type AgentResult,
-  ATTEMPT_BUDGET,
-  BLOCKED,
-  Budget,
-  GOAL_REPORTED,
-  STUCK,
-} from "./outcomes.ts";
+import { type Actor, type AgentOptions, type AgentResult, ATTEMPT_BUDGET, BLOCKED, Budget, STUCK } from "./outcomes.ts";
+import { runPlaybookStepIfReady } from "./playbook-runner.ts";
 import { pressAsAsked } from "./press-run.ts";
 import { refusal } from "./readonly.ts";
 import { runPrePerceptionScans } from "./scans.ts";
@@ -157,35 +149,41 @@ export async function runAgent(
         continue;
       }
 
-      const fpCtx = { browser, page: run.page, prevPage, facts, goal: plan.goal, startUrl, step };
-      const fp = await evaluateFastPath({
-        ...fpCtx,
-        signInBlockedUrls: state.signInBlockedUrls,
+      const onAttemptedChoice = (c: ExecuteChoice) => {
+        attemptedChoice = c;
+      };
+      const fp = await runFastPathIfReady({
+        run,
+        state,
+        prevPage,
+        facts,
+        startUrl,
+        step,
         separateJobs: () => asksSeparateJobs(policy, plan.goal, state),
         refuse,
-        recorder,
-        attempt: run.number,
+        reobserve,
+        execStep,
+        onAttemptedChoice,
       });
-      run.throwIfAborted();
-      if (fp.rule === "sign_in_back_to_start") state.noteWall();
+      if (fp.done) return fp.done;
       if (fp.handled) {
-        const m = { type: "fast_path" as const, attempt: run.number, step, rule: fp.rule ?? "unknown" };
-        recorder.metric({ ...m, ...(fp.outcome ? { outcome: fp.outcome } : {}) });
-        if (fp.outcome === GOAL_REPORTED) return finalizeDone(run, state, fp.detail ?? null);
-        if (fp.outcome) return run.finish(fp.outcome, fp.detail ?? null);
-        if (fp.reobserve) {
-          if (fp.historyLabel) run.pushNote("recovery", "FAST_PATH", fp.historyLabel, fp.pageChanged ?? true);
-          await reobserve();
-          continue;
-        }
-        if (fp.action) {
-          const op = String(fp.action.kind ?? "ACT").toUpperCase();
-          attemptedChoice = { operation: op, action: fp.action, text: fp.text ?? null, confidence: 1 };
-          const res = await execStep(attemptedChoice, actionSig(fp.action), "fast_path");
-          if (res.refusedResult) return res.refusedResult;
-          [run.page, prevPage] = [res.page, res.before];
-          continue;
-        }
+        if (fp.page && fp.before) [run.page, prevPage] = [fp.page, fp.before];
+        continue;
+      }
+
+      const pbStep = await runPlaybookStepIfReady({
+        run,
+        state,
+        options,
+        refuse,
+        reobserve,
+        execStep,
+        onAttemptedChoice,
+      });
+      if (pbStep.done) return pbStep.done;
+      if (pbStep.handled) {
+        if (pbStep.page && pbStep.before) [run.page, prevPage] = [pbStep.page, pbStep.before];
+        continue;
       }
 
       const scanOut = await runPrePerceptionScans(run, state, step, options.allowedDomains, refuse);
@@ -310,9 +308,8 @@ export async function runAgent(
 
       if (!attemptedChoice) {
         if (!chosenCandidate) return run.finish(STUCK, decision.reason);
-        const op = String(chosenCandidate.raw.kind ?? "ACT").toUpperCase();
         attemptedChoice = {
-          operation: op,
+          operation: String(chosenCandidate.raw.kind ?? "ACT").toUpperCase(),
           action: chosenCandidate.raw,
           text: fillText,
           confidence: Number((decision.score / 4).toFixed(3)),

@@ -1,7 +1,14 @@
 /** Agent loop outcomes, budget, actor interface, options, and result types. */
 
 import type { PageCheck, PointInfo } from "../browser/index.ts";
-import type { Downloaded, HistoryEntry, NormalizedBox, Page, ScannedListSummary } from "../core/types.ts";
+import type {
+  Downloaded,
+  HistoryEntry,
+  NormalizedBox,
+  Page,
+  PlaybookStepTrace,
+  ScannedListSummary,
+} from "../core/types.ts";
 import type { DrilldownResult } from "../scans/drilldown/types.ts";
 import type { AuxSelection } from "./aux-config.ts";
 
@@ -120,4 +127,6 @@ export interface AgentResult {
   visual?: { answer: boolean | string; confidence: number; noul?: number };
   /** Extracted answer produced by the optional opt-in auxiliary LLM after a scan. */
   extracted?: string;
+  /** Per-step execution traces for structured Playbooks (Fast-Path, Jev fallback, human gates). */
+  step_traces?: PlaybookStepTrace[];
 }

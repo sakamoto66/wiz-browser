@@ -137,17 +137,33 @@ export const MCP_TOOLS: Tool[] = [
   {
     name: "browser_playbook",
     description:
-      "Manage site profiles (`kind: 'site'` -> `_site.toml`), playbooks, recordings, migration, or memory. Teaching flow: gather (`record_start`/`record_stop`, `from_session`, or `from_log`) -> save `draft` (no secrets/PII; use `params` & `[person]` steps) -> trial via `browser_do(allow_draft: true)` -> `approve` only after user confirmation. `runs` (with `id` or `host`) shows what recent runs cost and where the host had to step in.",
+      "Manage site profiles (`kind: 'site'` -> `_site.toml`), playbooks (`playbook_kind: 'workflow'|'e2e'`, structured `steps`, `checks`, `output`), recordings, memory, `runs`, or `run_batch` (execute N param sets or an E2E suite of approved playbooks in 1 call). Teaching flow: gather (`record_start`/`record_stop`, `from_session`, or `from_log`) -> save `draft` (no secrets/PII; use `params` & `[person]`/`actor: 'human'` steps) -> trial via `browser_do(allow_draft: true)` -> `approve` only after user confirmation.",
     inputSchema: {
       type: "object",
       required: ["action"],
       properties: {
         action: {
           type: "string",
-          enum: ["list", "get", "save", "approve", "record", "record_start", "record_stop", "memory", "runs"],
+          enum: [
+            "list",
+            "get",
+            "save",
+            "approve",
+            "record",
+            "record_start",
+            "record_stop",
+            "memory",
+            "runs",
+            "run_batch",
+          ],
         },
         id: { type: "string" },
         kind: { type: "string", enum: ["playbook", "site"] },
+        playbook_kind: {
+          type: "string",
+          enum: ["workflow", "e2e"],
+          description: 'Playbook purpose: "workflow" (default, fast) or "e2e" (strict UI test + regression tracking).',
+        },
         session: { type: "string" },
         scope: { type: "string", enum: ["project", "user"] },
         from_session: { type: "boolean", description: "Distill a draft from this session." },
@@ -164,8 +180,39 @@ export const MCP_TOOLS: Tool[] = [
         skip: { type: "array", items: { type: "string" } },
         facts: { type: "array", items: { type: "string" } },
         params: { type: "object", additionalProperties: { type: "string" } },
-        steps: { type: "array", items: { type: "string" } },
+        steps: {
+          type: "array",
+          description:
+            "Plain strings (`[person] ...` for human) or structured step objects (`{ id?, what, actor?, action?, target?, role?, within?, value?, checks? }`).",
+          items: {
+            oneOf: [
+              { type: "string" },
+              {
+                type: "object",
+                properties: {
+                  id: { type: "string" },
+                  what: { type: "string" },
+                  actor: { type: "string", enum: ["agent", "human"] },
+                  action: { type: "string", enum: ["click", "fill", "select", "upload", "goto"] },
+                  target: { type: "string" },
+                  role: { type: "string" },
+                  within: { type: "string" },
+                  value: { type: "string" },
+                  checks: { type: "array", items: { type: "string" } },
+                },
+              },
+            ],
+          },
+        },
         checks: { type: "array", items: { type: "string" } },
+        output: {
+          type: "object",
+          description: "Compact Receipt output fields/table to extract on clean Playbook completion.",
+          properties: {
+            fields: { type: "array", items: { type: "string" } },
+            table: { type: "boolean" },
+          },
+        },
         pages: {
           type: "array",
           items: {
@@ -177,10 +224,42 @@ export const MCP_TOOLS: Tool[] = [
         login: { type: "object", properties: { required: { type: "boolean" }, url: { type: "string" } } },
         url: { type: "string" },
         profile: { type: "string" },
+        auth: { type: "string" },
+        headed: { type: "boolean" },
+        browser: { type: "string" },
+        aux: { type: "string" },
+        aux_vision: { type: "string" },
         save: { type: "boolean" },
         host: { type: "string" },
         lesson: { type: "string" },
         clear: { type: "boolean" },
+        playbook: { type: "string", description: "For run_batch: approved playbook id to run across `items`." },
+        items: {
+          type: "array",
+          items: { type: "object", additionalProperties: { type: "string" } },
+          description: "For run_batch: list of parameter maps for `playbook`.",
+        },
+        playbooks: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              id: { type: "string" },
+              params: { type: "object", additionalProperties: { type: "string" } },
+            },
+            required: ["id"],
+          },
+          description: "For run_batch: list of approved playbooks (and optional params) to run as a suite.",
+        },
+        site: {
+          type: "string",
+          description: "For run_batch: run all approved playbooks of `playbook_kind` under site.",
+        },
+        stop_on_error: { type: "boolean", description: "For run_batch: stop on first failed item (default: false)." },
+        stop_on_uncertain: {
+          type: "boolean",
+          description: "For run_batch: stop immediately on `uncertain` mutation (default: true).",
+        },
       },
     },
   },

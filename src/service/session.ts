@@ -145,7 +145,7 @@ async function performClose(
     } finally {
       await rt.detachPersistentDriver(sid).catch(() => {});
       await session.stopChrome(state).catch(() => {});
-      session.clear(sid);
+      session.clear(sid, { keepResults: Boolean(input.keep_results) });
       rt.forgetAllPagesClosed(sid);
     }
   } finally {

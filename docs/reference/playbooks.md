@@ -103,11 +103,13 @@ nights = "Number of nights"
 | --- | --- |
 | `id` | `<site>/<name>`, the same as the path |
 | `title` | Also the goal, when `browser_do` is given none |
-| `status`, `domains`, `allowed_domains`, `viewport`, `facts` | As in a site profile |
+| `kind` | `workflow` (default, routine tasks) or `e2e` (UI tests with regression tracking) |
+| `status`, `domains`, `allowed_domains`, `viewport`, `facts` | As in a site profile (site profiles also support `focus` and `skip`) |
 | `start_url` | Where it starts. A relative path is resolved from the folder that holds `.wiz-browser/` |
 | `mode` | `normal` or `read_only` |
-| `steps` | The procedure in order. A step that starts with `[person] ` is for a person |
-| `checks` | [Expectations](tools.md#expectations) for `browser_verify(playbook)` |
+| `steps` / `[[steps]]` | Ordered steps: plain strings (`[person] ` always pauses with `needs_human`) or structured tables (`id`, `what`, `actor`, `action`, `target`, `role`, `within`, `value`, `checks`). Unique `action` + `target` matches run via Layer 3 Fast-Path (0 Jev calls) and fall back to Layer 2 Jev when UI drifts |
+| `checks` | [Expectations](tools.md#expectations) or `visual:...`, evaluated automatically during `browser_do(playbook)` with regression tracking |
+| `[output]` | Optional fields/table to include in the Compact Receipt on clean completion |
 | `focus`, `skip` | Regions to read first, and regions to leave out of the page text (their operations are not offered either) |
 | `[params]` | Each parameter and what it is. `{name}` in `start_url`, `title`, `steps` and `checks` is replaced |
 
@@ -115,10 +117,11 @@ nights = "Number of nights"
 
 When `browser_do` opens a session without `playbook`:
 
-- Approved profiles and playbooks for the start page's host (or local file) supply `facts`, `allowed_domains`, and `viewport`.
-- One playbook is selected when all its parameters were given and its id, title and steps fit the goal best.
-- The selected playbook's `facts` and `steps` (with `{params}` expanded into `plan.notes`) are injected directly into Jev in 1 call; `steps` serve as guidance alongside live page observation rather than a rigid script.
-- Drafts never match. Try one with `playbook` and `allow_draft: true`.
+- Approved **site profiles** for the start page's host (or local file) automatically supply `facts`, `allowed_domains`, `viewport`, `focus`, and `skip`.
+- Approved playbooks are **never auto-executed** without being requested (preventing unintended runs); when one matches the URL and goal, its id is returned in `suggested_playbook`.
+- Calling `browser_do(playbook: "<id>", params: ..., close: true)` runs structured `[[steps]]` through Layer 3 Fast-Path + Layer 2 Jev fallback, pauses deterministically on `[person]` / `actor = "human"`, evaluates `checks` + regression tracking, and returns a **Compact Receipt** (omitting bulky page `text`) in 1 call.
+- For bulk runs or E2E suites, use `browser_playbook(action: "run_batch", ...)` (`playbook` + `items`, explicit `playbooks`, or `site` E2E suite) to finish N runs in 1 host turn.
+- Drafts never match and cannot run in `run_batch`. Try one with `browser_do(playbook, allow_draft: true)` to get `trial_diagnostics` (per-step Fast-Path / Jev fallback traces and `skip` candidates).
 
 Facts are refreshed for the current page whenever a run stops (`site_knowledge`), so facts of a sign-in or payment host are added on the way. `allowed_domains` and `read_only` stay as they were at the start.
 

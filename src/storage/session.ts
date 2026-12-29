@@ -98,12 +98,14 @@ export function save(state: State, sid?: string): void {
   writeFileAtomic(path(sid), JSON.stringify(state), { mode: 0o600 });
 }
 
-export function clear(sid?: string): void {
-  try {
-    const state = load(sid);
-    if (state) removeResultDir(state);
-  } catch {
-    // An unreadable state names no folder; the session is cleared all the same.
+export function clear(sid?: string, options?: { keepResults?: boolean }): void {
+  if (!options?.keepResults) {
+    try {
+      const state = load(sid);
+      if (state) removeResultDir(state);
+    } catch {
+      // An unreadable state names no folder; the session is cleared all the same.
+    }
   }
   rmSync(path(sid), { force: true });
   rmSync(sid !== undefined ? tabPathFor(sid) : tabPath(), { force: true });

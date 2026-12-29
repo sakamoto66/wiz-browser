@@ -3,8 +3,9 @@
  * Both the MCP server (`src/mcp/`) and the 9-command CLI (`src/commands/`) call directly into `src/service/`.
  */
 
-import type { ScannedListSummary } from "../core/types.ts";
+import type { PlaybookStepTrace, ScannedListSummary } from "../core/types.ts";
 import type { Format as ExtractFormat, Kind as ExtractKind, Rows as ExtractRows } from "../extract/index.ts";
+import type { PlaybookKind } from "../storage/playbook.ts";
 
 export type {
   CheckItemResult,
@@ -12,6 +13,8 @@ export type {
   InspectResult,
   InspectWhat,
   PlaybookAction,
+  PlaybookBatchItemResult,
+  PlaybookBatchSummary,
   PlaybookInput,
   PlaybookResult,
   SessionAction,
@@ -21,7 +24,7 @@ export type {
   VerifyResult,
 } from "./types-ops.ts";
 
-import type { RunReview } from "./types-ops.ts";
+import type { CheckItemResult, RunReview } from "./types-ops.ts";
 
 /** Approved site facts injected into Jev and returned to the host agent after stops (src/service/knowledge.ts). */
 export interface SiteKnowledge {
@@ -100,6 +103,21 @@ export interface DoPageExtractResult {
   notes: string[];
 }
 
+export interface DoPlaybookStats {
+  steps_total: number;
+  fast_path_steps: number;
+  jev_fallback_steps: number;
+  human_steps: number;
+  jev_calls: number;
+  elapsed_ms: number;
+}
+
+export interface DoTrialDiagnostics {
+  steps: PlaybookStepTrace[];
+  jev_calls: number;
+  skip_candidates: string[];
+}
+
 export interface DoResult {
   /** Playbooks and site profiles left out of this run because they cannot be read, `allowed_domains` included. */
   broken_files?: string[];
@@ -141,6 +159,22 @@ export interface DoResult {
   extracted?: string;
   matched_playbook?: string;
   matched_site?: string;
+  /** Suggested approved Playbook id when no `playbook` was explicitly specified. */
+  suggested_playbook?: string;
+  /** Playbook kind (`"workflow"` or `"e2e"`). */
+  kind?: PlaybookKind;
+  /** True when inline / Playbook `checks` all passed. */
+  verified?: boolean;
+  /** Detailed check verdicts when Playbook checks ran. */
+  checks?: CheckItemResult[];
+  /** Regression status when an `e2e` / checked Playbook ran. */
+  regression?: "ACCEPT" | "REJECT" | "NO REGRESSION" | "REGRESSION" | "NOT CONFIRMED";
+  /** Structured values extracted according to the Playbook's `[output]` spec. */
+  output?: Record<string, unknown>;
+  /** Execution stats for Playbook runs (Fast-Path vs Jev fallback counts). */
+  stats?: DoPlaybookStats;
+  /** Tuning diagnostics returned during `allow_draft: true` trial runs. */
+  trial_diagnostics?: DoTrialDiagnostics;
   signals_count?: number;
   closed?: boolean;
   log?: string;

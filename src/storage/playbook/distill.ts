@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { PlaybookError } from "../../core/errors.ts";
 import type { HistoryEntry } from "../../core/types.ts";
 import { type PlaybookMode, type PlaybookSpec, validatePlaybookId } from "./format.ts";
+import { inferStructuredSteps } from "./steps.ts";
 
 export interface DistillSummary {
   source: "record" | "run";
@@ -82,6 +83,7 @@ function buildDraftSpec(
     facts: source.facts ?? [],
     params: body.params,
     steps: body.steps,
+    step_specs: inferStructuredSteps(body.steps),
     checks: source.checks ?? [],
   };
 }

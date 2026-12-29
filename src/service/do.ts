@@ -11,16 +11,16 @@ import { type AuxSelection, validateAuxSelection } from "../agent/aux-config.ts"
 import * as agent from "../agent/index.ts";
 import * as readonly from "../agent/readonly.ts";
 import type { Driver } from "../browser/driver.ts";
-import * as check from "../check/index.ts";
 import type { Hooks } from "../commands/context.ts";
 import type { Recorder } from "../core/metrics.ts";
 import type { Page, Policy } from "../core/types.ts";
 import { memoryEnabled, memoryUseEnabled, SiteMemory } from "../storage/memory.ts";
-import { brokenPlaybooks } from "../storage/playbook.ts";
+import { brokenPlaybooks, loadPlaybook } from "../storage/playbook.ts";
 import * as session from "../storage/session.ts";
 import { firstCall, laterCall, targetUrlFor } from "./do-entry.ts";
 import { buildDeterministicPageExtract, isAutoPageExtractEnabled, saveDoDrilldown } from "./do-extract.ts";
 import { recordHostInput, recordHostReply } from "./do-log.ts";
+import { applyPlaybookReceipt, evaluateInlineChecks } from "./do-receipt.ts";
 import { addDelta, buildDoResult, snapshotSession } from "./do-result.ts";
 import { refreshFacts, siteKnowledge } from "./knowledge.ts";
 import {
@@ -35,9 +35,7 @@ import {
   withPolicyRecorder,
 } from "./runtime.ts";
 import { executeSession } from "./session.ts";
-import type { DoDrilldownResult, DoInput, DoPageExtractResult, DoResult } from "./types.ts";
-
-const VISUAL_PREFIX = "visual:";
+import type { CheckItemResult, DoDrilldownResult, DoInput, DoPageExtractResult, DoResult } from "./types.ts";
 
 /** What one attempt runs with. */
 interface AttemptDeps {
@@ -50,56 +48,12 @@ interface AttemptDeps {
   aux?: AuxSelection;
 }
 
-/** Evaluates inline DOM + `visual:` checks before accepting `GOAL_REPORTED`. */
-async function evaluateInlineChecks(
-  page: Page,
-  checks: string[],
-  driver: Driver,
-  policy: Policy,
-  recorder: Recorder,
-): Promise<{ ok: boolean; failed: string[] }> {
-  const domChecks: string[] = [];
-  const visualChecks: string[] = [];
-  const failed: string[] = [];
-  for (const raw of checks) {
-    if (raw.toLowerCase().startsWith(VISUAL_PREFIX)) {
-      const claim = raw.slice(VISUAL_PREFIX.length).trim();
-      if (claim) visualChecks.push(claim);
-      else failed.push(raw);
-    } else {
-      domChecks.push(raw);
-    }
-  }
-  for (const raw of domChecks) {
-    try {
-      const outcome = check.evaluate(page, check.parseExpectation(raw));
-      if (outcome.verdict !== "PASS") {
-        failed.push(`${raw} (${outcome.verdict}: ${outcome.evidence || outcome.reason || "failed"})`);
-      }
-    } catch (error) {
-      failed.push(`${raw} (${error instanceof Error ? error.message : String(error)})`);
-    }
-  }
-  if (visualChecks.length > 0) {
-    if (!driver.screenshotJpeg || !policy.verifyVisualClaims) {
-      for (const claim of visualChecks) failed.push(`${VISUAL_PREFIX}${claim} (visual verification unsupported)`);
-    } else {
-      const jpeg = await driver.screenshotJpeg(70);
-      const verdicts = await policy.verifyVisualClaims(jpeg, visualChecks);
-      recorder.flushCalls(policy);
-      for (const claim of visualChecks) {
-        const v = verdicts.get(claim);
-        if (v?.verdict !== "MET") {
-          failed.push(`${VISUAL_PREFIX}${claim} (${v?.verdict ?? "UNKNOWN"})`);
-        }
-      }
-    }
-  }
-  return { ok: failed.length === 0, failed };
-}
-
 /** Runs Jev's loop on the plan. */
-async function runJevLoop(state: session.State, attemptDeps: AttemptDeps): Promise<agent.AgentResult> {
+async function runJevLoop(
+  state: session.State,
+  attemptDeps: AttemptDeps,
+  onCheckItems?: (items: CheckItemResult[]) => void,
+): Promise<agent.AgentResult> {
   const { driver, policy, recorder, signal, memory, captureShots, aux } = attemptDeps;
   const checks = state.plan.checks;
   return await agent.runAgent(
@@ -129,6 +83,7 @@ async function runJevLoop(state: session.State, attemptDeps: AttemptDeps): Promi
             verifyChecks: async (page: Page) => {
               const res = await evaluateInlineChecks(page, checks, driver, policy, recorder);
               state.checks_passed = res.ok;
+              onCheckItems?.(res.items);
               return res;
             },
           }
@@ -154,6 +109,7 @@ interface AttemptOutput {
   agentResult: agent.AgentResult;
   drilldown?: DoDrilldownResult;
   page_extract?: DoPageExtractResult;
+  checkItems?: CheckItemResult[];
 }
 
 /** One call's work on the open page, from opening the page to the loop's result. */
@@ -184,7 +140,10 @@ async function runAttempt(
       );
       throwIfOpAborted(signal);
     }
-    const res = await runJevLoop(state, attemptDeps);
+    let checkItems: CheckItemResult[] | undefined;
+    const res = await runJevLoop(state, attemptDeps, (items) => {
+      checkItems = items;
+    });
     await noteLoopResult(state, res, attemptDeps);
     const drilldown = res.drilldown ? saveDoDrilldown(sid, state, res.drilldown, false) : undefined;
     const EXTRACT_OUTCOMES = new Set<string>([
@@ -193,9 +152,11 @@ async function runAttempt(
       agent.STUCK,
       agent.ATTEMPT_BUDGET,
     ]);
+    const isCleanPlaybookDone = Boolean(state.playbook && res.outcome === agent.GOAL_REPORTED);
     let page_extract: DoPageExtractResult | undefined;
     if (
       isAutoPageExtractEnabled() &&
+      !isCleanPlaybookDone &&
       EXTRACT_OUTCOMES.has(res.outcome) &&
       !drilldown &&
       !res.extracted &&
@@ -213,7 +174,12 @@ async function runAttempt(
       if (ext.extracted) res.extracted = ext.extracted;
     }
     recordHostReply(recorder, state.plan.attempt ?? 1, input, state.plan.values ?? [], res);
-    return { agentResult: res, ...(drilldown ? { drilldown } : {}), ...(page_extract ? { page_extract } : {}) };
+    return {
+      agentResult: res,
+      ...(drilldown ? { drilldown } : {}),
+      ...(page_extract ? { page_extract } : {}),
+      ...(checkItems ? { checkItems } : {}),
+    };
   } catch (error) {
     if (!signal.aborted && !isSessionClosing(sid) && session.load(sid)) {
       const err = error instanceof Error ? error : new Error(String(error));
@@ -261,9 +227,22 @@ async function driveSession(
 }
 
 /** Closes the session for `close: true` and carries the close's log and artifacts into the result. */
-async function closeSession(result: DoResult, sid: string, reason: string, hooks: Hooks): Promise<void> {
+async function closeSession(
+  result: DoResult,
+  sid: string,
+  reason: string,
+  hooks: Hooks,
+  keepResults = false,
+): Promise<void> {
   const closed = await executeSession(
-    { action: "close", session: sid, status: "done", reason, unconfirmed: true },
+    {
+      action: "close",
+      session: sid,
+      status: "done",
+      reason,
+      unconfirmed: true,
+      ...(keepResults ? { keep_results: true } : {}),
+    },
     hooks,
   );
   if (closed.status !== "already_closed") {
@@ -283,8 +262,9 @@ function replyFor(
   state: session.State,
   before: ReturnType<typeof snapshotSession>,
   output: AttemptOutput,
+  input: DoInput,
 ): DoResult {
-  const { agentResult, drilldown, page_extract } = output;
+  const { agentResult, drilldown, page_extract, checkItems } = output;
   const stopped = !NOT_REPLANNED.has(agentResult.outcome);
   if (stopped) refreshFacts(state);
   saveActiveSession(sid, state);
@@ -292,6 +272,17 @@ function replyFor(
   addDelta(result, before, state);
   const knowledge = stopped ? siteKnowledge(state) : undefined;
   if (knowledge) result.site_knowledge = knowledge;
+  if (state.suggested_playbook) result.suggested_playbook = state.suggested_playbook;
+  if (state.playbook) {
+    applyPlaybookReceipt({
+      result,
+      state,
+      agentResult,
+      playbook: loadPlaybook(state.playbook),
+      checkItems,
+      allowDraft: input.allow_draft,
+    });
+  }
   return result;
 }
 
@@ -306,10 +297,13 @@ export async function executeDo(input: DoInput, hooksOverride?: Hooks, parentSig
       const state = loaded ? laterCall(loaded, input) : await firstCall(sid, input, hooks, signal);
       const before = snapshotSession(state);
       const output = await driveSession(sid, input, state, signal);
-      const result = replyFor(sid, state, before, output);
+      const result = replyFor(sid, state, before, output, input);
+      const hasTempResultFiles = Boolean(
+        result.drilldown?.file || result.page_extract?.file || result.page_extract?.tables_file,
+      );
       if (input.close && result.status === "done" && !signal.aborted && !isSessionClosing(sid)) {
         markClosing();
-        await closeSession(result, sid, output.agentResult.detail ?? "Goal completed", hooks);
+        await closeSession(result, sid, output.agentResult.detail ?? "Goal completed", hooks, hasTempResultFiles);
       }
       // A broken playbook is otherwise silent: the run goes on without its steps, facts and allowed_domains.
       const broken = brokenPlaybooks();

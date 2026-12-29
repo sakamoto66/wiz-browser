@@ -46,6 +46,8 @@ const MCP_DISPATCH: Record<string, (args: Record<string, unknown>, hooks?: Hooks
   browser_session: (args, hooks) => executeSession(args as unknown as SessionInput, hooks),
 };
 
+const DEPRECATED_DO_KEYS = ["checklist", "checklist_edits", "completed_items", "items", "item_edits"] as const;
+
 export async function dispatchMcpTool(
   name: string,
   args: Record<string, unknown> = {},
@@ -55,9 +57,20 @@ export async function dispatchMcpTool(
     isAbortingShutdown?: () => boolean;
   },
 ): Promise<unknown> {
+  if (name === "browser_read") {
+    throw new CliExit(
+      "`browser_read` was removed in 2.4: use `browser_do` (automatic page/table extraction, drilldown, and Jev Vision) or `browser_verify`.",
+    );
+  }
   const fn = MCP_DISPATCH[name];
   if (!fn) throw new Error(`Unknown wiz-browser MCP tool: ${name}`);
   if (name === "browser_do") {
+    const deprecated = DEPRECATED_DO_KEYS.filter((key) => key in args);
+    if (deprecated.length) {
+      throw new CliExit(
+        `\`${deprecated.join("`, `")}\` ${deprecated.length > 1 ? "were" : "was"} removed in 2.4: pass \`goal\`, \`values\`, \`checks\`, \`note\`, or \`human_done\` instead.`,
+      );
+    }
     if (args.har !== undefined && typeof args.har !== "boolean") {
       throw new CliExit("`har` must be a boolean (HAR is saved beside the run log).");
     }
@@ -70,6 +83,9 @@ export async function dispatchMcpTool(
     if (args.aux_vision !== undefined && typeof args.aux_vision !== "string") {
       throw new CliExit("`aux_vision` must be a string (aux.json model name or 'off').");
     }
+  }
+  if (name === "browser_session" && "exempt_items" in args) {
+    throw new CliExit("`exempt_items` was removed in 2.4 along with checklists; omit it when closing a session.");
   }
   if (!toolHooks?.beforeTool) {
     if (options?.isAbortingShutdown?.()) throw new Error("MCP server is shutting down");

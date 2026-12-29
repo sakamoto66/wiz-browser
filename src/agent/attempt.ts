@@ -8,6 +8,7 @@ import {
   MutationUncertain,
   type Page,
   type Plan,
+  type PlaybookStepTrace,
   type Policy,
   PolicyError,
   type Value,
@@ -65,6 +66,7 @@ export class Attempt {
   page: Page;
   decisions: number;
   readonly tacticalHints: string[] = [];
+  readonly stepTraces: PlaybookStepTrace[] = [];
   private readonly started: number;
 
   constructor(init: {
@@ -126,7 +128,14 @@ export class Attempt {
   }
   finish(outcome: string, detail: string | null = null, extra: Partial<AgentResult> = {}): AgentResult {
     const base = { outcome, detail, page: this.page, actions: actionsIn(this.history, this.number).length };
-    return { ...base, decisions: this.decisions, elapsed_ms: Math.round(performance.now() - this.started), ...extra };
+    const traces = this.stepTraces.length ? { step_traces: this.stepTraces } : {};
+    return {
+      ...base,
+      decisions: this.decisions,
+      elapsed_ms: Math.round(performance.now() - this.started),
+      ...traces,
+      ...extra,
+    };
   }
   failure(error: unknown): AgentResult | null {
     if (error instanceof PolicyError)

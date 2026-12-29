@@ -5,16 +5,16 @@ import { dirname, resolve } from "node:path";
 import * as agent from "../agent/index.ts";
 import { resolveViewport, type ViewChoice } from "../browser/index.ts";
 import { parseViewport } from "../browser/viewport.ts";
-import { parseExpectation } from "../check/index.ts";
 import { CliExit, deps, type Hooks } from "../commands/context.ts";
 import { pageEvent, Recorder, safeUrl } from "../core/metrics.ts";
-import type { Plan, Value } from "../core/types.ts";
+import type { Plan, PlanStep, Value } from "../core/types.ts";
 import { engineFor } from "../engines/index.ts";
 import * as authStore from "../storage/auth.ts";
 import { memoryEnabled, memoryUseEnabled, SiteMemory } from "../storage/memory.ts";
 import { fillParams, type Playbook, resolvePlaybookUrl, type SiteProfile } from "../storage/playbook.ts";
 import { autoPrune } from "../storage/runs.ts";
 import * as session from "../storage/session.ts";
+import { assertEngineCapabilities, expandPlaybookSteps, NO_FILES, validateChecks } from "./do-receipt.ts";
 import {
   attachDriver,
   defaultLog,
@@ -28,7 +28,6 @@ import {
 import type { DoInput, SessionMode } from "./types.ts";
 
 const DEFAULT_MAX_ATTEMPTS = 3;
-const NO_FILES = "`files` needs a browser on this machine: a remote browser cannot read your files";
 const HUMAN_DONE_MSG = "The user completed the manual step in the browser. Continue from the current page.";
 
 const valuesFromRecord = (record?: Record<string, string>): Value[] =>
@@ -37,18 +36,6 @@ const valuesFromRecord = (record?: Record<string, string>): Value[] =>
 const mergeValues = (existing: Value[], incoming: Value[]): Value[] => [
   ...new Map([...existing, ...incoming].map((v) => [v.label, v])).values(),
 ];
-
-function validateChecks(checks: string[]): string[] {
-  return checks.map((raw) => {
-    const trimmed = raw.trim();
-    if (trimmed.toLowerCase().startsWith("visual:")) {
-      if (!trimmed.slice("visual:".length).trim()) throw new CliExit(`Empty visual check: "${raw}"`);
-      return trimmed;
-    }
-    parseExpectation(trimmed);
-    return trimmed;
-  });
-}
 
 function buildView(input: DoInput): ViewChoice | null {
   const view: ViewChoice = {};
@@ -64,6 +51,9 @@ function resolveSessionSpec(input: DoInput, matchedPb: Playbook | null, domainFa
   let values = valuesFromRecord(input.values);
   const facts = [...domainFacts];
   const notes: string[] = [];
+  let steps: PlanStep[] | undefined;
+  let playbookKind: "workflow" | "e2e" | undefined;
+  const rawChecks: string[] = [];
   let mode: SessionMode = input.mode ?? "normal";
 
   if (matchedPb) {
@@ -81,8 +71,12 @@ function resolveSessionSpec(input: DoInput, matchedPb: Playbook | null, domainFa
       const step = fillParams(s, params).trim();
       if (step && !notes.includes(step)) notes.push(step);
     }
+    steps = expandPlaybookSteps(matchedPb, params);
+    for (const c of matchedPb.checks) rawChecks.push(fillParams(c, params));
+    playbookKind = matchedPb.kind;
     if (matchedPb.mode === "read_only" && !input.mode) mode = "read_only";
   }
+  if (input.checks?.length) rawChecks.push(...input.checks);
 
   if (startUrl && !/^[A-Za-z][A-Za-z0-9+.-]*:/.test(startUrl)) {
     startUrl = resolvePlaybookUrl(startUrl, process.cwd(), { mustExist: true });
@@ -91,21 +85,8 @@ function resolveSessionSpec(input: DoInput, matchedPb: Playbook | null, domainFa
     throw new CliExit("`url` is required when starting a new session (or specify a playbook with `start_url`).");
   }
   if (!goal) throw new CliExit("`goal` is required (or specify a playbook).");
-  const checks = input.checks?.length ? validateChecks(input.checks) : undefined;
-  return { startUrl, goal, values, facts, notes, mode, checks };
-}
-
-function assertEngineCapabilities(input: DoInput, engine: string, effectiveAllowed: string[]): void {
-  const engineDef = engineFor(engine);
-  if (input.files && Object.keys(input.files).length > 0 && !engineDef.capabilities.files) {
-    throw new CliExit(NO_FILES);
-  }
-  if (input.download_dir && !engineDef.capabilities.downloads) {
-    throw new CliExit("`download_dir` needs a browser on this machine, or `remote_tmp_dir` in the remote definition");
-  }
-  if (effectiveAllowed.length > 0 && !engineDef.capabilities.allowedDomains) {
-    throw new CliExit(`Browser ${engineDef.label} does not support allowed_domains enforcement.`);
-  }
+  const checks = rawChecks.length ? validateChecks([...new Set(rawChecks)]) : undefined;
+  return { startUrl, goal, values, facts, notes, steps, playbookKind, mode, checks };
 }
 
 export async function openNewSession(
@@ -120,7 +101,11 @@ export async function openNewSession(
   signal?: AbortSignal,
 ): Promise<session.State> {
   if (input.auth && input.profile) throw new CliExit("Cannot use both `auth` and `profile` on the same session.");
-  const { startUrl, goal, values, facts, notes, mode, checks } = resolveSessionSpec(input, matchedPb, domainFacts);
+  const { startUrl, goal, values, facts, notes, steps, playbookKind, mode, checks } = resolveSessionSpec(
+    input,
+    matchedPb,
+    domainFacts,
+  );
   const engine = resolveEngine({
     browser: input.browser,
     headed: Boolean(input.headed),
@@ -191,19 +176,19 @@ export async function openNewSession(
       values,
       ...(files.length ? { files } : {}),
       notes,
+      ...(steps?.length ? { steps, step_cursor: 0 } : {}),
+      ...(playbookKind ? { playbook_kind: playbookKind } : {}),
       ...(input.note ? { instructions: [input.note] } : {}),
       attempt: 1,
       ...(facts.length ? { service: { description: serviceDesc, facts } } : {}),
       ...(checks?.length ? { checks } : {}),
     };
 
-    const viewInput: DoInput = matchedPb
-      ? {
-          ...input,
-          focus: input.focus?.length ? input.focus : matchedPb.focus,
-          skip: input.skip?.length ? input.skip : matchedPb.skip,
-        }
-      : input;
+    const viewInput: DoInput = {
+      ...input,
+      focus: input.focus?.length ? input.focus : (matchedPb?.focus ?? matchedSite?.focus),
+      skip: input.skip?.length ? input.skip : (matchedPb?.skip ?? matchedSite?.skip),
+    };
 
     const state: session.State = {
       ...chromeState,
@@ -338,9 +323,20 @@ export function applySessionUpdates(state: session.State, input: DoInput): void 
     if (preserved?.length) plan.scanned = preserved;
     else delete plan.scanned;
     if (input.note) plan.notes = [...(plan.notes ?? []), input.note];
+    if (plan.steps?.length) {
+      plan.step_cursor = 0;
+      plan.awaiting_human_cursor = undefined;
+      plan.human_step_done_cursor = undefined;
+    }
     state.decisions = 0;
   }
-  if (input.human_done) plan.instructions = [...(plan.instructions ?? []), HUMAN_DONE_MSG];
+  if (input.human_done) {
+    if (plan.awaiting_human_cursor !== undefined) {
+      plan.human_step_done_cursor = plan.awaiting_human_cursor;
+      plan.awaiting_human_cursor = undefined;
+    }
+    plan.instructions = [...(plan.instructions ?? []), HUMAN_DONE_MSG];
+  }
   if (input.screenshots !== undefined) state.screenshots = input.screenshots;
   const newView = buildView(input);
   if (newView) state.view = newView;

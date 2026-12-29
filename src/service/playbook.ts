@@ -11,26 +11,21 @@ import {
   approvePlaybook,
   approveSite,
   brokenPlaybooks,
-  distillFromHistory,
-  distillFromLog,
   listPlaybooks,
   listSites,
   loadPlaybook,
   loadSite,
   notFoundMessage,
-  type PlaybookSpec,
   resolvePlaybookUrl,
-  savePlaybook,
   saveSite,
   siteForPlaybook,
   sitesFor,
-  validatePlaybookId,
   validateSiteId,
 } from "../storage/playbook.ts";
-import { applyPlaybookOverrides } from "./playbook-distill.ts";
+import { handleRunBatch } from "./playbook-batch.ts";
+import { handleSave } from "./playbook-distill.ts";
 import { handleRecord, handleRecordStart, handleRecordStop } from "./playbook-record.ts";
 import { runSummaries } from "./run-summary.ts";
-import { requireActiveSession } from "./runtime.ts";
 import type { PlaybookAction, PlaybookInput, PlaybookResult } from "./types.ts";
 
 function handleList(): PlaybookResult {
@@ -54,6 +49,7 @@ function handleList(): PlaybookResult {
     playbooks: allPlaybooks.map((pb) => ({
       id: pb.id,
       title: pb.title,
+      kind: pb.kind,
       status: pb.status,
       mode: pb.mode,
       domains: pb.domains,
@@ -129,100 +125,6 @@ function handleGet(input: PlaybookInput): PlaybookResult {
   const siteResult = withBareSite(input.id, siteGetResult);
   if (siteResult) return siteResult;
   throw new CliExit(notFoundMessage("Playbook", input.id));
-}
-
-function handleSave(input: PlaybookInput): PlaybookResult {
-  if (!input.id) throw new CliExit('`id` is required for action="save".');
-  if (input.from_session && input.from_log) {
-    throw new CliExit("Cannot combine `from_session` and `from_log`.");
-  }
-  const scope = input.scope ?? "project";
-
-  if (input.kind === "site") {
-    const siteId = validateSiteId(input.id);
-    const baseUrl = input.base_url ?? input.start_url ?? input.url ?? "";
-    const pages = input.pages ?? [];
-    const domains = input.domains?.length ? input.domains : inferHostsFromUrls([baseUrl, ...pages.map((p) => p.url)]);
-    const saved = saveSite(
-      {
-        site: siteId,
-        title: input.title ?? siteId,
-        description: input.description ?? "",
-        status: "draft",
-        base_url: baseUrl,
-        domains,
-        allowed_domains: input.allowed_domains ?? [],
-        ...(input.viewport ? { viewport: input.viewport } : {}),
-        ...(input.login ? { login: input.login } : {}),
-        pages,
-        facts: input.facts ?? [],
-      },
-      scope,
-    );
-    return {
-      action: "save",
-      site: saved,
-      note: `Saved draft site profile "${saved.site}" to ${saved.path}. Review and approve it before automatic matching.`,
-    };
-  }
-
-  const id = validatePlaybookId(input.id);
-  if (input.from_log) {
-    const { spec, summary } = distillFromLog({
-      id,
-      title: input.title,
-      logPath: input.from_log,
-      facts: input.facts,
-      checks: input.checks,
-      mode: input.mode,
-    });
-    const saved = savePlaybook(applyPlaybookOverrides(spec, input), scope);
-    return {
-      action: "save",
-      playbook: saved,
-      distill_summary: summary,
-      note: `Saved draft playbook "${saved.id}" from ${summary.source} log (${saved.path}). Review and approve before normal reuse.`,
-    };
-  }
-
-  const spec: PlaybookSpec = input.from_session
-    ? (() => {
-        const state = requireActiveSession(input.session);
-        return distillFromHistory({
-          id,
-          title: input.title || state.plan?.goal || id,
-          startUrl: input.start_url || state.start_url || state.page?.url || "",
-          history: state.history ?? [],
-          valueLabels: (state.plan?.values ?? []).map((v: { label: string }) => v.label),
-          facts: input.facts ?? state.plan?.service?.facts ?? [],
-          checks: input.checks ?? [],
-          mode: input.mode ?? (state.read_only ? "read_only" : "normal"),
-        });
-      })()
-    : (() => {
-        const startUrl = input.start_url ?? input.url ?? "";
-        const domains = input.domains?.length ? input.domains : inferHostsFromUrls([startUrl]);
-        return {
-          id,
-          title: input.title ?? id,
-          status: "draft" as const,
-          domains,
-          allowed_domains: input.allowed_domains ?? [],
-          start_url: startUrl,
-          mode: input.mode ?? ("normal" as const),
-          facts: input.facts ?? [],
-          params: input.params ?? {},
-          steps: input.steps ?? [],
-          checks: input.checks ?? [],
-        };
-      })();
-
-  const saved = savePlaybook(applyPlaybookOverrides(spec, input), scope);
-  return {
-    action: "save",
-    playbook: saved,
-    note: `Saved draft playbook "${saved.id}" to ${saved.path}. Review and approve it before normal reuse.`,
-  };
 }
 
 /** The candidate lesson `url` and `lesson` name; an error when there is none. */
@@ -353,6 +255,7 @@ const PLAYBOOK_HANDLERS: Record<PlaybookAction, (input: PlaybookInput) => Playbo
   record_stop: handleRecordStop,
   memory: handleMemory,
   runs: handleRuns,
+  run_batch: handleRunBatch,
 };
 
 export async function executePlaybook(input: PlaybookInput): Promise<PlaybookResult> {

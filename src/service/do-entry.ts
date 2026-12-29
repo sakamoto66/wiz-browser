@@ -4,7 +4,7 @@
  * Never pauses for `needs_plan`.
  */
 
-import type { Hooks } from "../commands/context.ts";
+import { CliExit, type Hooks } from "../commands/context.ts";
 import {
   matchPlaybooks,
   type Playbook,
@@ -19,6 +19,7 @@ import type { DoInput } from "./types.ts";
 
 function resolvePlaybookContext(input: DoInput, hasSession: boolean) {
   let matchedPb: Playbook | null = null;
+  let suggestedPlaybook: string | null = null;
   let matchedSite: SiteProfile | null = null;
   let domainFacts: string[] = [];
   let allowedDomains: string[] = [];
@@ -37,13 +38,14 @@ function resolvePlaybookContext(input: DoInput, hasSession: boolean) {
     viewport = matchedPb.viewport ?? matchedSite?.viewport;
   } else if (!hasSession) {
     const auto = matchPlaybooks(input.url, input.goal, process.cwd(), input.params ?? {});
-    matchedPb = auto.matched;
+    // v2.4 safety: auto-apply approved Site Profile knowledge, but never auto-execute an unrequested Playbook.
+    suggestedPlaybook = auto.matched?.id ?? null;
     matchedSite = auto.matchedSite;
     domainFacts = auto.domainFacts;
     allowedDomains = auto.allowedDomains;
-    viewport = auto.matched?.viewport ?? auto.viewport;
+    viewport = auto.matchedSite?.viewport ?? auto.viewport;
   }
-  return { matchedPb, matchedSite, domainFacts, allowedDomains, viewport };
+  return { matchedPb, suggestedPlaybook, matchedSite, domainFacts, allowedDomains, viewport };
 }
 
 /** First call on a session: open the browser, inject matched facts/steps/checks, and proceed directly to execution. */
@@ -53,7 +55,10 @@ export async function firstCall(
   hooks: Hooks,
   signal: AbortSignal,
 ): Promise<session.State> {
-  const { matchedPb, matchedSite, domainFacts, allowedDomains, viewport } = resolvePlaybookContext(input, false);
+  const { matchedPb, suggestedPlaybook, matchedSite, domainFacts, allowedDomains, viewport } = resolvePlaybookContext(
+    input,
+    false,
+  );
   const state = await openNewSession(
     sid,
     input,
@@ -65,12 +70,18 @@ export async function firstCall(
     viewport,
     signal,
   );
+  if (suggestedPlaybook) state.suggested_playbook = suggestedPlaybook;
   recordHostLesson(state, input);
   return state;
 }
 
 /** Continuation call: keep the open session and update values, files, goal, note, restart, human_done, or checks. */
 export function laterCall(loaded: session.State, input: DoInput): session.State {
+  if (loaded.plan && ("items" in loaded.plan || "checklist" in loaded.plan)) {
+    throw new CliExit(
+      'This session was opened by an older wiz-browser version (checklist format). Close it with `browser_session(action: "close")` and start a new session.',
+    );
+  }
   if (input.playbook) resolvePlaybookContext(input, true);
   applySessionUpdates(loaded, input);
   return loaded;
