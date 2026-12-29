@@ -596,3 +596,14 @@ test("an alert is dismissed and its message is handed out once", async () => {
   expect(browser.takeDialogs()).toEqual(["alert: We cannot add order history."]);
   expect(browser.takeDialogs()).toEqual([]);
 });
+
+test("a select whose aria-label repeats its described-by id is named by its label", async () => {
+  const url = fixture(
+    "described_select.html",
+    `<!doctype html><body><label for="size">Size</label>
+    <select id="size" aria-describedby="notice-AB12CD3" aria-label="notice-AB12CD3"><option>S</option><option>M</option></select></body>`,
+  );
+  await browser.close();
+  const page = await (await open(url)).observe();
+  expect(page.actions.some((a: { label?: string }) => a.label === "Size → M")).toBe(true);
+});
