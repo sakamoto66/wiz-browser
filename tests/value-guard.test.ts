@@ -6,6 +6,7 @@ import { decideWithArbiter } from "../src/agent/arbiter.ts";
 import { Attempt } from "../src/agent/attempt.ts";
 import { buildAllUsableCandidates } from "../src/agent/facts/candidates.ts";
 import { extractDomFacts } from "../src/agent/facts/dom-facts.ts";
+import { stopReason } from "../src/agent/guards.ts";
 import { type Actor, ESCALATE, NEEDS_HUMAN, REPEATED_CLICK, runAgent, STUCK } from "../src/agent/index.ts";
 import { AgentState } from "../src/agent/state.ts";
 import { emptyBodyField, findNumericMismatch, isFinalizingClick } from "../src/agent/value-guard.ts";
@@ -337,5 +338,19 @@ describe("emptyBodyField", () => {
     expect(emptyBodyField(page(""), 'Create a post titled "Meet up", then comment "good"', post as never)).toBeNull();
     expect(emptyBodyField(page(""), goal, { ...post, region: "header/form" } as never)).toBeNull();
     expect(emptyBodyField(page(""), goal, { ...post, label: "Upvote" } as never)).toBeNull();
+  });
+});
+
+describe("guessing on one dropdown", () => {
+  const select = (action: string, confidence: number) =>
+    ({ attempt: 1, kind: "select", action, confidence, page_changed: true, url: "u" }) as never;
+  const stop = (history: never[]) =>
+    stopReason(history, { url: "u", actions: [] } as never, 1, { maxActions: 30, maxDecisions: 60 } as never, 0);
+  const unsure = ["Country → Chile", "Country → Cuba", "Country → Fiji"].map((a) => select(a, 0.22));
+
+  test("stops after three unsure picks of one field, not after sure ones or different fields", () => {
+    expect(stop(unsure)).not.toBeNull();
+    expect(stop(["Tags → a", "Tags → b", "Tags → c"].map((a) => select(a, 0.9)))).toBeNull();
+    expect(stop([...unsure.slice(0, 2), select("Color → Blue", 0.22)])).toBeNull();
   });
 });

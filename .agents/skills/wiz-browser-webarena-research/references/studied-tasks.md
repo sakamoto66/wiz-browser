@@ -67,6 +67,8 @@ One line per task, with the change designed from its answer. No answers and no t
 | 2026-12-30 | 640 | 16 | ask once before posting a form whose quoted body is still empty |
 | 2026-12-30 | 714 | 24 | none yet |
 | 2026-12-30 | 719 | 25 | none yet |
+| 2026-12-30 | 102 | 349 | none yet |
+| 2026-12-30 | 259 | 312 | none yet |
 
 ## Left out of improvement targets
 

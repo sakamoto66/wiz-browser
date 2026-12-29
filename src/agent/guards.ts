@@ -60,11 +60,21 @@ function looping(history: HistoryEntry[], attempt = 1): boolean {
 const LOOP_ACTION_KINDS = new Set(["click", "hover"]);
 const actionKey = (h: HistoryEntry): string => JSON.stringify([h.kind ?? null, h.action ?? null, h.url ?? null]);
 
+/** Three unsure picks in a row on one dropdown: each changes the page, so no other check sees it. */
+function guessingSelect(recent: HistoryEntry[]): boolean {
+  const field = (h: HistoryEntry) => String(h.action ?? "").split(" → ")[0];
+  return (
+    recent.length === 3 &&
+    recent.every((h) => h.kind === "select" && Number(h.confidence ?? 1) < 0.4 && field(h) === field(recent[0]))
+  );
+}
+
 /**
  * v2: repeated click/hover loop with nothing else done between (6 identical actions in a row, or 3 round trips of
  * two alternating actions). Each click may change the page (sort toggle, Edit/Back), so stuck() never sees it.
  */
 function actionLooping(history: HistoryEntry[], attempt = 1): boolean {
+  if (guessingSelect(sinceAnswer(history, attempt).slice(-3))) return true;
   const recent = sinceAnswer(history, attempt).slice(-6);
   if (recent.length < 6 || !recent.every((h) => !h.counted && LOOP_ACTION_KINDS.has(String(h.kind ?? ""))))
     return false;

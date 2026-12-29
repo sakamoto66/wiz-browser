@@ -125,7 +125,7 @@ export function formatMismatchDetail(control: string, found: NumericMismatch): s
 /** Stateful per-attempt guard enforcing numeric consistency on finalizing clicks before execution. */
 export class ValueGuard {
   private refusals = 0;
-  private bodyAsked = false;
+  private bodyAsked = 0;
 
   currentMismatch(page: Page, values: Value[]): NumericMismatch | null {
     return findNumericMismatch(page, values);
@@ -133,10 +133,10 @@ export class ValueGuard {
 
   /** Returns null if allowed, `"refused"` to skip execution and nudge Jev, or an `AgentResult` to escalate. */
   checkClick(run: Attempt, action: Action): AgentResult | "refused" | null {
-    // Asked once: a second press goes through, so a form that needs no body is only one decision late.
-    const body = this.bodyAsked ? null : emptyBodyField(run.page, run.plan.goal, action);
+    // Never a hard block: the third press goes through, so a form that needs no body is only two decisions late.
+    const body = this.bodyAsked >= MAX_REFUSALS ? null : emptyBodyField(run.page, run.plan.goal, action);
     if (body) {
-      this.bodyAsked = true;
+      this.bodyAsked += 1;
       const detail = `${quote(String(action.label ?? ""))} was not pressed: ${quote(String(body.label))} is still empty`;
       run.recorder.event("value_guard", {
         attempt: run.number,
