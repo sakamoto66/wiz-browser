@@ -542,3 +542,41 @@ test("accessible names exclude script, style, noscript, and template content", a
     expect(labels.some((label: string) => label.includes(leak))).toBe(false);
   }
 });
+
+test("a non-modal dialog hides only the background controls under it", async () => {
+  const url = fixture(
+    "non_modal_dialog.html",
+    `<!doctype html><body>
+    <button id="covered" style="position:absolute;left:40px;top:40px">Covered button</button>
+    <button id="clear" style="position:absolute;left:40px;top:400px">Clear button</button>
+    <div role="dialog" style="position:absolute;left:20px;top:20px;width:300px;height:150px;background:#fff">
+      <button>Close cart</button>
+    </div></body>`,
+  );
+  await browser.close();
+  const page = await (await open(url)).observe();
+  const labels = page.actions.map((a: { label?: string }) => a.label);
+  expect(labels).toContain("Close cart");
+  expect(labels).toContain("Clear button");
+  expect(labels).not.toContain("Covered button");
+});
+
+test("a star rating of one-pixel radios under overlapping labels offers and checks each star", async () => {
+  const stars = [1, 2, 3, 4, 5]
+    .map(
+      (n) => `<input type="radio" name="rating" id="r${n}">
+      <label for="r${n}" title="${n} stars" style="position:absolute;left:0;top:0;width:${n * 18}px;height:28px;z-index:${7 - n}">
+        <span style="position:absolute;width:1px;height:1px;overflow:hidden">${n} stars</span></label>`,
+    )
+    .join("");
+  const url = fixture(
+    "star_rating.html",
+    `<!doctype html><body><style>input{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);margin:0}</style>
+    <div style="position:relative;left:40px;top:40px;height:28px">${stars}</div></body>`,
+  );
+  await browser.close();
+  const page = await (await open(url)).observe();
+  const five = find(page, (a) => a.kind === "click" && a.label === "5 stars");
+  await browser.act(five, page);
+  expect(await browser.evaluate("document.querySelector('#r5').checked")).toBe(true);
+});

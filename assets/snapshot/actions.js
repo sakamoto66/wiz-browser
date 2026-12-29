@@ -3,7 +3,8 @@
   const { walkDeep, queryAllDeep, closestDeep, flatParent, deepElementFromPoint } = dom;
   const { regionOf, actionRegions, viewing, decide } = reg;
 
-  const centerOf = (rect) => ({ x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 });
+  // A DOMRect has width and height; the rect of an action has w and h.
+  const centerOf = (rect) => ({ x: rect.x + (rect.width ?? rect.w) / 2, y: rect.y + (rect.height ?? rect.h) / 2 });
   const centerInViewport = (rect) => {
     const { x, y } = centerOf(rect);
     return x >= 0 && y >= 0 && x < innerWidth && y < innerHeight;
@@ -238,7 +239,12 @@
       const editorRect = el.codeEditorBox(element);
       if (editorRect) return { rect: editorRect, hidden: null };
     }
-    if (el.isVisible(element)) return { rect: element.getBoundingClientRect(), hidden: null };
+    if (el.isVisible(element)) {
+      const rect = element.getBoundingClientRect();
+      // A radio or checkbox shrunk to a pixel and drawn by its label (star ratings): the label is what is on screen.
+      const drawnByLabel = rect.width <= 1 && rect.height <= 1 && el.isToggleWithVisibleLabel(element);
+      return { rect: drawnByLabel ? el.labelBoxOf(element) : rect, hidden: null };
+    }
     if (file) {
       const hidden = el.fileTrigger(element);
       return hidden ? { rect: hidden.rect, hidden } : null;
