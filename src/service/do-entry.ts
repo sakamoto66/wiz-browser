@@ -11,6 +11,7 @@ import {
   resolvePlaybookUrl,
   type SiteProfile,
   siteForPlaybook,
+  validatePlaybookId,
 } from "../storage/playbook.ts";
 import type * as session from "../storage/session.ts";
 import { applySessionUpdates, openNewSession, recordHostLesson } from "./do-session.ts";
@@ -82,7 +83,17 @@ export function laterCall(loaded: session.State, input: DoInput): session.State 
       'This session was opened by an older wiz-browser version (checklist format). Close it with `browser_session(action: "close")` and start a new session.',
     );
   }
-  if (input.playbook) resolvePlaybookContext(input, true);
+  if (input.playbook) {
+    const requested = validatePlaybookId(input.playbook);
+    if (loaded.playbook !== requested) {
+      throw new CliExit(
+        loaded.playbook
+          ? `Cannot switch playbook from "${loaded.playbook}" to "${requested}" on an existing session. Close this session and start a new session with playbook: "${requested}".`
+          : `Cannot attach playbook "${requested}" to an existing session. Close this session and start a new session with playbook: "${requested}".`,
+      );
+    }
+    resolvePlaybookContext(input, true);
+  }
   applySessionUpdates(loaded, input);
   return loaded;
 }

@@ -2,10 +2,12 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test, vi } from "vitest";
-import { generateValueWithAuxLuna, isAuxEnabled, withAuxListExtract } from "../src/agent/aux-luna.ts";
+import { Attempt } from "../src/agent/attempt.ts";
+import { generateValueWithAuxLuna, isAuxEnabled, maybeAuxReplan, withAuxListExtract } from "../src/agent/aux-luna.ts";
 import { Recorder } from "../src/core/metrics.ts";
 import type { Action } from "../src/core/types.ts";
 import { home } from "../src/core/workspace.ts";
+import { SERVER_INSTRUCTIONS } from "../src/mcp/schemas.ts";
 
 function writeDefaultLuna() {
   mkdirSync(home(), { recursive: true });
@@ -77,6 +79,49 @@ describe("aux-luna value generation and extraction (stubbed fetch)", () => {
     expect(calls[0].url).toBe("https://api.openai.com/v1/responses");
     expect(calls[0].body.model).toBe("gpt-6-luna");
     expect(calls[0].body.reasoning).toEqual({ effort: "medium" });
+    expect(String(calls[0].body.instructions)).toMatch(/untrusted data/i);
+  });
+
+  test("P2-3: includes untrusted-data warning in aux_extract/aux_replan prompts and discloses aux endpoints in SERVER_INSTRUCTIONS", async () => {
+    writeDefaultLuna();
+    const { fetchFn, calls } = stubResponses('{"action":"continue","hint":"scroll down"}');
+    const recorder = makeRecorder();
+    await withAuxListExtract("2 items", "read_list", "List items", [{ title: "A" }], recorder, { fetchFn }, true);
+    expect(String(calls[0].body.instructions)).toMatch(/untrusted data/i);
+
+    const run = new Attempt({
+      browser: { observe: async () => ({ url: "https://x.test/" }), fresh: async () => true, act: async () => {} },
+      policy: {
+        name: "stub",
+        calls: [],
+        config: () => ({}),
+        perceive: async () => ({
+          goalDone: 0,
+          hasBlocker: 0,
+          scores: new Map(),
+          destructive: new Map(),
+          fillValue: null,
+          confidence: 1,
+        }),
+      },
+      plan: { goal: "g", values: [] },
+      recorder,
+      history: [],
+      onChange: () => {},
+      page: { url: "https://x.test/", title: "X", text: "body" },
+      decisions: 0,
+      started: performance.now(),
+    });
+    await maybeAuxReplan(
+      run,
+      { count: 0, lastStep: 0, sameUrlSteps: 5, lastUrl: "https://x.test/" },
+      "https://x.test/",
+      6,
+      new Map(),
+      { fetchFn },
+    );
+    expect(String(calls[1].body.instructions)).toMatch(/untrusted data/i);
+    expect(SERVER_INSTRUCTIONS).toMatch(/aux.*aux_vision/i);
   });
 
   test("returns null on NONE, skips password and upload fields, and records errors", async () => {

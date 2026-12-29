@@ -3,6 +3,7 @@
  */
 
 import type * as agent from "../agent/index.ts";
+import { resolveGotoUrl } from "../agent/playbook-step-helpers.ts";
 import type { Driver } from "../browser/driver.ts";
 import * as check from "../check/index.ts";
 import { CliExit } from "../commands/context.ts";
@@ -57,12 +58,17 @@ export function validateChecks(checks: string[]): string[] {
   });
 }
 
-/** Expands `{param}` placeholders across structured Playbook steps and validates upload paths. */
+/** Expands `{param}` placeholders across structured Playbook steps and validates upload/goto targets. */
 export function expandPlaybookSteps(pb: Playbook, params: Record<string, string>): PlanStep[] | undefined {
   if (!pb.step_specs.length) return undefined;
   return pb.step_specs.map((s) => {
     const rawValue = s.value !== undefined ? fillParams(s.value, params) : undefined;
-    const value = s.action === "upload" && rawValue !== undefined ? validateUploadPath(rawValue) : rawValue;
+    const value =
+      s.action === "upload" && rawValue !== undefined
+        ? validateUploadPath(rawValue)
+        : s.action === "goto" && rawValue !== undefined
+          ? resolveGotoUrl(rawValue, pb.baseDir)
+          : rawValue;
     return {
       ...s,
       what: fillParams(s.what, params).trim(),

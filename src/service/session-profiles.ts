@@ -120,7 +120,7 @@ export async function handleProfileLogin(input: SessionInput): Promise<SessionRe
     await session.waitUntilClosed(chromeState, () => aborted || Date.now() >= deadline, controller.signal);
     return {
       action: "profile_login",
-      note: `Saved login profile "${input.name}". Reminder: signed-in pages operated with this profile are sent to Jev (TypeSafe API).`,
+      note: `Saved login profile "${input.name}". Reminder: signed-in pages (and vision screenshots) operated with this profile are sent to Jev (TypeSafe API) and any configured third-party aux/aux_vision endpoints.`,
     };
   } finally {
     unregisterAbort();

@@ -4,7 +4,6 @@
  * (`[person]`) steps, and falls back gracefully to Layer 2 Jev when UI drifts or a step is prose-only.
  */
 
-import * as check from "../check/index.ts";
 import type { Recorder } from "../core/metrics.ts";
 import type { Action, Page, Plan, PlanStep, PlaybookStepTrace } from "../core/types.ts";
 import { validateUploadPath } from "../service/upload-path.ts";
@@ -14,6 +13,12 @@ import type { ExecuteChoice } from "./execute.ts";
 import { actionSig } from "./facts/diff.ts";
 import { pendingHumanStep } from "./human-gate.ts";
 import { type Actor, type AgentOptions, type AgentResult, NEEDS_HUMAN, READ_ONLY } from "./outcomes.ts";
+import {
+  advanceCompletedSteps,
+  checkStepExpectations,
+  findStepTargets,
+  resolveGotoUrl,
+} from "./playbook-step-helpers.ts";
 import type { AgentState } from "./state.ts";
 
 interface PlaybookStepOutcome {
@@ -39,55 +44,6 @@ const OPERATION_FOR: Record<NonNullable<PlanStep["action"]>, string> = {
   goto: "GOTO",
 };
 
-const norm = (s: unknown): string =>
-  String(s ?? "")
-    .replace(/\s+/g, " ")
-    .trim()
-    .toLowerCase();
-
-function matchesRole(action: Action, role?: string): boolean {
-  if (!role) return true;
-  const r = norm(role);
-  return norm(action.role) === r || norm(action.kind) === r;
-}
-
-function matchesWithin(action: Action, within?: string): boolean {
-  if (!within) return true;
-  const w = norm(within);
-  return norm(action.region).includes(w) || norm(action.at).includes(w);
-}
-
-/** Finds observed actions matching a structured step's action kind, target label, optional role, and optional within. */
-function findStepTargets(actions: Action[], step: PlanStep): Action[] {
-  if (!step.action || step.action === "goto" || !step.target) return [];
-  const target = norm(step.target);
-  const byKind = actions.filter(
-    (a) => a.kind === step.action && matchesRole(a, step.role) && matchesWithin(a, step.within),
-  );
-  const exact = byKind.filter((a) => norm(a.label) === target);
-  if (exact.length) return exact;
-  return byKind.filter((a) => {
-    const label = norm(a.label);
-    return label.includes(target) || target.includes(label);
-  });
-}
-
-/** Evaluates deterministic per-step DOM checks; returns failing check strings (empty = all passed). */
-function checkStepExpectations(page: Page, checks?: string[]): string[] {
-  if (!checks?.length) return [];
-  const failed: string[] = [];
-  for (const raw of checks) {
-    if (raw.toLowerCase().startsWith("visual:")) continue;
-    try {
-      const outcome = check.evaluate(page, check.parseExpectation(raw));
-      if (outcome.verdict !== "PASS") failed.push(`${raw} (${outcome.verdict})`);
-    } catch (error) {
-      failed.push(`${raw} (${error instanceof Error ? error.message : String(error)})`);
-    }
-  }
-  return failed;
-}
-
 /**
  * Evaluates the current structured Playbook step (at `plan.step_cursor`) before Layer 2 Jev runs.
  * Advances past completed human steps and executes deterministic `goto` / unique-target actions at 0 Jev calls.
@@ -106,42 +62,7 @@ async function evaluatePlaybookStep(params: {
   const steps = plan.steps;
   if (!steps?.length) return { handled: false };
 
-  let cursor = plan.step_cursor ?? 0;
-
-  // Advance past a `[person]` step that the user just completed via `human_done: true`
-  // (including when preceding prose/fallback steps left `step_cursor` behind it).
-  if (
-    plan.human_step_done_cursor !== undefined &&
-    plan.human_step_done_cursor >= cursor &&
-    plan.human_step_done_cursor < steps.length &&
-    steps[plan.human_step_done_cursor].actor === "human"
-  ) {
-    const doneIdx = plan.human_step_done_cursor;
-    const doneStep = steps[doneIdx];
-    traces.push({ index: doneIdx, ...(doneStep.id ? { id: doneStep.id } : {}), what: doneStep.what, mode: "human" });
-    plan.human_step_done_cursor = undefined;
-    cursor = doneIdx + 1;
-    plan.step_cursor = cursor;
-  }
-
-  // Advance past a fill step that previously reverted on blur once Jev/stepper reaches its target value.
-  while (cursor < steps.length) {
-    const candidate = steps[cursor];
-    if (candidate.action !== "fill" || !candidate.target || candidate.value === undefined) break;
-    const matches = findStepTargets((page.actions ?? []) as Action[], candidate);
-    if (matches.length !== 1) break;
-    const label = String(matches[0].label ?? "").trim();
-    if (!revertedFillLabels?.has(label)) break;
-    if (
-      String(matches[0].value ?? "").trim() === candidate.value.trim() &&
-      checkStepExpectations(page, candidate.checks).length === 0
-    ) {
-      cursor += 1;
-      plan.step_cursor = cursor;
-      continue;
-    }
-    break;
-  }
+  const cursor = advanceCompletedSteps(plan, page, traces, revertedFillLabels);
 
   if (cursor >= steps.length) return { handled: false };
 
@@ -158,11 +79,15 @@ async function evaluatePlaybookStep(params: {
     };
   }
 
-  // 2. Deterministic navigation (`action: "goto"`).
+  // 2. Deterministic navigation (`action: "goto"`): validate scheme/path, defer cursor advance until post-reobserve checks pass.
   if (step.action === "goto" && step.value && browser.goto) {
-    await browser.goto(step.value);
-    traces.push({ index: cursor, ...(step.id ? { id: step.id } : {}), what: step.what, mode: "fast_path" });
-    plan.step_cursor = cursor + 1;
+    if (traces.some((t) => t.index === cursor && t.mode === "jev_fallback")) {
+      const upcomingHuman = pendingHumanStep(plan);
+      const humanNote = upcomingHuman ? ` Stop before manual human step: ${upcomingHuman.step.what}` : "";
+      return { handled: false, stepIndex: cursor, fallbackHint: `Current playbook step: ${step.what}.${humanNote}` };
+    }
+    const targetUrl = resolveGotoUrl(step.value);
+    await browser.goto(targetUrl);
     recorder.event("fast_path", { attempt, rule: "playbook_goto", step: cursor });
     return { handled: true, reobserve: true, stepIndex: cursor };
   }
@@ -286,6 +211,31 @@ export async function runPlaybookStepIfReady(params: {
   if (pb.outcome) return { done: run.finish(pb.outcome, pb.detail ?? null) };
   if (pb.reobserve) {
     await reobserve();
+    if (pb.stepIndex !== undefined) {
+      const step = run.plan.steps?.[pb.stepIndex];
+      const failed = checkStepExpectations(run.page, step?.checks);
+      if (!failed.length) {
+        if (step) {
+          run.stepTraces.push({
+            index: pb.stepIndex,
+            ...(step.id ? { id: step.id } : {}),
+            what: step.what,
+            mode: "fast_path",
+          });
+        }
+        run.plan.step_cursor = pb.stepIndex + 1;
+      } else if (step) {
+        run.stepTraces.push({
+          index: pb.stepIndex,
+          ...(step.id ? { id: step.id } : {}),
+          what: step.what,
+          mode: "jev_fallback",
+          reason: `step check failed: ${failed.join("; ")}`,
+        });
+        const hint = `Current playbook step (${step.what}) check failed after goto: ${failed.join("; ")}`;
+        if (!run.tacticalHints.includes(hint)) run.tacticalHints.push(hint);
+      }
+    }
     return { handled: true };
   }
   if (pb.choice && pb.stepIndex !== undefined) {

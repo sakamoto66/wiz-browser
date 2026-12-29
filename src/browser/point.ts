@@ -5,6 +5,7 @@ export interface PointInfo {
   role: string;
   label: string;
   change: "form" | "control" | null;
+  isPassword?: boolean;
 }
 
 export async function inspectPoint(
@@ -21,6 +22,8 @@ export async function inspectPoint(
     const form = el.closest && el.closest("form");
     const rawMethod = form ? (el.getAttribute && el.getAttribute("formmethod")) || form.getAttribute("method") : null;
     const type = String(el.getAttribute && el.getAttribute("type") || "").toLowerCase();
+    const autocomplete = String((el.getAttribute && el.getAttribute("autocomplete")) || "").toLowerCase();
+    const isPassword = (tag === "input" && type === "password") || autocomplete.includes("password");
     const isSubmit = tag === "button" && type !== "button" && type !== "reset" || (tag === "input" && (type === "submit" || type === "image"));
     let change = null;
     if (form && isSubmit) {
@@ -38,7 +41,7 @@ export async function inspectPoint(
     } else if (!form && (tag === "button" || role === "button")) {
       change = "control";
     }
-    return { tag, role, label, change };
+    return { tag, role, label, change, isPassword };
   })()`;
   return (await evaluate(expr)) as PointInfo | null;
 }

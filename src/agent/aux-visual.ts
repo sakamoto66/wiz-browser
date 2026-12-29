@@ -10,13 +10,14 @@ import type { Attempt } from "./attempt.ts";
 import { finalizeDone } from "./attempt.ts";
 import { type AuxOptions, callAuxVisionLlm, isAuxVisionEnabled, parseJsonObject } from "./aux-client.ts";
 import { type AuxReplanState, maybeAuxReplan } from "./aux-luna.ts";
-import { type AgentOptions, type AgentResult, STUCK } from "./outcomes.ts";
+import { type AgentOptions, type AgentResult, NEEDS_HUMAN, STUCK } from "./outcomes.ts";
 import type { ReadOnly } from "./readonly.ts";
 import type { AgentState } from "./state.ts";
 import type { VisionFallback } from "./vision-fallback.ts";
 
 const MAX_AUX_VISION_CALLS = 4;
 const OPERABLE = new Set(["click", "hover", "fill", "select", "upload"]);
+const PASSWORD_TARGET_RE = /password|passwd|パスワード/i;
 
 function stuckHintCount(run: Attempt): number {
   return run.history.filter((h) => (h.attempt ?? 1) === run.number && h.operation === "AUX_VISUAL_HINT").length;
@@ -121,6 +122,10 @@ async function runDirectedVisionLocate(
   target: string,
   fillText?: string,
 ): Promise<AuxVisualOutcome> {
+  if (fillText && PASSWORD_TARGET_RE.test(target)) {
+    run.recorder.event("vision_password_refused", { attempt: run.number, target });
+    return { done: run.finish(NEEDS_HUMAN, "Refused to type into password field via vision") };
+  }
   const res = await ctx.vision.tryLocateAndAct(run, {
     readOnly: ctx.readOnly,
     memory: ctx.memory,

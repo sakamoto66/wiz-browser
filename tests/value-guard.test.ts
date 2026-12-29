@@ -6,7 +6,7 @@ import { decideWithArbiter } from "../src/agent/arbiter.ts";
 import { Attempt } from "../src/agent/attempt.ts";
 import { buildAllUsableCandidates } from "../src/agent/facts/candidates.ts";
 import { extractDomFacts } from "../src/agent/facts/dom-facts.ts";
-import { type Actor, ESCALATE, REPEATED_CLICK, runAgent, STUCK } from "../src/agent/index.ts";
+import { type Actor, ESCALATE, NEEDS_HUMAN, REPEATED_CLICK, runAgent, STUCK } from "../src/agent/index.ts";
 import { AgentState } from "../src/agent/state.ts";
 import { findNumericMismatch, isFinalizingClick } from "../src/agent/value-guard.ts";
 import { VisionFallback } from "../src/agent/vision-fallback.ts";
@@ -189,6 +189,72 @@ describe("P1-3: general numeric mismatch guard and Vision click_box block", () =
     expect(res.result?.detail).toContain('"Guests" shows 1, but the plan\'s value is 3');
     expect(acts).toHaveLength(0);
     expect(readEvents(recorder.path).some((e) => e.type === "value_guard" && e.source === "vision")).toBe(true);
+  });
+
+  test("P2-3: VisionFallback refuses fill_box when target DOM node at (cx, cy) is a password field", async () => {
+    const acts: Action[] = [];
+    const page: Page = {
+      url: "https://bank.test/login",
+      title: "Login",
+      text: "Sign in",
+      w: 1280,
+      h: 720,
+      actions: [],
+    };
+    const browser: Actor = {
+      observe: async () => page,
+      fresh: async () => true,
+      act: async (a) => {
+        acts.push(a);
+      },
+      screenshotJpeg: async () => "AAAA",
+      inspectPoint: async () => ({
+        tag: "input",
+        role: "textbox",
+        label: "Secret",
+        change: null,
+        isPassword: true,
+      }),
+    };
+    const policy: Policy = {
+      name: "jev",
+      calls: [],
+      config: () => ({}),
+      perceive: async () => ({
+        goalDone: 0,
+        hasBlocker: 0,
+        scores: new Map(),
+        destructive: new Map(),
+        fillValue: null,
+        confidence: 0.9,
+      }),
+      locateBox: async () => ({
+        visible: 0.95,
+        confidence: 0.95,
+        box: { left: 0.4, right: 0.6, top: 0.4, bottom: 0.5 },
+      }),
+    };
+    const recorder = new Recorder(join(tmpPath(), "vision-pwd.jsonl"));
+    const run = new Attempt({
+      browser,
+      policy,
+      plan: { goal: "Fill secret", values: [] },
+      recorder,
+      history: [],
+      onChange: () => {},
+      page,
+      decisions: 0,
+      started: performance.now(),
+    });
+    const vision = new VisionFallback();
+    const res = await vision.tryLocateAndAct(run, { wanted: "Input field", fillText: "hunter2" });
+    recorder.close();
+
+    expect(res.handled).toBe(true);
+    expect(res.result?.outcome).toBe(NEEDS_HUMAN);
+    expect(res.result?.detail).toContain("password");
+    expect(acts).toHaveLength(0);
+    expect(readEvents(recorder.path).some((e) => e.type === "vision_password_refused")).toBe(true);
   });
 });
 

@@ -161,6 +161,57 @@ describe("v2.4.0 P0 breaking-change guards", () => {
       /older wiz-browser version/,
     );
   });
+
+  test("P2-4: laterCall rejects switching or attaching a different playbook mid-session", () => {
+    const pb = approvePlaybook(
+      savePlaybook(
+        {
+          id: "portal/one",
+          title: "One",
+          status: "draft",
+          domains: ["portal.example.com"],
+          start_url: "https://portal.example.com/",
+          mode: "normal",
+          facts: [],
+          params: {},
+          steps: [],
+          checks: [],
+        },
+        "user",
+      ).id,
+    );
+    approvePlaybook(
+      savePlaybook(
+        {
+          id: "portal/two",
+          title: "Two",
+          status: "draft",
+          domains: ["portal.example.com"],
+          start_url: "https://portal.example.com/2",
+          mode: "normal",
+          facts: [],
+          params: {},
+          steps: [],
+          checks: [],
+        },
+        "user",
+      ).id,
+    );
+    // Attaching a playbook to a non-playbook session fails explicitly.
+    expect(() =>
+      laterCall({ playbook: null, plan: { goal: "g", values: [] } }, { session: "s1", playbook: "portal/one" }),
+    ).toThrow(/Cannot attach playbook "portal\/one"/);
+    // Switching from one playbook to another mid-session fails explicitly.
+    expect(() =>
+      laterCall({ playbook: pb.id, plan: { goal: "g", values: [] } }, { session: "s1", playbook: "portal/two" }),
+    ).toThrow(/Cannot switch playbook from "portal\/one" to "portal\/two"/);
+    // Continuing the same playbook succeeds.
+    const updated = laterCall(
+      { playbook: pb.id, plan: { goal: "g", values: [] } },
+      { session: "s1", playbook: "portal/one", note: "continue" },
+    );
+    expect(updated.plan.instructions).toEqual(["continue"]);
+  });
 });
 
 describe("Layer 3 Playbook Fast-Path + [person] human gate + Jev fallback", () => {
@@ -516,6 +567,241 @@ describe("Layer 3 Playbook Fast-Path + [person] human gate + Jev fallback", () =
         expect.objectContaining({ index: 0, id: "qty", mode: "jev_fallback", reason: "blur revert" }),
       );
       expect(res.step_traces).toContainEqual(expect.objectContaining({ index: 1, id: "order", mode: "fast_path" }));
+    } finally {
+      recorder.close();
+    }
+  });
+
+  test("P2-1: Playbook select step matches step.value uniquely and never picks a wrong option", async () => {
+    const acts: Array<{ kind: string; label: string; value?: unknown }> = [];
+    let selected = "Pending";
+    const browser: agent.Actor = {
+      observe: async (): Promise<Page> => ({
+        url: "https://portal.example.com/order",
+        title: "Order",
+        text: `Status: ${selected}`,
+        marker: { selected },
+        actions: [
+          ...(selected !== "Shipped"
+            ? [
+                {
+                  index: 1,
+                  node: 1,
+                  kind: "select",
+                  role: "combobox",
+                  label: "Status → Shipped",
+                  value: "shipped",
+                  current_value: selected,
+                },
+              ]
+            : []),
+          ...(selected !== "Cancelled"
+            ? [
+                {
+                  index: 2,
+                  node: 1,
+                  kind: "select",
+                  role: "combobox",
+                  label: "Status → Cancelled",
+                  value: "cancelled",
+                  current_value: selected,
+                },
+              ]
+            : []),
+        ],
+      }),
+      fresh: async () => true,
+      act: async (a) => {
+        acts.push({ kind: String(a.kind), label: String(a.label), value: a.value });
+        if (a.value === "shipped") selected = "Shipped";
+        if (a.value === "cancelled") selected = "Cancelled";
+      },
+    };
+    const recorder = new Recorder(join(tmpHome, "select-pb.jsonl"));
+    try {
+      // 1. Multi-option select resolves uniquely by step.value at 0 Jev calls.
+      const res = await agent.runAgent(
+        browser,
+        new ScriptedPolicy([]),
+        {
+          goal: "Mark order shipped",
+          values: [],
+          steps: [{ what: "Select Shipped", actor: "agent", action: "select", target: "Status", value: "Shipped" }],
+          step_cursor: 0,
+        },
+        recorder,
+      );
+      expect(res.outcome).toBe(agent.GOAL_REPORTED);
+      expect(res.decisions).toBe(0);
+      expect(acts).toEqual([{ kind: "select", label: "Status → Shipped", value: "shipped" }]);
+
+      // 2. 2-option select where step.value is already selected ("Shipped") does NOT click the other option ("Cancelled").
+      acts.length = 0;
+      const alreadyRes = await agent.runAgent(
+        browser,
+        new ScriptedPolicy([]),
+        {
+          goal: "Ensure Shipped",
+          values: [],
+          steps: [{ what: "Select Shipped", actor: "agent", action: "select", target: "Status", value: "Shipped" }],
+          step_cursor: 0,
+        },
+        recorder,
+      );
+      expect(alreadyRes.outcome).toBe(agent.GOAL_REPORTED);
+      expect(alreadyRes.decisions).toBe(0);
+      expect(acts).toHaveLength(0);
+
+      // 3. 2-option select where step.value is a non-existent option ("Archived") NEVER selects "Cancelled".
+      acts.length = 0;
+      const missingRes = await agent.runAgent(
+        browser,
+        {
+          name: "none",
+          calls: [],
+          config: () => ({}),
+          perceive: async () => ({
+            goalDone: 0,
+            hasBlocker: 0,
+            scores: new Map(),
+            destructive: new Map(),
+            fillValue: null,
+            confidence: 0.9,
+          }),
+        },
+        {
+          goal: "Select Archived",
+          values: [],
+          steps: [{ what: "Select Archived", actor: "agent", action: "select", target: "Status", value: "Archived" }],
+          step_cursor: 0,
+        },
+        recorder,
+      );
+      expect(missingRes.outcome).toBe(agent.STUCK);
+      expect(acts).toHaveLength(0);
+    } finally {
+      recorder.close();
+    }
+  });
+
+  test("P2-2: Playbook goto step validates URL scheme, resolves relative paths, and evaluates step.checks after reobserve", async () => {
+    writeFileSync(join(tmpHome, "local.html"), "<html><body>Dashboard</body></html>");
+
+    // 1. Disallowed scheme is rejected in expandPlaybookSteps and in runAgent.
+    const badPb = savePlaybook(
+      {
+        id: "portal/bad-goto",
+        title: "Bad goto",
+        status: "draft",
+        domains: ["portal.example.com"],
+        start_url: "https://portal.example.com/",
+        mode: "normal",
+        facts: [],
+        params: {},
+        steps: [],
+        step_specs: [{ what: "XSS goto", actor: "agent", action: "goto", value: "javascript:alert(1)" }],
+        checks: [],
+      },
+      "user",
+    );
+    expect(() => expandPlaybookSteps(badPb, {})).toThrow(/Unsupported playbook goto URL scheme/);
+
+    const gotos: string[] = [];
+    let pageText = "Home";
+    const browser: agent.Actor = {
+      observe: async (): Promise<Page> => ({
+        url: gotos.at(-1) ?? "https://portal.example.com/",
+        title: "Page",
+        text: pageText,
+        actions: [],
+      }),
+      fresh: async () => true,
+      act: async () => {},
+      goto: async (u) => {
+        gotos.push(u);
+        pageText = u.includes("denied") ? "Access Denied" : "Dashboard Ready";
+      },
+    };
+    const recorder = new Recorder(join(tmpHome, "goto-pb.jsonl"));
+    try {
+      await expect(
+        agent.runAgent(
+          browser,
+          new ScriptedPolicy([]),
+          {
+            goal: "Open js",
+            values: [],
+            steps: [{ what: "Bad goto", actor: "agent", action: "goto", value: "javascript:alert(1)" }],
+            step_cursor: 0,
+          },
+          recorder,
+        ),
+      ).rejects.toThrow(/Unsupported playbook goto URL scheme/);
+      expect(gotos).toHaveLength(0);
+
+      // 2. Relative path resolves to file:// and passes post-reobserve step.checks.
+      const okPlan: Plan = {
+        goal: "Open local",
+        values: [],
+        steps: [
+          {
+            id: "nav",
+            what: "Open local dashboard",
+            actor: "agent",
+            action: "goto",
+            value: "local.html",
+            checks: ["text:Dashboard Ready"],
+          },
+        ],
+        step_cursor: 0,
+      };
+      const okRes = await agent.runAgent(browser, new ScriptedPolicy([]), okPlan, recorder);
+      expect(okRes.outcome).toBe(agent.GOAL_REPORTED);
+      expect(okRes.decisions).toBe(0);
+      expect(gotos[0]).toMatch(/^file:\/\/.*local\.html$/);
+      expect(okPlan.step_cursor).toBe(1);
+
+      // 3. Failing post-reobserve check records jev_fallback, does NOT advance step_cursor, and does NOT loop goto.
+      gotos.length = 0;
+      const failPlan: Plan = {
+        goal: "Open dashboard",
+        values: [],
+        steps: [
+          {
+            id: "nav_fail",
+            what: "Open dashboard",
+            actor: "agent",
+            action: "goto",
+            value: "https://portal.example.com/denied",
+            checks: ["text:Dashboard Ready"],
+          },
+        ],
+        step_cursor: 0,
+      };
+      const failRes = await agent.runAgent(
+        browser,
+        {
+          name: "none",
+          calls: [],
+          config: () => ({}),
+          perceive: async () => ({
+            goalDone: 0,
+            hasBlocker: 0,
+            scores: new Map(),
+            destructive: new Map(),
+            fillValue: null,
+            confidence: 0.9,
+          }),
+        },
+        failPlan,
+        recorder,
+      );
+      expect(failRes.outcome).toBe(agent.STUCK);
+      expect(failPlan.step_cursor).toBe(0);
+      expect(gotos).toEqual(["https://portal.example.com/denied"]);
+      expect(failRes.step_traces).toContainEqual(
+        expect.objectContaining({ index: 0, id: "nav_fail", mode: "jev_fallback" }),
+      );
     } finally {
       recorder.close();
     }
