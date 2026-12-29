@@ -19,6 +19,7 @@ import {
   NEEDS_HUMAN,
   NEEDS_VALUE,
   READ_ONLY,
+  REPEATED_CLICK,
   STUCK,
   UNCERTAIN,
 } from "./outcomes.ts";
@@ -39,6 +40,7 @@ export {
   NEEDS_HUMAN,
   NEEDS_VALUE,
   READ_ONLY,
+  REPEATED_CLICK,
   runAgent,
   STUCK,
   UNCERTAIN,

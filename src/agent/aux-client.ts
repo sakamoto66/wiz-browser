@@ -6,6 +6,7 @@
 
 import type { Recorder } from "../core/metrics.ts";
 import {
+  type AuxModelDef,
   type AuxSelection,
   expandAuxModel,
   loadAuxConfig,
@@ -53,6 +54,71 @@ async function readJsonSafe(res: Response): Promise<unknown> {
   }
 }
 
+const SENSITIVE_HEADER_KEY = /auth|key|token|secret|pass|cookie|cred/i;
+
+function addSecret(out: Set<string>, raw: string | undefined, minLen = 1): void {
+  const value = raw?.trim();
+  if (!value || value.length < minLen) return;
+  out.add(value);
+  const encoded = encodeURIComponent(value);
+  if (encoded !== value && encoded.length >= minLen) out.add(encoded);
+}
+
+function collectAuxSecrets(
+  def: AuxModelDef,
+  conn: { apiKey: string; url?: string; headers: Record<string, string> },
+  requestUrl: string,
+): string[] {
+  const secrets = new Set<string>();
+  addSecret(secrets, conn.apiKey, 1);
+  for (const [key, rawValue] of Object.entries(conn.headers)) {
+    const val = rawValue.trim();
+    if (!val || val.toLowerCase() === "application/json") continue;
+    const isSensitive = Boolean(def.headers?.[key]?.includes("${")) || SENSITIVE_HEADER_KEY.test(key);
+    if (isSensitive || val.length >= 4) {
+      addSecret(secrets, val, isSensitive ? 1 : 4);
+      const tokenMatch = /^(?:Bearer|Basic|Token)\s+(.+)$/i.exec(val);
+      if (tokenMatch?.[1]) addSecret(secrets, tokenMatch[1], 1);
+    }
+  }
+  for (const rawUrl of [conn.url, requestUrl]) {
+    if (!rawUrl) continue;
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.password) {
+        addSecret(secrets, parsed.password, 1);
+        try {
+          addSecret(secrets, decodeURIComponent(parsed.password), 1);
+        } catch {
+          // Malformed percent-encoding; raw value is already captured.
+        }
+      }
+      if (parsed.username && (parsed.password || def.url?.includes("${"))) {
+        addSecret(secrets, parsed.username, 1);
+        try {
+          addSecret(secrets, decodeURIComponent(parsed.username), 1);
+        } catch {
+          // Raw username already captured.
+        }
+      }
+      for (const value of parsed.searchParams.values()) {
+        addSecret(secrets, value, def.url?.includes("${") ? 1 : 3);
+      }
+    } catch {
+      // Unparseable URL already validated earlier.
+    }
+  }
+  return [...secrets].sort((a, b) => b.length - a.length);
+}
+
+function redactAuxError(message: string, secrets: string[]): string {
+  let clean = message;
+  for (const secret of secrets) {
+    if (secret && clean.includes(secret)) clean = clean.replaceAll(secret, "[REDACTED]");
+  }
+  return clean;
+}
+
 async function executeAuxHttp(
   resolved: ResolvedAuxModel,
   req: AuxRequest,
@@ -63,6 +129,7 @@ async function executeAuxHttp(
   const env = options.env ?? process.env;
   const conn = expandAuxModel(resolved.def, env);
   const httpReq = buildAuxHttpRequest(resolved.def, req, conn);
+  const secrets = collectAuxSecrets(resolved.def, conn, httpReq.url);
   const doFetch = options.fetchFn ?? fetch;
 
   const t0 = Date.now();
@@ -78,12 +145,13 @@ async function executeAuxHttp(
     const latency_ms = Date.now() - t0;
     const body = await readJsonSafe(res);
     if (!res.ok) {
-      return { ok: false, latency_ms, error: extractAuxError(body, res.status) };
+      return { ok: false, latency_ms, error: redactAuxError(extractAuxError(body, res.status), secrets) };
     }
     return { ok: true, latency_ms, parsed: parseAuxHttpResponse(resolved.def.protocol, body) };
   } catch (err) {
     if (options.signal?.aborted) throw err;
-    return { ok: false, latency_ms: Date.now() - t0, error: err instanceof Error ? err.message : String(err) };
+    const raw = err instanceof Error ? err.message : String(err);
+    return { ok: false, latency_ms: Date.now() - t0, error: redactAuxError(raw, secrets) };
   }
 }
 

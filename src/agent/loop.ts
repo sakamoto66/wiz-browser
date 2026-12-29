@@ -4,11 +4,12 @@ import type { Recorder } from "../core/metrics.ts";
 import { type Action, type Page, type Plan, type Policy, StalePage } from "../core/types.ts";
 import { decideWithArbiter } from "./arbiter.ts";
 import { Attempt, finalizeDone, needsValue, pauseForHumanGate, routeZonesIfLarge, throwIfAborted } from "./attempt.ts";
-import { answerVisualQuestion, detectVisualIntent, verifyVisualGoalDone } from "./auto-visual.ts";
+import { answerVisualQuestion, detectVisualIntent } from "./auto-visual.ts";
 import { tryAuxNeedsValue } from "./aux-luna.ts";
-import { type AuxVisualOutcome, runAuxReplanStep, runAuxVisualDoneCheck, runAuxVisualStuck } from "./aux-visual.ts";
+import { type AuxVisualOutcome, runAuxReplanStep, runAuxVisualStuck } from "./aux-visual.ts";
 import { DeadEnd } from "./dead-end.ts";
 import { Decline } from "./decline.ts";
+import { runDoneGate } from "./done-gate.ts";
 import { type ExecuteChoice, noteDropped, noteRefused, runStepExecution } from "./execute.ts";
 import { buildAllUsableCandidates, selectBalancedCandidates } from "./facts/candidates.ts";
 import { actionSig, computeLastActionDiff } from "./facts/diff.ts";
@@ -17,12 +18,22 @@ import { runFastPathIfReady } from "./fast-path.ts";
 import { asksSeparateJobs, DO_NOT_SUBMIT_RE, notePressCounts } from "./goal-intent.ts";
 import { executed, stopReason } from "./guards.ts";
 import { crossesHumanBoundary, pendingHumanStep } from "./human-gate.ts";
-import { type Actor, type AgentOptions, type AgentResult, ATTEMPT_BUDGET, BLOCKED, Budget, STUCK } from "./outcomes.ts";
+import {
+  type Actor,
+  type AgentOptions,
+  type AgentResult,
+  ATTEMPT_BUDGET,
+  BLOCKED,
+  Budget,
+  REPEATED_CLICK,
+  STUCK,
+} from "./outcomes.ts";
 import { runPlaybookStepIfReady } from "./playbook-runner.ts";
 import { pressAsAsked } from "./press-run.ts";
 import { refusal } from "./readonly.ts";
 import { runPrePerceptionScans } from "./scans.ts";
 import { AgentState } from "./state.ts";
+import { ValueGuard } from "./value-guard.ts";
 import { VisionFallback } from "./vision-fallback.ts";
 
 const MAX_WALL_MS = 180_000;
@@ -56,7 +67,7 @@ export async function runAgent(
   const [state, runDecline, runDeadEnd] = [new AgentState(), new Decline(run), new DeadEnd(run)];
   const auxTriedFields = new Set<string>();
   const replanState = { count: 0, lastStep: 0, sameUrlSteps: 0, lastUrl: "" };
-  const [vision, ro] = [new VisionFallback(), options.readOnly ?? null];
+  const [vision, ro, valueGuard] = [new VisionFallback(), options.readOnly ?? null, new ValueGuard()];
   const [allValues, startUrl] = [[...(plan.values ?? []), ...(plan.files ?? [])], String(initialPage.url ?? "")];
   const refuse = ro ? (a: Action) => refusal(a, ro) : null;
   let [prevPage, verifyRejections, step] = [null as Page | null, 0, 0];
@@ -217,11 +228,13 @@ export async function runAgent(
       run.throwIfAborted();
       run.flushCalls();
 
+      const numericMismatch = valueGuard.currentMismatch(run.page, plan.values ?? []);
       const decision = decideWithArbiter(perception, facts, candidates, state, plan, {
         doNotSubmit,
         needsVisual: visualIntent.needsVisual,
         pageUrl,
         allActions,
+        numericMismatch,
       });
       const top = decision.rankedPreview?.[0];
       const pm = {
@@ -243,34 +256,20 @@ export async function runAgent(
       const fillText = decision.text ?? null;
 
       if (decision.kind === "done") {
-        const pendingHuman = pendingHumanStep(run.plan);
-        if (pendingHuman) return pauseForHumanGate(run, pendingHuman, "playbook_human_done_gate");
-        if (options.verifyChecks) {
-          const check = await options.verifyChecks(run.page);
-          run.throwIfAborted();
-          if (!check.ok) {
-            if (verifyRejections >= 2)
-              return run.finish(STUCK, `verification checks failed: ${check.failed.join("; ")}`);
-            verifyRejections += 1;
-            const msg = `Checks failed (${check.failed.join("; ")})`;
-            run.tacticalHints.push(`Verification rejected premature completion: ${msg}`);
-            run.pushNote("verify", "VERIFY_CHECKS", msg);
-            continue;
-          }
-        }
-        const av = handleVis(
-          await runAuxVisualDoneCheck(run, state, visCtx, visualIntent.needsVisual, facts.unseenCanvases),
-        );
-        if (av.done) return av.done;
-        if (av.retry) continue;
-        const vGate = await verifyVisualGoalDone(run, state, facts.unseenCanvases);
-        if (!vGate.ok) {
-          run.tacticalHints.push(`Visual check rejected premature completion: ${vGate.reason}`);
-          run.pushNote("verify", "VISUAL_GATE", vGate.reason ?? "not met");
-          continue;
-        }
-        const visualAns = await answerVisualQuestion(run, state, run.page);
-        return finalizeDone(run, state, decision.reason, visualAns ? { visual: visualAns } : {});
+        const doneOut = await runDoneGate({
+          run,
+          state,
+          options,
+          visCtx,
+          needsVisual: visualIntent.needsVisual,
+          unseenCanvases: facts.unseenCanvases,
+          reason: decision.reason,
+          verifyRejections,
+        });
+        verifyRejections = doneOut.verifyRejections;
+        if (doneOut.beforePage) prevPage = doneOut.beforePage;
+        if (doneOut.done) return doneOut.done;
+        if (doneOut.retry) continue;
       }
       if (decision.kind === "vision_fallback") {
         const rec = await recoverStuck(decision.reason);
@@ -294,6 +293,10 @@ export async function runAgent(
           confidence: Number((decision.score / 4).toFixed(3)),
         };
       } else if (decision.kind === "stuck") {
+        if (decision.reason === REPEATED_CLICK) {
+          recorder.event("repeat_refused", { attempt: run.number, step });
+          return run.finish(STUCK, REPEATED_CLICK);
+        }
         const rec = await recoverStuck(decision.reason);
         if (rec !== "retry") return rec;
         continue;
@@ -314,6 +317,9 @@ export async function runAgent(
       if (pendingHuman && crossesHumanBoundary(run.plan, pendingHuman, attemptedChoice.action, destScore)) {
         return pauseForHumanGate(run, pendingHuman, "playbook_human_boundary");
       }
+      const guarded = valueGuard.checkClick(run, attemptedChoice.action);
+      if (guarded === "refused") continue;
+      if (guarded) return guarded;
       const sig = chosenCandidate ? chosenCandidate.sig : actionSig(attemptedChoice.action);
       const res = await pressAsAsked(run, state, budget, attemptedChoice, sig, execStep);
       if (res.refusedResult) return res.refusedResult;

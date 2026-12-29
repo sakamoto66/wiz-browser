@@ -4,7 +4,13 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test, vi } from "vitest";
-import { callAuxLlm, callAuxVisionLlm, isAuxEnabled, isAuxVisionEnabled } from "../src/agent/aux-client.ts";
+import {
+  callAuxLlm,
+  callAuxVisionLlm,
+  isAuxEnabled,
+  isAuxVisionEnabled,
+  probeAuxModel,
+} from "../src/agent/aux-client.ts";
 import {
   auxModelNames,
   expandAux,
@@ -12,11 +18,12 @@ import {
   resolveAuxModel,
   validateAuxSelection,
 } from "../src/agent/aux-config.ts";
+import { auxDoctorProbes, checkLiveAux } from "../src/commands/doctor-aux.ts";
 import { Recorder } from "../src/core/metrics.ts";
 import { home } from "../src/core/workspace.ts";
 import { dispatchMcpTool } from "../src/mcp/tools.ts";
 import { executeDo } from "../src/service/do.ts";
-import { tmpPath } from "./helpers.ts";
+import { readEvents, tmpPath } from "./helpers.ts";
 
 function writeAux(dir: string, content: unknown): void {
   mkdirSync(dir, { recursive: true });
@@ -412,5 +419,73 @@ describe("4-protocol fetch adapters", () => {
     const errFetch: typeof fetch = async () =>
       new Response(JSON.stringify({ error: { message: "rate limited" } }), { status: 429 });
     expect(await callAuxLlm("aux_value", "Sys", "In", makeRecorder(), { fetchFn: errFetch })).toBeNull();
+  });
+
+  test("P1-1: redacts api_key, expanded headers, and URL credentials/query secrets from aux_error logs and doctor --aux", async () => {
+    writeAux(home(), {
+      models: {
+        proxy: {
+          protocol: "openai-chat",
+          model: "qwen",
+          url: "https://svcuser:${PROXY_PASS}@proxy.example/v1/chat?key=${GEMINI_API_KEY}",
+          api_key: "${OPENAI_API_KEY}",
+          headers: { "X-Secret-Token": "Bearer ${HEADER_SECRET}" },
+        },
+      },
+    });
+    const env = {
+      PROXY_PASS: "pass-super-secret",
+      GEMINI_API_KEY: "gem-query-secret",
+      OPENAI_API_KEY: "sk-api-secret-999",
+      HEADER_SECRET: "hdr-secret-888",
+    };
+
+    // 1. Upstream HTTP error echoing API key & header token -> aux_error event must be redacted.
+    const logPath = join(tmpPath(), "aux-redact.jsonl");
+    const recorder = new Recorder(logPath);
+    const httpErrFetch: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          error: { message: "Rejected key sk-api-secret-999 and token hdr-secret-888 for query gem-query-secret" },
+        }),
+        { status: 401 },
+      );
+    const out = await callAuxLlm("aux_value", "Sys", "In", recorder, { aux: "proxy", env, fetchFn: httpErrFetch });
+    recorder.close();
+    expect(out).toBeNull();
+    const errEvent = readEvents(logPath).find((e) => e.type === "aux_error");
+    expect(errEvent).toBeDefined();
+    const loggedErr = String(errEvent?.error ?? "");
+    expect(loggedErr).not.toContain("sk-api-secret-999");
+    expect(loggedErr).not.toContain("hdr-secret-888");
+    expect(loggedErr).not.toContain("gem-query-secret");
+    expect(loggedErr).toContain("[REDACTED]");
+
+    // 2. Network error echoing URL credentials & query key -> probeAuxModel and doctor --aux must redact them.
+    const netErrFetch: typeof fetch = async (url) => {
+      throw new Error(`connect ECONNREFUSED ${String(url)}`);
+    };
+    const probe = await probeAuxModel("proxy", { env, fetchFn: netErrFetch });
+    expect(probe.ok).toBe(false);
+    expect(probe.error).not.toContain("pass-super-secret");
+    expect(probe.error).not.toContain("gem-query-secret");
+    expect(probe.error).toContain("[REDACTED]");
+
+    vi.stubEnv("PROXY_PASS", env.PROXY_PASS);
+    vi.stubEnv("GEMINI_API_KEY", env.GEMINI_API_KEY);
+    vi.stubEnv("OPENAI_API_KEY", env.OPENAI_API_KEY);
+    vi.stubEnv("HEADER_SECRET", env.HEADER_SECRET);
+    auxDoctorProbes.fetchFn = netErrFetch;
+    try {
+      const checks = await checkLiveAux("proxy");
+      const probeCheck = checks.find((c) => c.name === "aux_probe");
+      expect(probeCheck?.status).toBe("FAIL");
+      expect(probeCheck?.detail).not.toContain("pass-super-secret");
+      expect(probeCheck?.detail).not.toContain("gem-query-secret");
+      expect(probeCheck?.detail).toContain("[REDACTED]");
+    } finally {
+      auxDoctorProbes.fetchFn = undefined;
+      vi.unstubAllEnvs();
+    }
   });
 });

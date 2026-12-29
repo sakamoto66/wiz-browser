@@ -261,12 +261,10 @@ export async function runStepExecution(
   } else if (act.kind === "click") state.noteClick(act, pageUrl);
   const rawDiff = computeLastActionDiff(before, nextPage);
   const clickKey = `${pageUrl}|${sig}`;
-  // Background POSTs (e.g. GraphQL) or silent repeats must not mask a stuck click loop on the same control.
-  const repeatSilentClick =
-    act.kind === "click" &&
-    Boolean(ran?.page_changed) &&
-    !rawDiff.pageChanged &&
-    (state.clickedOnce.get(clickKey) ?? 0) >= 1;
+  // Background POSTs (e.g. GraphQL) without visible DOM change must never be clicked a second time on the same URL.
+  const silentMutationClick = act.kind === "click" && Boolean(ran?.page_changed) && !rawDiff.pageChanged;
+  if (silentMutationClick) state.noteSilentMutationClick(pageUrl, sig);
+  const repeatSilentClick = silentMutationClick && (state.clickedOnce.get(clickKey) ?? 0) >= 1;
   if (repeatSilentClick && ran) ran.page_changed = false;
   const added =
     ran?.page_changed && MUTATING_ACTION_KINDS.has(String(act.kind ?? ""))

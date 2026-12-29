@@ -450,6 +450,76 @@ describe("Layer 3 Playbook Fast-Path + [person] human gate + Jev fallback", () =
       recorder2.close();
     }
   });
+
+  test("P1-2: Playbook Fast-Path detects blur revert, records jev_fallback ('blur revert'), does not advance step_cursor, and lets Jev use stepper", async () => {
+    let qty = 1;
+    let submittedQty: number | null = null;
+    const acts: string[] = [];
+    const browser: agent.Actor = {
+      observe: async (): Promise<Page> => ({
+        url: "https://shop.test/cart",
+        title: "Cart",
+        text: submittedQty !== null ? `Order placed qty=${submittedQty}` : `Quantity: ${qty}`,
+        marker: { qty, submittedQty },
+        actions:
+          submittedQty !== null
+            ? []
+            : [
+                { index: 1, node: 1, kind: "fill", role: "textbox", label: "Quantity", value: String(qty) },
+                { index: 2, node: 2, kind: "click", role: "button", label: "+" },
+                { index: 3, node: 3, kind: "click", role: "button", label: "Place Order" },
+              ],
+      }),
+      fresh: async () => true,
+      evaluate: async (expr) => {
+        if (expr.includes("field.blur()")) {
+          // Simulate blur reverting typed fill back to 1.
+          qty = 1;
+          return "blurred";
+        }
+        return null;
+      },
+      act: async (action, _page, text) => {
+        acts.push(`${String(action.kind)}:${String(action.label)}${text ? `=${text}` : ""}`);
+        if (action.kind === "fill" && text) qty = Number(text);
+        else if (action.kind === "click" && action.label === "+") qty += 1;
+        else if (action.kind === "click" && action.label === "Place Order") submittedQty = qty;
+      },
+    };
+    const stepperPolicy: Policy = {
+      name: "stepper",
+      calls: [],
+      config: () => ({}),
+      async perceive(req): Promise<PerceptionResult> {
+        const plus = req.candidates.find((c) => c.raw.label === "+");
+        const scores = new Map<string, number>();
+        if (plus) scores.set(plus.key, 3.8);
+        return { goalDone: 0, hasBlocker: 0, scores, destructive: new Map(), fillValue: null, confidence: 0.9 };
+      },
+    };
+    const plan: Plan = {
+      goal: "Order quantity 3",
+      values: [{ label: "Quantity", value: "3" }],
+      steps: [
+        { id: "qty", what: 'Fill "Quantity" with 3', actor: "agent", action: "fill", target: "Quantity", value: "3" },
+        { id: "order", what: 'Click "Place Order"', actor: "agent", action: "click", target: "Place Order" },
+      ],
+      step_cursor: 0,
+    };
+    const recorder = new Recorder(join(tmpHome, "blur-revert-pb.jsonl"));
+    try {
+      const res = await agent.runAgent(browser, stepperPolicy, plan, recorder);
+      expect(res.outcome).toBe(agent.GOAL_REPORTED);
+      expect(submittedQty).toBe(3);
+      expect(acts).toEqual(["fill:Quantity=3", "click:+", "click:+", "click:Place Order"]);
+      expect(res.step_traces).toContainEqual(
+        expect.objectContaining({ index: 0, id: "qty", mode: "jev_fallback", reason: "blur revert" }),
+      );
+      expect(res.step_traces).toContainEqual(expect.objectContaining({ index: 1, id: "order", mode: "fast_path" }));
+    } finally {
+      recorder.close();
+    }
+  });
 });
 
 describe("Compact Receipt, [output] extraction, and run_batch validation", () => {

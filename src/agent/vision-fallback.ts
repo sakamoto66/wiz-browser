@@ -11,9 +11,10 @@ import { type Attempt, pauseForHumanGate } from "./attempt.ts";
 import { execute } from "./execute.ts";
 import { actionSig, computeLastActionDiff } from "./facts/diff.ts";
 import { crossesHumanBoundary, pendingHumanStep } from "./human-gate.ts";
-import { type AgentOptions, type AgentResult, READ_ONLY } from "./outcomes.ts";
+import { type AgentOptions, type AgentResult, ESCALATE, READ_ONLY } from "./outcomes.ts";
 import { type ReadOnly, refusal } from "./readonly.ts";
 import type { AgentState } from "./state.ts";
+import { findNumericMismatch, formatMismatchDetail, isFinalizingClick } from "./value-guard.ts";
 
 const MIN_VISIBLE_CONFIDENCE = 0.6;
 const MIN_BOX_CONFIDENCE = 0.5;
@@ -130,6 +131,20 @@ export class VisionFallback {
     if (pendingHuman && crossesHumanBoundary(plan, pendingHuman, action)) {
       return { handled: true, result: pauseForHumanGate(run, pendingHuman, "playbook_human_vision_boundary") };
     }
+    if (!isFill) {
+      const mismatch = findNumericMismatch(run.page, plan.values ?? []);
+      if (mismatch && (isFinalizingClick(action) || action.change === "form")) {
+        run.recorder.event("value_guard", {
+          attempt: run.number,
+          label: mismatch.label,
+          target: label,
+          source: "vision",
+          refused: true,
+        });
+        this.missedStates.add(this.stateKey(run));
+        return { handled: true, result: run.finish(ESCALATE, formatMismatchDetail(label, mismatch)) };
+      }
+    }
 
     const beforePage = run.page;
     run.page = await execute(
@@ -163,7 +178,10 @@ export class VisionFallback {
     options: { readOnly?: ReadOnly | null; memory?: AgentOptions["memory"]; screenshots?: boolean },
   ): Promise<{ result?: AgentResult; beforePage?: Page } | null> {
     if (!this.canTry(run)) return null;
-    const visual = await this.tryLocateAndAct(run, { ...options, barred: (label) => state.barred(label) });
+    const visual = await this.tryLocateAndAct(run, {
+      ...options,
+      barred: (label) => state.barred(label, String(run.page.url ?? "")),
+    });
     run.throwIfAborted();
     if (visual.result) return { result: visual.result };
     if (visual.handled && visual.beforePage && visual.action) {

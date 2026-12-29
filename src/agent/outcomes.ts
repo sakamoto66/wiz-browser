@@ -41,6 +41,7 @@ export const CHECKED_OUTCOMES = [BLOCKED, STUCK, ATTEMPT_BUDGET, NEEDS_HUMAN];
 
 export const MISSING = "missing"; // A history entry for a missing/unobserved choice: nothing ran, but perception must see it.
 export const STALE = "stale"; // A history entry for a choice the browser refused as stale: nothing ran.
+export const REPEATED_CLICK = "repeated a click that sent a request without changing the page";
 
 /** Per attempt. A replan starts a new attempt with a fresh budget. */
 export class Budget {

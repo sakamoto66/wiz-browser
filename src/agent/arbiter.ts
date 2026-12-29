@@ -4,9 +4,11 @@
  * search & ascending boosts, Vision trigger, viability floor, and fill value resolution.
  */
 
-import type { ActionCandidate, ArbiterDecision, PerceptionResult, Plan, StepFacts } from "../core/types.ts";
+import type { ActionCandidate, ArbiterDecision, Page, PerceptionResult, Plan, StepFacts } from "../core/types.ts";
 import { allPlanValuesConsumedElsewhere, lookupCachedValue, resolveFillText } from "./fill-resolve.ts";
 import { otherItem, unrequestedChange } from "./goal-intent.ts";
+import { REPEATED_CLICK } from "./outcomes.ts";
+import { findNumericMismatch, isFinalizingClick, type NumericMismatch } from "./value-guard.ts";
 
 const REMOVE_GOAL_RE = /\b(remove|delete|clear|unassign|revoke|deselect|drop|kick)\b|削除|解除/i;
 const AVATAR_REMOVE_RE = /^avatar\b[\s\S]*\b(?:close|remove|delete)\s*$/i;
@@ -20,6 +22,7 @@ export interface ArbiterStateView {
   valueCache: ReadonlyMap<string, string>;
   revertedFillLabels: ReadonlySet<string>;
   clickedOnce: ReadonlyMap<string, number>;
+  silentMutationClicks?: ReadonlySet<string>;
   inPlaceRepeatable?: ReadonlySet<string>;
   noEffectCount: ReadonlyMap<string, number>;
   walledSigs?: ReadonlySet<string>;
@@ -38,6 +41,8 @@ export interface ArbiterOptions {
   needsVisual?: boolean;
   pageUrl?: string;
   allActions?: Record<string, unknown>[];
+  page?: Page;
+  numericMismatch?: NumericMismatch | null;
 }
 
 function adjustedScore(
@@ -50,12 +55,17 @@ function adjustedScore(
   hasEmptyFill: boolean,
   plan: Plan,
   actionPool: Record<string, unknown>[],
+  hasNumericMismatch: boolean,
 ): number {
   const goal = plan.goal;
   const raw = candidate.raw;
   const kind = String(raw.kind ?? "");
   const label = String(raw.label ?? "");
   const pageUrl = options.pageUrl ?? "";
+  const clickKey = `${pageUrl}|${candidate.sig}`;
+  // Hard vetoes: silent-POST repeat clicks and finalizing clicks during a numeric value mismatch can never be boosted.
+  if (kind === "click" && state.silentMutationClicks?.has(clickKey)) return -100;
+  if (hasNumericMismatch && isFinalizingClick(raw)) return -100;
   let score = perception.scores.get(candidate.key) ?? 0;
   const fails = candidate.failCount ?? state.noEffectCount.get(candidate.sig) ?? 0;
   const [asked, made] = [state.pressCounts?.get(label) ?? 0, state.presses?.get(candidate.sig) ?? 0];
@@ -108,9 +118,6 @@ function adjustedScore(
     else if (/set ascending direction/i.test(label) && wantsDesc && !wantsAsc) score -= 4.0;
     if ((state.sortToggleCount?.(pageUrl) ?? 0) >= 2) score -= 5.0;
   }
-  if (facts.numericTarget && !facts.numericTarget.targetReached && /save|place order|confirm/i.test(label)) {
-    score -= 3.5;
-  }
   if (facts.pendingSelects?.length) {
     if (kind === "select") {
       const pending = facts.pendingSelects.find((ps) => ps.sigs.includes(candidate.sig));
@@ -129,7 +136,6 @@ function adjustedScore(
       score -= reversals === 0 ? 1.2 : 3.5 * reversals;
     }
   }
-  const clickKey = `${pageUrl}|${candidate.sig}`;
   const isRepeatable =
     isScroll ||
     /^\s*[+−-]\s*$/.test(label) ||
@@ -155,10 +161,17 @@ export function decideWithArbiter(
 ): ArbiterDecision {
   const pageUrl = options.pageUrl ?? "";
   const numTarget = facts.numericTarget;
-  const targetOk = !numTarget || numTarget.targetReached;
+  const valueMismatch =
+    options.numericMismatch !== undefined
+      ? options.numericMismatch
+      : options.page
+        ? findNumericMismatch(options.page, plan.values ?? [])
+        : null;
+  const hasNumericMismatch = Boolean(valueMismatch || (numTarget && !numTarget.targetReached));
+  const targetOk = !hasNumericMismatch;
   const searchPending = facts.unsubmittedSearch || (state.searchBoxFilled && !state.searchSubmitted);
   const prereqsClear = targetOk && !searchPending && !facts.needsReviewsTab && !facts.needsAscendingToggle;
-  const doneThreshold = numTarget ? 0.88 : 0.85;
+  const doneThreshold = numTarget || valueMismatch ? 0.88 : 0.85;
 
   if (prereqsClear && perception.goalDone >= doneThreshold) {
     return {
@@ -174,7 +187,18 @@ export function decideWithArbiter(
   const ranked = candidates
     .map((candidate) => ({
       candidate,
-      score: adjustedScore(candidate, perception, facts, state, options, searchPending, hasEmptyFill, plan, actionPool),
+      score: adjustedScore(
+        candidate,
+        perception,
+        facts,
+        state,
+        options,
+        searchPending,
+        hasEmptyFill,
+        plan,
+        actionPool,
+        hasNumericMismatch,
+      ),
     }))
     .sort((a, b) => b.score - a.score);
 
@@ -182,6 +206,18 @@ export function decideWithArbiter(
   const second = ranked[1];
   const margin = best ? Number((best.score - (second?.score ?? 0)).toFixed(3)) : 0;
   const rankedPreview = ranked.slice(0, 5).map((r) => ({ key: r.candidate.key, score: Number(r.score.toFixed(2)) }));
+
+  const repeatVetoed =
+    (!best || best.score < 0.5) &&
+    candidates.some(
+      (c) =>
+        String(c.raw.kind ?? "") === "click" &&
+        (perception.scores.get(c.key) ?? 0) >= 0.5 &&
+        Boolean(state.silentMutationClicks?.has(`${pageUrl}|${c.sig}`)),
+    );
+  if (repeatVetoed) {
+    return { kind: "stuck", score: best?.score ?? 0, margin, reason: REPEATED_CLICK, rankedPreview };
+  }
 
   if (
     (facts.unseenCanvases > 0 && (!best || best.score < 2.2)) ||

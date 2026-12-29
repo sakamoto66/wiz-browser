@@ -127,7 +127,7 @@ async function runDirectedVisionLocate(
     screenshots: ctx.screenshots,
     wanted: target,
     fillText: fillText ?? null,
-    barred: (label) => state.barred(label),
+    barred: (label) => state.barred(label, String(run.page.url ?? "")),
   });
   if (res.result) return { done: res.result };
   if (res.handled && res.beforePage) return { beforePage: res.beforePage, retry: true };

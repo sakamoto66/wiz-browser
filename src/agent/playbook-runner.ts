@@ -100,8 +100,9 @@ async function evaluatePlaybookStep(params: {
   attempt: number;
   refuse: ((action: Action) => string | null) | null;
   traces: PlaybookStepTrace[];
+  revertedFillLabels?: ReadonlySet<string>;
 }): Promise<PlaybookStepOutcome> {
-  const { plan, page, browser, recorder, attempt, refuse, traces } = params;
+  const { plan, page, browser, recorder, attempt, refuse, traces, revertedFillLabels } = params;
   const steps = plan.steps;
   if (!steps?.length) return { handled: false };
 
@@ -121,6 +122,25 @@ async function evaluatePlaybookStep(params: {
     plan.human_step_done_cursor = undefined;
     cursor = doneIdx + 1;
     plan.step_cursor = cursor;
+  }
+
+  // Advance past a fill step that previously reverted on blur once Jev/stepper reaches its target value.
+  while (cursor < steps.length) {
+    const candidate = steps[cursor];
+    if (candidate.action !== "fill" || !candidate.target || candidate.value === undefined) break;
+    const matches = findStepTargets((page.actions ?? []) as Action[], candidate);
+    if (matches.length !== 1) break;
+    const label = String(matches[0].label ?? "").trim();
+    if (!revertedFillLabels?.has(label)) break;
+    if (
+      String(matches[0].value ?? "").trim() === candidate.value.trim() &&
+      checkStepExpectations(page, candidate.checks).length === 0
+    ) {
+      cursor += 1;
+      plan.step_cursor = cursor;
+      continue;
+    }
+    break;
   }
 
   if (cursor >= steps.length) return { handled: false };
@@ -153,6 +173,15 @@ async function evaluatePlaybookStep(params: {
     const matches = findStepTargets(actions, step);
     if (matches.length === 1) {
       const matched = matches[0];
+      if (step.action === "fill" && revertedFillLabels?.has(String(matched.label ?? "").trim())) {
+        const upcomingHuman = pendingHumanStep(plan);
+        const humanNote = upcomingHuman ? ` Stop before manual human step: ${upcomingHuman.step.what}` : "";
+        return {
+          handled: false,
+          stepIndex: cursor,
+          fallbackHint: `Current playbook step (${step.what}) reverted on blur; use controls like +/- buttons instead of typing.${humanNote}`,
+        };
+      }
       const refused = refuse?.(matched) ?? null;
       if (refused) {
         recorder.event("read_only_refused", { attempt, kind: matched.kind, target: matched.label });
@@ -220,7 +249,7 @@ export async function runPlaybookStepIfReady(params: {
     choice: ExecuteChoice,
     sig: string,
     by: string,
-  ) => Promise<{ refusedResult?: AgentResult; page: Page; before: Page }>;
+  ) => Promise<{ refusedResult?: AgentResult; page: Page; before: Page; progressed: boolean }>;
   onAttemptedChoice: (choice: ExecuteChoice) => void;
 }): Promise<{ done?: AgentResult; handled?: boolean; page?: Page; before?: Page }> {
   const { run, state, options, refuse, reobserve, execStep, onAttemptedChoice } = params;
@@ -235,6 +264,7 @@ export async function runPlaybookStepIfReady(params: {
     attempt: run.number,
     refuse,
     traces: run.stepTraces,
+    revertedFillLabels: state.revertedFillLabels,
   });
   run.throwIfAborted();
   if (!pb.handled) {
@@ -263,6 +293,25 @@ export async function runPlaybookStepIfReady(params: {
     const res = await execStep(pb.choice, actionSig(pb.choice.action), "playbook_fast_path");
     if (res.refusedResult) return { done: res.refusedResult };
     const step = run.plan.steps?.[pb.stepIndex];
+    const fillLabel = String(pb.choice.action.label ?? "").trim();
+    const blurReverted =
+      pb.choice.action.kind === "fill" &&
+      !res.progressed &&
+      (fillLabel ? state.revertedFillLabels.has(fillLabel) : state.revertedFillLabels.size > 0);
+    if (blurReverted) {
+      if (step) {
+        run.stepTraces.push({
+          index: pb.stepIndex,
+          ...(step.id ? { id: step.id } : {}),
+          what: step.what,
+          mode: "jev_fallback",
+          reason: "blur revert",
+        });
+        const hint = `Current playbook step (${step.what}) reverted on blur; use controls like +/- buttons instead of typing.`;
+        if (!run.tacticalHints.includes(hint)) run.tacticalHints.push(hint);
+      }
+      return { handled: true, page: res.page, before: res.before };
+    }
     const failed = checkStepExpectations(res.page, step?.checks);
     if (!failed.length) {
       if (step) {

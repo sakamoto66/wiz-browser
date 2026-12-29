@@ -24,6 +24,8 @@ function sortBaseUrl(url: string): string {
 export class AgentState {
   readonly noEffectCount = new Map<string, number>();
   readonly clickedOnce = new Map<string, number>();
+  /** URL-scoped clicks that sent a mutating request without changing DOM (immune to intermediate menu/UI clicks). */
+  readonly silentMutationClicks = new Set<string>();
   /** Click controls that only changed on-page content without changing URL, title, tabs, or visible controls. */
   readonly inPlaceRepeatable = new Set<string>();
   /** Presses the goal asks of a control, by label (goal-intent.ts), and every click made, by signature. */
@@ -150,10 +152,18 @@ export class AgentState {
     return this.sortDirClicks.get(sortBaseUrl(url)) ?? 0;
   }
 
-  /** A control not to press again: it led to a sign-in wall, or was pressed as often as the goal asks. */
-  barred(label: string): boolean {
+  /** A control not to press again: it led to a sign-in wall, sent a silent mutation on this URL, or hit its press cap. */
+  barred(label: string, url?: string): boolean {
     const [sig, asked] = [`click:${label}`, this.pressCounts.get(label) ?? 0];
-    return this.walledSigs.has(sig) || (asked > 0 && (this.presses.get(sig) ?? 0) >= asked);
+    return (
+      this.walledSigs.has(sig) ||
+      (url !== undefined && this.silentMutationClicks.has(`${url}|${sig}`)) ||
+      (asked > 0 && (this.presses.get(sig) ?? 0) >= asked)
+    );
+  }
+
+  noteSilentMutationClick(url: string, sig: string): void {
+    this.silentMutationClicks.add(`${url}|${sig}`);
   }
 
   /** Counted controls and the presses sent to each, for Jev: a press that leaves the screen as it was still counts. */
