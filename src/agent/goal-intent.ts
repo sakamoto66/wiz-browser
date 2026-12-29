@@ -9,6 +9,15 @@ import type { ActionCandidate, Policy } from "../core/types.ts";
 export const DO_NOT_SUBMIT_RE =
   /\b(do not submit|don't submit|without submitting|draft only|keep ready for review)\b|送信しない|下書き/i;
 
+const CHANGE_RE =
+  /\b(delete|remove|reduce|increase|lower|raise|decrease|update|change|edit|save|cancel|approve|reject|disable|enable|submit|place (?:the |an |my )?order|add\b[^.;]*\bto (?:the |my )?(?:cart|wish ?list))\b/i;
+const NEGATED_RE = /\b(do not|don't|without|never)\b[^.;,()]*/gi;
+
+/** True when the goal asks to change something, which reading a list to its end does not do. */
+export function asksChange(goal: string): boolean {
+  return CHANGE_RE.test(goal.replace(NEGATED_RE, ""));
+}
+
 const WRITES_REVIEW_RE = /\b(write|add|post|leave|submit|rate)\b|\bfor review\b/i;
 const ASKED = 0.7;
 const NARROWED = 0.5;

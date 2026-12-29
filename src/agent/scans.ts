@@ -15,7 +15,7 @@ import { drilldownCheckKey, isSummaryPreviewWithFullListLink } from "./auto-dril
 import { runAuxAutoDrilldown } from "./aux-drilldown.ts";
 import { runSectionScansWithAux, withAuxListExtract } from "./aux-luna.ts";
 import { findOnLongPage } from "./find.ts";
-import { askedScan, listOnThisPage } from "./goal-intent.ts";
+import { askedScan, asksChange, listOnThisPage } from "./goal-intent.ts";
 import type { AgentResult } from "./outcomes.ts";
 import type { AgentState } from "./state.ts";
 
@@ -132,6 +132,7 @@ export async function runPrePerceptionScans(
     state.scanMode === "read_list" &&
     !state.listCheckedUrls.has(listCheckKey) &&
     !isPureNavigationFilterGoal(plan.goal) &&
+    !asksChange(plan.goal) &&
     !isSummaryPreviewWithFullListLink(plan.goal, pageUrl, run.page)
   ) {
     state.listCheckedUrls.add(listCheckKey);

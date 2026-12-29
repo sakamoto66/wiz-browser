@@ -51,6 +51,11 @@ One line per task, with the change designed from its answer. No answers and no t
 | 2026-12-30 | 585 | 194 | none yet |
 | 2026-12-30 | 689 | 163 | none yet |
 | 2026-12-30 | 157 | 255 | none yet |
+| 2026-12-30 | 491 | 280 | an alert's message reaches Jev and the host |
+| 2026-12-30 | 694 | 256 | none yet |
+| 2026-12-30 | 699 | 258 | none yet |
+| 2026-12-30 | 772 | 246 | none yet |
+| 2026-12-30 | 777 | 742 | read_list does not finish a goal that asks for a change |
 
 ## Left out of improvement targets
 

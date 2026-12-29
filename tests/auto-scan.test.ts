@@ -1,6 +1,7 @@
 /** Unit tests for `auto-scan.ts` and `paginated-section.ts` with fake Actor (0 Jev calls). */
 
 import { describe, expect, test } from "vitest";
+import { asksChange } from "../src/agent/goal-intent.ts";
 import { type Actor, READ_ONLY } from "../src/agent/outcomes.ts";
 import type { Action, Page } from "../src/core/types.ts";
 import {
@@ -354,5 +355,15 @@ describe("paginated-section unit tests", () => {
     const matched = fallbackDateMatchedRows("Orders placed on April 19, 2023", rows);
     expect(matched.map((r) => r.links[0].href)).toEqual(["/o/180", "/o/181", "/o/182"]);
     expect(fallbackDateMatchedRows("Orders with status Canceled", rows)).toEqual([]);
+  });
+});
+
+describe("asksChange", () => {
+  test("is true for a goal that changes something, and false for one that only reads", () => {
+    expect(asksChange("Find the sweatshirt in all sizes and reduce the price of each size by $5")).toBe(true);
+    expect(asksChange("Open the cart; remove all items. Then list the products with prices")).toBe(true);
+    expect(asksChange("List every pending review with its rating (do not delete yet)")).toBe(false);
+    expect(asksChange("List all cancelled orders without changing anything")).toBe(false);
+    expect(asksChange("Read the last updated date of every page. Do not submit anything.")).toBe(false);
   });
 });
