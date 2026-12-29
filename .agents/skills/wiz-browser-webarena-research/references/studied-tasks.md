@@ -37,6 +37,9 @@ One line per task, with the change designed from its answer. No answers and no t
 | 2026-12-13 | 573 | 165 | none yet |
 | 2026-12-13 | 574 | 165 | none yet |
 | 2026-12-13 | 575 | 165 | none yet |
+| 2026-12-30 | 21 | 222 | none yet |
+| 2026-12-30 | 47 | 197 | none yet |
+| 2026-12-30 | 141 | 162 | none yet |
 
 ## Left out of improvement targets
 
