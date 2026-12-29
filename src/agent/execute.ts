@@ -256,11 +256,23 @@ export async function runStepExecution(
     state.noteFill(act, choice.text, pageUrl);
   } else if (act.kind === "click") state.noteClick(act);
   const rawDiff = computeLastActionDiff(before, nextPage);
-  const postDiff = ran?.page_changed && !rawDiff.pageChanged ? { ...rawDiff, pageChanged: true } : rawDiff;
-  if (ran?.page_changed && MUTATING_ACTION_KINDS.has(String(act.kind ?? ""))) {
-    const added = addedOffscreenText(before, nextPage);
-    if (added) run.pushNote("recovery", "OFFSCREEN_UPDATE", added);
-  }
+  const clickKey = `${pageUrl}|${sig}`;
+  // Background POSTs (e.g. GraphQL) or silent repeats must not mask a stuck click loop on the same control.
+  const repeatSilentClick =
+    act.kind === "click" &&
+    Boolean(ran?.page_changed) &&
+    !rawDiff.pageChanged &&
+    (state.clickedOnce.get(clickKey) ?? 0) >= 1;
+  if (repeatSilentClick && ran) ran.page_changed = false;
+  const added =
+    ran?.page_changed && MUTATING_ACTION_KINDS.has(String(act.kind ?? ""))
+      ? addedOffscreenText(before, nextPage)
+      : null;
+  if (added) run.pushNote("recovery", "OFFSCREEN_UPDATE", added);
+  const postDiff =
+    ran?.page_changed && !rawDiff.pageChanged
+      ? { ...rawDiff, pageChanged: true, domChanged: false }
+      : { ...rawDiff, domChanged: rawDiff.pageChanged && !added };
   state.noteStepDiff(pageUrl, sig, String(act.kind ?? ""), postDiff);
   return { page: nextPage, before, progressed: postDiff.pageChanged || postDiff.newlyAppearedSigs.length > 0 };
 }

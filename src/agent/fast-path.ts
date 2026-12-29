@@ -108,9 +108,14 @@ export async function evaluateFastPath(input: FastPathInput): Promise<FastPathRe
     }
   }
 
-  // 4. Disabled submit alongside a single clear scrollable inner region
+  // 4. Disabled submit alongside a single clear scrollable content region (never auto-scroll nav/aside sidebars)
   if (facts.disabledSubmitWithScroll) {
-    const downRegions = facts.scrollRegions.filter((r) => !r.atBottom && r.remainingBelowPx > 0);
+    const navIds = new Set(
+      actions
+        .filter((a) => a.kind === "scroll_element" && a.nav_region)
+        .flatMap((a) => [a.id, a.scroll_id, a.node].filter((v) => v != null).map(String)),
+    );
+    const downRegions = facts.scrollRegions.filter((r) => !r.atBottom && r.remainingBelowPx > 0 && !navIds.has(r.id));
     if (downRegions.length === 1) {
       const scrollAction = findScrollElementAction(actions, downRegions[0].id);
       if (scrollAction) {

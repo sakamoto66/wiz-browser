@@ -383,7 +383,7 @@ describe("guards: 0-step latch regression & helpers", () => {
     expect(isPureNavigationFilterGoal("Get the price range of wireless earphones")).toBe(false);
   });
 
-  test("addedOffscreenText summarizes newly added off-viewport DOM lines on in-place AJAX updates", () => {
+  test("addedOffscreenText summarizes newly added off-viewport DOM lines even if viewport text shifted, skipping visible lines", () => {
     const before: Page = {
       url: "http://admin.test/order/299",
       text: "Order #299",
@@ -397,8 +397,75 @@ describe("guards: 0-step latch regression & helpers", () => {
       doc_lines: ["Order #299", "Comments History", "Comment added: Refund approved"],
     };
     expect(addedOffscreenText(before, after)).toBe("Added off-viewport text: Comment added: Refund approved");
-    expect(addedOffscreenText(before, { ...after, text: "Changed viewport" })).toBeNull();
+    expect(addedOffscreenText(before, { ...after, text: "Order #299 (form cleared)" })).toBe(
+      "Added off-viewport text: Comment added: Refund approved",
+    );
+    expect(addedOffscreenText(before, { ...after, text: "Order #299\nComment added: Refund approved" })).toBeNull();
     expect(addedOffscreenText(before, { ...after, url: "http://admin.test/order/300" })).toBeNull();
     expect(addedOffscreenText(before, before)).toBeNull();
+  });
+
+  test("noteStepDiff does not mark silent sent_request or off-viewport clicks as inPlaceRepeatable", () => {
+    const state = new AgentState();
+    state.noteStepDiff("http://admin.test/order/299", "click:Submit Comment", "click", {
+      pageChanged: true,
+      domChanged: false,
+      urlChanged: false,
+      titleChanged: false,
+      tabsDelta: 0,
+      newlyAppearedSigs: [],
+      disappearedSigs: [],
+    });
+    expect(state.clickedOnce.get("http://admin.test/order/299|click:Submit Comment")).toBe(1);
+    expect(state.inPlaceRepeatable.has("http://admin.test/order/299|click:Submit Comment")).toBe(false);
+
+    state.noteStepDiff("http://shop.test/item", "click:Add guest", "click", {
+      pageChanged: true,
+      domChanged: true,
+      urlChanged: false,
+      titleChanged: false,
+      tabsDelta: 0,
+      newlyAppearedSigs: [],
+      disappearedSigs: [],
+    });
+    expect(state.inPlaceRepeatable.has("http://shop.test/item|click:Add guest")).toBe(true);
+  });
+
+  test("extractDomFacts ignores nav_region sidebars for disabledSubmitWithScroll and candidates demote unnamed fallback buttons", async () => {
+    const navOnlyPage: Page = {
+      url: "http://gitlab.test/repo/-/issues",
+      title: "Issues",
+      text: "Issues",
+      actions: [
+        {
+          id: "scroll_area_1_down",
+          kind: "scroll_element",
+          node: 1,
+          scroll_id: 1,
+          delta: 560,
+          nav_region: true,
+          target_state: { scrollTop: 0, scrollHeight: 900, clientHeight: 400 },
+        },
+        { id: "sub", kind: "click", node: 2, label: "Submit", disabled: true },
+      ],
+    };
+    const facts = await extractDomFacts({
+      page: navOnlyPage,
+      goal: "Filter issues by bug label",
+      candidates: [],
+      state: new AgentState(),
+    });
+    expect(facts.disabledSubmitWithScroll).toBe(false);
+
+    const usable = buildAllUsableCandidates(
+      [
+        { id: "b1", kind: "click", role: "button", label: "button" },
+        { id: "l1", kind: "click", role: "link", label: "Issues" },
+        { id: "b2", kind: "click", role: "button", label: "Filter" },
+      ],
+      "Open the list",
+    );
+    const ranked = selectBalancedCandidates(usable, "Open the list");
+    expect(ranked.map((c) => c.raw.label)).toEqual(["Filter", "Issues", "button"]);
   });
 });

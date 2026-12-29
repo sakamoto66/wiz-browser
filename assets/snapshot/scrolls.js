@@ -1,6 +1,6 @@
 (C, nodes, dom, el, reg) => {
   const { state, nodeId } = nodes;
-  const { walkDeep, flatParent } = dom;
+  const { walkDeep, flatParent, closestDeep } = dom;
   const { readable } = reg;
   const CLIPPING = /^(auto|overlay|scroll|hidden|clip)$/;
   const OVERFLOW = /^(auto|overlay|scroll)$/;
@@ -68,10 +68,11 @@
         choices.push({ direction: "down", delta: C.SCROLL_STEP });
       }
       if (!choices.length) continue;
-      areas.push({ node, targetState, choices });
+      const navRegion = Boolean(closestDeep(element, 'nav,aside,[role="navigation"]'));
+      areas.push({ node, targetState, choices, navRegion });
       if (areas.length >= C.MAX_SCROLL_AREAS) break;
     }
-    return areas.flatMap(({ node, targetState, choices }) =>
+    return areas.flatMap(({ node, targetState, choices, navRegion }) =>
       choices.map(({ direction, delta }) => ({
         id: `scroll_area_${node}_${direction}`,
         kind: "scroll_element",
@@ -80,6 +81,7 @@
         target_state: targetState,
         rect: targetState.rect,
         delta,
+        ...(navRegion ? { nav_region: true } : {}),
         label: `Scroll area ${node} ${direction} 560 CSS px (${position(targetState.rect)})`,
       })),
     );

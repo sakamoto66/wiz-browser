@@ -34,10 +34,14 @@ const DOC_EXCERPT_JS = `(() => {
 })()`;
 
 const DISABLED_SUBMIT_JS = `(() => {
+  const SUBMIT_RE = /\\b(submit|order|save|confirm|agree|accept|continue|place|proceed|finish|apply|send|next)\\b/i;
   const els = [...document.querySelectorAll('button:disabled, input[type="submit"]:disabled, [role="button"][aria-disabled="true"]')];
   return els.some((el) => {
     const r = el.getBoundingClientRect();
-    return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden';
+    if (r.width <= 0 || r.height <= 0 || getComputedStyle(el).visibility === 'hidden') return false;
+    if (el.tagName === 'INPUT' && el.type === 'submit') return true;
+    const text = [el.getAttribute('aria-label'), el.textContent, el.value].filter(Boolean).join(' ');
+    return SUBMIT_RE.test(text);
   });
 })()`;
 
@@ -247,7 +251,8 @@ export async function extractDomFacts(options: ExtractDomFactsOptions): Promise<
   const { page, goal, candidates, state, actor, lastActionDiff, serviceFacts } = options;
   const actions = (page.actions ?? []) as Action[];
   const scrollRegions = extractScrollRegions(actions);
-  const hasScrollBelow = scrollRegions.some((r) => !r.atBottom);
+  const contentScrollRegions = extractScrollRegions(actions.filter((a) => !a.nav_region));
+  const hasScrollBelow = contentScrollRegions.some((r) => !r.atBottom);
 
   let disabledSubmitWithScroll =
     hasScrollBelow &&

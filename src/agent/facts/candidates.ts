@@ -167,6 +167,10 @@ function candidatePriority(
     if (text.includes(token)) hits += 1;
   }
 
+  const roleLower = String(a.role ?? "").toLowerCase();
+  const unnamedFallback =
+    Boolean(roleLower) && label.trim().toLowerCase() === roleLower && !String(a.context ?? "").trim();
+
   let typePriority = 10;
   if (a.kind === "fill") typePriority = 40;
   else if (a.kind === "select") {
@@ -175,13 +179,13 @@ function candidatePriority(
   } else if (a.role === "checkbox" || a.role === "switch" || a.role === "radio" || a.kind === "scroll_element") {
     typePriority = 35;
   } else if (a.kind === "click" && a.role === "button") {
-    typePriority = 30;
+    typePriority = unnamedFallback ? 4 : 30;
   } else if (a.kind === "hover") {
     typePriority = 22;
   } else if (a.kind === "scroll") {
     typePriority = 20;
   } else if (a.kind === "click" && a.role === "link") {
-    typePriority = 12;
+    typePriority = unnamedFallback ? 2 : 12;
   }
 
   const revealedBoost = candidate.newlyRevealed ? 45 : 0;

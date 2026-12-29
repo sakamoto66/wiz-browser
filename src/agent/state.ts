@@ -46,7 +46,10 @@ export class AgentState {
     sig: string,
     kind: string,
     diff: Pick<LastActionDiff, "pageChanged" | "newlyAppearedSigs"> &
-      Partial<Pick<LastActionDiff, "disappearedSigs" | "urlChanged" | "titleChanged" | "tabsDelta">>,
+      Partial<Pick<LastActionDiff, "disappearedSigs" | "urlChanged" | "titleChanged" | "tabsDelta">> & {
+        /** False when `pageChanged` came only from `sent_request` or an off-viewport AJAX append. */
+        domChanged?: boolean;
+      },
   ): void {
     this.lastSig = sig;
     // A press the Vision fallback made counts as a press of the control it landed on.
@@ -65,7 +68,7 @@ export class AgentState {
       const clickKey = `${url}|${sig}`;
       this.clickedOnce.set(clickKey, (this.clickedOnce.get(clickKey) ?? 0) + 1);
       const inPlaceTextUpdate =
-        diff.pageChanged &&
+        (diff.domChanged ?? diff.pageChanged) &&
         diff.urlChanged === false &&
         diff.titleChanged === false &&
         diff.tabsDelta === 0 &&

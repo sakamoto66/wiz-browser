@@ -40,7 +40,7 @@
     const trimmed = v.trim();
     if (trimmed && !seenDocLines.has(trimmed)) {
       seenDocLines.add(trimmed);
-      if (doc_lines.length < 250) doc_lines.push(trimmed.slice(0, 120));
+      if (doc_lines.length < 1200) doc_lines.push(trimmed.slice(0, 120));
     }
   }
   const doc_text_sig = `${docChars}:${(docHash >>> 0).toString(16)}`;

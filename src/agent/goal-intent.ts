@@ -52,8 +52,9 @@ export async function scanMode(policy: Pick<Policy, "scoreNoul">, goal: string):
   const noSubmit = DO_NOT_SUBMIT_RE.test(goal);
   const got = await policy.scoreNoul?.({ goal }, SCAN_QUESTIONS, "goal_scan");
   const p = (key: string) => got?.get(key) ?? 0;
-  // The price scan takes the cheapest of the whole list, so another condition on the item rules it out.
-  if (!noSubmit && p("cheapest") >= ASKED) return p("narrowed") < NARROWED ? "lowest_price" : null;
+  // The price scan takes the cheapest of the whole list, so another condition on the item rules out lowest_price,
+  // while still allowing `read_list` / `collect` when the goal asks to inspect all matching items across pages.
+  if (!noSubmit && p("cheapest") >= ASKED && p("narrowed") < NARROWED) return "lowest_price";
   if (p("every") >= ASKED) return !noSubmit && p("send") >= ASKED ? "collect" : "read_list";
   return null;
 }

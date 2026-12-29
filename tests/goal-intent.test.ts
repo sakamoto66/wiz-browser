@@ -28,6 +28,8 @@ test("the list scan follows Jev's reading of the goal, not its words", async () 
   const goal = "Take the most affordable tier.";
   expect(await scanMode(jev({ cheapest: 0.9 }), goal)).toBe("lowest_price");
   expect(await scanMode(jev({ cheapest: 0.9, narrowed: 0.8 }), goal)).toBeNull();
+  expect(await scanMode(jev({ cheapest: 0.9, narrowed: 0.8, every: 0.9 }), goal)).toBe("read_list");
+  expect(await scanMode(jev({ cheapest: 0.9, narrowed: 0.8, every: 0.9, send: 0.9 }), goal)).toBe("collect");
   expect(await scanMode(jev({ cheapest: 0.6 }), goal)).toBeNull();
   expect(await scanMode(jev({ every: 0.9, send: 0.9 }), goal)).toBe("collect");
   expect(await scanMode(jev({ every: 0.9, send: 0.3 }), goal)).toBe("read_list");

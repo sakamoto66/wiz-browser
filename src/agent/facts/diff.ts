@@ -46,17 +46,25 @@ export function computeLastActionDiff(prevPage: Page | null | undefined, nextPag
 
 const SIGS_SHOWN = 12;
 
+const normalizeWhitespace = (text: string): string => text.replace(/\s+/g, " ").trim();
+
 /** Returns a concise 1-line summary of newly added off-viewport DOM lines after an in-place AJAX update. */
 export function addedOffscreenText(prevPage: Page | null | undefined, nextPage: Page): string | null {
   if (!prevPage) return null;
   if (String(prevPage.url ?? "") !== String(nextPage.url ?? "")) return null;
-  if (String(prevPage.text ?? "") !== String(nextPage.text ?? "")) return null;
   if (!prevPage.doc_text_sig || !nextPage.doc_text_sig || prevPage.doc_text_sig === nextPage.doc_text_sig) return null;
   const prevLines = Array.isArray(prevPage.doc_lines) ? (prevPage.doc_lines as string[]) : null;
   const nextLines = Array.isArray(nextPage.doc_lines) ? (nextPage.doc_lines as string[]) : null;
   if (!prevLines || !nextLines) return null;
   const prevSet = new Set(prevLines);
-  const added = nextLines.filter((l) => l && !prevSet.has(l)).slice(0, 2);
+  const visibleNow = normalizeWhitespace(String(nextPage.text ?? ""));
+  const added = nextLines
+    .filter((l) => {
+      if (!l || prevSet.has(l)) return false;
+      const norm = normalizeWhitespace(l);
+      return Boolean(norm) && !visibleNow.includes(norm);
+    })
+    .slice(0, 2);
   if (!added.length) return null;
   return `Added off-viewport text: ${added.join(" | ").slice(0, 140)}`;
 }
