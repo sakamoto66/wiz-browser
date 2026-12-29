@@ -7,6 +7,7 @@ import { defaults } from "./deps.ts";
 import type { Executor } from "./executor.ts";
 import { localExecutor } from "./local/index.ts";
 import { checkResults, planRuns } from "./plan.ts";
+import { computePlaybooksHash, playbooksLabel, playbooksTracked } from "./playbooks.ts";
 import { checkOut } from "./registry.ts";
 import { claudeCloudExecutor } from "./remote/index.ts";
 import { report } from "./report.ts";
@@ -40,7 +41,6 @@ export async function batch(argv: string[], deps: Deps = defaults): Promise<void
     resetSerial,
     evalEvery,
     maxNg,
-    memory,
     playbooks,
     sharedBrowser,
     arms,
@@ -51,12 +51,14 @@ export async function batch(argv: string[], deps: Deps = defaults): Promise<void
   const serial = serialSpecs(options.serial, all);
   const out = resolve(options.out);
   const results = join(out, "results.jsonl");
+  const playbooksHash = playbooks.arm === "dir" ? computePlaybooksHash(playbooks.dir) : undefined;
   const { commit, existing } = checkResults(
     out,
     results,
     agent,
-    memory?.arm ?? "none",
-    playbooks,
+    playbooksLabel(playbooks),
+    playbooksHash,
+    playbooksTracked(playbooks),
     sharedBrowser,
     Boolean(arms),
     executor.name,
@@ -91,8 +93,8 @@ export async function batch(argv: string[], deps: Deps = defaults): Promise<void
     deps,
     evalEvery,
     maxNg,
-    memory,
     playbooks,
+    playbooksHash,
     sharedBrowser,
     sharedBrowserUrl: null,
     arms,

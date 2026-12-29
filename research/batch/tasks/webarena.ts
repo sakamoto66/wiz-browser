@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { writeFileAtomic } from "../../../src/core/fs.ts";
 import { scoreFailed, scoreOf } from "../../progress/board.ts";
+import { oracleForWebArena } from "../../train/oracle.ts";
 import { answerOf } from "../../webarena/answer.ts";
 import type { Deps, Job, Json, TaskGuard, TaskSource } from "../types.ts";
 
@@ -109,8 +110,15 @@ export const webarenaSource: TaskSource = {
     const more = others.length ? `Other pages for this task: ${others.join(" ")} ` : "";
     return (
       `Use wiz-browser. ${intent} Start page: ${first} ${more}` +
-      `Use a new temporary session and close it when you finish. I cannot answer questions or sign in while you work. ${ANSWER_FORMAT}`
+      "Use a new temporary session and close it when you finish. I cannot answer questions or sign in while you work. " +
+      "If approved playbooks are available for this site, check and use them via browser_playbook / browser_do. " +
+      ANSWER_FORMAT
     );
+  },
+  oracle(job, attemptOut, attemptRow) {
+    const id = idOf(job);
+    const { dataset } = taskOf(job);
+    return oracleForWebArena(id, attemptOut, attemptRow, dataset);
   },
   env(job, { out }) {
     const { dataset, config } = taskOf(job);

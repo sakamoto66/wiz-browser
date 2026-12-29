@@ -14,8 +14,9 @@ export function checkResults(
   out: string,
   results: string,
   agent: string,
-  arm: string,
   playbooksArm: string,
+  playbooksHash: string | undefined,
+  checkPlaybooksTree: boolean,
   sharedBrowser: boolean,
   arms: boolean,
   executor: string,
@@ -28,7 +29,7 @@ export function checkResults(
       throw new Error("--out must be outside the repository or ignored by git");
     }
   }
-  const commit = cleanCommit(deps, playbooksArm === "on");
+  const commit = cleanCommit(deps, checkPlaybooksTree);
   const existing = jsonLines(results);
   const other = existing.find((row) => row.commit !== commit);
   if (other) throw new Error(`${results} has a run of commit ${other.commit}, not HEAD ${commit}. Use a new --out.`);
@@ -38,16 +39,20 @@ export function checkResults(
       `${results} has a run of agent ${otherAgent.agent ?? DEFAULT_AGENT}, not ${agent}. Use a new --out.`,
     );
   }
-  const otherArm = existing.find((row) => (row.memory ?? "none") !== arm);
-  if (otherArm) {
-    throw new Error(`${results} has a run of memory arm ${otherArm.memory ?? "none"}, not ${arm}. Use a new --out.`);
-  }
   // Rows written before --playbooks existed carry no arm; only recorded arms must not mix.
   const otherPlaybooks = existing.find((row) => row.playbooks !== undefined && row.playbooks !== playbooksArm);
   if (otherPlaybooks) {
     throw new Error(
       `${results} has a run of playbooks arm ${otherPlaybooks.playbooks}, not ${playbooksArm}. Use a new --out.`,
     );
+  }
+  if (playbooksHash !== undefined) {
+    const otherHash = existing.find((row) => row.playbooks_hash !== undefined && row.playbooks_hash !== playbooksHash);
+    if (otherHash) {
+      throw new Error(
+        `${results} has a run of playbooks hash ${otherHash.playbooks_hash}, not ${playbooksHash}. Use a new --out.`,
+      );
+    }
   }
   const otherShared = existing.find((row) => Boolean(row.shared_browser) !== sharedBrowser);
   if (otherShared) {

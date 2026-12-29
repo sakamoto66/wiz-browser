@@ -3,8 +3,8 @@
  * codex, agy, opencode or pi), and appends one line per run to DIR/results.jsonl. Not shipped. Run from the repository
  * root: `node research/batch.ts [--tasks A,B,webarena/0] [--webarena 0,11] (give one or both) [--model MODEL] --out DIR
  * [--agent claude|codex|agy|opencode|pi] [--repeat N] [--parallel N | --max-parallel N] [--serial A,B,webarena/0]
- * [--reset-serial] [--full] [--eval-every N] [--max-ng N] [--memory cold|warmup | --memory-from DIR]
- * [--playbooks on|off] [--shared-browser] [--arms wiz,chrome [--cdp URL]] [--remote claude-cloud [--workers N]]`
+ * [--reset-serial] [--full] [--eval-every N] [--max-ng N] [--playbooks off|on|DIR]
+ * [--shared-browser] [--arms wiz,chrome [--cdp URL]] [--remote claude-cloud [--workers N]]`
  * A --tasks entry without a slash is a tasks/ name (verified by its verify()); webarena/ID is a WebArena-Verified task
  * (verified by its eval). Both return the same verify() verdict — ok, ng or pending. --webarena ID is the same as
  * --tasks webarena/ID, so both kinds can run in one batch and tally together. Adding another verifier means adding a

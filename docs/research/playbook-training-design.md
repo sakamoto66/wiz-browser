@@ -1,0 +1,305 @@
+# Playbook 学習モードと Playbook 参照検証の設計
+
+日本語 | [文書の案内](../README.md)
+
+> ステータス: 実装済み（ユニットテスト検証済み、実機確認は未実施）。関連する運用コマンドは [研究ツール](tools.md) および [一括検証の前提](batch-verification.md) を参照。
+
+## 目的と範囲
+
+学習データ（承認済み Playbook）がある状態での精度・コストを定量測定できるようにする。
+
+- **Phase 1（Playbook 作成モード）**: タスクを実行し、`verify()` が OK ならそのまま蒸留して Playbook を作成する。NG なら正解情報（答え）を確認して再実行し、OK になった場合のみ Playbook を作成する（Stage 2: 失敗→成功の差分から `facts` も自動付与する）。作成した Playbook は既定でリポジトリ管理の `research/playbooks/` に保存し、他ユーザーとも共有する。
+- **Phase 2（検証モード）**: 通常検証では既定のまま Playbook を参照せず（`--playbooks off`）、学習データありの検証時だけ `--playbooks on`（既定の `research/playbooks/` を参照）または `--playbooks DIR`（任意の別セットを参照）で比較測定する。
+
+`src/` には研究専用ロジック・LLM SDK・ホスト CLI の直接呼び出しを持ち込まず、すべて `research/` 配下で完結させる（[AGENTS.md](../../AGENTS.md)）。
+
+## 全体アーキテクチャ
+
+通常検証に「答えを読む経路」や「自動承認された Playbook」が混入しないよう、作成フェーズと検証フェーズをエントリポイント・出力先とも完全に分離する。
+
+```mermaid
+flowchart TD
+    subgraph P1["Phase 1: Playbook 作成モード（research/train-playbooks.ts）"]
+        T1["1回目: タスク実行（答えなし・Playbook なし）"] --> V1{"verify()"}
+        V1 -- "OK" --> D1["成功ログから蒸留"]
+        V1 -- "NG" --> O["答え（正解条件・失敗根拠）を抽出"]
+        O --> T2["2回目: 答え付きでタスク再実行"]
+        T2 --> V2{"verify()"}
+        V2 -- "OK" --> D2["成功ログから蒸留"]
+        D2 --> F2["Stage 2: 1回目NG vs 2回目OK 差分から facts 抽出"]
+        V2 -- "NG" --> FAIL["作成スキップ（失敗として記録）"]
+        D1 --> PB[("リポジトリ管理出力先<br/>research/playbooks/<br/>(status = approved, 変更可)")]
+        F2 --> PB
+    end
+
+    subgraph P2["Phase 2: 検証モード（research/batch.ts）"]
+        VOFF["通常検証（既定: --playbooks off）<br/>Playbook 参照なし"]
+        VON["学習あり検証（--playbooks on | DIR）<br/>Playbook を各 run の隔離環境へ持ち込み"]
+        PB --> VON
+    end
+```
+
+### モジュール配置
+
+```text
+research/
+  train-playbooks.ts              # [新規] Phase 1 エントリポイント
+  playbooks/                      # [新規・Git 管理] 学習済み Playbook の既定格納先（npm 非配布）
+    manifest.json                 #   生成メタデータ・SHA-256 ハッシュ
+    research/<task>.toml          #   tasks/ 由来の承認済み Playbook
+    <site>/webarena_<id>.toml     #   WebArena 由来の承認済み Playbook
+  train/
+    cli.ts                        # [新規] 引数解析・実行計画・サマリ出力
+    oracle.ts                     # [新規] NG 時の答え抽出・リトライプロンプト構築
+    distill.ts                    # [新規] 成功ログの蒸留・URL 正規化・隔離保存
+    facts.ts                      # [新規] Stage 2: 失敗→成功の差分から facts 抽出（acpx 経由）
+  batch/
+    cli.ts                        # [変更] memory オプション引き回しを削除
+    cli-options.ts                # [変更] --playbooks off|on|DIR に拡張、--memory / --memory-from を廃止
+    plan.ts                       # [変更] results.jsonl の playbooks / playbooks_hash 混在チェック（memory arm チェック廃止）
+    state.ts / types.ts           # [変更] PlaybooksArm 型・TaskSource.oracle? 追加、MemoryArm 削除
+    acpx.ts                       # [変更] WIZ_BROWSER_MEMORY_USE 設定を削除、carried() で --playbooks off 時は research/playbooks も除外
+    local/run-one.ts              # [変更] memory フィールドを削除
+    local/runner.ts               # [変更] prepareMemory() を削除し preparePlaybooks()（隔離コピー＋動的ポート正規化）を追加
+    tasks/research.ts             # [変更] 案 B プロンプト統一 ＋ oracle() 実装
+    tasks/webarena.ts             # [変更] 案 B プロンプト統一 ＋ oracle() 実装
+.agents/skills/                   # (.claude/skills/ はここへのシンボリックリンク)
+  wiz-browser-research/
+    SKILL.md                      # [変更] train-playbooks.ts と --playbooks on|DIR の案内・allowed-tools 追加
+  wiz-browser-webarena-research/
+    SKILL.md                      # [変更] train-playbooks.ts と --playbooks on|DIR の案内・allowed-tools 追加
+```
+
+## Phase 1: Playbook 作成モード（`research/train-playbooks.ts`）
+
+### CLI 仕様
+
+```bash
+node research/train-playbooks.ts \
+  --tasks hotel_filter,date_format \   # --webarena 0,11 も併用可
+  --out runs/train-2026-12-30 \        # 生ログ・train-results.jsonl（.gitignore 対象）
+  [--playbooks-out research/playbooks] \ # 学習済み Playbook の出力先（既定: research/playbooks）
+  [--agent claude|codex|agy|opencode|pi] [--model MODEL] \
+  [--max-oracle-retries 1] \           # NG 後の答え確認リトライ上限（既定 1）
+  [--facts on|off] \                   # Stage 2: facts 抽出の有効/無効（既定 on）
+  [--parallel N | --max-parallel N] [--serial ...] [--reset-serial]
+```
+
+### 1タスクの実行フロー
+
+```mermaid
+sequenceDiagram
+    participant H as train-playbooks ハーネス
+    participant A as ホストエージェント (acpx)
+    participant V as verify() / WebArena eval
+    participant D as distillFromLog()
+
+    Note over H,V: 1回目: 通常実行（答えなし・Playbook なし）
+    H->>A: 通常プロンプトで実行
+    A-->>H: 実行ログ + 最終応答
+    H->>V: 即時 verify()（WebArena は単体 eval）
+    alt verify() == ok
+        H->>D: 1回目ログを蒸留
+        D-->>H: PlaybookSpec (steps / step_specs / params)
+        H->>H: URL 正規化 → PLAYBOOKS_OUT/ に approved 保存 (first_ok)
+    else verify() == ng
+        Note over H,V: 2回目: 答え確認リトライ（oracle）
+        H->>H: TaskSource.oracle() で正解条件＋1回目失敗根拠を抽出
+        H->>H: 必要に応じサイト状態 / bookmark リセット
+        H->>A: 答え付きリトライプロンプトで再実行
+        A-->>H: 2回目ログ + 最終応答
+        H->>V: 即時 verify()
+        alt verify() == ok
+            H->>D: 2回目ログを蒸留
+            D-->>H: PlaybookSpec (steps / step_specs / params)
+            opt --facts on (Stage 2)
+                H->>A: 振り返りターン（ブラウザなし・1回目失敗 vs 2回目成功差分）
+                A-->>H: facts 候補 (JSON 配列)
+                H->>H: サニタイズして facts に付与
+            end
+            H->>H: URL 正規化 → PLAYBOOKS_OUT/ に approved 保存 (oracle_ok)
+        else verify() == ng
+            H->>H: Playbook 未作成・failed として記録（ログは保持）
+        end
+    end
+```
+
+### 答え抽出インターフェース（`TaskSource.oracle`）
+
+通常検証（`research/batch.ts`）では一切呼ばず、`train-playbooks.ts` からのみ呼び出す。ホストのファイル読取ガード（`deny`）は緩めず、ハーネス側が抽出した正解情報を 2 回目のプロンプトへ直接埋め込む。これにより全 5 エージェント（`claude`・`codex`・`agy`・`opencode`・`pi`）で挙動を統一できる。
+
+```ts
+export interface OracleHint {
+  /** 1回目の失敗根拠（verify() の evidence や eval_result.json の要点） */
+  failureSummary: string;
+  /** 正解条件・参照手順（tasks/*.ts の verify()/SCRIPT、または WebArena dataset の eval） */
+  expectedAnswer: string;
+}
+```
+
+| タスク出典 | `failureSummary` | `expectedAnswer` |
+| --- | --- | --- |
+| `tasks/`（`research/batch/tasks/research.ts`） | 1回目ログの `run_end.evidence`（各チェックの true/false）と `status` | `tasks/<name>.ts` の `verify()` 本体と、定義されていれば `SCRIPT` |
+| `webarena/`（`research/batch/tasks/webarena.ts`） | 1回目直後に実行した `eval_result.json` のスコア・失敗詳細 | 生データセット（`WEBARENA_DATASET`）の当該タスクの `eval`（`eval_types`, `reference_answers`, `program_html`, `network_event` 等） |
+
+2回目プロンプトには、以下を明示する。
+
+- 1回目が不合格となった具体的な理由（`failureSummary`）と正解条件（`expectedAnswer`）。
+- 答えの直接申告だけで済ませず、**実際のブラウザ操作を通じて正解状態に到達したうえで完了させること**（蒸留に使える正しい操作ログを得るため）。
+- WebArena は 1回目（`OUT/attempt1/<id>/`）と 2回目（`OUT/attempt2/<id>/`）の出力ディレクトリを分け、1回目の失敗ログを上書きせず保持する。また 2回目実行前に必要に応じ `beforeRun` と同様に bookmark / サイト状態をリセットする。
+
+### Stage 2: 失敗知見 `facts` の抽出（`research/train/facts.ts`）
+
+2回目で `verify() === "ok"` が確定した直後に、**ブラウザを使わない軽量な 1 ターン**を `acpx` 経由で実行して `facts` を抽出する。2回目のブラウザ操作ターン自体はタスク完走に専念させることで、WebArena の `FinalAgentResponse` 出力や操作ログの純度を損なわない。
+
+- **入力（ハーネスから渡す情報）**:
+  - タスクの `GOAL` / `intent`
+  - 1回目の失敗根拠（`failureSummary`）および 1回目ログの蒸留ステップ要約
+  - 2回目の成功ログの蒸留ステップ（`distillFromLog()` の `steps`）
+- **期待出力（JSON）**:
+  ```json
+  {
+    "facts": [
+      "A typed destination is not applied until Find stays is pressed.",
+      "Do not click Free cancellation again if it is already on."
+    ]
+  }
+  ```
+- **サニタイズ規則（決定論コード側で強制）**:
+  - 既存の `SiteMemory.recordLesson` と同等の規則を適用：1文 140 字以内、`@`（メール）・URL・長い数字列を除外し、重複排除して最大 5 件までに制限する。
+  - 「UI の仕様・操作順序の罠・サイト固有の注意点」に限定し、特定タスクの答えそのもの（例: 特定 ID や集計結果の数値）が混入しないようプロンプトとフィルタの両面で抑止する。
+  - 抽出した `facts` は生成する Playbook の `facts = [...]` に書き込む。
+  - `--facts off` を指定すると Stage 1（`distillFromLog()` の決定論蒸留のみ）として動作し、`facts` 有無の 1 変数比較も可能にする。
+
+### Playbook の蒸留・URL 正規化・隔離保存
+
+- **蒸留**: 成功した run のログ（`tasks/`: `home/runs/<stamp>/<task>.jsonl`、WebArena: `<dir>/wiz-browser.jsonl`）に対して `src/storage/playbook/distill.ts` の `distillFromLog()` を実行し、構造化 `[[steps]]`・`steps`・`params` を生成する。
+  - **複数セッション成功時のログ選択（暫定方針）**: `tasks/` 等で 1 run 内に複数セッションが開かれた場合は、`verify() === true` になったセッションのログ（複数ある場合は最後）を選ぶ。操作数 0 件で成功したログからは手順が蒸留できないため記録上区別して扱う（通常利用時の E2E 複数セッション仕様とあわせた最終整理は Issue #476 で管理）。
+- **ID 命名規則**:
+  - `tasks/<name>` → `research/<name>`（例: `research/hotel_filter`）
+  - `webarena/<id>` → `<site>/webarena_<id>`（例: `shopping_admin/webarena_108`）
+- **URL のポータブル正規化（他ユーザー共有対応）**:
+  - `tasks/` は研究用 Web サーバーが起動ごとにランダムポート（`http://127.0.0.1:<port>/...`）で立つため、保存時は動的オリジンを除去してリポジトリ相対パス（例: `tasks/fixtures/hotel.html`）を `start_url` とし、`domains = []` とする。
+  - `webarena/` はユーザーごとの `state/webarena/config.json`（ホスト名・ポート）の違いで不一致にならないよう、保存時にオリジン部分をデータセット標準プレースホルダ（`__SHOPPING_ADMIN__`・`__GITLAB__` 等）へ正規化して `start_url` に保存し、`domains = []` とする。
+- **隔離保存と `status = "approved"`（リポジトリ共有と通常利用の分離）**:
+  - 既定の出力先は **`research/playbooks/<namespace>/<task>.toml`**（`--playbooks-out DIR` で変更可）とする。
+    - `research/` 配下のため Git で管理して他ユーザーと共有できる一方、npm 配布物には含まれない（[package.json](../../package.json)）。
+    - プロジェクト通常利用の `.wiz-browser/playbooks/` やユーザーの `~/.wiz-browser/playbooks/` には一切書き込まないため、普段使いの `wiz-browser` が研究用 Playbook を自動読み込みすることはない。
+  - `verify() === "ok"` を通過した実行からのみ生成し、検証用として `status = "approved"` を付与する。秘密情報・資格情報・PII を含めない（既存の蒸留リダクション＋`facts` サニタイズ）。
+- **追加学習・再学習・途中再開のルール**:
+  - **部分追加（マージ更新）**: 一部のタスクだけ追加学習したとき、出力先の既存 `.toml` と `manifest.json` の他タスク項目は消去せずマージ更新する。
+  - **再学習失敗時の保護**: すでに Playbook が存在するタスクを再学習して `failed` になった場合、既存の成功済み Playbook は削除・上書きせず保持する。
+  - **途中再開**: `batch.ts` と同様に、同じ `--out` で再実行した場合は `train-results.jsonl` に完了記録があるタスクをスキップして再開する。
+
+### 学習フェーズの記録ファイル
+
+失敗実行もログから除外せず全件記録する。生ログ（`.gitignore` 対象）と共有用 Playbook（Git 管理対象）を分離する。
+
+- `TRAIN_OUT/train-results.jsonl`（コミットしない）: タスクごとに 1 行。`task`, `spec`, `commit`, `agent`, `model`, `outcome`（`first_ok` | `oracle_ok` | `failed`）, `attempt1`（結果・`verify`・ログパス）, `attempt2`（存在時）, `playbook_id`, `playbook_path`, `facts_count`, `distill_summary`, `usage` を記録。
+- `PLAYBOOKS_OUT/manifest.json`（既定 `research/playbooks/manifest.json`、Git 管理対象）: `commit`, `agent`, `model`, `facts_enabled`, 件数内訳（`first_ok` / `oracle_ok` / `failed`）, 各 Playbook の相対パスと SHA-256 ハッシュ。
+
+## Phase 2: 検証モードの拡張（`research/batch.ts`）
+
+### CLI オプションと排他規則（`--memory` の廃止・`--playbooks` への一本化）
+
+検証者が「学習あり検証でどのオプションを使うべきか」で迷わないよう、**`research/batch.ts` の `--memory` / `--memory-from` は廃止**し、学習データの参照制御を **`--playbooks off|on|DIR`**（既定 `off`）の 1 オプションに一本化する。
+
+- 廃止対象: `--memory cold|warmup`、`--memory-from DIR`、`MemoryArm` 型、`prepareMemory()`、`results.jsonl` の `memory` フィールド（[docs/research/tools.md](tools.md) の該当記述も合わせて削除）。
+- 維持するもの: `research/batch/acpx.ts` の `carried()` による `.wiz-browser/memory` の除外と、run ごとの隔離 `home`（ローカルの Site Memory が検証 run に漏れ込まない保証）。なお、`wiz-browser` 本体の Site Memory 機能自体は廃止しない。
+
+```ts
+export type PlaybooksArm =
+  | { arm: "off" }                                  // 既定: 通常検証（Playbook 参照なし）
+  | { arm: "dir"; dir: string; tracked: boolean };  // "on" (= research/playbooks, tracked=true) または任意 DIR (tracked=false)
+```
+
+| 指定 | 動作 | 用途 |
+| --- | --- | --- |
+| 指定なし / `--playbooks off`（**既定**） | `research/playbooks/`・`.wiz-browser/playbooks/`・外部 Playbook のいずれも run に持ち込まない | **通常検証（ベースライン）** |
+| `--playbooks on` | リポジトリ管理の **`research/playbooks/`** を各 run の隔離 `home/playbooks/` にコピーして持ち込む（`cleanCommit()` の検査対象） | **共有学習データを使った標準の学習あり検証** |
+| `--playbooks DIR` | 指定したディレクトリ `DIR`（別実験セットや未コミットの出力先など）を各 run の隔離 `home/playbooks/` にコピーして持ち込む | **別セットの Playbook 比較検証** |
+
+- `off` / `on` 以外の値は存在するディレクトリであることを検証し、存在しなければ即エラーとする（`--playbooks yes` 等のタイポ防止）。
+- `--arms` / `--remote` とは `--playbooks off` 以外の指定を併用不可とする（既存仕様と同じ）。
+- `carried()`（`research/batch/acpx.ts`）では `--playbooks off` のとき `.wiz-browser/playbooks/` に加えて `research/playbooks/` も除外する（通常検証でホストが読めず、`research/playbooks/` の未コミット変更が通常検証を止めない）。一方 `--playbooks on`（`tracked: true`）のときは `cleanCommit()` で `research/playbooks/` のクリーンさを検査し、コミット単位での再現性を担保する。
+- `results.jsonl` に `playbooks`（`"off"` または参照したパス。`on` は `"research/playbooks"` として記録）および参照時は `playbooks_hash`（`manifest.json` 由来またはディレクトリ内容のハッシュ）を記録し、`research/batch/plan.ts` の `checkResults()` で異なる条件の混在を拒否する。
+
+### 隔離コピー・`tasks/` の独立展開・URL の実行時解決
+
+`research/batch/local/runner.ts` の `runTask()` で `leaseWeb()` により研究サーバーの `base`（例: `http://127.0.0.1:54321`）が確定した直後に `preparePlaybooks(home, options, base)` を実行する。これは**検証時（`research/`）の隔離環境での扱いのみ**であり、`src/` の通常利用時の Playbook 照合仕様は変更しない。
+
+1. `arm === "off"` のときは何もしない（`home/playbooks/` は空、`runDir` にも `research/playbooks/`・`.wiz-browser/playbooks/` を含めない）。
+2. `arm === "dir"` のときは `options.playbooks.dir`（`on` 時は `resolve("research/playbooks")`）から run 専用の `join(home, "playbooks")` へコピーする（`WIZ_BROWSER_HOME` 配下の user scope として既存の `src/storage/playbook.ts` がそのまま読み込む）。
+   - **`tasks/` の独立展開**: 研究用 Web サーバーでは全フィクスチャが同一ホスト `127.0.0.1:<port>` に同居するため、全タスクの Playbook を一括展開すると別タスクの `facts` が大量に混ざる。これを防ぐため、`tasks/` の run では当該タスクに対応する Playbook（`research/<task>.toml` および該当フィクスチャに属する Playbook）のみを独立して展開する。
+   - **`tasks/` の動的ポート解決**: コピー先の相対パス `start_url`（例: `tasks/fixtures/hotel.html`）を run 専用コピー上で `start_url = "${base}/${rel}"`・`domains = [new URL(base).host]` に書き換える。
+   - **`webarena/` の環境差解決**: コピー先のプレースホルダ `start_url`（例: `__SHOPPING_ADMIN__/...`）を実行ユーザーの `state/webarena/config.json` に合わせて `renderTaskUrl()` 相当で展開し、対応する `domains` を設定する。これにより他ユーザーの環境（ホスト名・ポート違い）でもそのまま一致する。
+3. 以上により、`src/` に研究専用コードを入れず、`matchPlaybooks()` が動的ポート・異環境 WebArena のいずれでも確実に一致する。
+
+### 起動プロンプトの統一（案 B: ON/OFF で 1 変数比較）
+
+現在の `browser_do` は承認済み Playbook の `facts` を自動注入する一方、`[[steps]]` / `steps` は自動実行せず `suggested_playbook` を返す仕様である（[学習の設計](../design/learning.md)）。Playbook 参照 ON の効果を「Playbook の有無」だけの 1 変数で比較するため、`research/batch/tasks/research.ts` と `research/batch/tasks/webarena.ts` の起動文に、**ON/OFF 両方で同一の 1 文**を追加する。
+
+```text
+If approved playbooks are available for this site, check and use them via browser_playbook / browser_do.
+```
+
+- OFF 時は `browser_playbook(action: "list")` が空を返すだけで通常実行に進む。
+- ON 時は `facts` 自動適用に加えて、ホストが該当 Playbook の `[[steps]]` Fast-Path や手順ヒントを参照・活用できる。
+- 起動文が変わるため、過去の結果行とは比較せず、同一コミット上で `--playbooks off` と `--playbooks on`（または `--playbooks DIR`）をそれぞれ新しい `--out` で測定して比較する。
+
+## 実験ワークフロー
+
+```bash
+# 1. Playbook 作成（学習フェーズ: 既定で research/playbooks/ に保存、ログは runs/ へ）
+node research/train-playbooks.ts \
+  --tasks hotel_filter,date_format,qty_stepper \
+  --out runs/train-exp1
+# → 内容を確認して research/playbooks/ をコミットすれば他ユーザーもそのまま利用可能
+
+# 2. 通常検証（ベースライン: Playbook 参照 OFF）
+node research/batch.ts \
+  --tasks hotel_filter,date_format,qty_stepper \
+  --out runs/eval-exp1-off
+
+# 3. 学習データあり検証（Playbook 参照 ON: 既定の research/playbooks/ を参照）
+node research/batch.ts \
+  --tasks hotel_filter,date_format,qty_stepper \
+  --playbooks on \
+  --out runs/eval-exp1-on
+```
+
+- **同一タスク再現精度**: 上記のように学習と検証で同じタスク集合を指定する。
+- **汎化精度**: 学習と検証で別タスク（例: WebArena の同一 `intent_template_id` の別タスク ID）を指定する。
+- **未コミットの試行や別セットの比較**: `--playbooks-out runs/train-exp2/playbooks` で学習し、`--playbooks runs/train-exp2/playbooks` で検証する。
+
+## 研究スキルからの呼び出し
+
+`.agents/skills/wiz-browser-research/SKILL.md` と `.agents/skills/wiz-browser-webarena-research/SKILL.md`（`.claude/skills/` はシンボリックリンク）の `allowed-tools` に `Bash(node research/train-playbooks.ts:*)` を追加し、自然言語の指示から学習・検証を振り分けられるようにする。
+
+| 指示の例 | スキルが実行する内容 |
+| --- | --- |
+| `/wiz-browser-research all tasks 学習させて` | `node research/wiz-browser.ts tasks` で全タスク名を取得し、`node research/train-playbooks.ts --tasks ... --out runs/train/NAME`（既定で `research/playbooks/` へ保存）を実行して作成内訳（`first_ok` / `oracle_ok` / `failed`）と出力先を報告 |
+| `/wiz-browser-research all tasks Playbookありで検証して` | `node research/batch.ts --tasks ... --playbooks on --out runs/batch/NAME`（既定の `research/playbooks/` を参照）を実行して `VERIFY` を報告 |
+| `/wiz-browser-research all tasks`（従来通り） | `node research/batch.ts --tasks ... --out runs/batch/NAME`（既定の Playbook 参照 OFF）を実行 |
+| `/wiz-browser-webarena-research 0,11 学習させて` | `node research/train-playbooks.ts --webarena 0,11 --out runs/train/NAME`（既定で `research/playbooks/` へ保存）を実行（データセット JSON は引き続き外側のセッションから直接読まない） |
+| `/wiz-browser-webarena-research 0,11 Playbookありで検証して` | `node research/batch.ts --webarena 0,11 --playbooks on --out runs/webarena/NAME` を実行 |
+
+- 任意の別ディレクトリを指定された場合のみ `--playbooks-out DIR` / `--playbooks DIR` を使う。
+- 「学習させて Playbook あり・なしで比較して」のように一括指示された場合は、① `train-playbooks.ts` → ② `batch.ts`（OFF）→ ③ `batch.ts --playbooks on`（または `--playbooks DIR`）の順に実行し、同一コミット・同一モデルでの比較結果を報告する。
+- スキル修正時のレビュー規則（[AGENTS.md](../../AGENTS.md)）に従い、Claude Code で実装・レビューする際は変更したスキルに対して `/claude-api prompt-audit` を実行する。
+
+## テスト計画
+
+外部 API・`acpx`・ブラウザを実起動せず、既存の `deps` スタブ方式でユニットテストを作成する。
+
+- `research/train/` のユニットテスト:
+  - 初回 `ok` → リトライせず 1回目ログから Playbook 作成（`first_ok`）
+  - 初回 `ng` → 答え抽出 → 2回目 `ok` → 2回目ログ蒸留＋`facts` 抽出・サニタイズ → Playbook 作成（`oracle_ok`）
+  - 初回 `ng` → 2回目 `ng` → Playbook 未作成・`failed` 記録（ログ除外なし）
+  - `--facts off` で Stage 1 動作（`facts` 抽出をスキップ）になること
+  - `tasks/` 相対 URL 正規化、WebArena `eval` 抽出、`facts` の 140 字・PII/URL フィルタ
+- `research/batch/` のユニットテスト:
+  - `--playbooks off|on|DIR` のパース（存在しないディレクトリ／タイポの拒否）・`--arms` / `--remote` との排他チェック、および廃止した `--memory` / `--memory-from` が拒否されること
+  - `checkResults()` での `playbooks`（`"off"` / パス）および `playbooks_hash` の混在拒否
+  - `preparePlaybooks()` による隔離コピーと動的ポート書き換え（`src/storage/playbook.ts` の `matchPlaybooks()` で一致すること）
+  - 既定（`--playbooks` 未指定）で Playbook も Site Memory も持ち込まれないことの回帰確認

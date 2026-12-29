@@ -1,7 +1,7 @@
 /** One run through acpx, and the small guards around it. */
 
 import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { sleep } from "../../../src/core/format.ts";
 import {
@@ -15,6 +15,7 @@ import {
   runEnv,
   workspaceEnv,
 } from "../acpx.ts";
+import { preparePlaybooks } from "../playbooks.ts";
 import { jsonLines, list, prepareAuxConfig } from "../shared.ts";
 import type {
   AcpxExit,
@@ -179,18 +180,6 @@ export async function leaseWeb(job: Job, task: TaskSource, deps: Deps) {
   return deps.researchWeb();
 }
 
-/** Gives the run's home the site memory its arm calls for (see MemoryArm). */
-function prepareMemory(home: string, options: Options): void {
-  const memory = options.memory;
-  if (memory?.arm === "warmup") {
-    const shared = join(options.out, "memory");
-    mkdirSync(shared, { recursive: true });
-    symlinkSync(resolve(shared), join(home, "memory"));
-  } else if (memory?.arm === "from") {
-    cpSync(memory.dir, join(home, "memory"), { recursive: true });
-  }
-}
-
 /** One run: starts the host through acpx in a working directory of its own and waits for it to exit. */
 export async function runTask(
   job: Job,
@@ -213,7 +202,6 @@ export async function runTask(
   let prompt: string | null = null;
   try {
     mkdirSync(home, { recursive: true });
-    prepareMemory(home, options);
     prepareAuxConfig(home, deps.env);
     if (sharedBrowserUrl) writeSharedBrowserConfig(home, sharedBrowserUrl);
     mkdirSync(dirname(acpxLog), { recursive: true });
@@ -222,8 +210,17 @@ export async function runTask(
     if (needsManagedBrowser(deps)) managedBrowser = await startManagedBrowser(job, task, run, deps);
     const workspace = task.workspace?.(job);
     // The run's own `wiz-browser` reads the pages where the prompt says they are.
-    const base = web?.base ?? process.env.WIZ_BROWSER_RESEARCH_BASE_URL;
+    const base = web?.base ?? process.env.WIZ_BROWSER_RESEARCH_BASE_URL ?? run.WIZ_BROWSER_RESEARCH_BASE_URL;
     if (workspace && base && !run.WIZ_BROWSER_RESEARCH_BASE_URL) run.WIZ_BROWSER_RESEARCH_BASE_URL = base;
+    if (options.playbooks?.arm === "dir") {
+      preparePlaybooks({
+        home,
+        playbooks: options.playbooks,
+        job,
+        base,
+        taskStartUrl: task.startUrl?.(job),
+      });
+    }
     const launch = adapter.launch(deps);
     const guard = task.guard?.(job, run, options.out) ?? null;
     const settings = adapter.settings?.(run, guard, options.full) ?? null;
@@ -238,7 +235,8 @@ export async function runTask(
       }
       return [...adapterFiles, ...(arm?.files ?? [])];
     };
-    dir = deps.runDir(settings, files, workspace, options.playbooks === "on");
+    // Playbooks are isolated in home/playbooks/ so project .wiz-browser/playbooks/ never shadows them.
+    dir = deps.runDir(settings, files, workspace, false);
     const mcp = workspace ? mcpSpecFor(dir.dir) : null;
     const guardEnv = {
       ...(guard ? (adapter.guardEnv?.(dir.dir) ?? {}) : {}),

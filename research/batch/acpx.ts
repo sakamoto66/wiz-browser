@@ -59,7 +59,6 @@ export function runEnv(job: Job, home: string, options: Options, task: TaskSourc
     const value = process.env[name];
     if (value) env[name] = value;
   }
-  if (options.memory?.arm === "cold") env.WIZ_BROWSER_MEMORY_USE = "0";
   // A measured run ends at its close: asking the host to review it would add work no user asked for.
   env.WIZ_BROWSER_REVIEW = "0";
   return { ...env, ...task.env(job, options) };
@@ -230,8 +229,10 @@ export function makeRunDir(
  */
 export function carried(rel: string, playbooks: boolean): boolean {
   const parts = rel.split("/").filter((part) => part !== "" && part !== ".");
-  const [first] = parts;
+  const [first, second] = parts;
   if (first === undefined || NOT_COPIED.has(first)) return false;
+  // Trained playbooks under research/playbooks/ are excluded when playbooks are off.
+  if (first === "research" && second === "playbooks" && !playbooks) return false;
   if (parts.some(isEnvFile) || parts[parts.length - 1] === "settings.local.json") return false;
   for (let i = 0; i < parts.length - 1; i++) {
     const [part, next] = [parts[i], parts[i + 1]];

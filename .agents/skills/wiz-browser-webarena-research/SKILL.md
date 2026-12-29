@@ -2,7 +2,7 @@
 name: wiz-browser-webarena-research
 description: Run a ServiceNow/webarena-verified benchmark task through wiz-browser, recording network.har and agent_response.json for deterministic offline evaluation. Research repository only; not part of the plugin. Use when asked to run a WebArena-Verified benchmark task, such as /wiz-browser-webarena-research 108.
 argument-hint: "[TASK_ID... | --sites SITE] [--out-dir DIR]"
-allowed-tools: Read(.agents/skills/wiz-browser-webarena-research/references/*), Bash(node research/webarena.ts:*), Bash(node research/batch.ts:*), AskUserQuestion
+allowed-tools: Read(.agents/skills/wiz-browser-webarena-research/references/*), Bash(node research/webarena.ts:*), Bash(node research/batch.ts:*), Bash(node research/train-playbooks.ts:*), AskUserQuestion
 metadata:
   internal: true
 ---
@@ -22,3 +22,10 @@ To find out why a scored run failed, you may read that run's `DIR/ID/eval_result
 - A change is not shown to work by a task whose expected answer was used to design it, nor by a task of the same intent template (`intent_template_id` in `info`). Such a task still shows whether that task now passes, and still counts for regression checks and for later changes designed without its answer.
 - When you read an answer, add a line to `.agents/skills/wiz-browser-webarena-research/references/studied-tasks.md`, and name the change there once one is made from it. When you report a score, count studied and unseen tasks apart.
 - Put only general rules into `skills/`: no expected value, and no wording taken from a task.
+
+## Playbook training and Playbook-enabled verification
+
+- When asked to train Playbooks (e.g. `0,11 学習させて`), run `node research/train-playbooks.ts --webarena 0,11 --out runs/train/NAME` (writes approved Playbooks to `research/playbooks/` by default; pass `--playbooks-out DIR` only if requested). Keep never reading the dataset JSON directly in this session. Report `first_ok` / `oracle_ok` / `failed` and the output path.
+- When asked to verify with trained Playbooks (e.g. `Playbookありで検証して`), run `node research/batch.ts --webarena 0,11 --playbooks on --out runs/webarena/NAME` (or `--playbooks DIR` for a custom directory) and report `VERIFY`.
+- Normal runs omit `--playbooks` (default `off`).
+- When asked to train and compare with/without Playbooks, run `train-playbooks.ts` → `batch.ts` (`off`) → `batch.ts --playbooks on` (or `DIR`) on the same commit and model, and report the comparison.
