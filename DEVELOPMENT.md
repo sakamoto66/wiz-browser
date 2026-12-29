@@ -102,7 +102,7 @@ These come from [AGENTS.md](AGENTS.md). Changes that weaken them are rejected.
 **Roles**
 
 - The host coding agent owns the GOAL, the plan, input values, checking, replanning, and the final judgment. Jev owns choosing each operation toward the GOAL. Do not go back to a design where one side does everything.
-- The planner role is played by the active coding agent session (Claude Code, Antigravity, Codex, etc.) via MCP. wiz-browser's own code does not call provider SDKs or headless self-invocations such as `claude -p`, `codex exec`, or `agy -p`. The one exception is research verification: `research/batch.ts` may start the host agent through `acpx`; how the host authenticates (login or API key) is left to the AI tool, and wiz-browser does not control, check or record it. The distributed server never does this.
+- The planner role is played by the active coding agent session (Claude Code, Antigravity, Codex, etc.) via MCP. wiz-browser's own code does not call provider SDKs or headless self-invocations such as `claude -p`, `codex exec`, or `agy -p`. The one exception is research verification: `research/batch.ts` may start the host agent through `acpx`, and with `--remote claude-cloud` it may also start `claude --cloud`; how the host authenticates (login or API key) is left to the AI tool, and wiz-browser does not control, check or record it. The distributed server never does this.
 
 **Execution**
 

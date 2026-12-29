@@ -161,8 +161,27 @@ export interface ArmBrowser {
   verify(cdp: string, origin: string, task: string): Promise<{ verified: boolean; tabs: number; evidence: unknown }>;
 }
 
+/** The receiver on this machine that remote workers send their results to. */
+export interface Collector {
+  /** Where to PUT `NAME.tar.gz`, as `<url>/NAME.tar.gz`. */
+  url: string;
+  /** The path of the archive once all of it has arrived; null until then. */
+  received(name: string): string | null;
+  close(): void;
+}
+
+/** A started cloud session. */
+export interface CloudSession {
+  id: string;
+  url: string;
+}
+
 export interface Deps {
   armBrowser?: ArmBrowser;
+  /** Opens the receiver for --remote, keeping what arrives in `inbox`. */
+  openCollector?: (inbox: string) => Promise<Collector>;
+  /** Starts a Claude Code cloud session from this checkout's branch with `prompt`. */
+  launchCloud?: (prompt: string) => Promise<CloudSession>;
   /** The database of the machine's batches: whose turn it is, and what each batch plans and has done. */
   registry(): string;
   /**

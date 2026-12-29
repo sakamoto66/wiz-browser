@@ -101,7 +101,7 @@ docs/                文書の案内（`README.md`）
 **役割**
 
 - GOAL と手順の計画、入力値、完了確認、計画の見直し、最終判断はホストエージェント、GOAL までの操作選択は Jev が担う。どちらか一方に集約する設計へ戻さない。
-- 計画側は作業中のコーディングエージェント（Claude Code・Antigravity・Codex 等）が MCP 経由で担う。wiz-browser 自身のコードは、各社 SDK や `claude -p`・`codex exec`・`agy -p` を直接呼ばない。例外は研究検証だけで、`research/batch.ts` がホストエージェントを `acpx` 経由で起動してよい（ホストの認証方式は AI ツール側に一任し、wiz-browser は制御・検査・記録しない）。配布する CLI・MCP サーバーは使わない。
+- 計画側は作業中のコーディングエージェント（Claude Code・Antigravity・Codex 等）が MCP 経由で担う。wiz-browser 自身のコードは、各社 SDK や `claude -p`・`codex exec`・`agy -p` を直接呼ばない。例外は研究検証だけで、`research/batch.ts` がホストエージェントを `acpx` 経由で起動してよく、`--remote claude-cloud` では `claude --cloud` も起動してよい（ホストの認証方式は AI ツール側に一任し、wiz-browser は制御・検査・記録しない）。配布する CLI・MCP サーバーは使わない。
 
 **実行**
 
