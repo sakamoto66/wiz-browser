@@ -45,13 +45,20 @@ function gh(args: string[]): string {
   return execFileSync("gh", args, { encoding: "utf8" }).trim();
 }
 
+/** A large PR diff exceeds the 1 MiB default and kills git with ENOBUFS. */
+const GIT_MAX_BUFFER = 256 * 1024 * 1024;
+
 function git(args: string[]): string {
-  return execFileSync("git", args, { encoding: "utf8" });
+  return execFileSync("git", args, { encoding: "utf8", maxBuffer: GIT_MAX_BUFFER });
 }
 
 function gitOptional(args: string[]): string | undefined {
   try {
-    return execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    return execFileSync("git", args, {
+      encoding: "utf8",
+      maxBuffer: GIT_MAX_BUFFER,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
   } catch {
     return undefined;
   }
