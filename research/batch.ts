@@ -2,8 +2,9 @@
  * Runs research tasks (tasks/ or WebArena-Verified), each in a new host session started with `acpx exec` (claude,
  * codex, agy, opencode or pi), and appends one line per run to DIR/results.jsonl. Not shipped. Run from the repository
  * root: `node research/batch.ts [--tasks A,B,webarena/0] [--webarena 0,11] (give one or both) [--model MODEL] --out DIR
- * [--agent claude|codex|agy|opencode|pi] [--repeat N] [--parallel N] [--serial A,B,webarena/0] [--full]
- * [--eval-every N] [--max-ng N]`
+ * [--agent claude|codex|agy|opencode|pi] [--repeat N] [--parallel N | --max-parallel N] [--serial A,B,webarena/0]
+ * [--reset-serial] [--full] [--eval-every N] [--max-ng N] [--memory cold|warmup | --memory-from DIR]
+ * [--playbooks on|off] [--shared-browser] [--arms wiz,chrome [--cdp URL]] [--remote claude-cloud [--workers N]]`
  * A --tasks entry without a slash is a tasks/ name (verified by its verify()); webarena/ID is a WebArena-Verified task
  * (verified by its eval). Both return the same verify() verdict — ok, ng or pending. --webarena ID is the same as
  * --tasks webarena/ID, so both kinds can run in one batch and tally together. Adding another verifier means adding a
@@ -27,10 +28,12 @@
  * --eval-every N (default 10, 0 = only at the end) verifies the runs made so far every N runs (WebArena's eval runs
  * then; tasks/ runs verify as they end) and prints an EVAL line. --max-ng N (off unless given) starts no more runs once N runs of
  * this batch are NG; the runs under way finish, then the usual report.
+ * --remote claude-cloud [--workers N] deals WebArena runs across Claude Code cloud sessions (research/batch/remote/),
+ * where each worker runs this batch locally via worker.sh and uploads its results back to be merged into DIR.
  * It stops on uncommitted files, and when DIR/results.jsonl or the next run is not on the commit it started on.
  *
- * The pieces live in research/batch/ (types, specs, shared, detect, acpx, agents (a table), runner, deps, cli). This
- * file stays the entry point.
+ * The pieces live in research/batch/ (types, shared, detect, acpx, agents (a table), tasks, executor,
+ * local/ (including local/runner.ts), remote/, plan, report, deps, cli). This file stays the entry point.
  */
 
 import { pathToFileURL } from "node:url";

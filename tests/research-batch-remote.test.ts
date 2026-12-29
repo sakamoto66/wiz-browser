@@ -2,6 +2,7 @@
 
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -148,6 +149,49 @@ describe("batch --remote claude-cloud", () => {
     expect(existsSync(join(out, "9"))).toBe(false);
   });
 
+  it("leaves out lines whose agent, model, profile, or n do not match the batch", async () => {
+    const out = temp();
+    const bad = [
+      { agent: "codex" },
+      { model: "haiku" },
+      { profile: "full" },
+      { n: 2 },
+      { n: 0 },
+      { n: "1" },
+      { n: null },
+    ];
+    const { deps } = fake(
+      (tasks, worker) => {
+        if (worker === 1) return archive(tasks);
+        const task = tasks[0];
+        return archive(
+          tasks,
+          (dir) => {
+            const rows = bad.map((patch) => ({
+              agent: "claude",
+              task,
+              n: 1,
+              profile: "lean",
+              model: "sonnet",
+              commit: HEAD,
+              status: "done",
+              end_reason: "run_end",
+              usage: { totalTokens: 10 },
+              home: `/remote/homes/${task}`,
+              ...patch,
+            }));
+            writeFileSync(join(dir, "results.jsonl"), rows.map((row) => `${JSON.stringify(row)}\n`).join(""));
+          },
+          HEAD,
+        );
+      },
+      { webarenaIds: () => [1, 2, 3] },
+    );
+    await batch(argv(out), deps);
+    expect(rowsOf(out).map((row) => row.task)).toEqual(["webarena_1"]);
+    expect(existsSync(join(out, "2"))).toBe(false);
+  });
+
   it("refuses an archive that holds a link", async () => {
     const out = temp();
     const { deps, lines } = fake((tasks) => archive(tasks, (dir) => symlinkSync("/etc/passwd", join(dir, "link"))));
@@ -174,6 +218,12 @@ describe("batch --remote claude-cloud", () => {
       batch(["--webarena", "3", "--remote", "claude-cloud", "--model", "sonnet", "--out", temp()], deps),
     ).rejects.toThrow("only shopping_admin");
     await expect(batch(argv(temp(), "--parallel", "2"), deps)).rejects.toThrow("--remote cannot be combined");
+    await expect(batch(argv(temp(), "--eval-every", "5"), deps)).rejects.toThrow(
+      "--remote cannot be combined with --eval-every",
+    );
+    await expect(batch(argv(temp(), "--eval-every", "0"), deps)).rejects.toThrow(
+      "--remote cannot be combined with --eval-every",
+    );
     await expect(batch(["--webarena", "1", "--workers", "2", "--out", temp()], deps)).rejects.toThrow("only for");
   });
 });
@@ -194,6 +244,54 @@ describe("the receiver", () => {
       expect(await put("secret/a.tar.gz", "y")).toBe(409);
       expect(readFileSync(join(inbox, "a.tar.gz"), "utf8")).toBe("x");
       expect(existsSync(join(inbox, "big.tar.gz"))).toBe(false);
+    } finally {
+      server.close();
+    }
+  });
+
+  it("rejects a concurrent PUT to the same name without removing the first upload's .part", async () => {
+    const inbox = temp();
+    const server = receiver(inbox, "secret", 32);
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    const { port } = server.address() as { port: number };
+    const put = async (path: string, body: string) =>
+      (await fetch(`http://127.0.0.1:${port}/${path}`, { method: "PUT", body })).status;
+    try {
+      const part = join(inbox, "race.tar.gz.part");
+      let firstStatus = 0;
+      const firstDone = new Promise<void>((resolve, reject) => {
+        const req = request({ hostname: "127.0.0.1", port, path: "/secret/race.tar.gz", method: "PUT" }, (res) => {
+          firstStatus = res.statusCode ?? 0;
+          res.resume();
+          res.on("end", resolve);
+        });
+        req.on("error", reject);
+        req.write("first-");
+        const waitForPart = async () => {
+          for (let attempt = 0; attempt < 50 && !existsSync(part); attempt += 1) {
+            await new Promise((done) => setTimeout(done, 10));
+          }
+          expect(existsSync(part)).toBe(true);
+          expect(await put("secret/race.tar.gz", "second")).toBe(409);
+          expect(existsSync(part)).toBe(true);
+          req.end("body");
+        };
+        void waitForPart().catch(reject);
+      });
+      await firstDone;
+      expect(firstStatus).toBe(201);
+      expect(readFileSync(join(inbox, "race.tar.gz"), "utf8")).toBe("first-body");
+      expect(existsSync(part)).toBe(false);
+
+      const simultaneous = await Promise.all([put("secret/sim.tar.gz", "aaa"), put("secret/sim.tar.gz", "bbb")]);
+      expect(simultaneous.sort()).toEqual([201, 409]);
+      expect(["aaa", "bbb"]).toContain(readFileSync(join(inbox, "sim.tar.gz"), "utf8"));
+      expect(existsSync(join(inbox, "sim.tar.gz.part"))).toBe(false);
+
+      expect(await put("secret/retry.tar.gz", "x".repeat(33))).toBe(413);
+      expect(existsSync(join(inbox, "retry.tar.gz.part"))).toBe(false);
+      expect(await put("secret/retry.tar.gz", "ok")).toBe(201);
+      expect(readFileSync(join(inbox, "retry.tar.gz"), "utf8")).toBe("ok");
     } finally {
       server.close();
     }

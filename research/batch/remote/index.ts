@@ -85,7 +85,18 @@ function workerPrompt(batch: Batch, worker: Worker, upload: string): string {
 function take(batch: Batch, worker: Worker, archive: string): void {
   const { deps, out, commit } = batch;
   const jobs = new Map<string, Job>(worker.runs.map((run) => [run.job.task, run.job]));
-  const taken = takeArchive(archive, out, commit, { name: worker.name, tasks: new Set(jobs.keys()) });
+  const tasks = new Map(
+    worker.runs.map((run) => [
+      run.job.task,
+      {
+        agent: batch.adapter.name,
+        model: batch.model,
+        profile: batch.profile,
+        n: Number(run.key.n),
+      },
+    ]),
+  );
+  const taken = takeArchive(archive, out, commit, { name: worker.name, tasks });
   for (const row of taken.rows) {
     batch.rows.push(row);
     batch.made.push({ job: jobs.get(row.task) as Job, row });

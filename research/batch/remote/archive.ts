@@ -22,11 +22,18 @@ function extract(archive: string): string {
   return into;
 }
 
+interface ExpectedKey {
+  agent: string;
+  model: string | null;
+  profile: string;
+  n: number;
+}
+
 export interface Assignment {
   /** The worker's name: its archive and its folder in OUT/workers. */
   name: string;
-  /** The task names (webarena_ID) this worker was given. */
-  tasks: Set<string>;
+  /** The task names (webarena_ID) this worker was given, mapped to each run's expected key fields. */
+  tasks: Map<string, ExpectedKey>;
 }
 
 export interface Taken {
@@ -39,9 +46,23 @@ export interface Taken {
 
 const readText = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : "");
 
+function matchesRun(row: Json, commit: string, expected: ExpectedKey): boolean {
+  return (
+    row.commit === commit &&
+    row.agent === expected.agent &&
+    row.model === expected.model &&
+    row.profile === expected.profile &&
+    typeof row.n === "number" &&
+    Number.isInteger(row.n) &&
+    row.n >= 1 &&
+    row.n === expected.n
+  );
+}
+
 /**
  * Copies the runs of the worker's own tasks into `out` as a local run leaves them, and returns their rows with the
- * paths of this machine. A line for a task it was not given, or of another commit, is left out.
+ * paths of this machine. A line for a task it was not given, of another commit, or with unexpected run key fields
+ * (`agent`, `model`, `profile`, `n`) is left out.
  */
 export function takeArchive(archive: string, out: string, commit: string, assignment: Assignment): Taken {
   const from = extract(archive);
@@ -54,15 +75,17 @@ export function takeArchive(archive: string, out: string, commit: string, assign
     const rows: Json[] = [];
     const taken = new Set<string>();
     for (const row of jsonLines(join(from, "results.jsonl"))) {
-      const task = String(row.task);
+      if (row === null || typeof row !== "object" || typeof row.task !== "string") continue;
+      const task = row.task;
       const id = /^webarena_(\d+)$/.exec(task)?.[1];
-      if (!id || !assignment.tasks.has(task) || taken.has(task) || row.commit !== commit) continue;
+      const expected = assignment.tasks.get(task);
+      if (!id || !expected || taken.has(task) || !matchesRun(row, commit, expected)) continue;
       taken.add(task);
       const dir = join(out, id);
       // A folder with no row is what an interrupted earlier start left.
       rmSync(dir, { recursive: true, force: true });
       if (existsSync(join(from, id))) cpSync(join(from, id), dir, { recursive: true });
-      const acpx = join("acpx", `${task}-${Number(row.n)}.ndjson`);
+      const acpx = join("acpx", `${task}-${row.n}.ndjson`);
       if (existsSync(join(from, acpx))) {
         mkdirSync(join(out, "acpx"), { recursive: true });
         cpSync(join(from, acpx), join(out, acpx));

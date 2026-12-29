@@ -5,7 +5,16 @@
 
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { appendFileSync, createWriteStream, existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
+import {
+  appendFileSync,
+  closeSync,
+  createWriteStream,
+  existsSync,
+  mkdirSync,
+  openSync,
+  renameSync,
+  rmSync,
+} from "node:fs";
 import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 import type { Collector } from "../types.ts";
@@ -18,36 +27,79 @@ const DNS_TRIES = 36;
 /** The receiving server; an archive gets its final name only once all of it has arrived. */
 export function receiver(inbox: string, token: string, maxBytes = MAX_BYTES): Server {
   const route = new RegExp(`^/${token}/([A-Za-z0-9_-]{1,64}\\.tar\\.gz)$`);
+  const inFlight = new Set<string>();
   return createServer((req, res) => {
     const name = req.method === "PUT" ? route.exec(req.url ?? "")?.[1] : undefined;
     if (!name) return void res.writeHead(404).end();
     const path = join(inbox, name);
     const part = `${path}.part`;
-    if (existsSync(path) || existsSync(part)) return void res.writeHead(409).end("already received\n");
+    if (inFlight.has(name) || existsSync(path) || existsSync(part)) {
+      return void res.writeHead(409).end("already received\n");
+    }
+    inFlight.add(name);
 
-    const file = createWriteStream(part, { flags: "wx", mode: 0o600 });
+    let ownsPart = false;
+    let fd: number;
+    try {
+      fd = openSync(part, "wx", 0o600);
+      ownsPart = true;
+    } catch (error) {
+      inFlight.delete(name);
+      const conflict = (error as NodeJS.ErrnoException).code === "EEXIST";
+      return void res.writeHead(conflict ? 409 : 500).end(conflict ? "already received\n" : undefined);
+    }
+
+    let file: ReturnType<typeof createWriteStream>;
+    try {
+      file = createWriteStream(part, { fd });
+    } catch {
+      closeSync(fd);
+      rmSync(part, { force: true });
+      inFlight.delete(name);
+      return void res.writeHead(500).end();
+    }
+
     let size = 0;
+    let ending = false;
     let done = false;
+    const cleanup = (removePart: boolean) => {
+      if (removePart && ownsPart) {
+        ownsPart = false;
+        rmSync(part, { force: true });
+      }
+      inFlight.delete(name);
+    };
     const abort = (status: number) => {
       if (done) return;
       done = true;
       file.destroy();
-      rmSync(part, { force: true });
+      cleanup(true);
       if (!res.headersSent) res.writeHead(status).end();
     };
     file.on("error", () => abort(500));
     req.on("aborted", () => abort(400));
+    req.on("error", () => abort(400));
     req.on("data", (chunk: Buffer) => {
+      if (done || ending) return;
       size += chunk.length;
       if (size > maxBytes) abort(413);
-      else if (!done) file.write(chunk);
+      else file.write(chunk);
     });
     req.on("end", () => {
-      if (done) return;
-      done = true;
+      if (done || ending) return;
+      ending = true;
       file.end(() => {
-        renameSync(part, path);
-        res.writeHead(201).end("ok\n");
+        if (done) return;
+        done = true;
+        try {
+          renameSync(part, path);
+          ownsPart = false;
+          if (!res.headersSent) res.writeHead(201).end("ok\n");
+        } catch {
+          if (!res.headersSent) res.writeHead(500).end();
+        } finally {
+          cleanup(ownsPart);
+        }
       });
     });
   });

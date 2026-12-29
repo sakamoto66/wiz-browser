@@ -33,7 +33,7 @@ export function readOptions(argv: string[], deps: Deps) {
       model: { type: "string" },
       out: { type: "string" },
       full: { type: "boolean", default: false },
-      "eval-every": { type: "string", default: "10" },
+      "eval-every": { type: "string" },
       "max-ng": { type: "string" },
       memory: { type: "string" },
       "memory-from": { type: "string" },
@@ -60,7 +60,8 @@ export function readOptions(argv: string[], deps: Deps) {
   const askedMax =
     values["max-parallel"] === undefined ? Math.max(MAX_RUNNING, physicalCores()) : Number(values["max-parallel"]);
   const positive = (n: number) => Number.isInteger(n) && n >= 1;
-  const evalEvery = Number(values["eval-every"]);
+  const explicitEvalEvery = values["eval-every"] !== undefined;
+  const evalEvery = explicitEvalEvery ? Number(values["eval-every"]) : 10;
   const maxNg = values["max-ng"] === undefined ? null : Number(values["max-ng"]);
   const given = [values.tasks, values.webarena].filter(Boolean).length;
   // An agent with a default model needs one; one with none (a caller's own, or no --model at all) omits it.
@@ -103,6 +104,7 @@ export function readOptions(argv: string[], deps: Deps) {
       playbooks === "on" && "--playbooks on",
       sharedBrowser && "--shared-browser",
       arms && "--arms",
+      explicitEvalEvery && "--eval-every",
       maxNg !== null && "--max-ng",
       full && "--full",
     ].filter(Boolean);
