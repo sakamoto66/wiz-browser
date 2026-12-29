@@ -2,6 +2,7 @@
   // Stable node ids across snapshots of the same document.
   if (!window.__browserLab) window.__browserLab = { ids: new WeakMap(), nodes: new Map(), next: 1 };
   const state = window.__browserLab;
+  state.everPassword ??= new WeakSet();
 
   const nodeId = (element) => {
     if (!state.ids.has(element)) state.ids.set(element, state.next++);

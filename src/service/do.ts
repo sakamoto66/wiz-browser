@@ -7,6 +7,7 @@
  * - Supports `close: true` for 1-turn one-shot completion
  */
 
+import { type AuxSelection, validateAuxSelection } from "../agent/aux-config.ts";
 import * as agent from "../agent/index.ts";
 import * as readonly from "../agent/readonly.ts";
 import type { Driver } from "../browser/driver.ts";
@@ -46,6 +47,7 @@ interface AttemptDeps {
   signal: AbortSignal;
   memory: SiteMemory | undefined;
   captureShots: boolean;
+  aux?: AuxSelection;
 }
 
 /** Evaluates inline DOM + `visual:` checks before accepting `GOAL_REPORTED`. */
@@ -98,7 +100,7 @@ async function evaluateInlineChecks(
 
 /** Runs Jev's loop on the plan. */
 async function runJevLoop(state: session.State, attemptDeps: AttemptDeps): Promise<agent.AgentResult> {
-  const { driver, policy, recorder, signal, memory, captureShots } = attemptDeps;
+  const { driver, policy, recorder, signal, memory, captureShots, aux } = attemptDeps;
   const checks = state.plan.checks;
   return await agent.runAgent(
     driver,
@@ -121,6 +123,7 @@ async function runJevLoop(state: session.State, attemptDeps: AttemptDeps): Promi
       allowedDomains: state.allowed_domains,
       screenshots: captureShots,
       signal,
+      ...(aux ? { aux } : {}),
       ...(checks?.length
         ? {
             verifyChecks: async (page: Page) => {
@@ -203,6 +206,7 @@ async function runAttempt(
         goal: state.plan.goal,
         recorder,
         signal,
+        ...attemptDeps.aux,
       });
       throwIfOpAborted(signal);
       page_extract = ext.page_extract;
@@ -246,6 +250,7 @@ async function driveSession(
           signal,
           memory,
           captureShots,
+          aux: { aux: input.aux, auxVision: input.aux_vision },
         });
       },
       { signal, sessionId: sid },
@@ -291,6 +296,7 @@ function replyFor(
 }
 
 export async function executeDo(input: DoInput, hooksOverride?: Hooks, parentSignal?: AbortSignal): Promise<DoResult> {
+  validateAuxSelection({ aux: input.aux, auxVision: input.aux_vision });
   const sid = useSession(input.session);
   const hooks = getHooks(hooksOverride);
   return await runSessionOp(

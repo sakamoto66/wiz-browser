@@ -29,18 +29,14 @@ import type { DoInput, SessionMode } from "./types.ts";
 
 const DEFAULT_MAX_ATTEMPTS = 3;
 const NO_FILES = "`files` needs a browser on this machine: a remote browser cannot read your files";
+const HUMAN_DONE_MSG = "The user completed the manual step in the browser. Continue from the current page.";
 
-function valuesFromRecord(record?: Record<string, string>): Value[] {
-  if (!record) return [];
-  return Object.entries(record).map(([label, value]) => ({ label, value: String(value) }));
-}
+const valuesFromRecord = (record?: Record<string, string>): Value[] =>
+  record ? Object.entries(record).map(([label, value]) => ({ label, value: String(value) })) : [];
 
-function mergeValues(existing: Value[], incoming: Value[]): Value[] {
-  const map = new Map<string, Value>();
-  for (const v of existing) map.set(v.label, v);
-  for (const v of incoming) map.set(v.label, v);
-  return [...map.values()];
-}
+const mergeValues = (existing: Value[], incoming: Value[]): Value[] => [
+  ...new Map([...existing, ...incoming].map((v) => [v.label, v])).values(),
+];
 
 function validateChecks(checks: string[]): string[] {
   return checks.map((raw) => {
@@ -311,6 +307,7 @@ export function applySessionUpdates(state: session.State, input: DoInput): void 
   }
   if (input.allow_controls?.length && state.read_only) {
     state.read_only.allow = [...new Set([...state.read_only.allow, ...input.allow_controls])];
+    if (plan.scanned?.length) plan.scanned = plan.scanned.filter((k) => !k.startsWith("read_list\n"));
   }
   if (input.allow_domains?.length) {
     const def = engineFor(state.engine, state.browser ?? null);
@@ -337,12 +334,7 @@ export function applySessionUpdates(state: session.State, input: DoInput): void 
     if (input.note) plan.notes = [...(plan.notes ?? []), input.note];
     state.decisions = 0;
   }
-  if (input.human_done) {
-    plan.instructions = [
-      ...(plan.instructions ?? []),
-      "The user completed the manual step in the browser. Continue from the current page.",
-    ];
-  }
+  if (input.human_done) plan.instructions = [...(plan.instructions ?? []), HUMAN_DONE_MSG];
   if (input.screenshots !== undefined) state.screenshots = input.screenshots;
   const newView = buildView(input);
   if (newView) state.view = newView;

@@ -57,6 +57,10 @@ export interface DoInput {
   headed?: boolean;
   /** A browser name: a built-in or one from browsers.json. */
   browser?: string;
+  /** Auxiliary LLM model name from aux.json, or "off" to disable for this call. */
+  aux?: string;
+  /** Auxiliary vision model name from aux.json (requires vision: true), or "off" to disable for this call. */
+  aux_vision?: string;
   note?: string;
   /** A fact about this kind of page worth keeping for later runs (a format, a quirk). Saved to site memory; `note` is not. */
   lesson?: string;

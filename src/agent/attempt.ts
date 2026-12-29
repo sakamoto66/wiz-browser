@@ -13,6 +13,7 @@ import {
   type Value,
   type ZoneKind,
 } from "../core/types.ts";
+import type { AuxSelection } from "./aux-config.ts";
 import { selectBalancedCandidates, summarizeZones } from "./facts/candidates.ts";
 import { withSkipped } from "./goal-intent.ts";
 import { actionsIn } from "./guards.ts";
@@ -60,6 +61,7 @@ export class Attempt {
   readonly onChange: (page: Page) => void;
   readonly onDecision?: (decisions: number) => void;
   readonly signal?: AbortSignal;
+  readonly aux?: AuxSelection;
   page: Page;
   decisions: number;
   readonly tacticalHints: string[] = [];
@@ -77,6 +79,7 @@ export class Attempt {
     decisions: number;
     started: number;
     signal?: AbortSignal;
+    aux?: AuxSelection;
   }) {
     this.browser = init.browser;
     this.policy = init.policy;
@@ -90,6 +93,7 @@ export class Attempt {
     this.decisions = init.decisions;
     this.started = init.started;
     this.signal = init.signal;
+    this.aux = init.aux;
   }
 
   throwIfAborted(): void {

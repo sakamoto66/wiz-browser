@@ -58,6 +58,7 @@ export async function runAgent(
     page: initialPage,
     decisions: options.decisions ?? 0,
     signal: options.signal,
+    aux: options.aux,
   });
   const [state, runDecline, runDeadEnd] = [new AgentState(), new Decline(run), new DeadEnd(run)];
   const auxTriedFields = new Set<string>();

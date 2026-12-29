@@ -19,6 +19,16 @@ import { askedScan, listOnThisPage } from "./goal-intent.ts";
 import type { AgentResult } from "./outcomes.ts";
 import type { AgentState } from "./state.ts";
 
+const NAVIGATE_LIST_CUE_RE = /\b(navigate to|go to|open|show)\b/i;
+const FILTER_VIEW_CUE_RE = /\b(filter(?:ed|ing)?|label(?:s|ed)?|state|open issues|closed issues)\b/i;
+const RETRIEVE_LIST_CUE_RE =
+  /\b(get|find|count|extract|report|return|how many|which|list all|collect|price range|cheapest|most expensive|sum|total|average|lowest|highest)\b/i;
+
+/** True when the goal only asks to navigate to / display a filtered list page rather than extract its items. */
+export function isPureNavigationFilterGoal(goal: string): boolean {
+  return NAVIGATE_LIST_CUE_RE.test(goal) && FILTER_VIEW_CUE_RE.test(goal) && !RETRIEVE_LIST_CUE_RE.test(goal);
+}
+
 function hasAnswerForm(page: Page): boolean {
   const actions = (page.actions ?? []) as Action[];
   return (
@@ -46,7 +56,7 @@ async function executeListScanMode(
       : mode === "collect"
         ? await solveCollectList(browser, plan.goal, refuse)
         : await readEntireList(browser, refuse);
-  if (!res.ok) plan.scanned = plan.scanned.filter((done) => done !== key); // Nothing was pressed or sent.
+  if (!res.ok && !res.outcome) plan.scanned = plan.scanned.filter((done) => done !== key); // Nothing was pressed or sent.
   run.throwIfAborted();
   const matched = "matches" in res ? res.matches.length : undefined;
   const m = { type: "auto_scan" as const, attempt: run.number, step, mode };
@@ -72,7 +82,7 @@ async function executeListScanMode(
     plan.goal,
     list.items,
     recorder,
-    { signal: run.signal },
+    { ...run.aux, signal: run.signal },
     list.complete,
   );
   run.throwIfAborted();
@@ -116,6 +126,7 @@ export async function runPrePerceptionScans(
     !state.listScanDone &&
     state.scanMode === "read_list" &&
     !state.listCheckedUrls.has(pageUrl) &&
+    !isPureNavigationFilterGoal(plan.goal) &&
     !isSummaryPreviewWithFullListLink(plan.goal, pageUrl, run.page)
   ) {
     state.listCheckedUrls.add(pageUrl);

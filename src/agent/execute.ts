@@ -6,7 +6,7 @@ import { type Action, type HistoryEntry, type Page, StalePage, type Value } from
 import { dateShape } from "../core/value-shape.ts";
 import type { Attempt } from "./attempt.ts";
 import { blurVerifyAfterFill } from "./blur-verify.ts";
-import { computeLastActionDiff } from "./facts/diff.ts";
+import { addedOffscreenText, computeLastActionDiff } from "./facts/diff.ts";
 import { actionsIn, samePage } from "./guards.ts";
 import { type Actor, type AgentOptions, type AgentResult, STALE } from "./outcomes.ts";
 import { refusal } from "./readonly.ts";
@@ -257,6 +257,10 @@ export async function runStepExecution(
   } else if (act.kind === "click") state.noteClick(act);
   const rawDiff = computeLastActionDiff(before, nextPage);
   const postDiff = ran?.page_changed && !rawDiff.pageChanged ? { ...rawDiff, pageChanged: true } : rawDiff;
+  if (ran?.page_changed && MUTATING_ACTION_KINDS.has(String(act.kind ?? ""))) {
+    const added = addedOffscreenText(before, nextPage);
+    if (added) run.pushNote("recovery", "OFFSCREEN_UPDATE", added);
+  }
   state.noteStepDiff(pageUrl, sig, String(act.kind ?? ""), postDiff);
   return { page: nextPage, before, progressed: postDiff.pageChanged || postDiff.newlyAppearedSigs.length > 0 };
 }

@@ -1,4 +1,4 @@
-(C, nodes, dom, el, reg) => {
+(C, nodes, dom, el, reg, sec) => {
   const { state, nodeId } = nodes;
   const { walkDeep, closestDeep, flatParent } = dom;
   const { regionOf, actionRegions } = reg;
@@ -36,6 +36,23 @@
     return null;
   };
 
+  const IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp|svg|bmp|ico|avif)$/i;
+  const linkDestHint = (element) => {
+    if (element.tagName !== "A") return null;
+    const raw = (element.getAttribute("href") || "").trim();
+    if (!raw || raw.startsWith("#") || /^(javascript|mailto|tel):/i.test(raw)) return null;
+    try {
+      const target = new URL(raw, location.href);
+      if (target.protocol !== "http:" && target.protocol !== "https:") return null;
+      if (target.origin !== location.origin) return { ext: target.hostname };
+      if (IMAGE_EXT_RE.test(target.pathname)) return { media: "image" };
+      if (/\.pdf$/i.test(target.pathname)) return { media: "pdf" };
+    } catch {
+      return null;
+    }
+    return null;
+  };
+
   const baseAction = (element, role, rect) => {
     const base = {
       node: nodeId(element),
@@ -43,6 +60,9 @@
       label: el.accessibleName(element) || role,
       rect: { x: rect.x, y: rect.y, w: rect.width, h: rect.height },
     };
+    const dest = linkDestHint(element);
+    if (dest?.ext) base.ext = dest.ext;
+    if (dest?.media) base.media = dest.media;
     for (const key of ["checked", "selected", "expanded"]) {
       const value = element.getAttribute(`aria-${key}`);
       if (value !== null) base[key] = value;
@@ -119,6 +139,7 @@
     if ("value" in element) value = String(element.value);
     // biome-ignore lint/performance/useDomNodeTextContent: rendered text (excludes hidden CSS) is required for editable/combobox values.
     else if (element.isContentEditable || role === "combobox") value = element.innerText.trim();
+    if (sec?.isSecret(element, el.accessibleName(element))) value = sec.maskValue(value);
     const hinted = editable ? { ...base, ...formatHints(element, base.label) } : base;
     const actions = [{ ...hinted, kind: editable ? "fill" : "click", value }];
     if (editable) actions.push({ ...hinted, kind: "click", value, label: `Open ${base.label}` });
@@ -144,6 +165,7 @@
   const collectActions = () => {
     const actions = [];
     for (const element of walkDeep(document, NodeFilter.SHOW_ELEMENT)) {
+      if (element.type === "password") state.everPassword?.add(element);
       const role = el.targetRole(element);
       const file = el.isFileInput(element);
       if (!role || !(el.isObservableInput(element) || file) || el.isDisabled(element)) continue;

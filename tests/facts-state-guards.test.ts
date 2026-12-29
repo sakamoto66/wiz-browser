@@ -9,7 +9,7 @@ import {
   selectBalancedCandidates,
   summarizeZones,
 } from "../src/agent/facts/candidates.ts";
-import { actionSig, computeLastActionDiff } from "../src/agent/facts/diff.ts";
+import { actionSig, addedOffscreenText, computeLastActionDiff } from "../src/agent/facts/diff.ts";
 import {
   extractDateFacts,
   extractDomFacts,
@@ -19,6 +19,7 @@ import {
 } from "../src/agent/facts/dom-facts.ts";
 import { missingValue, revealedNewContent, samePage, stopReason } from "../src/agent/guards.ts";
 import { type Actor, Budget } from "../src/agent/outcomes.ts";
+import { isPureNavigationFilterGoal } from "../src/agent/scans.ts";
 import { AgentState } from "../src/agent/state.ts";
 import { Recorder } from "../src/core/metrics.ts";
 import { type Action, Decision, type HistoryEntry, type Page } from "../src/core/types.ts";
@@ -36,6 +37,14 @@ describe("candidates: 9 semantic UI zones & balanced selection", () => {
     expect(classifyZone({ kind: "fill", role: "textbox", label: "Email" })).toBe("FORMS_INPUTS");
     expect(classifyZone({ kind: "click", role: "tab", label: "Reviews 5" })).toBe("PAGINATION_TABS");
     expect(classifyZone({ kind: "click", region: "footer", label: "Privacy Policy" })).toBe("FOOTER");
+    expect(classifyZone({ kind: "click", region: "footer#1", label: "Subscribe" })).toBe("FOOTER");
+    expect(classifyZone({ kind: "click", region: "aside", label: "Subscribe" })).toBe("SIDEBAR_FILTERS");
+    expect(classifyZone({ kind: "click", region: "aside:Project navigation", label: "Issues" })).toBe(
+      "SIDEBAR_FILTERS",
+    );
+    expect(classifyZone({ kind: "click", region: "nav#2", label: "Submit" })).toBe("CATEGORY_MENU");
+    expect(classifyZone({ kind: "click", region: "header/nav", label: "Forums" })).toBe("CATEGORY_MENU");
+    expect(classifyZone({ kind: "click", region: "main:f space/nav#2", label: "77 comments" })).toBe("MAIN_CONTENT");
     expect(classifyZone({ kind: "click", role: "button", label: "Add to Cart" })).toBe("MAIN_CONTENT");
   });
 
@@ -51,6 +60,8 @@ describe("candidates: 9 semantic UI zones & balanced selection", () => {
       { id: "s4", kind: "select", node: 4, label: "Country → Portugal", current_value: "Japan" },
       { id: "s5", kind: "select", node: 4, label: "Country → Price", current_value: "Japan" },
       { id: "hv", kind: "click", node: 5, label: "Submenu Item" },
+      { id: "ex", kind: "click", node: 6, role: "link", label: "NASA News", ext: "astronomy.com" },
+      { id: "im", kind: "click", node: 7, role: "link", label: "Photo", media: "image" },
     ];
     const usable = buildAllUsableCandidates(
       actions,
@@ -59,14 +70,17 @@ describe("candidates: 9 semantic UI zones & balanced selection", () => {
       new Map([["click:Submenu Item", 2]]),
       new Set(["Qty"]),
     );
-    expect(usable.map((u) => u.raw.id)).toEqual(["pw", "f", "s1", "s2", "s4", "s5", "hv"]);
+    expect(usable.map((u) => u.raw.id)).toEqual(["pw", "f", "s1", "s2", "s4", "s5", "hv", "ex", "im"]);
     expect(usable[0].summary).not.toContain("s3cr3t");
     expect(usable[1].revertedOnBlur).toBe(true);
     expect(usable[1].summary).toContain("REVERTED_ON_BLUR_DO_NOT_TYPE");
-    expect(usable.at(-1)?.newlyRevealed).toBe(true);
-    expect(usable.at(-1)?.failCount).toBe(2);
-    expect(usable.at(-1)?.summary).toContain("NEWLY_REVEALED");
-    expect(usable.at(-1)?.summary).toContain("FAILED_2x");
+    const hv = usable.find((u) => u.raw.id === "hv");
+    expect(hv?.newlyRevealed).toBe(true);
+    expect(hv?.failCount).toBe(2);
+    expect(hv?.summary).toContain("NEWLY_REVEALED");
+    expect(hv?.summary).toContain("FAILED_2x");
+    expect(usable.find((u) => u.raw.id === "ex")?.summary).toContain("ext=astronomy.com");
+    expect(usable.find((u) => u.raw.id === "im")?.summary).toContain("media=image");
 
     const balanced = selectBalancedCandidates(usable, "Portugal", 4, { CATEGORY_MENU: 4 });
     expect(balanced.map((b) => b.key)).toEqual(["A1", "A2", "A3", "A4"]);
@@ -332,5 +346,37 @@ describe("guards: 0-step latch regression & helpers", () => {
     recorder.close();
     expect(history[0]?.page_changed).toBe(true);
     expect(history[1]?.page_changed).toBe(false);
+  });
+
+  test("isPureNavigationFilterGoal skips read_list on filtered navigation goals without blocking retrieve goals", () => {
+    expect(
+      isPureNavigationFilterGoal(
+        "Navigate to the project's Issues list showing all open issues filtered by label 'bug'. Stop on that page.",
+      ),
+    ).toBe(true);
+    expect(isPureNavigationFilterGoal("Open the issues page filtered to open issues with help wanted label")).toBe(
+      true,
+    );
+    expect(isPureNavigationFilterGoal("Count all open issues filtered by label 'bug'")).toBe(false);
+    expect(isPureNavigationFilterGoal("Get the price range of wireless earphones")).toBe(false);
+  });
+
+  test("addedOffscreenText summarizes newly added off-viewport DOM lines on in-place AJAX updates", () => {
+    const before: Page = {
+      url: "http://admin.test/order/299",
+      text: "Order #299",
+      doc_text_sig: "100:aaaa",
+      doc_lines: ["Order #299", "Comments History"],
+    };
+    const after: Page = {
+      url: "http://admin.test/order/299",
+      text: "Order #299",
+      doc_text_sig: "140:bbbb",
+      doc_lines: ["Order #299", "Comments History", "Comment added: Refund approved"],
+    };
+    expect(addedOffscreenText(before, after)).toBe("Added off-viewport text: Comment added: Refund approved");
+    expect(addedOffscreenText(before, { ...after, text: "Changed viewport" })).toBeNull();
+    expect(addedOffscreenText(before, { ...after, url: "http://admin.test/order/300" })).toBeNull();
+    expect(addedOffscreenText(before, before)).toBeNull();
   });
 });

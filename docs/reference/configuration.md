@@ -8,8 +8,8 @@ Where wiz-browser keeps things, how sessions and sign-in work, environment varia
 
 | Scope | Path | Contents |
 | --- | --- | --- |
-| User | `~/.wiz-browser/` (or `WIZ_BROWSER_HOME`) | `browsers.json`, `playbooks/`, `playbooks-state/`, `memory/`, `runs/` (logs), `state/` (open sessions, saved profiles, saved logins) |
-| Project | The nearest `.wiz-browser/` from the working directory up | `browsers.json` and `playbooks/`, shared through Git; `memory/` and `playbooks-state/` of the project, kept out of Git |
+| User | `~/.wiz-browser/` (or `WIZ_BROWSER_HOME`) | `browsers.json`, `aux.json`, `playbooks/`, `playbooks-state/`, `memory/`, `runs/` (logs), `state/` (open sessions, saved profiles, saved logins) |
+| Project | The nearest `.wiz-browser/` from the working directory up | `browsers.json`, `aux.json`, and `playbooks/`, shared through Git; `memory/` and `playbooks-state/` of the project, kept out of Git |
 
 - Saved profiles, saved logins and run logs are never written to the project.
 - The API key (`TYPESAFE_API_KEY`) is read from the environment only. It is never stored, and `.env` is not read.
@@ -43,6 +43,59 @@ browser_do(auth: "work", goal: "...", url: "https://example.com/")
 
 Calling `browser_do` with `url` or `playbook` and without `session` opens a new session with its own unique id and returns it in `session`. Pass that id on every follow-up call (including navigating in the same session, reading, acting, verifying, inspecting, and closing); omitting `session` without starting a new session returns an error. You can also give an explicit `session` name (1–40 letters, digits, `_` or `-`). Each has its own browser, state and tab. Calls on the same session run one at a time, and a session locked by another process fails with a busy error. Sessions end with the MCP server.
 
+## Auxiliary models (`aux.json`)
+
+Auxiliary LLM (`aux_value`, `aux_extract`, stall-only `aux_replan`, `aux_drilldown`) and auxiliary Vision (`aux_visual_read`) are off by default. Define named models in `~/.wiz-browser/aux.json` or the nearest `.wiz-browser/aux.json` (project entries replace user entries of the same name whole, and project defaults override user defaults; files are re-read on each call).
+
+Selection precedence (matching `browsers.json`):
+
+- Text aux: `browser_do(aux)` -> `WIZ_BROWSER_AUX` -> `aux.json` `default` -> off
+- Vision aux: `browser_do(aux_vision)` -> `WIZ_BROWSER_AUX_VISION` -> `aux.json` `default_vision` -> off
+
+Pass `"off"` to disable aux for a call or process even when `aux.json` sets a default. `${VAR}` and `${VAR:-default}` in `api_key`, `url`, and `headers` are expanded only at request time and never written to state or logs.
+
+```json
+{
+  "default": "luna",
+  "default_vision": "luna",
+  "models": {
+    "luna": {
+      "protocol": "openai-responses",
+      "model": "gpt-6-luna",
+      "api_key": "${OPENAI_API_KEY}",
+      "reasoning": "medium",
+      "vision": true
+    },
+    "claude-haiku": {
+      "protocol": "anthropic",
+      "model": "claude-haiku-4-5",
+      "api_key": "${ANTHROPIC_API_KEY}",
+      "max_tokens": 4096,
+      "vision": true
+    },
+    "gemini-flash": {
+      "protocol": "google",
+      "model": "gemini-2.5-flash",
+      "api_key": "${GEMINI_API_KEY}",
+      "vision": true
+    },
+    "local-qwen": {
+      "protocol": "openai-chat",
+      "url": "http://127.0.0.1:11434/v1/chat/completions",
+      "model": "qwen2.5:14b",
+      "vision": false
+    }
+  }
+}
+```
+
+- `protocol` (required): `"openai-responses"`, `"openai-chat"`, `"anthropic"`, or `"google"`.
+- `model` (required): Model id sent to the endpoint (also replaces `{model}` in a custom `google` `url`).
+- `api_key`, `url`, `headers`: Optional; support `${VAR}` / `${VAR:-default}` expansion.
+- `reasoning`: Optional `"low"`, `"medium"`, or `"high"`.
+- `max_tokens`, `timeout_ms`: Optional positive integers (`timeout_ms` defaults to `45000`).
+- `vision`: Optional boolean (default `false`). Only models with `vision: true` may be selected for `default_vision`, `WIZ_BROWSER_AUX_VISION`, or `aux_vision`.
+
 ## Environment variables
 
 | Variable | Default | Purpose |
@@ -50,11 +103,8 @@ Calling `browser_do` with `url` or `playbook` and without `session` opens a new 
 | `TYPESAFE_API_KEY` | *(required for `browser_do`, `visual:` checks, and `doctor --vision`)* | Jev (TypeSafe API) key. Read only from the environment, never from `.env` |
 | `TYPESAFE_MODEL` | `jev-1.16.0` | Model name sent to the TypeSafe API |
 | `WIZ_BROWSER_PAGE_EXTRACT` | `1` | Set `0` to disable automatic full-page/table file extraction (`page_extract`) on `browser_do` completion |
-| `WIZ_BROWSER_AUX_LLM` | *(off)* | Optional opt-in auxiliary LLM (`1` or `true` enables `aux_value`, `aux_extract`, stall-only `aux_replan`, and `aux_drilldown`; requires `OPENAI_API_KEY`) |
-| `WIZ_BROWSER_AUX_VISION` | *(off)* | Optional opt-in multimodal viewport JPEG reading (`1` or `true` enables `aux_visual_read`; requires `WIZ_BROWSER_AUX_LLM=1` and a vision-capable model) |
-| `OPENAI_API_KEY` | *(unused unless `WIZ_BROWSER_AUX_LLM` is set)* | OpenAI Responses API key for the opt-in auxiliary LLM. Read only from the environment, never from `.env` |
-| `WIZ_BROWSER_AUX_MODEL` | `gpt-6-luna` | Model name sent to the OpenAI Responses API when `WIZ_BROWSER_AUX_LLM` is enabled |
-| `WIZ_BROWSER_AUX_EFFORT` | `medium` | Reasoning effort (`low`, `medium`, or `high`) for the opt-in auxiliary LLM |
+| `WIZ_BROWSER_AUX` | *(off)* | Default text auxiliary model name from `aux.json`, or `off` (overridden by `browser_do(aux)`) |
+| `WIZ_BROWSER_AUX_VISION` | *(off)* | Default vision auxiliary model name from `aux.json` (`vision: true`), or `off` (overridden by `browser_do(aux_vision)`) |
 | `WIZ_BROWSER_HOME` | `~/.wiz-browser` | User data root (`playbooks/`, `playbooks-state/`, `memory/`, `runs/`, `state/`) |
 | `WIZ_BROWSER_LOG` | `~/.wiz-browser/runs/<stamp>/<name>.jsonl` | Override the JSONL run log file path (default creates a timestamped folder under `runs/`) |
 | `WIZ_BROWSER_RUNS_KEEP_DAYS` | `30` | New sessions remove run folders older than this many days (at most once a day; `0` keeps all) |
@@ -77,9 +127,10 @@ The CLI has two commands. Everything in the browser is done through the MCP tool
 | Command | Does |
 | --- | --- |
 | `wiz-browser mcp` | Starts the MCP server on stdio |
-| `wiz-browser doctor` | Checks Node.js, Chrome, `browsers.json`, `TYPESAFE_API_KEY`, playbooks, and the workspace |
+| `wiz-browser doctor` | Checks Node.js, Chrome, `browsers.json`, `aux.json`, `TYPESAFE_API_KEY`, playbooks, and the workspace |
 | `wiz-browser doctor --vision` | Also sends one test image to Jev Vision |
 | `wiz-browser doctor --browser NAME` | Starts that browser, tries what it can do, and stops it. No Jev call |
+| `wiz-browser doctor --aux NAME` | Validates that model in `aux.json` and sends a minimal live probe |
 
 `--json` prints the report as JSON. `[FAIL]` means not ready, and its `fix:` line says what to do; `[WARN]` is something to know about.
 

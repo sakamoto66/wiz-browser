@@ -64,6 +64,12 @@ export async function dispatchMcpTool(
     if (args.screenshots !== undefined && typeof args.screenshots !== "boolean") {
       throw new CliExit("`screenshots` must be a boolean.");
     }
+    if (args.aux !== undefined && typeof args.aux !== "string") {
+      throw new CliExit("`aux` must be a string (aux.json model name or 'off').");
+    }
+    if (args.aux_vision !== undefined && typeof args.aux_vision !== "string") {
+      throw new CliExit("`aux_vision` must be a string (aux.json model name or 'off').");
+    }
   }
   if (!toolHooks?.beforeTool) {
     if (options?.isAbortingShutdown?.()) throw new Error("MCP server is shutting down");

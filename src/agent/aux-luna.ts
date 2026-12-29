@@ -1,6 +1,6 @@
 /**
- * Optional opt-in auxiliary LLM helper (OpenAI Responses API).
- * Default OFF: active only when WIZ_BROWSER_AUX_LLM is `1`/`true` and OPENAI_API_KEY is set in the environment.
+ * Optional opt-in auxiliary LLM helpers (configured via aux.json, WIZ_BROWSER_AUX, or runtime `aux`).
+ * Default OFF: active only when an aux model is configured or passed at runtime.
  * Scoped to `aux_value`, `aux_extract`, stall-only `aux_replan` (with `vision_locate` / opt-in `visual_read`),
  * plus `aux_drilldown_plan` / `aux_drilldown_resolve` (in `aux-drilldown.ts`) and `aux_visual_read` (`aux-visual.ts`).
  */
@@ -31,7 +31,7 @@ async function withAuxExtract(
   options: AuxOptions = {},
   complete?: boolean,
 ): Promise<{ detail: string; extracted?: string }> {
-  if (!text?.trim() || !isAuxEnabled()) return { detail };
+  if (!text?.trim() || !isAuxEnabled(options, options.env)) return { detail };
   const extracted = await extractWithAuxLlm(goal, text, recorder, options);
   if (!extracted) return { detail };
   const meta = `[scan: ${detail}${complete !== undefined ? `; complete=${complete}` : ""}]`;
@@ -48,7 +48,7 @@ export async function withAuxListExtract(
   options: AuxOptions = {},
   complete?: boolean,
 ): Promise<{ detail: string; extracted?: string }> {
-  if ((mode !== "read_list" && mode !== "collect") || !isAuxEnabled()) return { detail };
+  if ((mode !== "read_list" && mode !== "collect") || !isAuxEnabled(options, options.env)) return { detail };
   const listText = items.map((it) => JSON.stringify(it)).join("\n");
   return withAuxExtract(detail, goal, listText, recorder, options, complete);
 }
@@ -96,7 +96,7 @@ export async function runSectionScansWithAux(
       plan.goal,
       doneAfter ? sec.text : undefined,
       recorder,
-      { signal: run.signal },
+      { ...run.aux, signal: run.signal },
       sec.complete,
     );
     run.throwIfAborted();
@@ -115,7 +115,7 @@ export async function generateValueWithAuxLuna(
   recorder: Recorder,
   options: AuxOptions = {},
 ): Promise<string | null> {
-  if (!isAuxEnabled() || field.kind === "upload") return null;
+  if (!isAuxEnabled(options, options.env) || field.kind === "upload") return null;
   const label = String(field.label ?? field.name ?? "");
   const fieldType = String((field as { type?: string }).type ?? "");
   if (fieldType.toLowerCase() === "password" || /password/i.test(label)) return null;
@@ -147,12 +147,11 @@ export async function tryAuxNeedsValue(
   triedFields: Set<string>,
 ): Promise<string | null> {
   const fieldKey = `${pageUrl}|${raw.kind}|${raw.label ?? raw.name ?? ""}`;
-  if (!isAuxEnabled() || triedFields.has(fieldKey)) return null;
+  const auxOpts: AuxOptions = { ...run.aux, signal: run.signal };
+  if (!isAuxEnabled(auxOpts) || triedFields.has(fieldKey)) return null;
   triedFields.add(fieldKey);
   const pageText = String((run.page as { text?: string }).text ?? "");
-  const generated = await generateValueWithAuxLuna(run.plan.goal, pageUrl, pageText, raw, run.recorder, {
-    signal: run.signal,
-  });
+  const generated = await generateValueWithAuxLuna(run.plan.goal, pageUrl, pageText, raw, run.recorder, auxOpts);
   run.throwIfAborted();
   if (!generated) return null;
   run.plan.values = [...(run.plan.values ?? []), { value: generated, label: String(raw.label ?? raw.name ?? "aux") }];
@@ -185,10 +184,11 @@ export async function maybeAuxReplan(
   state.sameUrlSteps = pageUrl === state.lastUrl ? state.sameUrlSteps + 1 : 0;
   state.lastUrl = pageUrl;
   const trigger = state.sameUrlSteps >= 5 || [...noEffectCount.values()].some((n) => n >= 2);
-  if (!isAuxEnabled() || state.count >= 3 || step - state.lastStep < 5 || !trigger) return null;
+  const auxOpts: AuxOptions = { ...run.aux, signal: run.signal, ...options };
+  if (!isAuxEnabled(auxOpts, auxOpts.env) || state.count >= 3 || step - state.lastStep < 5 || !trigger) return null;
   state.count += 1;
   state.lastStep = step;
-  const canVisualRead = isAuxVisionEnabled();
+  const canVisualRead = isAuxVisionEnabled(auxOpts, auxOpts.env);
   const actionsSpec = canVisualRead
     ? '"continue"|"done"|"stop"|"vision_locate"|"visual_read"'
     : '"continue"|"done"|"stop"|"vision_locate"';
@@ -212,7 +212,7 @@ export async function maybeAuxReplan(
     .join("\n");
   const text = String((run.page as { text?: string }).text ?? "");
   const input = `GOAL:\n${run.plan.goal}\n\nURL:\n${pageUrl}\nTITLE:\n${String(run.page.title ?? "")}\n\nRECENT STEPS:\n${recent}\n\nPAGE TEXT:\n${text.slice(0, 6000)}`;
-  const raw = await callAuxLlm("aux_replan", instructions, input, run.recorder, { signal: run.signal, ...options });
+  const raw = await callAuxLlm("aux_replan", instructions, input, run.recorder, auxOpts);
   if (!raw) return null;
   const parsed = parseJsonObject(raw);
   const rawAction = parsed?.action;

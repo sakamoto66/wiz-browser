@@ -8,8 +8,8 @@
 
 | 範囲 | パス | 内容 |
 | --- | --- | --- |
-| ユーザー | `~/.wiz-browser/`（`WIZ_BROWSER_HOME` で変更） | `browsers.json`、`playbooks/`、`playbooks-state/`、`memory/`、`runs/`（ログ）、`state/`（開いているセッション、保存プロファイル、保存ログイン） |
-| プロジェクト | 作業ディレクトリから上にたどって最も近い `.wiz-browser/` | Git で共有する `browsers.json` と `playbooks/`。Git の対象外にするプロジェクト分の `memory/` と `playbooks-state/` |
+| ユーザー | `~/.wiz-browser/`（`WIZ_BROWSER_HOME` で変更） | `browsers.json`、`aux.json`、`playbooks/`、`playbooks-state/`、`memory/`、`runs/`（ログ）、`state/`（開いているセッション、保存プロファイル、保存ログイン） |
+| プロジェクト | 作業ディレクトリから上にたどって最も近い `.wiz-browser/` | Git で共有する `browsers.json`、`aux.json`、`playbooks/`。Git の対象外にするプロジェクト分の `memory/` と `playbooks-state/` |
 
 - 保存プロファイル、保存ログイン、実行ログは、プロジェクトには書きません。
 - API キー（`TYPESAFE_API_KEY`）は環境変数からだけ読みます。保存せず、`.env` も読みません。
@@ -43,6 +43,59 @@ browser_do(auth: "work", goal: "...", url: "https://example.com/")
 
 `browser_do` を `session` 省略かつ `url` または `playbook` 付きで呼ぶと、固有の ID を持つ新しいセッションを開いて返答の `session` で返します。以後の操作（同じセッション内での遷移・読み取り・操作・検証・調査・終了）ではその ID を渡してください。新規開始以外で `session` を省略するとエラーになります。明示的に `session` 名（英数字・`_`・`-` の1〜40文字）を付けることもできます。ブラウザ、状態、タブはセッションごとに分かれます。同じセッションへの呼び出しは1つずつ実行し、別プロセスがロック中のセッションは busy エラーになります。セッションは MCP サーバーと一緒に終わります。
 
+## 補助モデル（`aux.json`）
+
+補助 LLM（`aux_value`・`aux_extract`・停滞時のみの `aux_replan`・`aux_drilldown`）と補助 Vision（`aux_visual_read`）は既定で無効です。`~/.wiz-browser/aux.json` または最も近い `.wiz-browser/aux.json` にモデルを定義します（プロジェクト側の同名定義はユーザー側を丸ごと置き換え、既定値も上書きします。呼び出しごとに再読込します）。
+
+優先順位は `browsers.json` と同じです：
+
+- テキスト補助: `browser_do(aux)` → `WIZ_BROWSER_AUX` → `aux.json` の `default` → 無効
+- 視覚補助: `browser_do(aux_vision)` → `WIZ_BROWSER_AUX_VISION` → `aux.json` の `default_vision` → 無効
+
+`aux.json` に既定があっても、`"off"` を指定するとその呼び出し・プロセスでは無効にできます。`api_key`・`url`・`headers` の `${VAR}` と `${VAR:-default}` は通信直前だけ展開され、状態やログには書かれません。
+
+```json
+{
+  "default": "luna",
+  "default_vision": "luna",
+  "models": {
+    "luna": {
+      "protocol": "openai-responses",
+      "model": "gpt-6-luna",
+      "api_key": "${OPENAI_API_KEY}",
+      "reasoning": "medium",
+      "vision": true
+    },
+    "claude-haiku": {
+      "protocol": "anthropic",
+      "model": "claude-haiku-4-5",
+      "api_key": "${ANTHROPIC_API_KEY}",
+      "max_tokens": 4096,
+      "vision": true
+    },
+    "gemini-flash": {
+      "protocol": "google",
+      "model": "gemini-2.5-flash",
+      "api_key": "${GEMINI_API_KEY}",
+      "vision": true
+    },
+    "local-qwen": {
+      "protocol": "openai-chat",
+      "url": "http://127.0.0.1:11434/v1/chat/completions",
+      "model": "qwen2.5:14b",
+      "vision": false
+    }
+  }
+}
+```
+
+- `protocol`（必須）: `"openai-responses"`・`"openai-chat"`・`"anthropic"`・`"google"` のいずれか。
+- `model`（必須）: エンドポイントへ送るモデル ID（カスタム `google` `url` 内の `{model}` も置換します）。
+- `api_key`・`url`・`headers`: 任意。`${VAR}` / `${VAR:-default}` の展開に対応。
+- `reasoning`: 任意。`"low"`・`"medium"`・`"high"`。
+- `max_tokens`・`timeout_ms`: 任意。正の整数（`timeout_ms` の既定は `45000`）。
+- `vision`: 任意（既定 `false`）。`vision: true` のモデルだけを `default_vision`・`WIZ_BROWSER_AUX_VISION`・`aux_vision` に指定できます。
+
 ## 環境変数
 
 | 変数 | 既定値 | 用途 |
@@ -50,11 +103,8 @@ browser_do(auth: "work", goal: "...", url: "https://example.com/")
 | `TYPESAFE_API_KEY` | *(`browser_do`、`visual:` 検証、`doctor --vision` で必須)* | Jev（TypeSafe API）のキー。環境変数のみから読み、`.env` からは読まない |
 | `TYPESAFE_MODEL` | `jev-1.16.0` | TypeSafe API に送るモデル名 |
 | `WIZ_BROWSER_PAGE_EXTRACT` | `1` | `0` で `browser_do` 完了時の自動ページ/表ファイル抽出（`page_extract`）を無効化 |
-| `WIZ_BROWSER_AUX_LLM` | *(無効)* | 任意の補助 LLM（`1` または `true` で `aux_value`・`aux_extract`・停滞時のみの `aux_replan`・`aux_drilldown` を有効化。`OPENAI_API_KEY` が必須） |
-| `WIZ_BROWSER_AUX_VISION` | *(無効)* | 任意のマルチモーダル視覚読取（`1` または `true` で viewport JPEG を使う `aux_visual_read` を有効化。`WIZ_BROWSER_AUX_LLM=1` と画像対応モデルが必須） |
-| `OPENAI_API_KEY` | *(`WIZ_BROWSER_AUX_LLM` 無効時は未使用)* | 補助 LLM（OpenAI Responses API）のキー。環境変数のみから読み、`.env` からは読まない |
-| `WIZ_BROWSER_AUX_MODEL` | `gpt-6-luna` | `WIZ_BROWSER_AUX_LLM` 有効時に OpenAI Responses API へ送るモデル名 |
-| `WIZ_BROWSER_AUX_EFFORT` | `medium` | 補助 LLM の推論強度（`low`・`medium`・`high`） |
+| `WIZ_BROWSER_AUX` | *(無効)* | `aux.json` のテキスト補助モデル名、または `off`（`browser_do(aux)` が優先） |
+| `WIZ_BROWSER_AUX_VISION` | *(無効)* | `aux.json` の視覚補助モデル名（`vision: true`）、または `off`（`browser_do(aux_vision)` が優先） |
 | `WIZ_BROWSER_HOME` | `~/.wiz-browser` | ユーザーデータ保存先（`playbooks/`, `playbooks-state/`, `memory/`, `runs/`, `state/`） |
 | `WIZ_BROWSER_LOG` | `~/.wiz-browser/runs/<stamp>/<name>.jsonl` | 実行ログ（JSONL）の出力先ファイルパスを上書き（既定は `runs/` 配下に実行ごとのフォルダを作成） |
 | `WIZ_BROWSER_RUNS_KEEP_DAYS` | `30` | 新規 `browser_do` 時にこの日数より古いログフォルダを 1 日 1 回自動削除（`0` で無期限保持） |
@@ -77,9 +127,10 @@ CLI のコマンドは2つです。ブラウザの操作はすべて MCP ツー�
 | コマンド | 動き |
 | --- | --- |
 | `wiz-browser mcp` | MCP サーバーを stdio で起動する |
-| `wiz-browser doctor` | Node.js、Chrome、`browsers.json`、`TYPESAFE_API_KEY`、Playbook、ワークスペースを調べる |
+| `wiz-browser doctor` | Node.js、Chrome、`browsers.json`、`aux.json`、`TYPESAFE_API_KEY`、Playbook、ワークスペースを調べる |
 | `wiz-browser doctor --vision` | 加えて、試験用の画像を1枚 Jev Vision に送る |
 | `wiz-browser doctor --browser NAME` | そのブラウザを起動し、できることを試して停止する。Jev は呼ばない |
+| `wiz-browser doctor --aux NAME` | `aux.json` のそのモデルを検証し、最小の疎通確認を送る |
 
 `--json` は結果を JSON で出します。`[FAIL]` は準備ができていないことを示し、`fix:` の行が直し方です。`[WARN]` は知っておくべきことです。
 

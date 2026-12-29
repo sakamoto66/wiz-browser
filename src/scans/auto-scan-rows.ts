@@ -7,7 +7,7 @@ const MAX_READ_CHARS = 40_000;
 
 /** Formats scanned rows into a bounded list payload for `DoResult.list`. */
 export function formatScannedList(
-  rows: readonly { text: string; inFeatured: boolean }[],
+  rows: readonly { text: string; inFeatured: boolean; href?: string | null }[],
   complete: boolean,
   pages: number,
 ): ScannedListSummary {
@@ -17,8 +17,9 @@ export function formatScannedList(
   let chars = 0;
   let truncated = false;
   for (const row of pool) {
-    const line = row.text.trim();
-    if (!line) continue;
+    const base = row.text.trim();
+    if (!base) continue;
+    const line = row.href && !base.includes(row.href) ? `${base} [${row.href}]` : base;
     if (items.length >= MAX_READ_ITEMS || chars + line.length > MAX_READ_CHARS) {
       truncated = true;
       break;
@@ -117,7 +118,15 @@ export function extractRowsScript(options: { requireMetric?: boolean } = {}): st
       : name.toLowerCase() + '|' + text.slice(0, 80).toLowerCase();
     if (rowSeen.has(key)) return null;
     rowSeen.add(key);
-    return { key, name, text, price, storageGb, buttonText, pageUrl: url, scrollY: Math.max(0, Math.round(scrollY + r.top - 120)), inFeatured };
+    const itemLink = el.querySelector('.product-item-link[href], h1 a[href], h2 a[href], h3 a[href], h4 a[href], a[href]');
+    let href = null;
+    if (itemLink) {
+      try {
+        const u = new URL(itemLink.getAttribute('href') || '', url);
+        if ((u.protocol === 'http:' || u.protocol === 'https:') && u.origin === location.origin) href = u.href;
+      } catch {}
+    }
+    return { key, name, text, price, storageGb, buttonText, href, pageUrl: url, scrollY: Math.max(0, Math.round(scrollY + r.top - 120)), inFeatured };
   };
   for (const el of document.querySelectorAll('table tr, [role="row"]')) {
     if (!el.querySelector('th, [role="columnheader"]')) { const p = parseRow(el, true); if (p) out.push(p); }

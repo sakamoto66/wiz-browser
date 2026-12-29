@@ -20,6 +20,7 @@ import { SiteMemory } from "../storage/memory.ts";
 import { brokenPlaybooks, listPlaybooks, listSites } from "../storage/playbook.ts";
 import * as session from "../storage/session.ts";
 import { deps, FAILED, initDefaultPolicy, OK, print } from "./context.ts";
+import { checkAuxConfig, checkLiveAux } from "./doctor-aux.ts";
 import { checkBrowsers, checkLiveBrowser, type DoctorCheck } from "./doctor-browser.ts";
 
 const MIN_NODE_MAJOR = 22;
@@ -257,6 +258,7 @@ async function runDoctor(vision = false): Promise<DoctorReport> {
     chrome.check,
     checkHeadlessShell(),
     checkBrowsers(),
+    checkAuxConfig(),
     checkApiKey(),
     checkWorkspace(chrome.resolved),
   ];
@@ -285,8 +287,18 @@ async function runBrowserCheck(name: string): Promise<DoctorReport> {
   return report(config.status === "FAIL" ? [config] : [config, ...(await checkLiveBrowser(name))]);
 }
 
+/** --aux: only what that auxiliary model needs, so it works without Chrome or TYPESAFE_API_KEY. */
+async function runAuxCheck(name: string): Promise<DoctorReport> {
+  const config = checkAuxConfig();
+  return report(config.status === "FAIL" ? [config] : [config, ...(await checkLiveAux(name))]);
+}
+
 export async function runDoctorCommand(args: Args): Promise<number> {
-  const report = args.browser ? await runBrowserCheck(args.browser) : await runDoctor(Boolean(args.vision));
+  const report = args.browser
+    ? await runBrowserCheck(args.browser)
+    : args.aux
+      ? await runAuxCheck(args.aux)
+      : await runDoctor(Boolean(args.vision));
   if (args.json) {
     print(JSON.stringify(report, null, 2));
   } else {

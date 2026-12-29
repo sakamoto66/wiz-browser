@@ -76,7 +76,14 @@ export async function buildDeterministicPageExtract(
   state: session.State,
   driver: Driver,
   page: Page,
-  aux?: { goal: string; recorder: Recorder; signal?: AbortSignal; fetchFn?: typeof fetch },
+  aux?: {
+    goal: string;
+    recorder: Recorder;
+    signal?: AbortSignal;
+    fetchFn?: typeof fetch;
+    aux?: string;
+    auxVision?: string;
+  },
 ): Promise<{ page_extract?: DoPageExtractResult; extracted?: string }> {
   const rawText = typeof page?.text === "string" ? page.text.trim() : "";
   const partialRegions = (page?.regions ?? []).some(
@@ -157,7 +164,7 @@ export async function buildDeterministicPageExtract(
   };
 
   let extracted: string | undefined;
-  if (aux && isAuxEnabled()) {
+  if (aux && isAuxEnabled(aux)) {
     const joined = [tableFormatted ? `[TABLES]\n${tableFormatted}` : "", fullText ? `[PAGE TEXT]\n${fullText}` : ""]
       .filter(Boolean)
       .join("\n\n");
@@ -167,6 +174,8 @@ export async function buildDeterministicPageExtract(
         ? joined
         : `${joined.slice(0, 22_500)}\n\n...(middle omitted)...\n\n${joined.slice(-22_500)}`;
     const out = await extractWithAuxLlm(aux.goal, combined, aux.recorder, {
+      aux: aux.aux,
+      auxVision: aux.auxVision,
       signal: aux.signal,
       fetchFn: aux.fetchFn,
     });

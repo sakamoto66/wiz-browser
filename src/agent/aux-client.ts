@@ -1,144 +1,134 @@
 /**
- * Shared OpenAI Responses API client for opt-in auxiliary LLM helpers (text and optional multimodal `input_image`).
- * Default OFF: active only when `WIZ_BROWSER_AUX_LLM=1` and `OPENAI_API_KEY` are set in the environment.
- * Multimodal `input_image` additionally requires `WIZ_BROWSER_AUX_VISION=1`.
+ * Shared multi-protocol HTTP client for opt-in auxiliary LLM and Vision helpers configured via aux.json.
+ * Default OFF: active only when configured in aux.json (default / default_vision), env (WIZ_BROWSER_AUX /
+ * WIZ_BROWSER_AUX_VISION), or runtime call arguments (`aux` / `aux_vision`).
  */
 
 import type { Recorder } from "../core/metrics.ts";
+import {
+  type AuxSelection,
+  expandAuxModel,
+  loadAuxConfig,
+  type ResolvedAuxModel,
+  resolveAuxModel,
+} from "./aux-config.ts";
+import {
+  type AuxParsedResponse,
+  type AuxRequest,
+  buildAuxHttpRequest,
+  extractAuxError,
+  parseAuxHttpResponse,
+} from "./aux-protocols.ts";
 
-const RESPONSES_URL = "https://api.openai.com/v1/responses";
-const DEFAULT_MODEL = "gpt-6-luna";
-const VALID_EFFORTS = new Set(["low", "medium", "high"]);
 const DEFAULT_AUX_TIMEOUT_MS = 45_000;
 
-interface ResponsesUsage {
-  input_tokens?: number;
-  output_tokens?: number;
-  output_tokens_details?: { reasoning_tokens?: number };
-}
-
-interface ResponsesOutputItem {
-  type?: string;
-  content?: Array<{ type?: string; text?: string }>;
-}
-
-interface ResponsesBody {
-  output_text?: string;
-  output?: ResponsesOutputItem[];
-  usage?: ResponsesUsage;
-  error?: { message?: string };
-}
-
-export interface AuxOptions {
+export interface AuxOptions extends AuxSelection {
   signal?: AbortSignal;
-  /** Per-call HTTP timeout in ms (defaults to 45s so hung sockets never freeze a run for 5+ min). */
+  /** Per-call HTTP timeout in ms (defaults to model's timeout_ms or 45s). */
   timeoutMs?: number;
   /** Test seam: explicit fetch implementation required when running under VITEST. */
   fetchFn?: typeof fetch;
+  /** Optional env override (primarily for tests). */
+  env?: NodeJS.ProcessEnv;
 }
 
 export type AuxPurpose =
   "aux_extract" | "aux_value" | "aux_replan" | "aux_drilldown_plan" | "aux_drilldown_resolve" | "aux_visual_read";
 
-/** True only when the user explicitly opts in via env var and provides OPENAI_API_KEY in the environment. */
-export function isAuxEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  const flag = (env.WIZ_BROWSER_AUX_LLM ?? "").trim().toLowerCase();
-  if (flag !== "1" && flag !== "true") return false;
-  return Boolean(env.OPENAI_API_KEY?.trim());
+/** True when a text auxiliary model is active via runtime arg, WIZ_BROWSER_AUX, or aux.json default. */
+export function isAuxEnabled(selection?: AuxSelection, env: NodeJS.ProcessEnv = process.env): boolean {
+  return resolveAuxModel("llm", selection, env) !== null;
 }
 
-/** True only when both `WIZ_BROWSER_AUX_LLM=1` and `WIZ_BROWSER_AUX_VISION=1` are set. */
-export function isAuxVisionEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  if (!isAuxEnabled(env)) return false;
-  const flag = (env.WIZ_BROWSER_AUX_VISION ?? "").trim().toLowerCase();
-  return flag === "1" || flag === "true";
+/** True when a vision auxiliary model is active via runtime arg, WIZ_BROWSER_AUX_VISION, or aux.json default_vision. */
+export function isAuxVisionEnabled(selection?: AuxSelection, env: NodeJS.ProcessEnv = process.env): boolean {
+  return resolveAuxModel("vision", selection, env) !== null;
 }
 
-function readAuxConfig(env: NodeJS.ProcessEnv = process.env) {
-  const model = env.WIZ_BROWSER_AUX_MODEL?.trim() || DEFAULT_MODEL;
-  const rawEffort = (env.WIZ_BROWSER_AUX_EFFORT ?? "medium").trim().toLowerCase();
-  const effort = VALID_EFFORTS.has(rawEffort) ? rawEffort : "medium";
-  return { model, effort, apiKey: env.OPENAI_API_KEY?.trim() ?? "" };
-}
-
-function readOutputText(body: ResponsesBody): string {
-  if (typeof body.output_text === "string" && body.output_text.trim()) return body.output_text.trim();
-  const parts: string[] = [];
-  for (const item of body.output ?? []) {
-    if (item.type !== "message") continue;
-    for (const c of item.content ?? []) {
-      if ((c.type === "output_text" || c.type === "text") && typeof c.text === "string") {
-        parts.push(c.text);
-      }
-    }
+async function readJsonSafe(res: Response): Promise<unknown> {
+  try {
+    return await res.json();
+  } catch {
+    return {};
   }
-  return parts.join("").trim();
 }
 
-async function postResponses(
-  purpose: AuxPurpose,
-  instructions: string,
-  input: unknown,
-  recorder: Recorder,
+async function executeAuxHttp(
+  resolved: ResolvedAuxModel,
+  req: AuxRequest,
   options: AuxOptions = {},
-): Promise<string | null> {
-  if (!isAuxEnabled()) return null;
-  if (process.env.VITEST && !options.fetchFn) return null;
-  const { model, effort, apiKey } = readAuxConfig();
+): Promise<
+  { ok: true; latency_ms: number; parsed: AuxParsedResponse } | { ok: false; latency_ms: number; error: string }
+> {
+  const env = options.env ?? process.env;
+  const conn = expandAuxModel(resolved.def, env);
+  const httpReq = buildAuxHttpRequest(resolved.def, req, conn);
   const doFetch = options.fetchFn ?? fetch;
 
   const t0 = Date.now();
-  const timeoutSignal = AbortSignal.timeout(options.timeoutMs ?? DEFAULT_AUX_TIMEOUT_MS);
+  const timeoutSignal = AbortSignal.timeout(options.timeoutMs ?? resolved.def.timeout_ms ?? DEFAULT_AUX_TIMEOUT_MS);
   const reqSignal = options.signal ? AbortSignal.any([options.signal, timeoutSignal]) : timeoutSignal;
   try {
-    const res = await doFetch(RESPONSES_URL, {
+    const res = await doFetch(httpReq.url, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({ model, reasoning: { effort }, instructions, input }),
+      headers: httpReq.headers,
+      body: JSON.stringify(httpReq.body),
       signal: reqSignal,
     });
     const latency_ms = Date.now() - t0;
-    const body = (await res.json()) as ResponsesBody;
+    const body = await readJsonSafe(res);
     if (!res.ok) {
-      recorder.event("aux_error", {
-        provider: "openai",
-        model,
-        purpose,
-        latency_ms,
-        error: body.error?.message ?? `HTTP ${res.status}`,
-      });
-      return null;
+      return { ok: false, latency_ms, error: extractAuxError(body, res.status) };
     }
-    const text = readOutputText(body);
-    recorder.call({
-      provider: "openai",
-      model,
-      purpose,
-      latency_ms,
-      input_tokens: body.usage?.input_tokens ?? 0,
-      output_tokens: body.usage?.output_tokens ?? 0,
-    });
-    if (body.usage?.output_tokens_details?.reasoning_tokens) {
-      recorder.event("aux_reasoning", {
-        purpose,
-        reasoning_tokens: body.usage.output_tokens_details.reasoning_tokens,
-      });
-    }
-    return text || null;
+    return { ok: true, latency_ms, parsed: parseAuxHttpResponse(resolved.def.protocol, body) };
   } catch (err) {
     if (options.signal?.aborted) throw err;
+    return { ok: false, latency_ms: Date.now() - t0, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+async function sendAux(
+  kind: "llm" | "vision",
+  purpose: AuxPurpose,
+  req: AuxRequest,
+  recorder: Recorder,
+  options: AuxOptions = {},
+): Promise<string | null> {
+  const env = options.env ?? process.env;
+  const resolved = resolveAuxModel(kind, options, env);
+  if (!resolved) return null;
+  if (process.env.VITEST && !options.fetchFn) return null;
+
+  const result = await executeAuxHttp(resolved, req, options);
+  const provider = resolved.def.protocol;
+  const model = resolved.def.model;
+  if (!result.ok) {
     recorder.event("aux_error", {
-      provider: "openai",
+      provider,
+      aux: resolved.name,
       model,
       purpose,
-      latency_ms: Date.now() - t0,
-      error: err instanceof Error ? err.message : String(err),
+      latency_ms: result.latency_ms,
+      error: result.error,
     });
     return null;
   }
+  recorder.call({
+    provider,
+    model,
+    purpose,
+    latency_ms: result.latency_ms,
+    input_tokens: result.parsed.inputTokens,
+    output_tokens: result.parsed.outputTokens,
+  });
+  if (result.parsed.reasoningTokens > 0) {
+    recorder.event("aux_reasoning", {
+      purpose,
+      aux: resolved.name,
+      reasoning_tokens: result.parsed.reasoningTokens,
+    });
+  }
+  return result.parsed.text || null;
 }
 
 export function callAuxLlm(
@@ -148,7 +138,7 @@ export function callAuxLlm(
   recorder: Recorder,
   options: AuxOptions = {},
 ): Promise<string | null> {
-  return postResponses(purpose, instructions, input, recorder, options);
+  return sendAux("llm", purpose, { instructions, text: input }, recorder, options);
 }
 
 export function callAuxVisionLlm(
@@ -159,18 +149,45 @@ export function callAuxVisionLlm(
   recorder: Recorder,
   options: AuxOptions = {},
 ): Promise<string | null> {
-  if (!isAuxVisionEnabled()) return Promise.resolve(null);
-  const imageUrl = /^data:image\//i.test(jpegBase64) ? jpegBase64 : `data:image/jpeg;base64,${jpegBase64}`;
-  const input = [
-    {
-      role: "user",
-      content: [
-        { type: "input_text", text: textInput },
-        { type: "input_image", image_url: imageUrl },
-      ],
-    },
-  ];
-  return postResponses(purpose, instructions, input, recorder, options);
+  return sendAux("vision", purpose, { instructions, text: textInput, imageBase64: jpegBase64 }, recorder, options);
+}
+
+/** Sends a minimal text probe to a named aux.json model (used by `wiz-browser doctor --aux NAME`). */
+export async function probeAuxModel(
+  name: string,
+  options: { fetchFn?: typeof fetch; env?: NodeJS.ProcessEnv; timeoutMs?: number } = {},
+): Promise<{
+  resolved: ResolvedAuxModel;
+  ok: boolean;
+  latency_ms: number;
+  text?: string;
+  inputTokens?: number;
+  outputTokens?: number;
+  error?: string;
+}> {
+  const env = options.env ?? process.env;
+  const config = loadAuxConfig();
+  const resolved = resolveAuxModel("llm", { aux: name }, env, config);
+  if (!resolved) {
+    throw new Error(`Aux model "${name}" is disabled ("off")`);
+  }
+  if (process.env.VITEST && !options.fetchFn) {
+    throw new Error("probeAuxModel requires a stubbed fetchFn under VITEST");
+  }
+  const result = await executeAuxHttp(
+    resolved,
+    { instructions: "Reply with OK.", text: "Reply with OK." },
+    { fetchFn: options.fetchFn, env, timeoutMs: options.timeoutMs ?? 20_000 },
+  );
+  if (!result.ok) return { resolved, ok: false, latency_ms: result.latency_ms, error: result.error };
+  return {
+    resolved,
+    ok: true,
+    latency_ms: result.latency_ms,
+    text: result.parsed.text,
+    inputTokens: result.parsed.inputTokens,
+    outputTokens: result.parsed.outputTokens,
+  };
 }
 
 /** Extracts exact goal-relevant facts from collected text using the auxiliary LLM. */
@@ -180,13 +197,15 @@ export async function extractWithAuxLlm(
   recorder: Recorder,
   options: AuxOptions = {},
 ): Promise<string | null> {
-  if (!contextText.trim() || !isAuxEnabled()) return null;
+  if (!contextText.trim() || !isAuxEnabled(options, options.env)) return null;
   const instructions = [
     "You are a precise data extraction helper for a browser agent.",
     "Given the user's goal and the full collected page/review/list/table text, extract ONLY the exact facts needed to answer the goal.",
     "Rules:",
     "- Copy names, titles, numbers, dates, and quotes verbatim from the provided text. Never invent or guess.",
     "- Check ratings/scores carefully (e.g., 2 out of 5 stars means <= 2 stars).",
+    "- Exclude search noise or irrelevant items whose product category/type clearly does not match the goal's requested item.",
+    "- When items include URLs and required specifications (such as capacity, dimensions, or compatibility) are not stated in the listing text, list the top candidate titles with their exact URLs so the caller can inspect them.",
     "- Keep the output concise, complete, and structured as a plain list or JSON-like summary so the host can answer immediately without re-reading the page.",
     "- If the provided text does not contain the answer, respond exactly: NOT_FOUND_IN_SCAN",
   ].join("\n");
