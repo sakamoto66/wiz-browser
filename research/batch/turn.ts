@@ -80,7 +80,11 @@ async function runTurn(
     if (jobs.length > 0) source.beforeAll?.(jobs, deps);
   }
   if (parallel > 1 && exclusiveQueued.length > 0) {
-    deps.out("NOTE: running shopping_admin tasks sequentially to prevent Magento ui_bookmark cross-contamination");
+    for (const source of TASK_SOURCES) {
+      const jobs = exclusiveQueued.filter((one) => one.job.kind === source.kind).map((one) => one.job);
+      if (jobs.length === 0) continue;
+      for (const note of source.exclusiveNotes?.(jobs, deps) ?? []) deps.out(note);
+    }
   }
   registration.running();
   let shared: { url: string; pid?: number; engine?: string; stop(): Promise<void> } | null = null;

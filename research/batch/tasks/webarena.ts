@@ -11,6 +11,8 @@ import type { Deps, Job, Json, TaskGuard, TaskSource } from "../types.ts";
 const WEBARENA_ID = /^\d+$/;
 /** Static/read-only WebArena sites that hold no per-task mutable state and need not be recreated on --reset-serial. */
 const READ_ONLY_SITES = new Set(["wikipedia", "map"]);
+/** Sites that must run one task at a time even without --serial (shared admin grid state or heavy RAM footprint). */
+const EXCLUSIVE_SITES = new Set(["shopping_admin", "gitlab"]);
 
 /** The folder of a WebArena run's log and score, one per task in the batch's out. */
 export const webarenaDir = (out: string, task: string): string => join(out, task.slice("webarena_".length));
@@ -140,10 +142,30 @@ export const webarenaSource: TaskSource = {
   logs: (job, _home, out) => [join(out, String(idOf(job)), "wiz-browser.jsonl")],
   guard: (_job, env, out) => guardOf(env, out),
 
-  mustRunExclusively: (job, deps) => Boolean(deps.webarenaTaskSites?.(idOf(job)).includes("shopping_admin")),
+  mustRunExclusively: (job, deps) =>
+    Boolean(deps.webarenaTaskSites?.(idOf(job)).some((site) => EXCLUSIVE_SITES.has(site))),
+  exclusiveNotes(jobs, deps) {
+    const sites = new Set(jobs.flatMap((job) => deps.webarenaTaskSites?.(idOf(job)) ?? []));
+    const notes: string[] = [];
+    if (sites.has("shopping_admin")) {
+      notes.push("NOTE: running shopping_admin tasks sequentially to prevent Magento ui_bookmark cross-contamination");
+    }
+    if (sites.has("gitlab")) {
+      notes.push("NOTE: running gitlab tasks sequentially to avoid memory pressure on heavy containers");
+    }
+    return notes;
+  },
   beforeAll(jobs, deps) {
     // The batch has its turn now: start each site it needs that is not reachable yet, before any run aims at it.
     const sites = [...new Set(jobs.flatMap((job) => deps.webarenaTaskSites?.(idOf(job)) ?? []))];
+    const needed = new Set(sites);
+    const unused = (deps.listRunningWebArenaSites?.() ?? []).filter((site) => !needed.has(site));
+    if (unused.length > 0) {
+      const keepFlag = sites.length > 0 ? ` --keep ${sites.join(",")}` : "";
+      deps.out(
+        `WARNING: unused WebArena container(s) running (${unused.join(", ")}); stop them to free RAM: node research/webarena.ts stop-site --unused${keepFlag}`,
+      );
+    }
     for (const site of sites) {
       if (!deps.startWebArenaSite) continue;
       try {

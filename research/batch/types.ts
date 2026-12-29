@@ -84,6 +84,8 @@ export interface TaskSource {
 
   /** True when runs of this job must run one at a time even without --serial. */
   mustRunExclusively?(job: Job, deps: Deps): boolean;
+  /** Optional NOTE lines explaining why runs were moved to the exclusive sequential queue. */
+  exclusiveNotes?(jobs: Job[], deps: Deps): string[];
   /** Before the first pane starts, once per source. */
   beforeAll?(jobs: Job[], deps: Deps): void;
   /** Before each run; `firstOfKind` is true for the first run of this source. */
@@ -225,6 +227,8 @@ export interface Deps {
   resetWebArenaSite?: (site: string) => void;
   /** Starts a WebArena site's container when it is not reachable yet (called when the batch's turn comes). */
   startWebArenaSite?: (site: string) => void;
+  /** Returns currently running WebArena site container IDs (used to warn on unused containers before a batch). */
+  listRunningWebArenaSites?: () => string[];
   /** Starts a parent-managed disposable CloakBrowser container so license secrets stay out of child runs. */
   startCloakBrowser?: (options?: {
     fixtureDirs?: { hostPath: string; mountPath: string }[];

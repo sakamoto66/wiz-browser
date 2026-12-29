@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { startCloakBrowserContainer } from "../lib/cloakbrowser-container.ts";
 import { manualRoots, newKept, screen } from "../progress/dashboard.ts";
 import { acquireResearchWeb } from "../web.ts";
-import { resetShoppingAdminBookmarks } from "../webarena/commands.ts";
+import { listRunningWebArenaSites, resetShoppingAdminBookmarks } from "../webarena/commands.ts";
 import { loadConfig } from "../webarena/config.ts";
 import { listTasksPublic, loadTaskPublic, resolveDatasetPath } from "../webarena/dataset.ts";
 import { ACPX_VERSION, childEnv, makeRunDir } from "./acpx.ts";
@@ -110,6 +110,7 @@ export const defaults: Deps = {
   resetWebArenaBookmarks: () => resetShoppingAdminBookmarks({ allowMissing: true }),
   resetWebArenaSite: (site) => webarenaSiteCommand("resetWebArenaSite", "reset-site", site),
   startWebArenaSite: (site) => webarenaSiteCommand("startWebArenaSite", "start-site", site),
+  listRunningWebArenaSites: () => listRunningWebArenaSites(),
   startCloakBrowser: (options) => startCloakBrowserContainer(options),
   startSharedBrowser: () => startSharedChrome(),
   memorySnapshot: () => readMemorySnapshot(),

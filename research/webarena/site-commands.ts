@@ -4,8 +4,14 @@ import { UsageError } from "../../src/args.ts";
 import type { IO } from "../../src/cli.ts";
 import { OK } from "../../src/commands/context.ts";
 import { inspectSiteConfigs, loadConfig } from "./config.ts";
-import { resetShoppingAdminBookmarks, resetSiteContainer, startSiteContainer } from "./docker.ts";
-import { parsePositiveInt, takeOptions } from "./options.ts";
+import {
+  resetShoppingAdminBookmarks,
+  resetSiteContainer,
+  startSiteContainer,
+  stopSiteContainer,
+  stopUnusedSiteContainers,
+} from "./docker.ts";
+import { parsePositiveInt, parseSitesList, takeOptions } from "./options.ts";
 
 export async function probeUrl(url: string, timeoutMs: number): Promise<{ reachable: boolean; detail: string }> {
   try {
@@ -60,5 +66,27 @@ export async function commandStartSite(args: string[], io: IO): Promise<number> 
   const ctrlPart = res.envCtrlPort !== undefined ? ` env_ctrl_port=${res.envCtrlPort}` : "";
   const dataPart = res.dataDir ? ` data_dir=${res.dataDir}` : "";
   io.out(`START_SITE site=${res.site} container=${res.container}${portPart}${ctrlPart}${dataPart}\n`);
+  return OK;
+}
+
+/** Stops one site container (`--site`), all running containers except `--keep` (`--unused`), or all (`--all`). */
+export async function commandStopSite(args: string[], io: IO): Promise<number> {
+  const { values, flags, rest } = takeOptions(args, ["site", "keep"], ["unused", "all"]);
+  if (rest.length) throw new UsageError(`unrecognized arguments: ${rest.join(" ")}`);
+  const modes = Number(Boolean(values.site)) + Number(flags.unused) + Number(flags.all);
+  if (modes !== 1) throw new UsageError("Specify exactly one of --site SITE, --unused [--keep SITES], or --all");
+  if (values.keep && !flags.unused) throw new UsageError("--keep is only valid with --unused");
+  if (values.site) {
+    const res = stopSiteContainer(values.site.trim());
+    io.out(`STOP_SITE site=${res.site} container=${res.container}\n`);
+    return OK;
+  }
+  const keep = flags.all ? [] : (parseSitesList(values.keep) ?? []);
+  const stopped = stopUnusedSiteContainers(keep);
+  if (stopped.length === 0) {
+    io.out("STOP_SITE none\n");
+    return OK;
+  }
+  for (const res of stopped) io.out(`STOP_SITE site=${res.site} container=${res.container}\n`);
   return OK;
 }

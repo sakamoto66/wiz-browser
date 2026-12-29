@@ -5,6 +5,7 @@ import { freemem, totalmem } from "node:os";
 import { UsageError } from "../../src/args.ts";
 import type { IO } from "../../src/cli.ts";
 import { OK } from "../../src/commands/context.ts";
+import { loadCohortIndex } from "./cohorts.ts";
 import { inspectSiteConfigs, loadConfig } from "./config.ts";
 import { listTasksPublic, loadTaskPublic, resolveDatasetPath } from "./dataset.ts";
 import { configuredWikipediaDataDir } from "./docker.ts";
@@ -105,7 +106,7 @@ export async function commandDoctor(args: string[], io: IO): Promise<number> {
 }
 
 export async function commandReport(args: string[], io: IO): Promise<number> {
-  const { values, rest } = takeOptions(args, ["output-dir", "out-dir", "format", "config"]);
+  const { values, rest } = takeOptions(args, ["output-dir", "out-dir", "format", "config", "dataset", "studied-tasks"]);
   if (rest.length) throw new UsageError(`unrecognized arguments: ${rest.join(" ")}`);
   const outputDir = values["output-dir"] ?? values["out-dir"];
   if (!outputDir) throw new UsageError("--output-dir is required");
@@ -114,7 +115,12 @@ export async function commandReport(args: string[], io: IO): Promise<number> {
     throw new UsageError(`Invalid --format "${values.format}" (expected md or json)`);
   }
   const { config } = loadConfig(values.config);
-  const report = summarizeRunDir(outputDir, config);
+  const cohorts = loadCohortIndex({
+    config,
+    datasetPath: values.dataset,
+    studiedTasksPath: values["studied-tasks"],
+  });
+  const report = summarizeRunDir(outputDir, config, { cohorts });
   io.out(format === "json" ? `${JSON.stringify(report, null, 2)}\n` : formatReportMarkdown(report));
   return OK;
 }

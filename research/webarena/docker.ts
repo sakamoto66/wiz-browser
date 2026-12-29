@@ -9,6 +9,7 @@ import type { WebArenaConfig } from "./config.ts";
 import { normalizeSiteKey, SITES_BY_ID, WebArenaError } from "./sites.ts";
 
 const DEFAULT_SHOPPING_ADMIN_CONTAINER = "webarena_verified_shopping_admin";
+const CONTAINER_PREFIX = "webarena_verified_";
 const RESET_BOOKMARKS_SQL = "DELETE FROM ui_bookmark WHERE identifier = 'current'; SELECT ROW_COUNT();";
 
 type ExecDocker = (file: string, args: string[]) => string;
@@ -291,10 +292,55 @@ export function startSiteContainer(
   if (!SITES_BY_ID.has(normalizedSite)) {
     throw new WebArenaError(`Unknown WebArena site "${site}"`);
   }
-  const container = `webarena_verified_${normalizedSite}`;
+  const container = `${CONTAINER_PREFIX}${normalizedSite}`;
   const exec = options?.exec ?? defaultExecDocker;
   const ports = sitePorts(normalizedSite, container, exec, options?.config);
   const dataDir = resolveSiteDataDir(normalizedSite, container, exec, options);
   startSiteExec(normalizedSite, exec, ports, dataDir);
   return siteResult(normalizedSite, container, ports, dataDir);
+}
+
+/** Returns known WebArena site IDs whose `webarena_verified_<site>` container is currently running. */
+export function listRunningWebArenaSites(options?: { exec?: ExecDocker }): string[] {
+  const exec = options?.exec ?? defaultExecDocker;
+  try {
+    const out = exec("docker", ["ps", "--format", "{{.Names}}"]);
+    const sites: string[] = [];
+    for (const raw of out.split(/\r?\n/)) {
+      const name = raw.trim();
+      if (!name.startsWith(CONTAINER_PREFIX)) continue;
+      const site = name.slice(CONTAINER_PREFIX.length);
+      if (SITES_BY_ID.has(site) && !sites.includes(site)) sites.push(site);
+    }
+    return sites;
+  } catch {
+    return [];
+  }
+}
+
+/** Stops and removes one WebArena site container via `uvx webarena-verified env stop --site <site>`. */
+export function stopSiteContainer(site: string, options?: { exec?: ExecDocker }): { site: string; container: string } {
+  const normalizedSite = normalizeSiteKey(site);
+  if (!SITES_BY_ID.has(normalizedSite)) {
+    throw new WebArenaError(`Unknown WebArena site "${site}"`);
+  }
+  const exec = options?.exec ?? defaultExecDocker;
+  try {
+    exec("uvx", ["webarena-verified", "env", "stop", "--site", normalizedSite]);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new WebArenaError(`Failed to stop WebArena site "${normalizedSite}": ${message}`);
+  }
+  return { site: normalizedSite, container: `${CONTAINER_PREFIX}${normalizedSite}` };
+}
+
+/** Stops running WebArena site containers not listed in `keepSites`. */
+export function stopUnusedSiteContainers(
+  keepSites: string[],
+  options?: { exec?: ExecDocker },
+): Array<{ site: string; container: string }> {
+  const keep = new Set(keepSites.map(normalizeSiteKey));
+  return listRunningWebArenaSites(options)
+    .filter((site) => !keep.has(site))
+    .map((site) => stopSiteContainer(site, options));
 }

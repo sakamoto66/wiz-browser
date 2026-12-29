@@ -17,13 +17,16 @@ import { commandDoctor, commandHtml, commandInfo, commandList, commandReport } f
 import { statusOption, takeOptions } from "./options.ts";
 import { validateAgentResponse } from "./response.ts";
 import { prepareWebArenaSession, stripTaskSuppliedStartOptions, type WebArenaSessionMeta } from "./session-start.ts";
-import { commandResetBookmarks, commandResetSite, commandStartSite } from "./site-commands.ts";
+import { commandResetBookmarks, commandResetSite, commandStartSite, commandStopSite } from "./site-commands.ts";
 
 export {
+  listRunningWebArenaSites,
   maybeResetShoppingAdminBookmarks,
   resetShoppingAdminBookmarks,
   resetSiteContainer,
   startSiteContainer,
+  stopSiteContainer,
+  stopUnusedSiteContainers,
 } from "./docker.ts";
 export {
   type PreparedWebArenaSession,
@@ -162,4 +165,5 @@ export const COMMANDS: Record<string, (args: string[], io: IO) => Promise<number
   "reset-bookmarks": commandResetBookmarks,
   "reset-site": commandResetSite,
   "start-site": commandStartSite,
+  "stop-site": commandStopSite,
 };

@@ -1694,6 +1694,47 @@ describe("research/batch.ts", () => {
     expect(bookmarkResets).toBe(4);
   });
 
+  it("serializes gitlab tasks (single and multi-site) without --serial and warns on unused running containers", async () => {
+    const out = tmpPath();
+    const host = fake({});
+    const events: string[] = [];
+    const sitesByTask: Record<number, string[]> = {
+      0: ["reddit"],
+      11: ["gitlab"],
+      12: ["reddit", "gitlab"],
+    };
+    const deps: Deps = {
+      ...host.deps,
+      webarenaIds: () => [0, 11, 12],
+      webarenaTaskSites: (id) => sitesByTask[id] ?? [],
+      listRunningWebArenaSites: () => ["shopping", "reddit"],
+      out: (text) => {
+        if (
+          text.startsWith("NOTE:") ||
+          text.startsWith("WARNING:") ||
+          text.startsWith("RUN ") ||
+          text.startsWith("  webarena_")
+        ) {
+          events.push(text.trim());
+        }
+      },
+    };
+    await batch(["--webarena", "11,0,12", "--parallel", "2", "--model", "m", "--out", out], deps);
+    expect(events).toContain(
+      "WARNING: unused WebArena container(s) running (shopping); stop them to free RAM: node research/webarena.ts stop-site --unused --keep gitlab,reddit",
+    );
+    expect(events).toContain("NOTE: running gitlab tasks sequentially to avoid memory pressure on heavy containers");
+    const runOrder = events.filter((line) => line.startsWith("RUN ") || line.startsWith("webarena_"));
+    expect(runOrder).toEqual([
+      "RUN webarena_0 #1 (lean)",
+      "webarena_0 #1 status=done end_reason=run_end exit=0",
+      "RUN webarena_11 #1 (lean)",
+      "webarena_11 #1 status=done end_reason=run_end exit=0",
+      "RUN webarena_12 #1 (lean)",
+      "webarena_12 #1 status=done end_reason=run_end exit=0",
+    ]);
+  });
+
   it("logs WARNING and continues when resetWebArenaBookmarks returns null", async () => {
     const out = tmpPath();
     const host = fake({});

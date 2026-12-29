@@ -15,13 +15,17 @@ import { lastMessage } from "../research/batch/acpx.ts";
 import { webarenaSource } from "../research/batch/tasks/webarena.ts";
 import type { Deps } from "../research/batch/types.ts";
 import { answerOf } from "../research/webarena/answer.ts";
+import { classifyTaskCohort, loadCohortIndex, parseStudiedTasksMarkdown } from "../research/webarena/cohorts.ts";
 import {
   COMMANDS,
+  listRunningWebArenaSites,
   maybeResetShoppingAdminBookmarks,
   prepareWebArenaSession,
   resetShoppingAdminBookmarks,
   resetSiteContainer,
   startSiteContainer,
+  stopSiteContainer,
+  stopUnusedSiteContainers,
   stripTaskSuppliedStartOptions,
 } from "../research/webarena/commands.ts";
 import { loadConfig, resolveAutoLoginTargets } from "../research/webarena/config.ts";
@@ -34,7 +38,7 @@ import {
   uniqueHarPath,
 } from "../research/webarena/har.ts";
 import { writeHtmlReport } from "../research/webarena/html.ts";
-import { summarizeRunDir } from "../research/webarena/report.ts";
+import { formatReportMarkdown, summarizeRunDir } from "../research/webarena/report.ts";
 import { WebArenaError } from "../research/webarena/sites.ts";
 import { run as runWebArenaWizBrowser } from "../research/webarena-wiz-browser.ts";
 import { UsageError } from "../src/args.ts";
@@ -1033,5 +1037,100 @@ describe("per-run HAR files", () => {
     );
     expect(readFileSync(legacyHar, "utf8")).toBe("keep-untouched");
     expect(existsSync(legacyHar)).toBe(true);
+  });
+
+  test("listRunningWebArenaSites, stopSiteContainer, and stopUnusedSiteContainers manage site containers", () => {
+    const calls: Array<{ file: string; args: string[] }> = [];
+    const exec = (file: string, args: string[]) => {
+      calls.push({ file, args });
+      if (file === "docker" && args[0] === "ps") {
+        return "webarena_verified_shopping\nother_container\nwebarena_verified_gitlab\nwebarena_verified_unknown\n";
+      }
+      return "";
+    };
+
+    expect(listRunningWebArenaSites({ exec })).toEqual(["shopping", "gitlab"]);
+
+    const single = stopSiteContainer("REDDIT", { exec });
+    expect(single).toEqual({ site: "reddit", container: "webarena_verified_reddit" });
+    expect(calls.at(-1)).toEqual({ file: "uvx", args: ["webarena-verified", "env", "stop", "--site", "reddit"] });
+
+    calls.length = 0;
+    const stopped = stopUnusedSiteContainers(["gitlab"], { exec });
+    expect(stopped).toEqual([{ site: "shopping", container: "webarena_verified_shopping" }]);
+    expect(calls).toEqual([
+      { file: "docker", args: ["ps", "--format", "{{.Names}}"] },
+      { file: "uvx", args: ["webarena-verified", "env", "stop", "--site", "shopping"] },
+    ]);
+
+    expect(() => stopSiteContainer("nonexistent", { exec })).toThrow(WebArenaError);
+  });
+
+  test("cohorts classify excluded, studied (by task or template), and unseen tasks in reports", () => {
+    const studiedMd = [
+      "# Tasks whose expected answer was read",
+      "| Date | Task | Intent template | Change |",
+      "|---|---|---|---|",
+      "| 2026-12-13 | 2 | 279 | rank kinds |",
+      "| 2026-12-13 | 423 | 237 | none yet |",
+      "",
+      "## Left out of improvement targets",
+      "| Date | Task | Reason |",
+      "|---|---|---|",
+      "| 2026-12-13 | 423 | ungradable |",
+    ].join("\n");
+    const parsed = parseStudiedTasksMarkdown(studiedMd);
+    expect([...parsed.studiedTasks]).toEqual([2, 423]);
+    expect([...parsed.studiedTemplates]).toEqual([279, 237]);
+    expect([...parsed.excludedTasks]).toEqual([423]);
+
+    const index = {
+      ...parsed,
+      templateByTask: new Map<number, number>([
+        [2, 279],
+        [7, 279], // same template as studied task 2 -> studied
+        [423, 237], // in both studied and excluded -> excluded takes precedence
+        [431, 145], // unseen
+      ]),
+    };
+    expect(classifyTaskCohort(2, index)).toEqual({ cohort: "studied", intent_template_id: 279 });
+    expect(classifyTaskCohort(7, index)).toEqual({ cohort: "studied", intent_template_id: 279 });
+    expect(classifyTaskCohort(423, index)).toEqual({ cohort: "excluded", intent_template_id: 237 });
+    expect(classifyTaskCohort(431, index)).toEqual({ cohort: "unseen", intent_template_id: 145 });
+
+    const outDir = tmpPath();
+    for (const [id, score, status] of [
+      [7, 1, "success"],
+      [423, 0, "failure"],
+      [431, 1, "success"],
+    ] as const) {
+      const dir = join(outDir, String(id));
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(
+        join(dir, "wiz-browser.jsonl"),
+        `${JSON.stringify({ type: "run_end", status: "done", attempts: 1 })}\n`,
+      );
+      writeFileSync(join(dir, "agent_response.json"), JSON.stringify({ task_type: "MUTATE", status: "SUCCESS" }));
+      writeFileSync(join(dir, "eval_result.json"), JSON.stringify({ score, status }));
+    }
+    const { config } = loadConfig(null);
+    const report = summarizeRunDir(outDir, config, { cohorts: index });
+    expect(report.by_cohort.unseen).toEqual({ total: 1, evaluated: 1, success: 1, failure: 0, error: 0 });
+    expect(report.by_cohort.studied).toEqual({ total: 1, evaluated: 1, success: 1, failure: 0, error: 0 });
+    expect(report.by_cohort.excluded).toEqual({ total: 1, evaluated: 1, success: 0, failure: 1, error: 0 });
+    const md = formatReportMarkdown(report);
+    expect(md).toContain(
+      "- **cohorts (studied-tasks.md)**: unseen=1/1 (100.0%, total=1) / studied=1/1 (100.0%, total=1) / excluded=0/1 (0.0%, total=1)",
+    );
+    expect(md).toContain("| cohort | total | evaluated | success | failure | error | rate |");
+    expect(md).toContain("| 431 | `unseen` |");
+    expect(md).toContain("| 7 | `studied` |");
+    expect(md).toContain("| 423 | `excluded` |");
+
+    // Default repository studied-tasks.md parses cleanly with known excluded tasks.
+    const repoIndex = loadCohortIndex({});
+    expect(repoIndex?.excludedTasks.has(423)).toBe(true);
+    expect(repoIndex?.excludedTasks.has(676)).toBe(true);
+    expect(repoIndex?.studiedTemplates.has(279)).toBe(true);
   });
 });

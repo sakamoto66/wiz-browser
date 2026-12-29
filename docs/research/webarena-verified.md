@@ -14,7 +14,7 @@ uvx webarena-verified env start --site shopping_admin
 # 他サイト例: shopping, reddit, gitlab, wikipedia, map
 ```
 
-- **メモリ・逐次実行の注意**: `gitlab` コンテナ単体で約 3 GiB RAM を消費するため、8 GiB 程度の環境で複数サイトを同時起動すると headless Chrome の起動に失敗しやすくなります。使わないサイトは `uvx webarena-verified env stop --site <SITE>` で停止し、特に `gitlab` は 1 セッションずつ逐次実行してください。
+- **メモリ・逐次実行の注意**: `gitlab` コンテナ単体で約 3 GiB RAM を消費するため、8 GiB 程度の環境で複数サイトを同時起動すると headless Chrome の起動に失敗しやすくなります。使わないサイトは `npm run webarena -- stop-site --unused --keep <SITES>`（全停止は `--all`、単体は `--site <SITE>`）で停止してください。`research/batch.ts` は `gitlab` を含むタスク（マルチサイト含む）を `--parallel > 1` でも自動で逐次実行し、不要コンテナが起動中なら開始前に `WARNING:` で知らせます。
 - **`MUTATE` タスクの独立性**: 同一コンテナで `MUTATE` タスクを連続実行すると前の変更が環境に残ります。厳密な再現・比較を行うラウンド前後には `uvx webarena-verified env stop --site <SITE> && uvx webarena-verified env start --site <SITE>` でコンテナを再作成して環境を初期化してください（`research/batch.ts --reset-serial` では、状態を持たない読み取り専用サイト `wikipedia`・`map` の再作成は自動的にスキップされます）。
 - **`wikipedia` サイトの注意**: `wikipedia`（Kiwix ZIM）は起動時に `--data-dir <PATH>` が必須です。`WEBARENA_WIKIPEDIA_DATA_DIR`（または `config.json` の `environments.wikipedia.extra.data_dir`、手動時は `start-site` / `reset-site --data-dir PATH`）を設定しておくと、`research/batch.ts` の自動起動やコンテナ再作成時に引き継がれます。
 - **`map` サイトの注意**: `map` は通常の Docker 起動だけでは完結せず、OSM / Nominatim / OSRM 用の大容量バックエンドデータ（数百 GB 規模）が別途必要になります。
@@ -149,7 +149,7 @@ npm run webarena -- eval --output-dir runs/webarena/round1
 # またはタスク・サイト絞り込み
 npm run webarena -- eval --output-dir runs/webarena/round1 --task-ids 0,1,2 --sites shopping_admin
 
-# 失敗・未完了を含む全タスクの Markdown / JSON 集計表を出力（期待値詳細は非表示）
+# 失敗・未完了を含む全タスクの Markdown / JSON 集計表を出力（期待値詳細は非表示。studied-tasks.md に基づき unseen / studied / excluded を分離集計）
 npm run webarena -- report --output-dir runs/webarena/round1
 npm run webarena -- report --output-dir runs/webarena/round1 --format json
 ```
