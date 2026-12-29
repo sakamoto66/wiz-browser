@@ -76,6 +76,8 @@ async function executeListScanMode(
   if (!res.ok) return null;
   const list =
     "list" in res && res.list ? res.list : formatScannedList(res.scan.rows, res.scan.complete, res.scan.pagesVisited);
+  // One row is not a list (a product page read as one, say), so reading it does not finish the goal.
+  if (mode === "read_list" && list.count <= 1 && list.pages <= 1) return null;
   const chosen = "chosen" in res && res.chosen ? `; selected ${res.chosen.name}` : "";
   const summary = `scanned ${list.count} items across ${list.pages} page(s)${chosen}`;
   const out = await withAuxListExtract(

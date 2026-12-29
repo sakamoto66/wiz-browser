@@ -88,6 +88,14 @@ const EXTRACT_ORDERS_JS = `(() => {
   });
 })()`;
 
+function rowSelector(kind: SectionKind): string {
+  return kind === "reviews" ? ".review-item, li.item.review-item" : ".table-wrapper.orders-history tbody tr";
+}
+
+function anyRowShownJs(kind: SectionKind): string {
+  return `[...document.querySelectorAll(${JSON.stringify(rowSelector(kind))})].some((e) => e.getClientRects().length > 0)`;
+}
+
 function findNextSelectorJs(kind: SectionKind): string {
   const selector =
     kind === "reviews"
@@ -95,11 +103,15 @@ function findNextSelectorJs(kind: SectionKind): string {
       : ".order-products-toolbar a.action.next, .pages a.action.next";
   return `(() => {
     // A theme may render a hidden pager before the shown one.
-    const el = [...document.querySelectorAll(${JSON.stringify(selector)})].find((e) => {
+    const shown = (e) => {
       const r = e.getBoundingClientRect();
       return r.width > 0 || r.height > 0;
-    });
-    if (!el || el.matches(':disabled,[aria-disabled="true"],.disabled')) return null;
+    };
+    const all = [...document.querySelectorAll(${JSON.stringify(selector)})];
+    const off = (e) => e.matches(':disabled,[aria-disabled="true"],.disabled');
+    const el = all.find(shown);
+    if (!el) return all.some((e) => !off(e)) ? { label: '', title: '', hidden: true } : null;
+    if (off(el)) return null;
     const label = (el.innerText || el.getAttribute('aria-label') || el.getAttribute('title') || '').replace(/\\s+/g, ' ').trim();
     return { label, title: el.getAttribute('title') || '' };
   })()`;
@@ -201,8 +213,7 @@ export async function scanPaginatedSectionIfPresent(
     return { scanned: false, kind, rows: 0, pages: 0 };
   }
 
-  const countSelector =
-    kind === "reviews" ? ".review-item, li.item.review-item" : ".table-wrapper.orders-history tbody tr";
+  const countSelector = rowSelector(kind);
   const initialCount = Number(
     await browser.evaluate(`document.querySelectorAll(${JSON.stringify(countSelector)}).length`).catch(() => 0),
   );
@@ -231,12 +242,20 @@ export async function scanPaginatedSectionIfPresent(
       }
     }
 
-    const nextHint = (await browser.evaluate(findNextSelectorJs(kind))) as { label: string; title: string } | null;
+    const nextHint = (await browser.evaluate(findNextSelectorJs(kind))) as {
+      label: string;
+      title: string;
+      hidden?: boolean;
+    } | null;
+    // Rows and pager both hidden: the section is closed (an unopened tab), not on its last page.
+    if (p === 0 && nextHint?.hidden && !(await browser.evaluate(anyRowShownJs(kind)))) {
+      return { scanned: false, kind, rows: 0, pages: 0 };
+    }
     if (p > 0 && seen.size === before) {
-      complete = !nextHint;
+      complete = !nextHint || Boolean(nextHint.hidden);
       break;
     }
-    if (!nextHint) {
+    if (!nextHint || nextHint.hidden) {
       complete = true;
       break;
     }
