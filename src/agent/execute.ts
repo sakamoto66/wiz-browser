@@ -249,6 +249,11 @@ export async function runStepExecution(
   run.throwIfAborted();
   state.cycles.pressed(sig, choice.action);
   const [ran, act, pageUrl] = [run.history[run.history.length - 1], choice.action, String(before.url ?? "")];
+  // A dismissed alert is often the only trace of why a press did nothing.
+  for (const dialog of run.browser.takeDialogs?.() ?? []) {
+    run.pushNote("dialog", "DIALOG", dialog, false);
+    run.recorder.event("dialog", { attempt: run.number, step, message: dialog });
+  }
   if (act.kind === "fill" && choice.text !== null && choice.text !== undefined) {
     const blur = await blurVerifyAfterFill(run.browser, act, choice.text, step);
     run.throwIfAborted();

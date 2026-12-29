@@ -87,6 +87,7 @@ export interface Actor {
   sentRequest?(): Promise<boolean>;
   /** Files the last act downloaded, once. Needs a download directory. */
   takeDownloads?(): Downloaded[] | Promise<Downloaded[]>;
+  takeDialogs?(): string[];
 }
 
 export interface AgentOptions {

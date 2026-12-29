@@ -32,6 +32,8 @@ export interface Driver extends Actor {
   stopHar?(): Promise<{ entries: number; error?: string } | null>;
   /** Files the last act downloaded, once. */
   takeDownloads?(): Downloaded[] | Promise<Downloaded[]>;
+  /** Native dialogs (alert, confirm, prompt) dismissed since the last call. */
+  takeDialogs?(): string[];
   /** Console messages/errors recorded by the browser (local Chromium only). */
   getConsoleMessages?(filter?: string, sinceTs?: number): ConsoleEntry[];
   /** Network requests/responses recorded by the browser (local Chromium only). */

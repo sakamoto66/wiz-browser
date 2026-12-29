@@ -27,6 +27,7 @@ export class TelemetryTracker {
   private readonly consoleLog: ConsoleEntry[] = [];
   private readonly networkLog: NetworkEntry[] = [];
   private readonly watchedPages = new WeakSet<PlaywrightPage>();
+  private dialogs: string[] = [];
 
   watch(context: BrowserContext): void {
     const attachPage = (p: PlaywrightPage) => {
@@ -43,11 +44,9 @@ export class TelemetryTracker {
         });
       });
       p.on("dialog", (dialog) => {
-        pushRing(this.consoleLog, {
-          level: "dialog",
-          text: `${dialog.type()}: ${dialog.message()}`.slice(0, 300),
-          ts: Date.now(),
-        });
+        const text = `${dialog.type()}: ${dialog.message()}`.slice(0, 300);
+        pushRing(this.consoleLog, { level: "dialog", text, ts: Date.now() });
+        pushRing(this.dialogs, text);
         void dialog.dismiss().catch(() => {});
       });
       p.on("response", (res) => {
@@ -70,6 +69,11 @@ export class TelemetryTracker {
     };
     for (const p of context.pages()) attachPage(p);
     context.on("page", attachPage);
+  }
+
+  /** Native dialogs dismissed since the last call. */
+  takeDialogs(): string[] {
+    return this.dialogs.splice(0);
   }
 
   consoleMessages(filter?: string, sinceTs?: number): ConsoleEntry[] {

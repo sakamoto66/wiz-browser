@@ -580,3 +580,19 @@ test("a star rating of one-pixel radios under overlapping labels offers and chec
   await browser.act(five, page);
   expect(await browser.evaluate("document.querySelector('#r5').checked")).toBe(true);
 });
+
+test("an alert is dismissed and its message is handed out once", async () => {
+  const url = fixture(
+    "alert.html",
+    `<!doctype html><body><button onclick="alert('We cannot add order history.')">Submit Comment</button></body>`,
+  );
+  await browser.close();
+  const page = await (await open(url)).observe();
+  await browser.act(
+    find(page, (a) => a.label === "Submit Comment"),
+    page,
+  );
+  await browser.observe();
+  expect(browser.takeDialogs()).toEqual(["alert: We cannot add order history."]);
+  expect(browser.takeDialogs()).toEqual([]);
+});

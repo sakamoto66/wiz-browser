@@ -5,7 +5,7 @@ import { ATTEMPT_BUDGET, type Budget, MISSING, STALE, STUCK } from "./outcomes.t
 
 /** Executed actions only, in every attempt: not a person's step, self-check, recovery, NOT_VISIBLE, or refused stale. */
 export function executed(history: HistoryEntry[]): HistoryEntry[] {
-  return history.filter((h) => !["human", "answer", "verify", "recovery", MISSING, STALE].includes(h.kind));
+  return history.filter((h) => !["human", "answer", "verify", "recovery", "dialog", MISSING, STALE].includes(h.kind));
 }
 
 /** Executed actions of one attempt; they count against the budget. */
@@ -21,7 +21,7 @@ function stuck(history: HistoryEntry[], attempt = 1): boolean {
 
 /** Entries of this attempt after Claude's last answer or a dead-end recovery: restarts the count so Jev can act again. */
 function sinceAnswer(history: HistoryEntry[], attempt: number): HistoryEntry[] {
-  const own = history.filter((h) => (h.attempt ?? 1) === attempt && h.kind !== "human");
+  const own = history.filter((h) => (h.attempt ?? 1) === attempt && h.kind !== "human" && h.kind !== "dialog");
   let last = -1;
   for (let i = own.length - 1; i >= 0; i--) {
     if (own[i].kind === "answer" || own[i].kind === "recovery") {

@@ -180,6 +180,10 @@ export class Browser {
     return this.browserDisconnected || (!this.closing && Boolean(this.browser) && !this.browser.isConnected());
   }
 
+  takeDialogs(): string[] {
+    return this.telemetry.takeDialogs();
+  }
+
   getConsoleMessages(filter?: string, sinceTs?: number): ConsoleEntry[] {
     return this.telemetry.consoleMessages(filter, sinceTs);
   }
