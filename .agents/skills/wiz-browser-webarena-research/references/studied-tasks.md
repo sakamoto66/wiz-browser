@@ -56,6 +56,11 @@ One line per task, with the change designed from its answer. No answers and no t
 | 2026-12-30 | 699 | 258 | none yet |
 | 2026-12-30 | 772 | 246 | none yet |
 | 2026-12-30 | 777 | 742 | read_list does not finish a goal that asks for a change |
+| 2026-12-30 | 409 | 23 | none yet |
+| 2026-12-30 | 595 | 4 | none yet |
+| 2026-12-30 | 600 | 3765 | none yet |
+| 2026-12-30 | 605 | 5 | none yet |
+| 2026-12-30 | 610 | 9 | none yet |
 
 ## Left out of improvement targets
 
