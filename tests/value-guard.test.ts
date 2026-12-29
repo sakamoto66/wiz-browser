@@ -8,7 +8,7 @@ import { buildAllUsableCandidates } from "../src/agent/facts/candidates.ts";
 import { extractDomFacts } from "../src/agent/facts/dom-facts.ts";
 import { type Actor, ESCALATE, NEEDS_HUMAN, REPEATED_CLICK, runAgent, STUCK } from "../src/agent/index.ts";
 import { AgentState } from "../src/agent/state.ts";
-import { findNumericMismatch, isFinalizingClick } from "../src/agent/value-guard.ts";
+import { emptyBodyField, findNumericMismatch, isFinalizingClick } from "../src/agent/value-guard.ts";
 import { VisionFallback } from "../src/agent/vision-fallback.ts";
 import { Recorder } from "../src/core/metrics.ts";
 import type { Action, Page, PerceptionResult, Plan, Policy } from "../src/core/types.ts";
@@ -319,5 +319,23 @@ describe("P1-4: silent-POST repeat-click hard veto", () => {
     expect(saves).toBe(1);
     const events = readEvents(recorder.path);
     expect(events.filter((e) => e.type === "repeat_refused")).toHaveLength(1);
+  });
+});
+
+describe("emptyBodyField", () => {
+  const post = { kind: "click", label: "Create submission", region: "main/form" };
+  const body = (value: string) => ({ kind: "fill", label: "Body", region: "main/form", value });
+  const page = (value: string) => ({ url: "u", actions: [body(value), post] }) as unknown as Page;
+  const goal = 'Create a post titled "Meet up" with details "see you on March 15th" and submit it';
+
+  test("finds the empty body of the form being posted when the goal quotes its text", () => {
+    expect(emptyBodyField(page(""), goal, post as never)?.label).toBe("Body");
+  });
+
+  test("lets the press through when the body is filled, no body text is quoted, or the button posts no form", () => {
+    expect(emptyBodyField(page("see you"), goal, post as never)).toBeNull();
+    expect(emptyBodyField(page(""), 'Create a post titled "Meet up", then comment "good"', post as never)).toBeNull();
+    expect(emptyBodyField(page(""), goal, { ...post, region: "header/form" } as never)).toBeNull();
+    expect(emptyBodyField(page(""), goal, { ...post, label: "Upvote" } as never)).toBeNull();
   });
 });

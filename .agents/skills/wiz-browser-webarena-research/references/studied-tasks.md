@@ -61,6 +61,12 @@ One line per task, with the change designed from its answer. No answers and no t
 | 2026-12-30 | 600 | 3765 | none yet |
 | 2026-12-30 | 605 | 5 | none yet |
 | 2026-12-30 | 610 | 9 | none yet |
+| 2026-12-30 | 625 | 13 | ask once before posting a form whose quoted body is still empty |
+| 2026-12-30 | 630 | 15 | ask once before posting a form whose quoted body is still empty |
+| 2026-12-30 | 635 | 6100 | ask once before posting a form whose quoted body is still empty |
+| 2026-12-30 | 640 | 16 | ask once before posting a form whose quoted body is still empty |
+| 2026-12-30 | 714 | 24 | none yet |
+| 2026-12-30 | 719 | 25 | none yet |
 
 ## Left out of improvement targets
 

@@ -18,6 +18,27 @@ const NUMBER_RE = /^[¥$€£]?\s*(-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*(?:
 const FINALIZING_CLICK_RE =
   /\b(submit|place\s+order|confirm|save|buy|book|checkout|check\s+out|pay|purchase|complete\s+(?:order|booking|reservation|purchase|payment)|order\s+now|reserve|finish|send|apply)\b|注文|購入|確定|予約|支払|送信|保存/i;
 
+const POSTING_BUTTON_RE = /^(create\b.*|submit\b.*|post|publish)$/i;
+const BODY_WORD = "(?:body|details?|description|content)";
+const BODY_FIELD_RE = new RegExp(`\\b${BODY_WORD}\\b`, "i");
+// The goal quotes what the body says: `body "..."`, `post details ask "..."`.
+const BODY_QUOTE_RE = new RegExp(`\\b${BODY_WORD}\\b[^"“”]{0,30}["“]([^"”]+)["”]`, "i");
+
+/** The empty body field of the form `action` posts, when the goal quotes what that body says. */
+export function emptyBodyField(page: Page, goal: string, action: Action): Action | null {
+  if (action.kind !== "click" || !POSTING_BUTTON_RE.test(String(action.label ?? "").trim())) return null;
+  if (!BODY_QUOTE_RE.test(goal)) return null;
+  return (
+    ((page.actions ?? []) as Action[]).find(
+      (a) =>
+        a.kind === "fill" &&
+        a.region === action.region &&
+        BODY_FIELD_RE.test(String(a.label ?? "")) &&
+        !String(a.value ?? "").trim(),
+    ) ?? null
+  );
+}
+
 export interface NumericMismatch {
   label: string;
   shown: string;
@@ -104,6 +125,7 @@ export function formatMismatchDetail(control: string, found: NumericMismatch): s
 /** Stateful per-attempt guard enforcing numeric consistency on finalizing clicks before execution. */
 export class ValueGuard {
   private refusals = 0;
+  private bodyAsked = false;
 
   currentMismatch(page: Page, values: Value[]): NumericMismatch | null {
     return findNumericMismatch(page, values);
@@ -111,6 +133,22 @@ export class ValueGuard {
 
   /** Returns null if allowed, `"refused"` to skip execution and nudge Jev, or an `AgentResult` to escalate. */
   checkClick(run: Attempt, action: Action): AgentResult | "refused" | null {
+    // Asked once: a second press goes through, so a form that needs no body is only one decision late.
+    const body = this.bodyAsked ? null : emptyBodyField(run.page, run.plan.goal, action);
+    if (body) {
+      this.bodyAsked = true;
+      const detail = `${quote(String(action.label ?? ""))} was not pressed: ${quote(String(body.label))} is still empty`;
+      run.recorder.event("value_guard", {
+        attempt: run.number,
+        label: body.label,
+        target: action.label,
+        refused: true,
+      });
+      run.tacticalHints.push(`${detail}. Fill it with the goal's text before posting.`);
+      run.pushNote("verify", "VALUE_GUARD", detail);
+      run.onChange(run.page);
+      return "refused";
+    }
     if (!isFinalizingClick(action)) return null;
     const found = this.currentMismatch(run.page, run.plan.values ?? []);
     if (!found) return null;
