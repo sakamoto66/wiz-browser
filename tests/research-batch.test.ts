@@ -222,6 +222,24 @@ describe("research/batch.ts", () => {
     expect(host.calls[0].env.WIZ_BROWSER_MEMORY_USE).toBeUndefined();
   });
 
+  it("copies the caller's aux.json into each run's isolated WIZ_BROWSER_HOME", async () => {
+    const callerHome = tmpPath();
+    const auxContent = JSON.stringify({ default: "mini", models: { mini: { protocol: "openai-chat", model: "m" } } });
+    writeFileSync(join(callerHome, "aux.json"), auxContent);
+    const host = fake({ hotel_filter: true });
+    host.deps.env = { ...process.env, WIZ_BROWSER_HOME: callerHome };
+    await batch(args(tmpPath()), host.deps);
+    const copied = join(host.calls[0].home, "aux.json");
+    expect(existsSync(copied)).toBe(true);
+    expect(readFileSync(copied, "utf8")).toBe(auxContent);
+
+    const emptyHome = tmpPath();
+    const hostWithoutAux = fake({ hotel_filter: true });
+    hostWithoutAux.deps.env = { ...process.env, WIZ_BROWSER_HOME: emptyHome };
+    await batch(args(tmpPath()), hostWithoutAux.deps);
+    expect(existsSync(join(hostWithoutAux.calls[0].home, "aux.json"))).toBe(false);
+  });
+
   it("--memory cold records but does not offer site memory, and marks its lines", async () => {
     const host = fake({ hotel_filter: true });
     const out = tmpPath();

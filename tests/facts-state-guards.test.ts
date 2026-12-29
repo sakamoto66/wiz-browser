@@ -87,6 +87,28 @@ describe("candidates: 9 semantic UI zones & balanced selection", () => {
     const summaries = summarizeZones(usable);
     expect(summaries.FORMS_INPUTS).toContain("controls");
   });
+
+  test("selectBalancedCandidates deprioritizes media and external links unless requested by the goal", () => {
+    const actions: Action[] = [
+      { id: "img", kind: "click", node: 1, role: "link", label: "Space topic", media: "image" },
+      { id: "ext", kind: "click", node: 2, role: "link", label: "Space topic", ext: "astronomy.com" },
+      { id: "local", kind: "click", node: 3, role: "link", label: "Space topic" },
+    ];
+    const normal = selectBalancedCandidates(buildAllUsableCandidates(actions, "Open space topic"), "Open space topic");
+    expect(normal.map((c) => c.raw.id)).toEqual(["local", "ext", "img"]);
+
+    const wantsImage = selectBalancedCandidates(
+      buildAllUsableCandidates(actions, "Open space topic image"),
+      "Open space topic image",
+    );
+    expect(wantsImage[0]?.raw.id).toBe("img");
+
+    const wantsExternal = selectBalancedCandidates(
+      buildAllUsableCandidates(actions, "Visit astronomy.com space topic"),
+      "Visit astronomy.com space topic",
+    );
+    expect(wantsExternal.slice(0, 2).map((c) => c.raw.id)).toContain("ext");
+  });
 });
 
 describe("diff & AgentState", () => {

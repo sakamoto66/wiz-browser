@@ -143,6 +143,14 @@ describe("auto-scan unit tests", () => {
     const refused = await scanEntireList(browser, 5, (a) => (a.label === "Load more" ? "disallowed" : null));
     expect(refused.outcome).toBe(READ_ONLY);
     expect(refused.detail).toContain("disallowed");
+
+    // Stops before advancing past maxRows when a Next page still exists, marking complete=false.
+    pageNum = 1;
+    loadedMore = false;
+    const capped = await scanEntireList(browser, 5, null, { maxRows: 2 });
+    expect(capped.pagesVisited).toBe(1);
+    expect(capped.rows.map((r) => r.name)).toEqual(["Alpha", "Tuff"]);
+    expect(capped.complete).toBe(false);
   });
 
   test("formatScannedList appends item href when present for downstream aux_extract inspection", async () => {

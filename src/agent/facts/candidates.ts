@@ -6,6 +6,9 @@ import { actionSig } from "./diff.ts";
 const PASSWORD_HINT_RE = /password|passwd|パスワード/i;
 const STRUCTURAL_SELECT_RE = /price|position|name|date|relevance|rating|newest|50|20/i;
 const STRUCTURAL_SORT_RE = /set (ascending|descending) direction/i;
+const MEDIA_GOAL_RE =
+  /\b(image|images|photo|photos|picture|pictures|pic|pics|img|jpg|jpeg|png|gif|webp|pdf|download)\b|画像|写真|PDF/i;
+const EXTERNAL_GOAL_RE = /\b(external|outside|source|article|website|site|visit)\b|外部/i;
 
 function isPasswordField(action: Action): boolean {
   return PASSWORD_HINT_RE.test([action.role, action.type, action.label, action.placeholder].filter(Boolean).join(" "));
@@ -185,9 +188,22 @@ function candidatePriority(
   const structuralBoost = STRUCTURAL_SORT_RE.test(label) ? 30 : 0;
   const zoneBoost = (zoneWeights?.[candidate.zone] ?? 0) * 20;
   const blurPenalty = candidate.revertedOnBlur ? -25 : 0;
+  const mediaPenalty = a.media && !MEDIA_GOAL_RE.test(goalLower) ? -12 : 0;
+  const extPenalty =
+    a.ext && !goalLower.includes(String(a.ext).toLowerCase()) && !EXTERNAL_GOAL_RE.test(goalLower) ? -6 : 0;
   const viewportBias = a.offscreen ? -4 : 4;
 
-  return typePriority + hits * 14 + revealedBoost + structuralBoost + zoneBoost + blurPenalty + viewportBias;
+  return (
+    typePriority +
+    hits * 14 +
+    revealedBoost +
+    structuralBoost +
+    zoneBoost +
+    blurPenalty +
+    mediaPenalty +
+    extPenalty +
+    viewportBias
+  );
 }
 
 /** Selects up to `limit` candidates balancing form controls, newly revealed menus, sort icons, and zone weights. */

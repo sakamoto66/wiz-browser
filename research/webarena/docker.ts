@@ -84,8 +84,8 @@ export function maybeResetShoppingAdminBookmarks(
   return result;
 }
 
-const ENV_CTRL_PORT_BINDING = "8877/tcp";
-const HTTP_PORT_BINDING = "80/tcp";
+const ENV_CTRL_PORT_BINDINGS = new Set(["8877/tcp", "8874/tcp"]);
+const HTTP_PORT_BINDINGS = ["80/tcp", "8080/tcp"] as const;
 
 function extractHostPort(bindings: unknown): number | undefined {
   if (!Array.isArray(bindings)) return undefined;
@@ -110,11 +110,19 @@ function parseContainerPorts(raw: string): { port?: number; envCtrlPort?: number
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
   const entries = parsed as Record<string, unknown>;
-  const envCtrlPort = extractHostPort(entries[ENV_CTRL_PORT_BINDING]);
-  let port = extractHostPort(entries[HTTP_PORT_BINDING]);
+  let envCtrlPort: number | undefined;
+  for (const key of ENV_CTRL_PORT_BINDINGS) {
+    envCtrlPort = extractHostPort(entries[key]);
+    if (envCtrlPort !== undefined) break;
+  }
+  let port: number | undefined;
+  for (const key of HTTP_PORT_BINDINGS) {
+    port = extractHostPort(entries[key]);
+    if (port !== undefined) break;
+  }
   if (port === undefined) {
     for (const [key, bindings] of Object.entries(entries)) {
-      if (key === ENV_CTRL_PORT_BINDING || !key.endsWith("/tcp")) continue;
+      if (ENV_CTRL_PORT_BINDINGS.has(key) || !key.endsWith("/tcp")) continue;
       const hostPort = extractHostPort(bindings);
       if (hostPort !== undefined) {
         port = hostPort;

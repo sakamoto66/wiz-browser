@@ -16,7 +16,7 @@ import {
   runEnv,
   workspaceEnv,
 } from "./acpx.ts";
-import { jsonLines, list } from "./shared.ts";
+import { jsonLines, list, prepareAuxConfig } from "./shared.ts";
 import { writeSharedBrowserConfig } from "./shared-browser.ts";
 import type {
   AcpxExit,
@@ -215,6 +215,7 @@ export async function runTask(
   try {
     mkdirSync(home, { recursive: true });
     prepareMemory(home, options);
+    prepareAuxConfig(home, deps.env);
     if (sharedBrowserUrl) writeSharedBrowserConfig(home, sharedBrowserUrl);
     mkdirSync(dirname(acpxLog), { recursive: true });
     const run = runEnv(job, home, options, task);

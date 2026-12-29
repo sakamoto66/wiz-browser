@@ -46,6 +46,8 @@ describe("loadConfig", () => {
     vi.stubEnv("WEBARENA_CONFIG", "");
     const { config, path } = loadConfig(null);
     expect(path?.endsWith(join("research", "webarena", "config.json"))).toBe(true);
+    expect(config.environments.wikipedia?.urls).toEqual(["http://localhost:8888"]);
+    expect(config.environments.map?.urls).toEqual(["http://localhost:3000"]);
     expect(resolveAutoLoginTargets(config, ["shopping_admin"])).toEqual([
       {
         mode: "header",
@@ -470,6 +472,32 @@ describe("startSiteContainer", () => {
         ],
       },
     ]);
+  });
+
+  test("parses 8080/tcp HTTP port and 8874/tcp env-ctrl port for wikipedia containers", () => {
+    const calls: Array<{ file: string; args: string[] }> = [];
+    const result = startSiteContainer("wikipedia", {
+      exec: (file, args) => {
+        calls.push({ file, args });
+        if (file === "docker" && args[0] === "inspect") {
+          return JSON.stringify({
+            "8874/tcp": [{ HostIp: "0.0.0.0", HostPort: "8889" }],
+            "8080/tcp": [{ HostIp: "0.0.0.0", HostPort: "8888" }],
+          });
+        }
+        return "";
+      },
+    });
+    expect(result).toEqual({
+      site: "wikipedia",
+      container: "webarena_verified_wikipedia",
+      port: 8888,
+      envCtrlPort: 8889,
+    });
+    expect(calls[1]).toEqual({
+      file: "uvx",
+      args: ["webarena-verified", "env", "start", "--site", "wikipedia", "--port", "8888", "--env-ctrl-port", "8889"],
+    });
   });
 
   test("throws WebArenaError on unknown site without invoking exec", () => {

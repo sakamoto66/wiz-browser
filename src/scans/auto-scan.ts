@@ -149,7 +149,7 @@ export async function scanEntireList(
   browser: Actor,
   maxPages = 15,
   refuse: RefuseFn | null = null,
-  options: { requireMetric?: boolean } = {},
+  options: { requireMetric?: boolean; maxRows?: number } = {},
 ): Promise<ScanResult> {
   const rowsByKey = new Map<string, ScannedRow>();
   const none = { rows: [], pagesVisited: 0, scrollSteps: 0, loadMoreClicks: 0, startUrl: "", complete: false };
@@ -238,7 +238,7 @@ export async function scanEntireList(
       (a) => a.kind === "click" && /^(?:page\s+)?next(\s+page)?(\s*[→>»›])?$/i.test(String(a.label ?? "").trim()),
     );
     complete = !nextAction;
-    if (!nextAction) break;
+    if (!nextAction || (options.maxRows !== undefined && rowsByKey.size >= options.maxRows)) break;
     const nextRes = await safeAct(browser, pageNow, nextAction, null, refuse);
     if (!nextRes.ok) return finishRes(nextRes);
     await sleep(120);
@@ -338,7 +338,7 @@ export async function solveCollectList(
 
 /** Traverses an entire list without submitting or selecting anything, returning all deduplicated items. */
 export async function readEntireList(browser: Actor, refuse: RefuseFn | null = null): Promise<ReadListResult> {
-  const scan = await scanEntireList(browser, 15, refuse, { requireMetric: false });
+  const scan = await scanEntireList(browser, 30, refuse, { requireMetric: false, maxRows: 500 });
   if (scan.outcome === READ_ONLY) return { ok: false, list: null, scan, outcome: READ_ONLY, detail: scan.detail };
   const topRes = await goAndScroll(browser, scan.startUrl, 0, refuse);
   if (!topRes.ok && topRes.outcome === READ_ONLY) return { ok: false, list: null, scan, ...roExtra(topRes) };
