@@ -180,7 +180,9 @@ export function finalizeDone(
 ): AgentResult {
   const pendingHuman = pendingHumanStep(run.plan);
   if (pendingHuman) return pauseForHumanGate(run, pendingHuman, "playbook_human_done_gate");
-  return run.finish(GOAL_REPORTED, withSkipped(detail, state.signInBlockedUrls), extra);
+  const mergedExtra =
+    !extra.extracted && state.scannedSectionData ? { ...extra, extracted: state.scannedSectionData } : extra;
+  return run.finish(GOAL_REPORTED, withSkipped(detail, state.signInBlockedUrls), mergedExtra);
 }
 
 export async function routeZonesIfLarge(

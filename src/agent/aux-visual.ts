@@ -6,11 +6,11 @@
  */
 
 import type { Page } from "../core/types.ts";
-import type { Attempt } from "./attempt.ts";
-import { finalizeDone } from "./attempt.ts";
+import { type Attempt, finalizeDone } from "./attempt.ts";
 import { type AuxOptions, callAuxVisionLlm, isAuxVisionEnabled, parseJsonObject } from "./aux-client.ts";
 import { type AuxReplanState, maybeAuxReplan } from "./aux-luna.ts";
-import { type AgentOptions, type AgentResult, NEEDS_HUMAN, STUCK } from "./outcomes.ts";
+import { asksChange } from "./goal-intent.ts";
+import { type AgentOptions, type AgentResult, ESCALATE, NEEDS_HUMAN, STUCK } from "./outcomes.ts";
 import type { ReadOnly } from "./readonly.ts";
 import type { AgentState } from "./state.ts";
 import type { VisionFallback } from "./vision-fallback.ts";
@@ -40,8 +40,40 @@ export interface AuxVisualCtx {
 
 export interface AuxVisualOutcome {
   done?: AgentResult;
+  candidateDone?: { reason: string; extra?: Partial<AgentResult> };
   beforePage?: Page;
   retry?: boolean;
+}
+
+function guardMutationDoneClaim(
+  run: Attempt,
+  state: AgentState,
+  source: "aux_visual_read" | "aux_replan",
+  evidence: string,
+  escalateImmediately: boolean,
+): AuxVisualOutcome | null {
+  if (!asksChange(run.plan.goal) || state.mutationsExecuted > 0) return null;
+  run.recorder.event("aux_done_rejected_no_mutation", {
+    attempt: run.number,
+    source,
+    evidence: evidence.slice(0, 160),
+    rejects: state.noMutationDoneRejects + 1,
+  });
+  const note = `${source} suggested completion (${evidence.slice(0, 120)}), but no state-changing action has run yet`;
+  run.pushNote("verify", "NO_MUTATION_YET", note, false);
+  if (escalateImmediately || state.noMutationDoneRejects >= 1) {
+    return {
+      done: run.finish(
+        ESCALATE,
+        `Refused unverified completion of a mutating goal with 0 mutations executed (${source}: ${evidence.slice(0, 160)})`,
+      ),
+    };
+  }
+  state.noMutationDoneRejects += 1;
+  run.tacticalHints.push(
+    "This goal requires a state change, and no mutating action has been executed yet. Perform the requested change rather than assuming it is already done.",
+  );
+  return { retry: true };
 }
 
 async function inspectScreenWithAuxVision(
@@ -145,13 +177,16 @@ async function applyAuxVisualVerdict(
   ctx: AuxVisualCtx,
   v: AuxVisualVerdict | null,
   trigger: "replan" | "done_visual" | "stuck",
+  deferDone = false,
 ): Promise<AuxVisualOutcome> {
   if (!v) return {};
   if (v.action === "answer" && v.answer) {
+    const blocked = guardMutationDoneClaim(run, state, "aux_visual_read", v.answer, trigger === "stuck");
+    if (blocked) return blocked;
     run.pushNote("recovery", "AUX_VISUAL_ANSWER", v.answer.slice(0, 120));
-    return {
-      done: finalizeDone(run, state, v.hint || "aux_visual_read answer", { extracted: `[aux_visual]\n\n${v.answer}` }),
-    };
+    const reason = v.hint || "aux_visual_read answer";
+    const extra = { extracted: `[aux_visual]\n\n${v.answer}` };
+    return deferDone ? { candidateDone: { reason, extra } } : { done: finalizeDone(run, state, reason, extra) };
   }
   if (v.action === "vision_locate" && v.target) {
     return runDirectedVisionLocate(run, state, ctx, v.target, v.fillText);
@@ -183,12 +218,17 @@ export async function runAuxReplanStep(
   pageUrl: string,
   step: number,
   noEffectCount: Map<string, number>,
-  options: AuxOptions = {},
+  options: AuxOptions & { deferDone?: boolean } = {},
 ): Promise<AuxVisualOutcome> {
   const verdict = await maybeAuxReplan(run, replanState, pageUrl, step, noEffectCount, options);
   run.throwIfAborted();
   if (!verdict) return {};
-  if (verdict.action === "done") return { done: finalizeDone(run, state, verdict.hint || "aux_replan done") };
+  if (verdict.action === "done") {
+    const reason = verdict.hint || "aux_replan done";
+    const blocked = guardMutationDoneClaim(run, state, "aux_replan", reason, false);
+    if (blocked) return blocked;
+    return options.deferDone ? { candidateDone: { reason } } : { done: finalizeDone(run, state, reason) };
+  }
   if (verdict.action === "stop") return { done: run.finish(STUCK, verdict.hint || "aux_replan stop") };
   if (verdict.action === "vision_locate" && verdict.target) {
     return runDirectedVisionLocate(run, state, visCtx, verdict.target, verdict.fillText);
@@ -200,6 +240,7 @@ export async function runAuxReplanStep(
       visCtx,
       await inspectScreenWithAuxVision(run, state, "replan", verdict.hint, options),
       "replan",
+      options.deferDone,
     );
   }
   return {};
@@ -212,7 +253,7 @@ export async function runAuxVisualDoneCheck(
   visCtx: AuxVisualCtx,
   needsVisual: boolean,
   unseenCanvases: number,
-  options: AuxOptions = {},
+  options: AuxOptions & { deferDone?: boolean } = {},
 ): Promise<AuxVisualOutcome> {
   const eligible = unseenCanvases > 0 || (needsVisual && !state.reviewsScanned && !state.ordersScanned);
   if (!eligible) return {};
@@ -222,6 +263,7 @@ export async function runAuxVisualDoneCheck(
     visCtx,
     await inspectScreenWithAuxVision(run, state, "done_visual", undefined, options),
     "done_visual",
+    options.deferDone,
   );
 }
 
@@ -230,7 +272,7 @@ export async function runAuxVisualStuck(
   run: Attempt,
   state: AgentState,
   visCtx: AuxVisualCtx,
-  options: AuxOptions = {},
+  options: AuxOptions & { deferDone?: boolean } = {},
 ): Promise<AuxVisualOutcome> {
   if (stuckHintCount(run) >= 2) return {};
   return applyAuxVisualVerdict(
@@ -239,5 +281,6 @@ export async function runAuxVisualStuck(
     visCtx,
     await inspectScreenWithAuxVision(run, state, "stuck", undefined, options),
     "stuck",
+    options.deferDone,
   );
 }

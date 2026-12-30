@@ -7,29 +7,7 @@
 import * as check from "../check/index.ts";
 import type { CheckItemRecord, Page } from "../core/types.ts";
 import type { Attempt } from "./attempt.ts";
-import { finalizeDone } from "./attempt.ts";
-import { answerVisualQuestion } from "./auto-visual.ts";
-import { type AuxVisualCtx, runAuxVisualStuck } from "./aux-visual.ts";
-import { type AgentOptions, type AgentResult, CHECK_INCONCLUSIVE, STOP_CONDITION, STUCK } from "./outcomes.ts";
-import type { AgentState } from "./state.ts";
-
-/** Attempts Vision/Aux-Vision stuck recovery before returning STUCK. */
-export async function recoverFromStuck(
-  run: Attempt,
-  state: AgentState,
-  visCtx: AuxVisualCtx,
-  reason: string,
-): Promise<{ result?: AgentResult; beforePage?: Page; retry?: true }> {
-  const v = await visCtx.vision.recover(run, state, visCtx);
-  if (v?.result) return { result: v.result };
-  if (v?.beforePage) return { beforePage: v.beforePage, retry: true };
-  const av = await runAuxVisualStuck(run, state, visCtx);
-  if (av.done) return { result: av.done, beforePage: av.beforePage };
-  if (av.retry) return { beforePage: av.beforePage, retry: true };
-  const visualAns = await answerVisualQuestion(run, state, run.page);
-  if (visualAns) return { result: finalizeDone(run, state, "visual_goal_answer", { visual: visualAns }) };
-  return { result: run.finish(STUCK, reason) };
-}
+import { type AgentOptions, type AgentResult, CHECK_INCONCLUSIVE, STOP_CONDITION } from "./outcomes.ts";
 
 export interface StopIfOutcome {
   done?: AgentResult;

@@ -58,6 +58,12 @@ export class AgentState {
   visualIntent?: { needsVisual: boolean; visualQuestion: boolean };
   visualDoneRejects = 0;
   auxVisionCalls = 0;
+  /** Number of state-changing actions executed in this attempt (for mutation-goal completion invariant). */
+  mutationsExecuted = 0;
+  /** Times a read-only completion claim (aux_visual / aux_replan) was rejected for a mutation goal with 0 mutations. */
+  noMutationDoneRejects = 0;
+  /** Extracted/raw rows preserved from non-terminal section scans (such as orders) for Jev and DoResult. */
+  scannedSectionData?: string;
   readonly listCheckedUrls = new Set<string>();
   readonly cycles = new CycleMemory();
   /** Address and goal pairs already searched for the control the goal names. */

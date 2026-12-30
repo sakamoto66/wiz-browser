@@ -6,10 +6,9 @@ import { decideWithArbiter } from "./arbiter.ts";
 import { Attempt, needsValue, routeZonesIfLarge, throwIfAborted } from "./attempt.ts";
 import { detectVisualIntent } from "./auto-visual.ts";
 import { tryAuxNeedsValue } from "./aux-luna.ts";
-import { type AuxVisualOutcome, runAuxReplanStep } from "./aux-visual.ts";
 import { DeadEnd } from "./dead-end.ts";
 import { Decline } from "./decline.ts";
-import { runDoneGate } from "./done-gate.ts";
+import { recoverFromStuck, runDoneGate, runReplanWithGate } from "./done-gate.ts";
 import { type ExecuteChoice, noteDropped, noteRefused, runStepExecution } from "./execute.ts";
 import { buildAllUsableCandidates, selectBalancedCandidates } from "./facts/candidates.ts";
 import { actionSig, computeLastActionDiff } from "./facts/diff.ts";
@@ -32,7 +31,7 @@ import { pressAsAsked } from "./press-run.ts";
 import { refusal } from "./readonly.ts";
 import { runPrePerceptionScans } from "./scans.ts";
 import { AgentState } from "./state.ts";
-import { evaluateGlobalStopIf, recoverFromStuck } from "./stop-if.ts";
+import { evaluateGlobalStopIf } from "./stop-if.ts";
 import { ValueGuard } from "./value-guard.ts";
 import { VisionFallback } from "./vision-fallback.ts";
 
@@ -84,12 +83,8 @@ export async function runAgent(
   const execStep = (c: ExecuteChoice, sig: string, by: string) =>
     runStepExecution(run, state, c, sig, step, by, allValues, options);
   const visCtx = { vision, readOnly: ro, memory: options.memory, screenshots: options.screenshots };
-  const handleVis = (o: AuxVisualOutcome) => {
-    if (o.beforePage) prevPage = o.beforePage;
-    return o;
-  };
   const recoverStuck = async (reason: string): Promise<AgentResult | "retry"> => {
-    const out = await recoverFromStuck(run, state, visCtx, reason);
+    const out = await recoverFromStuck(run, state, visCtx, reason, options);
     if (out.beforePage) prevPage = out.beforePage;
     return out.retry ? "retry" : (out.result as AgentResult);
   };
@@ -152,41 +147,35 @@ export async function runAgent(
       const onAttemptedChoice = (c: ExecuteChoice) => {
         attemptedChoice = c;
       };
-      const fp = await runFastPathIfReady({
-        run,
-        state,
-        prevPage,
-        facts,
-        startUrl,
-        step,
-        separateJobs: () => asksSeparateJobs(policy, plan.goal, state),
-        refuse,
-        reobserve,
-        execStep,
-        onAttemptedChoice,
-      });
-      if (fp.done) return fp.done;
-      if (fp.handled) {
-        if (fp.page && fp.before) [run.page, prevPage] = [fp.page, fp.before];
-        continue;
-      }
+      const applyEarly = (r: { done?: AgentResult; handled?: boolean; page?: Page; before?: Page }) => {
+        if (r.handled && r.page && r.before) [run.page, prevPage] = [r.page, r.before];
+        return r.done ?? (r.handled ? "continue" : null);
+      };
+      const fp = applyEarly(
+        await runFastPathIfReady({
+          run,
+          state,
+          prevPage,
+          facts,
+          startUrl,
+          step,
+          separateJobs: () => asksSeparateJobs(policy, plan.goal, state),
+          refuse,
+          reobserve,
+          execStep,
+          onAttemptedChoice,
+        }),
+      );
+      if (fp === "continue") continue;
+      if (fp) return fp;
 
-      const pbStep = await runPlaybookStepIfReady({
-        run,
-        state,
-        options,
-        refuse,
-        reobserve,
-        execStep,
-        onAttemptedChoice,
-      });
-      if (pbStep.done) return pbStep.done;
-      if (pbStep.handled) {
-        if (pbStep.page && pbStep.before) [run.page, prevPage] = [pbStep.page, pbStep.before];
-        continue;
-      }
+      const pb = applyEarly(
+        await runPlaybookStepIfReady({ run, state, options, refuse, reobserve, execStep, onAttemptedChoice }),
+      );
+      if (pb === "continue") continue;
+      if (pb) return pb;
 
-      const scanOut = await runPrePerceptionScans(run, state, step, options.allowedDomains, refuse);
+      const scanOut = await runPrePerceptionScans(run, state, step, options, refuse);
       if (scanOut && "done" in scanOut) return scanOut.done;
       if (scanOut?.reobserve) {
         await reobserve();
@@ -198,9 +187,18 @@ export async function runAgent(
       run.flushCalls();
 
       const hintsBefore = run.tacticalHints.length;
-      const rep = handleVis(
-        await runAuxReplanStep(run, state, replanState, visCtx, pageUrl, step, state.noEffectCount),
-      );
+      const rep = await runReplanWithGate({
+        run,
+        state,
+        options,
+        replanState,
+        visCtx,
+        pageUrl,
+        step,
+        verifyRejections,
+      });
+      verifyRejections = rep.verifyRejections;
+      if (rep.beforePage) prevPage = rep.beforePage;
       if (run.tacticalHints.length > hintsBefore) auxTriedFields.clear();
       if (rep.done) return rep.done;
       if (rep.retry) continue;

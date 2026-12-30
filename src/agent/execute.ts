@@ -5,6 +5,7 @@ import { pageEvent, type Recorder, type ScreenshotAfter, safeUrl } from "../core
 import { type Action, type HistoryEntry, type Page, StalePage, type Value } from "../core/types.ts";
 import { dateShape } from "../core/value-shape.ts";
 import { validateUploadPath } from "../service/upload-path.ts";
+import { classifyActionRisk } from "./action-risk.ts";
 import type { Attempt } from "./attempt.ts";
 import { blurVerifyAfterFill } from "./blur-verify.ts";
 import { addedOffscreenText, computeLastActionDiff } from "./facts/diff.ts";
@@ -119,6 +120,7 @@ export async function execute(
   const sentMutation =
     MUTATING_ACTION_KINDS.has(String(action.kind ?? "")) && Boolean(await browser.sentRequest?.().catch(() => false));
   step.page_changed = !samePage(newPage, page) || sentMutation;
+  if (sentMutation) step.sent_request = true;
   recorder.event("step_result", {
     step: step.step,
     page_changed: step.page_changed,
@@ -270,6 +272,13 @@ export async function runStepExecution(
     state.noteFill(act, choice.text, pageUrl);
   } else if (act.kind === "click") state.noteClick(act, pageUrl);
   const rawDiff = computeLastActionDiff(before, nextPage);
+  const ranMutated =
+    Boolean(ran?.sent_request) ||
+    act.kind === "fill" ||
+    act.kind === "select" ||
+    act.kind === "upload" ||
+    (Boolean(ran?.page_changed) && classifyActionRisk(act) === 2);
+  if (ranMutated) state.mutationsExecuted += 1;
   const clickKey = `${pageUrl}|${sig}`;
   // Background POSTs (e.g. GraphQL) without visible DOM change must never be clicked a second time on the same URL.
   const silentMutationClick = act.kind === "click" && Boolean(ran?.page_changed) && !rawDiff.pageChanged;
