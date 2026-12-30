@@ -213,15 +213,20 @@ test("read (summary, elements --query, extract) and verify (DOM + Playbook regre
     ).out,
   );
   expect(saved.playbook.status).toBe("draft");
+  const written = readFileSync(saved.playbook.path, "utf8");
+  expect(written).toContain("text:Results for {city}");
+  expect(written).not.toContain("Sapporo");
   expect((await call(executePlaybook, { action: "approve", id: "demo/shop" })).code).toBe(OK);
 
-  const reg1 = await call(executeVerify, { playbook: "demo/shop" });
+  // The typed value is a param, in the final checkpoint as in the fill step.
+  const params = { city: "Sapporo" };
+  const reg1 = await call(executeVerify, { playbook: "demo/shop", params });
   expect(reg1.code).toBe(OK);
   expect(JSON.parse(reg1.out).overall).toBe("NO REGRESSION");
 
   // Change state so the saved expectation breaks -> NEW FAIL / REGRESSION
   await search("Tokyo", []);
-  const reg2 = await call(executeVerify, { playbook: "demo/shop", read_whole: true });
+  const reg2 = await call(executeVerify, { playbook: "demo/shop", params, read_whole: true });
   expect(reg2.code).toBe(CHECK_FAIL);
   const reg2Json = JSON.parse(reg2.out);
   expect(reg2Json.overall).toBe("REGRESSION");

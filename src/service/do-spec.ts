@@ -26,11 +26,37 @@ export const mergeValues = (existing: Value[], incoming: Value[]): Value[] => [
   ...new Map([...existing, ...incoming].map((v) => [v.label, v])).values(),
 ];
 
+function isPlainFinalCheckpoint(step: PlanStep): boolean {
+  return (
+    step.action === "checkpoint" &&
+    step.actor !== "human" &&
+    !step.id &&
+    !step.when?.length &&
+    !step.on_inconclusive &&
+    step.wait_ms === undefined &&
+    !step.next
+  );
+}
+
+/** Lifts only plain trailing checkpoints into `plan.checkpoints`; steps with control fields stay in `steps`. */
+function splitPlainFinalCheckpoints(all: PlanStep[]): { steps: PlanStep[]; finals: PlanStep[] } {
+  let end = all.length;
+  while (end > 0 && isPlainFinalCheckpoint(all[end - 1])) end -= 1;
+  return { steps: all.slice(0, end), finals: all.slice(end) };
+}
+
 export function compilePhases(phases: DoPhaseInput[]): { steps: PlanStep[]; stopIf: StopRule[] } {
   const steps: PlanStep[] = [];
   const stopIf: StopRule[] = [];
   for (let i = 0; i < phases.length; i += 1) {
     const phase = phases[i];
+    const raw = phase as unknown as Record<string, unknown>;
+    const deprecated = (["checks", "assert"] as const).filter((key) => key in raw);
+    if (deprecated.length) {
+      throw new CliExit(
+        `Phase #${i + 1}: \`${deprecated.join("`, `")}\` ${deprecated.length > 1 ? "were" : "was"} removed: pass \`checkpoints\` instead.`,
+      );
+    }
     const goal = phase.goal?.trim();
     if (!goal) throw new CliExit(`Phase #${i + 1} requires a non-empty \`goal\`.`);
     const waitMs = phase.wait_ms !== undefined ? parseWaitMs(phase.wait_ms) : undefined;
@@ -87,7 +113,10 @@ export function resolveSessionSpec(input: DoInput, matchedPb: Playbook | null, d
       if (!facts.includes(f)) facts.push(f);
     }
     // Final checkpoints are judged by code, not steps for Jev to follow.
-    for (const s of matchedPb.steps.slice(0, splitFinalCheckpoints(matchedPb.step_specs).steps.length || undefined)) {
+    const actionCount = matchedPb.step_specs.length
+      ? splitFinalCheckpoints(matchedPb.step_specs).steps.length
+      : matchedPb.steps.length;
+    for (const s of matchedPb.steps.slice(0, actionCount)) {
       const step = fillParams(s, params).trim();
       if (step && !notes.includes(step)) notes.push(step);
     }
@@ -126,8 +155,8 @@ export function resolveSessionSpec(input: DoInput, matchedPb: Playbook | null, d
   if (!goal) throw new CliExit("`goal` is required (or specify a playbook or `phases`).");
   for (const r of rawStopIf) validateChecks(r.when, { forbidModel: true });
   // A playbook's own conditions are strict once its steps run by themselves; prose steps leave Jev to get there.
-  // The checkpoints after a playbook's last action are its final conditions.
-  const split = matchedPb && steps ? splitFinalCheckpoints(steps) : null;
+  // Plain trailing checkpoints become final conditions; those with id/when/wait_ms/next stay in `steps`.
+  const split = matchedPb && steps ? splitPlainFinalCheckpoints(steps) : null;
   if (split?.finals.length) steps = split.steps.length ? split.steps : undefined;
   const structured = Boolean(steps?.length && steps.every((s) => s.action || s.actor === "human"));
   const fallbackOnFail = structured || playbookKind === "e2e" ? "stop" : "continue_work";

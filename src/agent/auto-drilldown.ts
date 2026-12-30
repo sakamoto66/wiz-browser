@@ -209,7 +209,7 @@ export async function runJevAutoDrilldown(
   allowedDomains?: string[] | null,
   _refuse?: ((a: Action) => string | null) | null,
   options: AgentOptions = {},
-): Promise<{ done: AgentResult } | null> {
+): Promise<{ done: AgentResult } | { reobserve: true } | null> {
   const { browser, policy, plan, recorder } = run;
   const pageUrl = String(run.page.url ?? "");
   const checkKey = drilldownCheckKey(pageUrl);
@@ -301,5 +301,5 @@ export async function runJevAutoDrilldown(
   const summary = `drilled down ${res.visited} of ${res.seen} detail page(s)`;
   run.pushNote("recovery", "AUTO_DRILLDOWN", summary);
   const done = await finishIfMet(run, state, options, summary, { drilldown: res });
-  return done ? { done } : null;
+  return done ? { done } : { reobserve: true };
 }

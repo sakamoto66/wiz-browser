@@ -4,9 +4,9 @@
  */
 
 import type { CheckItemRecord, CheckVerdict, OnFail, Page } from "../core/types.ts";
-import { isFinalizingClick } from "./action-risk.ts";
+import { classifyActionRisk } from "./action-risk.ts";
 import { type Attempt, finalizeDone } from "./attempt.ts";
-import { recordWarning } from "./checkpoint-warnings.ts";
+import { clearWarning, recordWarning } from "./checkpoint-warnings.ts";
 import { pendingHumanStep } from "./human-gate.ts";
 import { type AgentOptions, type AgentResult, CHECK_FAILED, CHECK_INCONCLUSIVE, NEEDS_HUMAN } from "./outcomes.ts";
 import { evaluateStepPredicates } from "./playbook-step-helpers.ts";
@@ -14,10 +14,12 @@ import type { AgentState } from "./state.ts";
 
 const MAX_FINAL_RETRIES = 2;
 
-/** True once this attempt pressed a control that looks like it commits (by its label, so some are missed). */
+/** True once this attempt executed a Tier 2 commit control or sent a mutating request. */
 function committed(run: Attempt): boolean {
   return run.history.some(
-    (h) => h.attempt === run.number && isFinalizingClick({ kind: h.kind, label: String(h.action ?? "") }),
+    (h) =>
+      (h.attempt ?? 1) === run.number &&
+      (h.sent_request === true || classifyActionRisk({ kind: h.kind, label: String(h.action ?? "") }) === 2),
   );
 }
 
@@ -56,7 +58,14 @@ export async function runFinalCheckpoints(
   rejections: number,
 ): Promise<FinalCheckpointResult> {
   const checkpoints = run.plan.checkpoints ?? [];
-  const passed: CheckItemRecord[] = [];
+  const itemsBuffer: CheckItemRecord[] = [];
+  const pendingWarnings: Array<{ key: string; verdict: CheckVerdict; message: string }> = [];
+  const passedKeys: string[] = [];
+  const commitBuffered = () => {
+    run.checkItems.push(...itemsBuffer);
+    for (const key of passedKeys) clearWarning(run.plan, key);
+    for (const w of pendingWarnings) recordWarning(run.plan, w.key, w.verdict, w.message);
+  };
   for (let i = 0; i < checkpoints.length; i += 1) {
     const { expect, on_fail, reason } = checkpoints[i];
     const res = await evaluateStepPredicates({
@@ -68,11 +77,16 @@ export async function runFinalCheckpoints(
       waitMs: run.plan.wait_ms,
     });
     run.throwIfAborted();
-    run.page = res.page as Page;
+    const nextPage = res.page as Page;
+    if (nextPage !== run.page) {
+      run.page = nextPage;
+      run.onChange(run.page);
+    }
     // A final condition is the playbook's, not a step's: regression records key it by the condition alone.
     const items = res.items.map(({ step_index: _index, ...item }) => item);
     if (res.verdict === "PASS") {
-      passed.push(...items);
+      itemsBuffer.push(...items);
+      passedKeys.push(`final:${i}`);
       continue;
     }
     const message = checkpointMessage(reason, res.failed);
@@ -80,15 +94,15 @@ export async function runFinalCheckpoints(
     if (action === "continue_work" && rejections < MAX_FINAL_RETRIES) {
       return { retry: message, rejections: rejections + 1 };
     }
-    run.checkItems.push(...items);
+    itemsBuffer.push(...items);
     if (action === "warn") {
-      recordWarning(run.plan, `final:${i}`, res.verdict, message);
+      pendingWarnings.push({ key: `final:${i}`, verdict: res.verdict, message });
       continue;
     }
-    run.checkItems.push(...passed);
+    commitBuffered();
     return { done: finishUnmet(run, action, res.verdict, message), rejections };
   }
-  run.checkItems.push(...passed);
+  commitBuffered();
   return { rejections };
 }
 
@@ -104,10 +118,10 @@ export async function finishIfMet(
   extra: Partial<AgentResult> = {},
 ): Promise<AgentResult | null> {
   if (run.plan.checkpoints?.length && !pendingHumanStep(run.plan)) {
-    const final = await runFinalCheckpoints(run, options, state.finishRejections);
+    const final = await runFinalCheckpoints(run, options, state.verifyRejections);
     if (final.done) return final.done;
     if (final.retry) {
-      state.finishRejections = final.rejections;
+      state.verifyRejections = final.rejections;
       run.tacticalHints.push(`Verification rejected premature completion: ${final.retry}`);
       run.pushNote("verify", "CHECKPOINT", final.retry);
       return null;

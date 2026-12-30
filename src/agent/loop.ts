@@ -72,7 +72,7 @@ export async function runAgent(
   const [vision, ro, valueGuard] = [new VisionFallback(), options.readOnly ?? null, new ValueGuard()];
   const [allValues, startUrl] = [[...(plan.values ?? []), ...(plan.files ?? [])], String(initialPage.url ?? "")];
   const refuse = ro ? (a: Action) => refusal(a, ro) : null;
-  let [prevPage, verifyRejections, step] = [null as Page | null, 0, 0];
+  let [prevPage, step] = [null as Page | null, 0];
 
   const reobserve = async () => {
     prevPage = run.page;
@@ -196,9 +196,7 @@ export async function runAgent(
         visCtx,
         pageUrl,
         step,
-        verifyRejections,
       });
-      verifyRejections = rep.verifyRejections;
       if (rep.beforePage) prevPage = rep.beforePage;
       if (run.tacticalHints.length > hintsBefore) auxTriedFields.clear();
       if (rep.done) return rep.done;
@@ -257,9 +255,7 @@ export async function runAgent(
           needsVisual: visualIntent.needsVisual,
           unseenCanvases: facts.unseenCanvases,
           reason: decision.reason,
-          verifyRejections,
         });
-        verifyRejections = doneOut.verifyRejections;
         if (doneOut.beforePage) prevPage = doneOut.beforePage;
         if (doneOut.done) return doneOut.done;
         if (doneOut.retry) continue;

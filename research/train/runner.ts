@@ -274,7 +274,8 @@ export async function trainOneTask(
         attempts.push(check);
         lastAttempt = check;
         // verify() can pass although the Playbook's own checkpoint stops the run: that one is not learnt.
-        if (endedOnUnmetCheckpoint(check.sessions)) validationError = "checkpoint_unmet";
+        const validationLogs = check.sessions ?? source.logs(job, check.home, check.outDir).map((log) => ({ log }));
+        if (endedOnUnmetCheckpoint(validationLogs)) validationError = "checkpoint_unmet";
         validated = check.verdict === "ok" && !validationError;
       } catch (error) {
         // A validation run that fails to start must not leave an unvalidated playbook behind or stop the batch.

@@ -138,7 +138,7 @@ wiz-browser における「条件に基づく検証・停止・分岐」およ�
 
 - 既定は、途中の `checkpoint` ステップと `phases` が `stop`。`browser_do(checkpoints)` の最後の条件は `continue_work`。構造化 Playbook と `e2e` の最後の条件は `stop`。
 - 確定ボタン（`src/agent/action-risk.ts` の名前による分類）を押した後と `e2e` では、`continue_work` は `stop` になる。`e2e` の Playbook に `continue_work` は書けない。
-- 末尾に並ぶ `checkpoint` ステップが Playbook の最後の条件になる。Jev に渡す手順には含めない。
+- 末尾に並ぶ `checkpoint` ステップが Playbook の最後の条件になる。Jev に渡す手順には含めない。ただし `id`・`when`・`on_inconclusive`・`wait_ms`・`next` を持つステップは手順に残し、その順番で判定する。判定されないまま終わった実行は、完了は未確認とする。
 
 ### 1反復の評価順序
 

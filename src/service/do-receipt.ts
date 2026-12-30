@@ -189,6 +189,15 @@ export function computeVerified(items: CheckItemResult[]): boolean | null {
   return true;
 }
 
+/**
+ * True when a checkpoint step after the last action was judged. `when`, a jump, or a finish outside the steps can
+ * pass it by.
+ */
+export function judgedFinalStep(steps: { action?: string }[], checkItems?: CheckItemResult[]): boolean {
+  const first = splitFinalCheckpoints(steps).steps.length;
+  return Boolean(checkItems?.some((i) => i.step_index !== undefined && i.step_index >= first));
+}
+
 /** Computes Playbook execution stats and applies Compact Receipt + E2E regression tracking to `DoResult`. */
 export function applyPlaybookReceipt(params: {
   result: DoResult;
@@ -230,7 +239,7 @@ export function applyPlaybookReceipt(params: {
 
   const checksOk = !checkItems?.length || checkItems.every((i) => i.verdict === "PASS");
   if (result.status === "done" && checksOk) {
-    if (!state.plan?.checkpoints?.length) {
+    if (!state.plan?.checkpoints?.length && !judgedFinalStep(playbook.step_specs, checkItems)) {
       const why = playbook.no_checkpoint_reason ? `: ${playbook.no_checkpoint_reason}` : "";
       result.unconfirmed = `Completion was not checked (no final checkpoint)${why}`;
     }

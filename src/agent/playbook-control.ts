@@ -4,6 +4,7 @@
  * new-tab switching before post-checks, and human-step post-check re-pausing.
  */
 
+import { masker } from "../core/mask.ts";
 import type { Action, CheckItemRecord, Page, Plan, PlanStep } from "../core/types.ts";
 import type { Attempt } from "./attempt.ts";
 import { checkpointMessage, effectiveOnFail, finishUnmet } from "./checkpoint.ts";
@@ -140,7 +141,14 @@ export async function runControlStep(
   });
   run.throwIfAborted();
   run.page = chk.page;
-  const ev = { attempt: run.number, step: cursor, step_id: step.id ?? null, verdict: chk.verdict, expect: step.expect };
+  const mask = masker(run.plan.values ?? []);
+  const ev = {
+    attempt: run.number,
+    step: cursor,
+    step_id: step.id ?? null,
+    verdict: chk.verdict,
+    expect: step.expect?.map(mask),
+  };
   run.recorder.event("checkpoint", ev);
   if (chk.verdict !== "PASS") {
     const message = checkpointMessage(step.reason, chk.failed, step.what);

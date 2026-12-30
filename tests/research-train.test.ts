@@ -624,6 +624,67 @@ describe("research/train-playbooks.ts", () => {
     expect(summary.ng).toBe(0);
   });
 
+  it("rejects WebArena validation runs whose wiz-browser.jsonl ended on an unmet checkpoint", async () => {
+    const out = tmpPath();
+    const pbOut = tmpPath();
+    const base = fakeDeps(() => ({}));
+    let calls = 0;
+    const deps: Deps = {
+      ...base.deps,
+      webarenaIds: () => [201],
+      webarenaTaskSites: () => ["shopping"],
+      webarenaTask: (id) => ({
+        intent: `Find item ${id}`,
+        startUrls: ["http://localhost:7770/"],
+        dataset: "/nonexistent/dataset.json",
+        config: null,
+        responseFile: "agent_response.json",
+      }),
+      webarena(args) {
+        const outDir = args[args.indexOf("--output-dir") + 1];
+        const id = args[args.indexOf("--task-ids") + 1];
+        write(join(outDir, id, "eval_result.json"), { task_id: Number(id), status: "success", score: 1 });
+        return "eval ok";
+      },
+      async acpx(args, run) {
+        const res = await base.deps.acpx(args, run);
+        if (!args.includes("--mcp-config")) return res;
+        calls += 1;
+        const id = run.env.WIZ_BROWSER_WEBARENA_TASK;
+        const waOut = run.env.WIZ_BROWSER_WEBARENA_OUT;
+        write(
+          join(waOut, id, "wiz-browser.jsonl"),
+          { type: "run_start", goal: `Task ${id}`, url: "http://localhost:7770/" },
+          {
+            type: "step",
+            step: 1,
+            attempt: 1,
+            kind: "click",
+            action: "Search",
+            url: "http://localhost:7770/",
+            page_changed: true,
+          },
+          calls === 1
+            ? { type: "host_reply", attempt: 1, outcome: "GOAL_REPORTED", detail: "done" }
+            : { type: "host_reply", attempt: 1, outcome: "CHECK_FAILED", detail: "checkpoint failed: text:Found" },
+          { type: "run_end", status: "done" },
+        );
+        return res;
+      },
+    };
+
+    await trainPlaybooks(["--webarena", "201", "--out", out, "--playbooks-out", pbOut, "--model", "m"], deps);
+    const [row] = readEvents(join(out, "train-results.jsonl"));
+    expect(row).toMatchObject({
+      task: "webarena_201",
+      outcome: "failed",
+      validated: false,
+      skipped_playbook: "validation_failed",
+      validation_error: "checkpoint_unmet",
+    });
+    expect(existsSync(join(pbOut, "shopping", "webarena_201.toml"))).toBe(false);
+  });
+
   it("summarizes resumed train-results.jsonl starts without double-counting (both home-keyed and legacy rows)", () => {
     const regFile = join(tmpPath(), "batches.db");
     const out = tmpPath();
