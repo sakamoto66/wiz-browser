@@ -1,13 +1,15 @@
 /** Per-task training runner: Attempt 1, oracle retries, Stage 2 facts extraction, and Playbook distillation. */
 
 import { randomUUID } from "node:crypto";
-import { appendFileSync, mkdirSync } from "node:fs";
+import { appendFileSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { totalUsage } from "../batch/acpx.ts";
+import { cleanCommit } from "../batch/commit.ts";
 import { cleanLeftSessions } from "../batch/local/run-one.ts";
 import { leaseWeb, runTask } from "../batch/local/runner.ts";
 import { trySessions } from "../batch/sessions.ts";
 import { sourceFor } from "../batch/tasks/index.ts";
-import type { AgentAdapter, Deps, Job, Json, TaskSource } from "../batch/types.ts";
+import type { AgentAdapter, Deps, Job, Json, TaskSource, UsageCounts } from "../batch/types.ts";
 import {
   distillAndSavePlaybook,
   type ManifestEntry,
@@ -42,6 +44,10 @@ async function runAttempt(
   const outDir = job.kind === "webarena" ? join(options.out, `attempt${attempt}`) : options.out;
   const home = join(options.out, "homes", `attempt${attempt}-${job.task}-${randomUUID().slice(0, 8)}`);
   const acpxLog = join(options.out, "acpx", `attempt${attempt}-${job.task}.ndjson`);
+  if (job.kind === "webarena") {
+    // Clear any partial files left by an earlier interrupted run before writing a fresh attempt.
+    rmSync(join(outDir, String((job.data as { id: number }).id)), { recursive: true, force: true });
+  }
   mkdirSync(outDir, { recursive: true });
   onStart?.(home);
   const web = await leaseWeb(job, source, deps);
@@ -78,6 +84,12 @@ function attemptSummary(attempt: AttemptResult) {
   };
 }
 
+function sumUsages(items: Array<UsageCounts | null | undefined>): UsageCounts | null {
+  const valid = items.filter((u): u is UsageCounts => Boolean(u && Object.keys(u).length > 0));
+  if (valid.length === 0) return null;
+  return totalUsage(valid.map((usage) => ({ usage })));
+}
+
 export interface TrainOneContext {
   options: TrainOptions;
   adapter: AgentAdapter;
@@ -89,6 +101,7 @@ export interface TrainOneContext {
   counts: { first_ok: number; oracle_ok: number; failed: number };
   onStart: (home: string) => void;
   onFinish: () => void;
+  onSaved: () => void;
 }
 
 /** Runs one task through Attempt 1, optional oracle retries, Stage 2 facts, distillation, and JSONL recording. */
@@ -98,7 +111,22 @@ export async function trainOneTask(
   isExclusive: boolean,
   ctx: TrainOneContext,
 ): Promise<void> {
-  const { options, adapter, deps, commit, resultsFile, firstOfKind, manifestEntries, counts, onStart, onFinish } = ctx;
+  const {
+    options,
+    adapter,
+    deps,
+    commit,
+    resultsFile,
+    firstOfKind,
+    manifestEntries,
+    counts,
+    onStart,
+    onFinish,
+    onSaved,
+  } = ctx;
+  if (cleanCommit(deps, false) !== commit) {
+    throw new Error(`HEAD moved from ${commit} during training. Stopped.`);
+  }
   const source = sourceFor(job.kind);
   const first = !firstOfKind.has(job.kind);
   firstOfKind.add(job.kind);
@@ -125,14 +153,17 @@ export async function trainOneTask(
   let lastAttempt = attempt1;
   let facts: string[] = [];
   let factsError: string | undefined;
+  let factsLogPath: string | undefined;
+  let factsUsage: UsageCounts | null | undefined;
 
-  for (let attempt = 2; !winner && attempt <= 1 + options.maxOracleRetries; attempt++) {
+  for (let attempt = 2; !winner && lastAttempt.verdict === "ng" && attempt <= 1 + options.maxOracleRetries; attempt++) {
     if (!source.oracle) break;
-    const hint = source.oracle(job, lastAttempt.outDir, lastAttempt.row, deps);
+    const prevFailed = lastAttempt;
+    const hint = source.oracle(job, prevFailed.outDir, prevFailed.row, deps);
     source.beforeRun?.(
       job,
       {
-        parallel: 1,
+        parallel: options.parallel,
         serial: isSerial,
         exclusive: isExclusive,
         firstOfKind: false,
@@ -152,8 +183,16 @@ export async function trainOneTask(
       winner = retried;
       outcome = "oracle_ok";
       if (options.factsEnabled) {
-        const a1Log = selectAttemptLog(attempt1.row, attempt1.sessions);
-        const a2Log = selectSuccessLog(retried.row, retried.sessions);
+        const failedLog = selectAttemptLog(
+          prevFailed.row,
+          prevFailed.sessions,
+          source.logs(job, prevFailed.home, prevFailed.outDir),
+        );
+        const successLog = selectSuccessLog(
+          retried.row,
+          retried.sessions,
+          source.logs(job, retried.home, retried.outDir),
+        );
         const goal =
           source.goal?.(job) ??
           source.prompt(
@@ -161,18 +200,20 @@ export async function trainOneTask(
             retried.outDir,
             source.env(job, { model: options.model, full: options.full, out: retried.outDir }),
           );
+        factsLogPath = join(options.out, "acpx", `facts-${job.task}.ndjson`);
         const extracted = await extractFacts({
           adapter,
           model: options.model,
           deps,
           goal,
           failureSummary: hint.failureSummary,
-          attempt1Steps: peekDistilledSteps(targetId, a1Log),
-          attempt2Steps: peekDistilledSteps(targetId, a2Log),
-          logPath: join(options.out, "acpx", `facts-${job.task}.ndjson`),
+          attempt1Steps: peekDistilledSteps(targetId, failedLog),
+          attempt2Steps: peekDistilledSteps(targetId, successLog),
+          logPath: factsLogPath,
         });
         facts = extracted.facts;
         factsError = extracted.error;
+        factsUsage = extracted.usage;
       }
     }
   }
@@ -181,17 +222,20 @@ export async function trainOneTask(
     playbook_id: string | null;
     playbook_path: string | null;
     skipped_playbook?: string;
+    distill_error?: string;
     distill_summary?: unknown;
   } = { playbook_id: null, playbook_path: null };
 
   if (winner) {
-    const successLog = selectSuccessLog(winner.row, winner.sessions);
+    const successLog = selectSuccessLog(winner.row, winner.sessions, source.logs(job, winner.home, winner.outDir));
+    const taskEnv = source.env(job, { model: options.model, full: options.full, out: winner.outDir });
     const distilled = distillAndSavePlaybook({
       job,
       sites,
       logPath: successLog,
       playbooksOut: options.playbooksOut,
       facts,
+      webarenaConfigPath: taskEnv.WEBARENA_CONFIG ?? null,
     });
     if (distilled.saved) {
       savedInfo = {
@@ -210,6 +254,7 @@ export async function trainOneTask(
         playbook_id: null,
         playbook_path: null,
         skipped_playbook: distilled.skippedReason,
+        ...(distilled.error ? { distill_error: distilled.error } : {}),
         ...(distilled.summary ? { distill_summary: distilled.summary } : {}),
       };
     }
@@ -222,14 +267,18 @@ export async function trainOneTask(
     commit,
     agent: options.agent,
     model: options.model,
+    facts_enabled: options.factsEnabled,
     outcome,
+    home: lastAttempt.home,
     attempts: attempts.map(attemptSummary),
     ...savedInfo,
     facts_count: facts.length,
+    ...(factsLogPath ? { facts_log: factsLogPath } : {}),
     ...(factsError ? { facts_error: factsError } : {}),
-    usage: winner?.row.usage ?? attempt1.row.usage ?? null,
+    usage: sumUsages([...attempts.map((a) => a.row.usage as UsageCounts | null | undefined), factsUsage]),
   };
   appendFileSync(resultsFile, `${JSON.stringify(record)}\n`);
+  onSaved();
   onFinish();
   deps.out(
     `  ${job.task} outcome=${outcome} playbook=${savedInfo.playbook_id ?? savedInfo.skipped_playbook ?? "none"} facts=${facts.length}`,

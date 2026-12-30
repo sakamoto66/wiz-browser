@@ -271,7 +271,7 @@ guard の実装:
 
 ```bash
 node research/train-playbooks.ts --tasks hotel_filter,date_format --out runs/train-exp1 \
-  [--playbooks-out research/playbooks] [--agent claude|codex|agy|opencode|pi] [--model MODEL] \
+  [--playbooks-out research/playbooks] [--agent claude|codex|agy|opencode|pi] [--model MODEL] [--full] \
   [--max-oracle-retries 1] [--facts on|off] [--parallel N | --max-parallel N] [--serial ...] [--reset-serial]
 ```
 

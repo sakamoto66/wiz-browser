@@ -218,6 +218,7 @@ export async function runTask(
         playbooks: options.playbooks,
         job,
         base,
+        webarenaConfigPath: run.WEBARENA_CONFIG ?? null,
       });
     }
     const launch = adapter.launch(deps);

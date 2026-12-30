@@ -39,16 +39,18 @@ export function readTrainOptions(argv: string[], deps: Deps) {
   const specs = [...split(values.tasks), ...split(values.webarena).map((id) => `webarena/${id}`)];
   if (specs.length === 0 || !values.out) throw new Error(USAGE);
   if (adapter.defaultModel !== null && !model) throw new Error(USAGE);
-  const maxOracleRetries = Number(values["max-oracle-retries"]);
+  const rawRetries = values["max-oracle-retries"].trim();
+  const maxOracleRetries = /^\d+$/.test(rawRetries) ? Number(rawRetries) : Number.NaN;
   if (!Number.isInteger(maxOracleRetries) || maxOracleRetries < 0) throw new Error(USAGE);
   if (values.facts !== "on" && values.facts !== "off") throw new Error(USAGE);
   const explicitParallel = values.parallel !== undefined;
   if (explicitParallel && values["max-parallel"] !== undefined) {
     throw new Error("--max-parallel cannot be combined with --parallel");
   }
-  const asked = explicitParallel ? Number(values.parallel) : MAX_RUNNING;
+  const parsePosInt = (raw: string) => (/^\d+$/.test(raw.trim()) ? Number(raw.trim()) : Number.NaN);
+  const asked = explicitParallel ? parsePosInt(values.parallel as string) : MAX_RUNNING;
   const askedMax =
-    values["max-parallel"] === undefined ? Math.max(MAX_RUNNING, physicalCores()) : Number(values["max-parallel"]);
+    values["max-parallel"] === undefined ? Math.max(MAX_RUNNING, physicalCores()) : parsePosInt(values["max-parallel"]);
   if (!Number.isInteger(asked) || asked < 1 || !Number.isInteger(askedMax) || askedMax < 1) throw new Error(USAGE);
   const autoParallel = !explicitParallel;
   const parallel = autoParallel ? Math.min(asked, askedMax) : asked;

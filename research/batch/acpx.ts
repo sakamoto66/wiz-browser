@@ -239,10 +239,9 @@ export function carried(rel: string, playbooks: boolean): boolean {
     // Worktrees of the checkout, not the checkout itself.
     if (part === ".claude" && next === "worktrees") return false;
     if (part !== ".wiz-browser") continue;
-    // Site memory recorded in the checkout must not reach a run: each run starts from its arm's memory.
-    if (next === "memory" || next === "playbooks-state") return false;
-    // Approved playbooks reach a run only when the batch asks for them; off is the default.
-    if (next === "playbooks" && !playbooks) return false;
+    // Project-local memory, playbook state, and playbooks never enter a run's working directory:
+    // each run starts with its own isolated home (and receives playbooks only via home/playbooks/).
+    if (next === "memory" || next === "playbooks-state" || next === "playbooks") return false;
   }
   return true;
 }

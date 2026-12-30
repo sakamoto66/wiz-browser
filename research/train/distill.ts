@@ -46,45 +46,73 @@ export function playbookIdFor(job: Job, sites: string[] = []): string {
   return validatePlaybookId(`research/${job.task}`);
 }
 
-/** Selects the last verified session log for multi-session runs, falling back to `row.log`. */
-export function selectSuccessLog(row: Json, sessions?: Session[] | null): string | null {
+/** Selects the last verified session log for multi-session runs, falling back to `row.log` or known log paths. */
+export function selectSuccessLog(row: Json, sessions?: Session[] | null, fallbackLogs: string[] = []): string | null {
   if (Array.isArray(sessions) && sessions.length > 0) {
     const passed = sessions.filter((one) => one.run_end && one.verified === true && one.log);
     if (passed.length > 0) return passed[passed.length - 1].log;
   }
-  return typeof row?.log === "string" && row.log ? row.log : null;
+  if (typeof row?.log === "string" && row.log) return row.log;
+  return fallbackLogs.find((path) => existsSync(path)) ?? null;
 }
 
 /** Selects the best available log for any attempt (including failed attempts without `run_end`). */
-export function selectAttemptLog(row: Json, sessions?: Session[] | null): string | null {
+export function selectAttemptLog(row: Json, sessions?: Session[] | null, fallbackLogs: string[] = []): string | null {
   const fromRow = selectSuccessLog(row, sessions);
   if (fromRow) return fromRow;
   if (Array.isArray(sessions) && sessions.length > 0) {
     const withLog = sessions.filter((one) => Boolean(one.log));
     if (withLog.length > 0) return withLog[withLog.length - 1].log;
   }
-  return null;
+  return fallbackLogs.find((path) => existsSync(path)) ?? null;
+}
+
+function loopbackVariants(base: string): string[] {
+  const out = [base];
+  try {
+    const parsed = new URL(base);
+    if (parsed.hostname === "localhost") {
+      parsed.hostname = "127.0.0.1";
+      out.push(parsed.toString().replace(/\/+$/, ""));
+    } else if (parsed.hostname === "127.0.0.1") {
+      parsed.hostname = "localhost";
+      out.push(parsed.toString().replace(/\/+$/, ""));
+    }
+  } catch {
+    // Ignore non-URL strings.
+  }
+  return out;
 }
 
 function normalizeWebArenaStartUrl(
   rawStartUrl: string,
   config: WebArenaConfig | null,
+  configPath?: string | null,
 ): { startUrl: string; domains: string[] } {
   const trimmed = rawStartUrl.trim();
   if (!trimmed) return { startUrl: "", domains: [] };
-  const cfg = config ?? loadConfig(null).config;
+  const cfg = config ?? loadConfig(configPath ?? null).config;
   const pairs: { base: string; placeholder: string }[] = [];
+  const addPair = (rawBase: string, placeholder: string) => {
+    const clean = rawBase.replace(/\/+$/, "");
+    if (!clean) return;
+    for (const variant of loopbackVariants(clean)) {
+      pairs.push({ base: variant, placeholder });
+    }
+  };
   for (const site of SITES) {
     const env = cfg.environments[site.id];
-    for (const u of env?.urls ?? []) {
-      const clean = u.replace(/\/+$/, "");
-      if (clean) pairs.push({ base: clean, placeholder: site.placeholder });
-    }
-    pairs.push({ base: site.defaultUrl.replace(/\/+$/, ""), placeholder: site.placeholder });
+    for (const u of env?.urls ?? []) addPair(u, site.placeholder);
+    addPair(site.defaultUrl, site.placeholder);
   }
   pairs.sort((a, b) => b.base.length - a.base.length);
   for (const { base, placeholder } of pairs) {
-    if (trimmed === base || trimmed.startsWith(`${base}/`) || trimmed.startsWith(`${base}?`)) {
+    if (
+      trimmed === base ||
+      trimmed.startsWith(`${base}/`) ||
+      trimmed.startsWith(`${base}?`) ||
+      trimmed.startsWith(`${base}#`)
+    ) {
       return { startUrl: `${placeholder}${trimmed.slice(base.length)}`, domains: [] };
     }
   }
@@ -96,7 +124,7 @@ export function normalizeTrainedStartUrl(
   kind: string,
   rawStartUrl: string,
   existingDomains: string[],
-  options: { webarenaConfig?: WebArenaConfig | null; root?: string } = {},
+  options: { webarenaConfig?: WebArenaConfig | null; webarenaConfigPath?: string | null; root?: string } = {},
 ): { startUrl: string; domains: string[] } {
   if (kind === "research") {
     const rel = normalizeLocalRelativePath(rawStartUrl, options.root ?? process.cwd());
@@ -104,7 +132,7 @@ export function normalizeTrainedStartUrl(
     return { startUrl: rawStartUrl, domains: existingDomains };
   }
   if (kind === "webarena") {
-    return normalizeWebArenaStartUrl(rawStartUrl, options.webarenaConfig ?? null);
+    return normalizeWebArenaStartUrl(rawStartUrl, options.webarenaConfig ?? null, options.webarenaConfigPath);
   }
   return { startUrl: rawStartUrl, domains: existingDomains };
 }
@@ -113,15 +141,27 @@ function sha256Hex(content: string | Buffer): string {
   return createHash("sha256").update(content).digest("hex");
 }
 
-/** Drops `assert` steps and per-step `checks` so trained Playbooks carry only reusable browser operations. */
+const AUTO_CHECK_ID = /^check_\d+$/;
+
+/** Drops `assert` steps, per-step `checks`, and orphaned `check_N` ids so trained Playbooks hold reusable actions. */
 function stripTrainedStepChecks(stepSpecs: PlaybookStep[]): PlaybookStep[] {
   const cleaned: PlaybookStep[] = [];
   for (const step of stepSpecs) {
     if (step.action === "assert") continue;
-    const { checks: _checks, ...rest } = step;
-    cleaned.push(rest);
+    const { checks: _checks, id, ...rest } = step;
+    cleaned.push(id && !AUTO_CHECK_ID.test(id) ? { id, ...rest } : rest);
   }
   return cleaned;
+}
+
+/** Produces a PII/placeholder-free Playbook title, falling back to the playbook `id`. */
+function safePlaybookTitle(id: string, rawTitle: string | undefined): string {
+  const clean = String(rawTitle ?? "")
+    .replace(/\s+/g, " ")
+    .replace(/[{}]/g, "")
+    .trim();
+  if (!clean || clean.length > 120 || /@|https?:|\d{5,}/.test(clean)) return id;
+  return clean;
 }
 
 /** Extracts step summaries from a log without failing when the log is absent or empty. */
@@ -161,6 +201,7 @@ export function distillAndSavePlaybook(options: {
   playbooksOut: string;
   facts?: string[];
   webarenaConfig?: WebArenaConfig | null;
+  webarenaConfigPath?: string | null;
   root?: string;
 }): DistillSaveResult {
   const id = playbookIdFor(options.job, options.sites);
@@ -184,10 +225,12 @@ export function distillAndSavePlaybook(options: {
   }
   const normalized = normalizeTrainedStartUrl(options.job.kind, distilled.spec.start_url, distilled.spec.domains, {
     webarenaConfig: options.webarenaConfig,
+    webarenaConfigPath: options.webarenaConfigPath,
     root: options.root,
   });
   const spec: PlaybookSpec = {
     ...distilled.spec,
+    title: safePlaybookTitle(id, distilled.spec.title),
     status: "approved",
     start_url: normalized.startUrl,
     domains: normalized.domains,
@@ -230,7 +273,7 @@ export function distillAndSavePlaybook(options: {
   };
 }
 
-/** Merges new training outcomes into `playbooksOut/manifest.json` without erasing untouched or failed entries. */
+/** Merges new training outcomes into `playbooksOut/manifest.json` while keeping `counts` consistent with `playbooks`. */
 export function mergeManifest(
   playbooksOut: string,
   update: {
@@ -238,7 +281,7 @@ export function mergeManifest(
     agent: string;
     model: string | null;
     factsEnabled: boolean;
-    counts: { first_ok: number; oracle_ok: number; failed: number };
+    failedCount: number;
     entries: Record<string, ManifestEntry>;
   },
 ): TrainManifest {
@@ -259,12 +302,18 @@ export function mergeManifest(
   for (const key of Object.keys(merged).sort()) {
     mergedEntries[key] = merged[key];
   }
+  let firstOk = 0;
+  let oracleOk = 0;
+  for (const entry of Object.values(mergedEntries)) {
+    if (entry.outcome === "first_ok") firstOk += 1;
+    else if (entry.outcome === "oracle_ok") oracleOk += 1;
+  }
   const manifest: TrainManifest = {
     commit: update.commit,
     agent: update.agent,
     model: update.model,
     facts_enabled: update.factsEnabled,
-    counts: update.counts,
+    counts: { first_ok: firstOk, oracle_ok: oracleOk, failed: update.failedCount },
     playbooks: mergedEntries,
   };
   mkdirSync(playbooksOut, { recursive: true });

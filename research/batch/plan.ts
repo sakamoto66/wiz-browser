@@ -39,18 +39,18 @@ export function checkResults(
       `${results} has a run of agent ${otherAgent.agent ?? DEFAULT_AGENT}, not ${agent}. Use a new --out.`,
     );
   }
-  // Rows written before --playbooks existed carry no arm; only recorded arms must not mix.
-  const otherPlaybooks = existing.find((row) => row.playbooks !== undefined && row.playbooks !== playbooksArm);
+  // Rows written before --playbooks existed ran with playbooks off; never mix them with --playbooks on|DIR.
+  const otherPlaybooks = existing.find((row) => (row.playbooks ?? "off") !== playbooksArm);
   if (otherPlaybooks) {
     throw new Error(
-      `${results} has a run of playbooks arm ${otherPlaybooks.playbooks}, not ${playbooksArm}. Use a new --out.`,
+      `${results} has a run of playbooks arm ${otherPlaybooks.playbooks ?? "off"}, not ${playbooksArm}. Use a new --out.`,
     );
   }
   if (playbooksHash !== undefined) {
-    const otherHash = existing.find((row) => row.playbooks_hash !== undefined && row.playbooks_hash !== playbooksHash);
+    const otherHash = existing.find((row) => row.playbooks_hash !== playbooksHash);
     if (otherHash) {
       throw new Error(
-        `${results} has a run of playbooks hash ${otherHash.playbooks_hash}, not ${playbooksHash}. Use a new --out.`,
+        `${results} has a run of playbooks hash ${otherHash.playbooks_hash ?? "none"}, not ${playbooksHash}. Use a new --out.`,
       );
     }
   }

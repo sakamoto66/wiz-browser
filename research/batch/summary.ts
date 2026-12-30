@@ -51,9 +51,25 @@ function cleanOf(run: RunRecord, row: Json): boolean | null {
   return runCleanOf(row);
 }
 
+function trainResultOf(row: Json): Result {
+  if (!row) return "pending";
+  if (row.outcome === "first_ok" || row.outcome === "oracle_ok") return "ok";
+  if (row.outcome === "failed") return "ng";
+  return "pending";
+}
+
 const outcomesOf = (batch: BatchRecord): Outcome[] => {
-  const lines = new Map<string, Json>(jsonLines(join(batch.out, "results.jsonl")).map((row) => [row.home, row]));
   const host = `${batch.agent}/${batch.model ?? "-"}`;
+  const resultsPath = join(batch.out, "results.jsonl");
+  const trainPath = join(batch.out, "train-results.jsonl");
+  if (!existsSync(resultsPath) && existsSync(trainPath)) {
+    const byTask = new Map<string, Json>(jsonLines(trainPath).map((row) => [String(row.task), row]));
+    return batch.runs.map((run) => {
+      const row = byTask.get(run.task) ?? null;
+      return { run, host, row, result: trainResultOf(row), clean: null };
+    });
+  }
+  const lines = new Map<string, Json>(jsonLines(resultsPath).map((row) => [row.home, row]));
   return batch.runs.map((run) => {
     const row = (run.home && lines.get(run.home)) || null;
     return { run, host, row, result: resultOf(batch.out, run, row), clean: cleanOf(run, row) };
@@ -88,7 +104,10 @@ export function summarize(...starts: BatchRecord[]): Summary {
     cleanChecked: cleanChecked.length,
     cleanUnchecked: outcomes.filter((one) => one.row && one.run.kind !== "webarena" && one.clean === null).length,
     missing: starts.some(
-      (batch) => batch.runs.some((run) => run.state === "done") && !existsSync(join(batch.out, "results.jsonl")),
+      (batch) =>
+        batch.runs.some((run) => run.state === "done") &&
+        !existsSync(join(batch.out, "results.jsonl")) &&
+        !existsSync(join(batch.out, "train-results.jsonl")),
     ),
   };
 }

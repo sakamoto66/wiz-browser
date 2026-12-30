@@ -13,6 +13,7 @@ import { CliExit, OK } from "../src/commands/context.ts";
 import { WizBrowserError } from "../src/core/errors.ts";
 import type { McpToolHooks } from "../src/mcp/tools.ts";
 import { DEFAULT_ID } from "../src/storage/session-paths.ts";
+import { RESEARCH_DISABLED_TOOLS, RESEARCH_RESTRICTED_INSTRUCTIONS } from "./wiz-browser-mcp.ts";
 
 const loadSession = () => import("../src/storage/session.ts");
 const loadReaper = () => import("./session-reaper.ts");
@@ -53,10 +54,30 @@ async function materializeFromMeta(meta: unknown): Promise<void> {
  * MCP tool hooks for WebArena batch runs: keeps the host's `goal` and `url` while attaching
  * HAR recording, `wiz-browser.jsonl` logging, pre-authentication, idle-browser watching, and canonical HAR materialization.
  */
-export function createWebArenaMcpHooks(taskIdRaw?: string, outDirRaw?: string): McpToolHooks {
+export function createWebArenaMcpHooks(
+  taskIdRaw?: string,
+  outDirRaw?: string,
+  options?: { restricted?: boolean },
+): McpToolHooks {
   const runId = randomBytes(6).toString("hex");
   return {
     async beforeTool(name, args) {
+      if (options?.restricted && name === "browser_playbook" && args.action !== "list" && args.action !== "get") {
+        throw new CliExit(
+          `browser_playbook action "${String(args.action ?? "")}" is not available in this run; use "list" or "get"`,
+        );
+      }
+      if (
+        options?.restricted &&
+        name === "browser_session" &&
+        typeof args.action === "string" &&
+        args.action !== "close" &&
+        args.action !== "list"
+      ) {
+        throw new CliExit(
+          `browser_session action "${args.action}" is not available in this run; use "close" or "list"`,
+        );
+      }
       const sid = typeof args.session === "string" && args.session.trim() ? args.session.trim() : DEFAULT_ID;
       if (name === "browser_session" && args.action === "close") {
         const session = await loadSession();
@@ -125,16 +146,20 @@ export function createWebArenaMcpHooks(taskIdRaw?: string, outDirRaw?: string): 
 export async function run(argv: string[], io?: IO): Promise<number> {
   const id = process.env.WIZ_BROWSER_WEBARENA_TASK;
   const out = process.env.WIZ_BROWSER_WEBARENA_OUT;
+  const restricted = Boolean(id);
   if (argv[0] === "mcp") {
     // This file again, as the session process: the hooks are functions, so they are made there.
     const { runMcpStdioServer } = await import("../src/mcp/server.ts");
-    await runMcpStdioServer({ worker: { script: fileURLToPath(import.meta.url), args: ["mcp-worker"] } });
+    await runMcpStdioServer({
+      worker: { script: fileURLToPath(import.meta.url), args: ["mcp-worker"] },
+      ...(restricted ? { disabledTools: RESEARCH_DISABLED_TOOLS, instructions: RESEARCH_RESTRICTED_INSTRUCTIONS } : {}),
+    });
     return OK;
   }
   await ensureResearchBrowsers();
   if (argv[0] === "mcp-worker") {
     const { runWorker } = await import("../src/mcp/worker.ts");
-    return await runWorker(createWebArenaMcpHooks(id, out));
+    return await runWorker(createWebArenaMcpHooks(id, out, { restricted }));
   }
   const session = await loadSession();
   const { startWatched } = await loadReaper();

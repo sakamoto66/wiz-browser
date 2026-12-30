@@ -15,9 +15,9 @@ import {
 import { checkOut, type Registration, register } from "../batch/registry.ts";
 import { jsonLines } from "../batch/shared.ts";
 import { sourceFor, TASK_SOURCES } from "../batch/tasks/index.ts";
-import type { AgentAdapter, Deps, Job } from "../batch/types.ts";
+import type { AgentAdapter, Deps, Job, Json } from "../batch/types.ts";
 import { type ManifestEntry, mergeManifest, type TrainOutcome } from "./distill.ts";
-import { readTrainOptions } from "./options.ts";
+import { readTrainOptions, type TrainOptions } from "./options.ts";
 import { trainOneTask } from "./runner.ts";
 
 const QUEUE_POLL_MS = 2_000;
@@ -40,6 +40,31 @@ function onceLaunched(adapter: AgentAdapter): AgentAdapter {
   };
 }
 
+function checkExistingTrainResults(resultsFile: string, existing: Json[], commit: string, options: TrainOptions): void {
+  const otherCommit = existing.find((row) => row.commit !== commit);
+  if (otherCommit) {
+    throw new Error(`${resultsFile} has a run of commit ${otherCommit.commit}, not HEAD ${commit}. Use a new --out.`);
+  }
+  const otherAgent = existing.find((row) => row.agent !== undefined && row.agent !== options.agent);
+  if (otherAgent) {
+    throw new Error(`${resultsFile} has a run of agent ${otherAgent.agent}, not ${options.agent}. Use a new --out.`);
+  }
+  const otherModel = existing.find((row) => (row.model ?? null) !== (options.model ?? null));
+  if (otherModel) {
+    throw new Error(
+      `${resultsFile} has a run of model ${otherModel.model ?? "none"}, not ${options.model ?? "none"}. Use a new --out.`,
+    );
+  }
+  const otherFacts = existing.find(
+    (row) => row.facts_enabled !== undefined && Boolean(row.facts_enabled) !== options.factsEnabled,
+  );
+  if (otherFacts) {
+    throw new Error(
+      `${resultsFile} has a run with facts_enabled=${Boolean(otherFacts.facts_enabled)}, not ${options.factsEnabled}. Use a new --out.`,
+    );
+  }
+}
+
 export async function trainPlaybooks(argv: string[], deps: Deps = defaults): Promise<void> {
   const options = readTrainOptions(argv, deps);
   const adapter = onceLaunched(options.adapter);
@@ -51,6 +76,9 @@ export async function trainPlaybooks(argv: string[], deps: Deps = defaults): Pro
     }
   }
   const commit = cleanCommit(deps, false);
+  const resultsFile = join(options.out, "train-results.jsonl");
+  const existing = jsonLines(resultsFile);
+  checkExistingTrainResults(resultsFile, existing, commit, options);
   checkOut(deps.registry(), options.out);
   deps.out(`ACPX ${deps.acpxVersion()}`);
   try {
@@ -63,8 +91,6 @@ export async function trainPlaybooks(argv: string[], deps: Deps = defaults): Pro
   const all = readJobs(options.specs, 1, deps);
   const serial = serialSpecs(options.serial, all);
   mkdirSync(options.out, { recursive: true });
-  const resultsFile = join(options.out, "train-results.jsonl");
-  const existing = jsonLines(resultsFile);
   const doneTasks = new Set(existing.map((row) => String(row.task)));
 
   const queued: Job[] = [];
@@ -108,9 +134,23 @@ export async function trainPlaybooks(argv: string[], deps: Deps = defaults): Pro
     pending.map((job) => ({ task: job.task, n: 1, kind: job.kind, serial: serial.has(job.spec) })),
   );
 
+  const flushManifest = () => {
+    mergeManifest(options.playbooksOut, {
+      commit,
+      agent: options.agent,
+      model: options.model,
+      factsEnabled: options.factsEnabled,
+      failedCount: counts.failed,
+      entries: manifestEntries,
+    });
+  };
+
   let endReason: "finished" | "stopped" = "stopped";
   try {
     await waitTurn(registration, deps);
+    if (cleanCommit(deps, false) !== commit) {
+      throw new Error(`HEAD moved from ${commit} while waiting in the queue. Stopped.`);
+    }
     registration.starting();
     for (const source of TASK_SOURCES) {
       const jobs = pending.filter((job) => job.kind === source.kind);
@@ -134,6 +174,7 @@ export async function trainPlaybooks(argv: string[], deps: Deps = defaults): Pro
           counts,
           onStart: (home) => registration.start(seq, home),
           onFinish: () => registration.finish(seq),
+          onSaved: flushManifest,
         });
       } catch (caught) {
         failure = caught;
@@ -184,16 +225,7 @@ export async function trainPlaybooks(argv: string[], deps: Deps = defaults): Pro
     }
     if (failure) throw failure;
 
-    if (pending.length > 0 || Object.keys(manifestEntries).length > 0) {
-      mergeManifest(options.playbooksOut, {
-        commit,
-        agent: options.agent,
-        model: options.model,
-        factsEnabled: options.factsEnabled,
-        counts,
-        entries: manifestEntries,
-      });
-    }
+    flushManifest();
     endReason = "finished";
   } finally {
     try {
