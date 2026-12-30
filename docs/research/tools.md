@@ -275,7 +275,7 @@ node research/train-playbooks.ts --tasks hotel_filter,date_format --out runs/tra
   [--max-oracle-retries 3] [--facts on|off] [--shared-browser] [--parallel N | --max-parallel N] [--serial ...] [--reset-serial]
 ```
 
-- 1回目は答えなし・Playbook なしで実行し、`verify()` が `ok` ならログを蒸留します。保存する Playbook と、出力先にあるそのサイトの `_site.toml`（承認済みの `facts`）だけを渡して答えなしでもう一度実行し、 `verify()` が通ったときだけ保存します（`first_ok`）。確認が `ng`・例外の場合は保存せず、既存の Playbook を戻して `failed`（`validation_failed`／`validation_error`）として記録します。
+- 1回目は答えなし・Playbook なしで実行し、`verify()` が `ok` ならログを蒸留します。保存する Playbook と、出力先にあるそのサイトの `_site.toml`（承認済みの `facts`）だけを渡して答えなしでもう一度実行し、 `verify()` が通ったときだけ保存します（`first_ok`）。確認が `ng`・例外の場合は保存せず、既存の Playbook を戻して `failed`（`validation_failed`／`validation_error`）として記録します。確認が `ng`（checkpoint の未達を含む）の場合は、1回目の実行から1回だけ学び直します。確認の実行が例外になった場合は学び直しません。
 - `ng` の場合は正解条件・失敗根拠（`TaskSource.oracle()`）を埋め込んで再実行し、`ok` になれば蒸留と確認実行に加えてブラウザなしの振り返りターン（Stage 2、既定 `--facts on`）で`facts` の候補を抽出・サニタイズします（確認実行を通った場合に `oracle_ok` として保存）。候補は承認済み Playbook に書かず、`train-results.jsonl` の `fact_candidates` と標準出力に出します。確認実行にも渡しません。内容を確認した人が `<site>/_site.toml` の `facts` に書き写すと使われ、作り直しても残ります。再実行後も `ng` の場合は Playbook を作成せず `failed` として記録します（既存 Playbook は削除・上書きしません）。
 - 設計と詳細は [Playbook 学習モードと Playbook 参照検証の設計](playbook-training-design.md) を参照してください。
 
