@@ -1,4 +1,4 @@
-/** CSV formatter for `wiz-browser extract --format csv`. */
+/** CSV formatter for extracted data. */
 
 import type { Extraction } from "../types.ts";
 

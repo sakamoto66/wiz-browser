@@ -31,6 +31,8 @@ export function stripUrlSecrets(rawUrl: string): { cleanUrl: string; domains: st
     if ((u.protocol === "http:" || u.protocol === "https:") && u.host) {
       domains.push(u.host.toLowerCase());
     }
+    u.username = "";
+    u.password = "";
     u.search = "";
     if (u.hash.includes("=")) u.hash = "";
     cleanUrl = u.toString();

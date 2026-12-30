@@ -48,6 +48,7 @@ export function save(name: string, state: StorageState): void {
 }
 
 export function load(name: string): SavedLogin {
+  if (!exists(name)) throw new SessionError(`Saved login not found: ${quote(name)}`);
   return JSON.parse(readFileSync(path(name), "utf8")) as SavedLogin;
 }
 

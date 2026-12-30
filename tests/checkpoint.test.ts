@@ -520,6 +520,32 @@ describe("round 2 P1 regressions", () => {
     expect(filterJev.seen.perceived).toBeGreaterThan(0);
   });
 
+  test("a commit of an earlier attempt, or one of unknown result, still stops continue_work after a restart", async () => {
+    const pressed = { step: 1, attempt: 1, kind: "click", action: "注文を確定", page_changed: true };
+    const harmless = { ...pressed, action: "Apply Filters" };
+    const attempt2 = async (history: object[], mark: Partial<Plan> = {}) => {
+      const jev = claimsDone();
+      const recorder = new Recorder(join(tmpPath(), "log.jsonl"));
+      const plan: Plan = {
+        goal: "Order",
+        values: [],
+        attempt: 2,
+        checkpoints: [{ expect: ["text:Thank you"], on_fail: "continue_work" }],
+        ...mark,
+      };
+      try {
+        const res = await agent.runAgent(pageWith("Error").browser, jev.policy, plan, recorder, undefined, { history });
+        return { outcome: res.outcome, asked: jev.seen.perceived };
+      } finally {
+        recorder.close();
+      }
+    };
+    const worksOn = await attempt2([harmless]);
+    expect(worksOn.asked).toBeGreaterThan(1);
+    expect(await attempt2([pressed])).toEqual({ outcome: agent.CHECK_FAILED, asked: 1 });
+    expect(await attempt2([harmless], { uncertain_attempt: 1 })).toEqual({ outcome: agent.CHECK_FAILED, asked: 1 });
+  });
+
   test("P1#3: compilePhases rejects legacy checks and assert keys", () => {
     expect(() => compilePhases([{ goal: "Step 1", checks: ["text:Done"] } as never])).toThrow(/`checks` was removed/);
     expect(() => compilePhases([{ goal: "Step 1", assert: ["text:Done"] } as never])).toThrow(/`assert` was removed/);

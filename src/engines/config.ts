@@ -10,7 +10,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { SessionError } from "../core/errors.ts";
-import { quote } from "../core/format.ts";
+import { jsonErrorWithoutText, quote } from "../core/format.ts";
 import { isFile } from "../core/fs.ts";
 import { home, projectRoot } from "../core/workspace.ts";
 
@@ -224,7 +224,7 @@ function read(path: string, into: Browsers): void {
   try {
     parsed = JSON.parse(readFileSync(path, "utf8"));
   } catch (error) {
-    throw new SessionError(`${path} is not valid JSON: ${error instanceof Error ? error.message : String(error)}`);
+    throw new SessionError(`${path} is not valid JSON: ${jsonErrorWithoutText(error)}`);
   }
   shape({ default: text, browsers: anything })(parsed, path);
   const { default: fallback, browsers = {} } = parsed as { default?: string; browsers?: unknown };

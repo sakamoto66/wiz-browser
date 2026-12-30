@@ -155,6 +155,8 @@ export interface Plan {
   step_started_ts?: number;
   /** Playbook kind (`"workflow"` or `"e2e"`). */
   playbook_kind?: "workflow" | "e2e";
+  /** The attempt whose last change may or may not have happened. Going on needs a restart. */
+  uncertain_attempt?: number;
   /** URLs where a previous attempt replanned without navigating away; never sent to Jev. */
   whole_urls?: string[];
   /** List scans that pressed or sent for a goal, so a later call does not do it again; never sent to Jev. */

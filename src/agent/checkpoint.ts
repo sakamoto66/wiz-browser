@@ -14,12 +14,14 @@ import type { AgentState } from "./state.ts";
 
 const MAX_FINAL_RETRIES = 2;
 
-/** True once this attempt executed a Tier 2 commit control or sent a mutating request. */
+/**
+ * True once this session executed a Tier 2 commit control or sent a mutating request, earlier attempts included: a
+ * restart does not undo them. A change of unknown result is not in the history, so the plan's mark counts too.
+ */
 function committed(run: Attempt): boolean {
+  if (run.plan.uncertain_attempt !== undefined) return true;
   return run.history.some(
-    (h) =>
-      (h.attempt ?? 1) === run.number &&
-      (h.sent_request === true || classifyActionRisk({ kind: h.kind, label: String(h.action ?? "") }) === 2),
+    (h) => h.sent_request === true || classifyActionRisk({ kind: h.kind, label: String(h.action ?? "") }) === 2,
   );
 }
 

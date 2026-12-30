@@ -81,7 +81,7 @@ browser_do(
 | `stuck` | No progress: see [When a run stops](#when-a-run-stops) | Add a `note` or `values`, or `restart: true` |
 | `blocked` | Nothing on the page leads further (e.g. an unresolvable blocking dialog) | Replan with another `url` or `restart`, or close as `blocked` |
 | `read_only` | `read_only` refused the action | Report it, or ask the user to approve the button for `allow_controls` |
-| `uncertain` | A change may or may not have happened (`MutationUncertain`) | **Never repeat it.** Look at the page, close as `abandoned`, report |
+| `uncertain` | A change may or may not have happened (`MutationUncertain`) | **Never repeat it.** Look at the page, close as `abandoned`, report. Going on in the session is refused without `restart: true`, which is only for a change that did not happen or is safe to repeat |
 | `budget` | 30 actions, 60 decisions, or 180 seconds in this attempt | `restart: true`, or close as `budget` |
 | `jev_failed` | Jev gave no usable answer; nothing was executed | Call again |
 | `error` | An outcome without a status of its own | Read `needs.why` and close |

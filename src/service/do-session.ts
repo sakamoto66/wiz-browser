@@ -96,6 +96,8 @@ export async function openNewSession(
 
   try {
     throwIfAborted();
+    // Before the browser starts: a missing login should not cost a start.
+    const savedLogin = input.auth ? authStore.load(input.auth).state : null;
     chromeState = await deps.startChrome({
       headed: Boolean(input.headed),
       profile: input.profile ?? null,
@@ -170,7 +172,7 @@ export async function openNewSession(
       page: null,
     };
 
-    const restoreState = input.auth ? authStore.load(input.auth).state : (preAuthState ?? null);
+    const restoreState = savedLogin ?? preAuthState ?? null;
     const attached = await attachDriver(state, restoreState ? null : startUrl, state.view, sid);
     release = attached.release;
     throwIfAborted();

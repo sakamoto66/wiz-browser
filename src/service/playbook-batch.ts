@@ -18,8 +18,9 @@ interface BatchTarget {
 
 function resolveBatchTargets(input: PlaybookInput): BatchTarget[] {
   const targets: BatchTarget[] = [];
-  if (input.playbook && input.items?.length) {
-    for (const params of input.items) targets.push({ id: input.playbook, params: params ?? {} });
+  const playbookId = input.id ?? input.playbook;
+  if (playbookId && input.items?.length) {
+    for (const params of input.items) targets.push({ id: playbookId, params: params ?? {} });
   } else if (input.playbooks?.length) {
     for (const entry of input.playbooks) targets.push({ id: entry.id, params: entry.params ?? {} });
   } else if (input.site) {
@@ -33,7 +34,7 @@ function resolveBatchTargets(input: PlaybookInput): BatchTarget[] {
     for (const pb of matching) targets.push({ id: pb.id, params: {} });
   } else {
     throw new CliExit(
-      'action="run_batch" requires (`playbook` + `items`), `playbooks`, or `site` (approved playbooks only).',
+      'action="run_batch" requires (`id` + `items`), `playbooks`, or `site` (approved playbooks only).',
     );
   }
 

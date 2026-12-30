@@ -281,11 +281,13 @@ export async function handleRecordStop(input: PlaybookInput): Promise<PlaybookRe
     skip: input.skip ?? entry.skip,
   };
   const autoSave = input.save !== false;
-  const { summary, saved } = distillRecordedOutput(id, entry.log, entry.counts, mergedInput, autoSave);
+  const { summary, saved, save_error } = distillRecordedOutput(id, entry.log, entry.counts, mergedInput, autoSave);
   const warn = entry.counts.unsupported ? "WARNING: recording contains unsupported operations (marked [person]). " : "";
   const note = saved
     ? `${warn}Recording stopped and saved draft playbook "${saved.id}" (${saved.path}).`
-    : `${warn}Recording stopped (${entry.log}).`;
+    : save_error
+      ? `${warn}Recording stopped (${entry.log}), but the draft was not saved: ${save_error}`
+      : `${warn}Recording stopped (${entry.log}).`;
 
   return {
     action: "record_stop",

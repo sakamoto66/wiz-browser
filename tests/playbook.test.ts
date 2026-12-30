@@ -1,5 +1,6 @@
 /** Unit tests for unified Playbooks, Site Profiles (`_site.toml`), distillation, migration, and 1.0 bug fixes. */
 
+import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -174,6 +175,7 @@ test("Site profiles (_site.toml) support CRUD, precedence, approval, and validat
 
 test("1.0 fixes: domains vs allowed_domains separation, param-safe auto-match, subdir projectRoot, and local file:// URLs", async () => {
   const project = tmpPath();
+  execFileSync("git", ["init", "-q", project]); // Outside home, a project is looked for up to the git root.
   const sub = join(project, "nested", "dir");
   mkdirSync(join(project, "fixtures"), { recursive: true });
   mkdirSync(sub, { recursive: true });

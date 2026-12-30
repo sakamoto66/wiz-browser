@@ -98,6 +98,8 @@ export function expandPlaybookSteps(pb: Playbook, params: Record<string, string>
       ...s,
       what: fillParams(s.what, params).trim(),
       ...(s.target ? { target: fillParams(s.target, params).trim() } : {}),
+      ...(s.role ? { role: fillParams(s.role, params).trim() } : {}),
+      ...(s.within ? { within: fillParams(s.within, params).trim() } : {}),
       ...(value !== undefined ? { value } : {}),
       ...(s.reason ? { reason: fillParams(s.reason, params).trim() } : {}),
       ...(s.when?.length ? { when: s.when.map((w) => fillParams(w, params)) } : {}),

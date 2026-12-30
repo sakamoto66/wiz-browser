@@ -9,7 +9,7 @@
 | 範囲 | パス | 内容 |
 | --- | --- | --- |
 | ユーザー | `~/.wiz-browser/`（`WIZ_BROWSER_HOME` で変更） | `browsers.json`、`aux.json`、`playbooks/`、`playbooks-state/`、`memory/`、`runs/`（ログ）、`state/`（開いているセッション、保存プロファイル、保存ログイン） |
-| プロジェクト | 作業ディレクトリから上にたどって最も近い `.wiz-browser/` | Git で共有する `browsers.json`、`aux.json`、`playbooks/`。Git の対象外にするプロジェクト分の `memory/` と `playbooks-state/` |
+| プロジェクト | 作業ディレクトリから上にたどって最も近い `.wiz-browser/`。[探す範囲](browsers.ja.md#browsersjson-の場所) | Git で共有する `browsers.json`、`aux.json`、`playbooks/`。Git の対象外にするプロジェクト分の `memory/` と `playbooks-state/` |
 
 - 保存プロファイル、保存ログイン、実行ログは、プロジェクトには書きません。
 - API キー（`TYPESAFE_API_KEY`）は環境変数からだけ読みます。保存せず、`.env` も読みません。
@@ -106,7 +106,7 @@ browser_do(auth: "work", goal: "...", url: "https://example.com/")
 | `WIZ_BROWSER_AUX` | *(無効)* | `aux.json` のテキスト補助モデル名、または `off`（`browser_do(aux)` が優先） |
 | `WIZ_BROWSER_AUX_VISION` | *(無効)* | `aux.json` の視覚補助モデル名（`vision: true`）、または `off`（`browser_do(aux_vision)` が優先） |
 | `WIZ_BROWSER_HOME` | `~/.wiz-browser` | ユーザーデータ保存先（`playbooks/`, `playbooks-state/`, `memory/`, `runs/`, `state/`） |
-| `WIZ_BROWSER_LOG` | `~/.wiz-browser/runs/<stamp>/<name>.jsonl` | 実行ログ（JSONL）の出力先ファイルパスを上書き（既定は `runs/` 配下に実行ごとのフォルダを作成） |
+| `WIZ_BROWSER_LOG` | `~/.wiz-browser/runs/<stamp>-<hex>/<name>.jsonl` | 実行ログ（JSONL）の出力先ファイルパスを上書き（既定は `runs/` 配下に実行ごとのフォルダを作成） |
 | `WIZ_BROWSER_RUNS_KEEP_DAYS` | `30` | 新規 `browser_do` 時にこの日数より古いログフォルダを 1 日 1 回自動削除（`0` で無期限保持） |
 | `WIZ_BROWSER_ENGINE` | `auto` | 既定のブラウザ名（内蔵または `browsers.json` の定義。[ブラウザ](browsers.ja.md)） |
 | `WIZ_BROWSER_VIEWPORT` | `1280x720` | ビューポート指定 `WIDTHxHEIGHT`（`200..8192`。Playbook の `viewport` が優先） |
@@ -170,7 +170,7 @@ CLI のコマンドは2つです。ブラウザの操作はすべて MCP ツー�
 | `read_only_refused` | `read_only` による拒否 |
 | `drilldown_link` / `drilldown_link_limit` / `drilldown_fields` / `drilldown_end` | 一覧→詳細巡回の判定とサマリ |
 | `screenshot` / `screenshot_failed` | `WIZ_BROWSER_SCREENSHOTS=1`・`screenshots: true` 時のみ `<log>-screenshots/` への PNG 保存とマスク済み URL |
-| `page_check` / `page_check_failed` | HTTP ステータス、タイトル（先頭 120 文字）、ボット検知マーカー（`cloudflare` 等）、可視テキスト長 |
+| `page_check` / `page_check_failed` | HTTP ステータス、タイトル（先頭 120 文字）、ボット検知マーカー（`cloudflare`、`recaptcha`、`hcaptcha` など）、可視テキスト長 |
 | `jev_failed` / `error` | Jev 診断または実行時エラー |
 | `run_end` | 最終 `status`、`reason`、`attempts`、`actions`、`decisions`、`verified`（研究ラッパー以外は `null`） |
 

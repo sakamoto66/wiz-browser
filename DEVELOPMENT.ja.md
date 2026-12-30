@@ -11,7 +11,7 @@ wiz-browser は、npm で配布するコーディングエージェント向け 
 全員が必要な手順です。必要なもの: Node.js 24（パッケージ対応は 22 以上、CI は 24）、Google Chrome、git。
 
 ```bash
-npm ci                         # husky の pre-commit フックも入る
+npm ci                         # .githooks/ の pre-commit フックも有効になる
 npm run build && npm link      # wiz-browser コマンドをこの作業ツリーのビルドに向ける
 wiz-browser doctor                 # Node・Chrome/WSL・TYPESAFE_API_KEY・環境を診断
 ```
@@ -53,7 +53,7 @@ src/                 MCP サーバー本体（`npm run build` で dist/ とし�
   args.ts            宣言的なオプション／位置引数パーサとヘルプ生成
   output.ts          エージェント向けの画面・計画・操作履歴の整形
   record.ts          人の実演操作の録画
-  agent/             Jev ループ（観測→選択→実行、Vision フォールバック `vision-fallback.ts`。フロー図の枠は `flow/`）。結果コードのみ返し、成功を主張しない
+  agent/             Jev ループ（観測→選択→実行、Vision フォールバック `vision-fallback.ts`）。結果コードのみ返し、成功を主張しない
   browser/           Playwright + CDP セッション（観測、操作、鮮度確認、DL、タブ `tabs.ts`、テレメトリ `telemetry.ts`、座標検査 `point.ts`、待機 `settle.ts`、起動接続 `open.ts`、ページの自己終了の通知 `page-close.ts`）
   check/             決定的な受け入れ照合（`browser_verify`）
   commands/          CLI の2つのコマンド（`mcp`・`doctor`）。`commands/index.ts` に登録
@@ -61,10 +61,10 @@ src/                 MCP サーバー本体（`npm run build` で dist/ とし�
   engines/           内蔵の Chrome 系と、`browsers.json`（`config.ts`）の `local` / `remote` ブラウザ
   extract/           決定的な DOM 抽出器（`table`, `list`, `link`, `fields`, `text`）と出力形式（`table`, `json`, `csv`, `markdown`）
   ipc/               `dedupe_targets` 用の CDP 中継（`cdp-relay.ts`）と WebSocket フレーム処理（`ws-frame.ts`）
-  mcp/               stdio MCP サーバー（`server.ts`）、7 ツールのスキーマ（`schemas.ts`）、オンデマンドプロンプト（`prompts.ts`）、ディスパッチ・instructions（`tools.ts`）、ブラウザ接続を持つ子プロセス（`worker.ts`）、出力整形（`format.ts`）
+  mcp/               stdio MCP サーバー（`server.ts`）、4 ツールのスキーマ（`schemas.ts`）、オンデマンドプロンプト（`prompts.ts`）、ディスパッチ・instructions（`tools.ts`）、ブラウザ接続を持つ子プロセス（`worker.ts`）、出力整形（`format.ts`）
   policies/          行動空間・モデル state（`base.ts`）、Jev クライアント（`jev*.ts`）、用途ごとの質問と回答の読み取り（`tasks/`、`vision.ts` 含む）、テスト用ダブル
   scans/             一覧全体のスキャン（`compare`, `collect`, `more`）、ドリルダウン（`drilldown.ts`、部品は `drilldown/`）
-  service/           MCP ツールと研究用ランナーが呼ぶコア処理（`do.ts`, `do-entry.ts`, `do-next-action.ts`, `do-session.ts`, `do-plan-request.ts`, `do-result.ts`, `do-scan.ts`, `read.ts`, `act.ts`, `verify.ts`, `inspect.ts`, `playbook.ts`, `session.ts`, `runtime.ts`, `types.ts`, `types-ops.ts`）。`runtime.ts` は、セッション状態のモジュール `session-registry.ts`, `session-locks.ts`, `session-drivers.ts`, `session-ops.ts`, `session-artifacts.ts`, `session-use.ts` を再エクスポートする
+  service/           MCP ツールと研究用ランナーが呼ぶコア処理（`do.ts`, `do-entry.ts`, `do-session.ts`, `do-result.ts`, `read.ts`, `verify.ts`, `inspect.ts`, `playbook.ts`, `session.ts`, `runtime.ts`, `types.ts`, `types-ops.ts`）。`runtime.ts` は、セッション状態のモジュール `session-registry.ts`, `session-locks.ts`, `session-drivers.ts`, `session-ops.ts`, `session-artifacts.ts`, `session-use.ts` を再エクスポートする
   storage/           TOML Playbook とサイトプロファイル（`playbook.ts`、部品は `playbook/`: `format.ts`, `distill.ts`）、保存ログイン（`auth.ts`）、サイト記憶（`memory.ts`、正規化は `memory-shape.ts`）、セッション状態（`session.ts`, パスは `session-paths.ts`, 型は `state.ts`）
 assets/              Chrome に注入するスクリプト（`snapshot/`, `extract.js`, `recorder.js`）と内蔵ブラウザの定義（`browsers.json`）
 examples/playbooks/  コピーしてすぐ使えるスターター `draft` Playbook
@@ -92,7 +92,7 @@ docs/                文書の案内（`README.md`）
 
 ループの図は [planning.md](docs/design/planning.md)、終了の図は [session-lifecycle.md](docs/design/session-lifecycle.md) にあります。
 
-終了コード（`src/commands/context.ts`）: `0` 正常、`1` 失敗 / `CliExit`、`2` 引数エラー、`3` 鮮度切れ（`STALE`）、`4` 変更結果不明（`UNCERTAIN`）、`5` 予算上限（`BUDGET`）、`6` チェック失敗 / 件数不一致、`7` 判定不能（`INCONCLUSIVE`）、`8` 部分抽出（`EXTRACT_PARTIAL`）。
+終了コード（定数は `src/commands/context.ts`）: CLI が返すのは `0` 正常、`1` 失敗 / `CliExit`、`2` 引数エラーだけです。サーバーの内部と研究用ランナーだけが使うもの: `4` 変更結果不明（`UNCERTAIN`）、`5` 予算上限（`BUDGET`）、`6` チェック失敗 / 件数不一致、`7` 判定不能（`INCONCLUSIVE`）、`8` 部分抽出（`EXTRACT_PARTIAL`）。
 
 ## 破ってはいけない規則
 
@@ -152,7 +152,7 @@ npm run smoke -- --task hotel_filter     # モデルなしの SCRIPT スモー�
 npm run verify:tasks     # 全タスクのモデルなしスモーク実行（`research/smoke.ts --all`）
 ```
 
-- husky の pre-commit フックでは `npm run check` と `npm run test:unit` が走り、GitHub Actions（`check.yml`）と `release.yml` では `unit` と `browser` の両プロジェクト（`npm test` / `npm run test:coverage`）が必ず走ります。`--no-verify` で回避しないでください。
+- pre-commit フック（`.githooks/pre-commit`）では `npm run check` と `npm run test:unit` が走り、GitHub Actions（`check.yml`）と `release.yml` では `unit` と `browser` の両プロジェクト（`npm test` / `npm run test:coverage`）が必ず走ります。`--no-verify` で回避しないでください。
 - カバレッジの合格ラインは `unit` と `browser` の合算で lines・statements・functions・branches とも 70%（`vitest.config.ts`）で、下回ると CI が失敗します。
 - `research/` のカバレッジは補助レポートだけです。`npm run test:coverage:research` はテストをもう一度走らせ、CI はしきい値なしで表をジョブサマリーに書きます。上の 70% には含めません。
 

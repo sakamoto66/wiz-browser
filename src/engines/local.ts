@@ -146,7 +146,7 @@ function executable(command: string, env: NodeJS.ProcessEnv): string {
     return found;
   }
   const filled = expand(command, env);
-  if (!isFile(filled) && !which(filled)) throw new SessionError(`${filled} was not found on PATH`);
+  if (!isFile(filled) && !which(filled)) throw new SessionError(`${command} was not found on PATH`);
   return filled;
 }
 
@@ -157,7 +157,8 @@ function instanceOf(state: State): Instance {
 
 /** Where the session's browser answers: the definition's `url`, or the Chrome-style debugging port. */
 function addressOf(def: LocalDef, instance: Instance): Address {
-  return { url: localCommand(def, instance).url ?? `http://127.0.0.1:${instance.port}`, headers: {} };
+  const url = def.url ? fill(def.url, browserEnv(def), instance, {}) : `http://127.0.0.1:${instance.port}`;
+  return { url, headers: {} };
 }
 
 /** Lets the browser write its profile out before it is killed. A browser that is gone already is not an error. */
@@ -330,7 +331,13 @@ export function localEngine(name: string, def: LocalDef, label?: string): Engine
     async stop(state: State): Promise<void> {
       if (def.url && !state.pid && !state.saved_profile) return; // Shared endpoint: started elsewhere.
       // The pid of a Windows browser is only the WSL proxy: it closes over CDP.
-      if (state.saved_profile || windows) await closeBrowser(addressOf(def, instanceOf(state)), state.pid);
+      if (state.saved_profile || windows) {
+        try {
+          await closeBrowser(addressOf(def, instanceOf(state)), state.pid);
+        } catch {
+          // A variable the address needs is not set here: the process is still ended below.
+        }
+      }
       await terminateProcessGroup(state.pid, windows ? 5000 : undefined);
       await runStop(def, instanceOf(state));
       if (!state.saved_profile && state.profile) removeFolder(state.profile);

@@ -4,11 +4,12 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { Browser } from "../../src/browser/index.ts";
 import { deps } from "../../src/commands/context.ts";
-import type { PerceptionRequest } from "../../src/core/types.ts";
+import { MutationUncertain, type PerceptionRequest } from "../../src/core/types.ts";
 import { createMcpServer } from "../../src/mcp/server.ts";
-import { closeAllPersistentSessions, enablePersistentMode } from "../../src/service/index.ts";
+import { closeAllPersistentSessions, enablePersistentMode, executeDo } from "../../src/service/index.ts";
 import * as session from "../../src/storage/session.ts";
 import { isolate } from "../jev.ts";
 
@@ -100,4 +101,29 @@ test("1-call browser_do executes with host values, verifies checks, and closes s
     await client.close();
     await serverMcp.close();
   }
+});
+
+test("an uncertain press is kept on the session: going on is refused, and nothing is pressed again", async () => {
+  deps.policy = () =>
+    ({
+      name: "uncertain-stub",
+      calls: [],
+      config: () => ({}),
+      perceive: async (req: PerceptionRequest) => ({
+        goalDone: 0,
+        hasBlocker: 0,
+        scores: new Map(req.candidates.map((c) => [c.key, c.raw.label === "Apply" ? 4 : 0])),
+        destructive: new Map(),
+        fillValue: null,
+        confidence: 0.9,
+      }),
+    }) as never;
+  const act = vi.spyOn(Browser.prototype, "act").mockRejectedValue(new MutationUncertain("click was interrupted"));
+  const first = await executeDo({ url: baseUrl, goal: "Press Apply" });
+  expect(first.status).toBe("uncertain");
+  expect(act).toHaveBeenCalledTimes(1);
+  await expect(executeDo({ session: first.session, note: "go on" })).rejects.toThrow(/may or may not have happened/);
+  expect(act).toHaveBeenCalledTimes(1);
+  await executeDo({ session: first.session, restart: true });
+  expect(act).toHaveBeenCalledTimes(2);
 });

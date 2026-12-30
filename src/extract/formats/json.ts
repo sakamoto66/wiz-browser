@@ -1,4 +1,4 @@
-/** JSON formatter for `wiz-browser extract --format json`. */
+/** JSON formatter for extracted data. */
 
 import type { Extraction } from "../types.ts";
 

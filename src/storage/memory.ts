@@ -210,11 +210,11 @@ export class SiteMemory {
     });
   }
 
-  /** The sites that have remembered experience, with how much. */
-  hosts(): { host: string; pages: number; operations: number; worked: number }[] {
+  /** Every memory file: the user's, and the current project's. */
+  private files(): string[] {
     // The user's folder, and the current project's (the same key prefix leads there).
     const dirs = [...new Set([this.dir, memoryLocation("project/", this.dir).dir])];
-    const files = dirs.flatMap((dir) => {
+    return dirs.flatMap((dir) => {
       try {
         return (readdirSync(dir, { recursive: true }) as string[])
           .filter((name) => name.endsWith(".json"))
@@ -224,15 +224,25 @@ export class SiteMemory {
         return [];
       }
     });
-    return files.map((file) => {
-      const memory = JSON.parse(readFileSync(file, "utf8")) as HostMemory;
-      const transitions = Object.values(memory.pages).flatMap((page) => Object.values(page.transitions));
-      return {
-        host: memory.host,
-        pages: Object.keys(memory.pages).length,
-        operations: transitions.length,
-        worked: transitions.filter((t) => (t.ok ?? 0) > 0).length,
-      };
+  }
+
+  /** The sites that have remembered experience, with how much. A file that cannot be read is left out, as in `load`. */
+  hosts(): { host: string; pages: number; operations: number; worked: number }[] {
+    return this.files().flatMap((file) => {
+      try {
+        const memory = JSON.parse(readFileSync(file, "utf8")) as HostMemory;
+        const transitions = Object.values(memory.pages).flatMap((page) => Object.values(page.transitions));
+        return [
+          {
+            host: memory.host,
+            pages: Object.keys(memory.pages).length,
+            operations: transitions.length,
+            worked: transitions.filter((t) => (t.ok ?? 0) > 0).length,
+          },
+        ];
+      } catch {
+        return [];
+      }
     });
   }
 
@@ -255,11 +265,11 @@ export class SiteMemory {
 
   /** Forgets a site, or every site when host is null. Returns how many files went. */
   forget(host: string | null): number {
-    const names = host === null ? this.hosts().map((h) => h.host) : [host];
+    const files = host === null ? this.files() : [this.file(host)];
     let removed = 0;
-    for (const name of names) {
+    for (const file of files) {
       try {
-        rmSync(this.file(name));
+        rmSync(file);
         removed += 1;
       } catch {
         // Nothing was remembered about it.

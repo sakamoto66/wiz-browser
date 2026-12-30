@@ -82,7 +82,7 @@ reason = "合計が上限の {limit} 円を超えています。数量と送料�
 - Playbook を使わない `browser_do` の最後の条件は、`on_fail = "continue_work"` を既定にする（今の、Jev がやり直す動きを保つ）。
 - `on_fail` は `stop`、`continue_work`、`human`、`warn` の4つにする。
 - 最後の `checkpoint` がない Playbook は、`e2e` では承認しない。`workflow` では、条件がないことと理由を書けば承認できる。その実行結果には「完了は未確認」と示す。
-- 確定操作（送信、購入、保存など）を押した後は、`continue_work` でも `stop` にする。判定には `src/agent/action-risk.ts` のボタン名による分類を使う。名前で見分けるので漏れはある。
+- 確定操作（送信、購入、保存など）を押した後は、`continue_work` でも `stop` にする。判定には `src/agent/action-risk.ts` のボタン名による分類を使う。名前で見分けるので漏れはある。`restart` で操作は取り消されないので、前の試行で押したものも数える。
 
 ## 影響する範囲
 

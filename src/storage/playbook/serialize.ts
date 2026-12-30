@@ -46,7 +46,7 @@ export function serializePlaybook(spec: PlaybookSpec): string {
   const paramKeys = Object.keys(spec.params);
   if (paramKeys.length) {
     lines.push("", "[params]");
-    for (const k of paramKeys) lines.push(`${k} = ${tomlString(spec.params[k])}`);
+    for (const k of paramKeys) lines.push(`${tomlKey(k)} = ${tomlString(spec.params[k])}`);
   }
   serializeStopIf(lines, spec.stop_if);
   if (structuredSteps) serializeSteps(lines, stepSpecs);
@@ -77,6 +77,11 @@ export function serializeSite(spec: SiteSpec): string {
     if (page.purpose) lines.push(`purpose = ${tomlStr(page.purpose)}`);
   }
   return `${lines.join("\n")}\n`;
+}
+
+/** A key that is not a bare TOML key is quoted. */
+function tomlKey(key: string): string {
+  return /^[A-Za-z0-9_-]+$/.test(key) ? key : tomlString(key);
 }
 
 function tomlStr(value: string): string {

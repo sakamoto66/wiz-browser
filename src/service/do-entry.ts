@@ -83,6 +83,12 @@ export function laterCall(loaded: session.State, input: DoInput): session.State 
       'This session was opened by an older wiz-browser version (checklist format). Close it with `browser_session(action: "close")` and start a new session.',
     );
   }
+  const plan = loaded.plan;
+  if (plan?.uncertain_attempt !== undefined && plan.uncertain_attempt === (plan.attempt ?? 1) && !input.restart) {
+    throw new CliExit(
+      'The last change may or may not have happened (`uncertain`), and going on could make it twice. Check in the page or the service whether it went through, then close with `browser_session(action: "close", status: "abandoned")`. Pass `restart: true` only when it did not happen or repeating it is safe.',
+    );
+  }
   if (input.playbook) {
     const requested = validatePlaybookId(input.playbook);
     if (loaded.playbook !== requested) {

@@ -119,7 +119,7 @@ When `browser_do` opens a session without `playbook`:
 - Approved **site profiles** for the start page's host (or local file) automatically supply `facts`, `allowed_domains`, `viewport`, `focus`, and `skip`.
 - Approved playbooks are **never auto-executed** without being requested (preventing unintended runs); when one matches the URL and goal, its id is returned in `suggested_playbook`.
 - Calling `browser_do(playbook: "<id>", params: ..., close: true)` runs structured `[[steps]]` through Layer 3 Fast-Path + Layer 2 Jev fallback, pauses deterministically on `[person]` / `actor = "human"`, judges the checkpoints + regression tracking, and returns a **Compact Receipt** (omitting bulky page `text`) in 1 call.
-- For bulk runs or E2E suites, use `browser_playbook(action: "run_batch", ...)` (`playbook` + `items`, explicit `playbooks`, or `site` E2E suite) to finish N runs in 1 host turn.
+- For bulk runs or E2E suites, use `browser_playbook(action: "run_batch", ...)` (`id` + `items`, explicit `playbooks`, or `site` E2E suite) to finish N runs in 1 host turn.
 - Drafts never match and cannot run in `run_batch`. Try one with `browser_do(playbook, allow_draft: true)` to get `trial_diagnostics` (per-step Fast-Path / Jev fallback traces and `skip` candidates).
 
 Facts are refreshed for the current page whenever a run stops (`site_knowledge`), so facts of a sign-in or payment host are added on the way. `allowed_domains` and `read_only` stay as they were at the start.

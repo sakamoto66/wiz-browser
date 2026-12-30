@@ -107,7 +107,8 @@ function normalizeStep(raw: unknown): PlaybookStep | null {
   const target = trimOrUndefined(rec.target);
   const role = trimOrUndefined(rec.role);
   const within = trimOrUndefined(rec.within);
-  const value = typeof rec.value === "string" ? rec.value : undefined;
+  // TOML is typed: `value = 3` is the natural way to write a number.
+  const value = ["string", "number", "bigint", "boolean"].includes(typeof rec.value) ? String(rec.value) : undefined;
   const id = trimOrUndefined(rec.id);
   // Dropping them would run the playbook without the verification its author wrote.
   if (rec.checks !== undefined || rawAction === "assert") {
@@ -214,9 +215,16 @@ export function stepToSummary(step: PlaybookStep): string {
 
 /** Extracts all strings within a step that may contain `{param}` placeholders. */
 export function stepParamTexts(step: PlaybookStep): string[] {
-  return [step.what, step.target, step.value, step.reason, ...(step.when ?? []), ...(step.expect ?? [])].filter(
-    (s): s is string => typeof s === "string" && s.length > 0,
-  );
+  return [
+    step.what,
+    step.target,
+    step.role,
+    step.within,
+    step.value,
+    step.reason,
+    ...(step.when ?? []),
+    ...(step.expect ?? []),
+  ].filter((s): s is string => typeof s === "string" && s.length > 0);
 }
 
 /** True when a step carries structured fields beyond plain prose / `[person]`. */

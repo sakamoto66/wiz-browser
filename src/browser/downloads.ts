@@ -28,6 +28,8 @@ export class DownloadTracker {
   private readonly dir: string | null;
   private downloaded: Downloaded[] = [];
   private readonly saving: Promise<unknown>[] = [];
+  /** Names being written: the file is not there until its download ends. */
+  private readonly claimed = new Set<string>();
 
   private readonly staging: DownloadStaging | null;
 
@@ -43,8 +45,9 @@ export class DownloadTracker {
     if (this.staging) return; // `stage` takes these: Playwright cannot save what it cannot reach.
     const watch = (page: PlaywrightPage) => {
       page.on("download", (download) => {
-        const save = this.save(download.suggestedFilename(), (target) => download.saveAs(target));
-        this.saving.push(save.catch(() => null));
+        const suggested = download.suggestedFilename();
+        const save = this.save(suggested, (target) => download.saveAs(target));
+        this.saving.push(save.catch((error) => this.failed(suggested, error)));
       });
     };
     for (const page of context.pages()) watch(page);
@@ -96,11 +99,15 @@ export class DownloadTracker {
           : readBrowserFile(page, browserPath(staging.there, guid), target, end.receivedBytes),
       );
     } catch (error) {
-      const reason = error instanceof Error ? (error.message.split("\n")[0] as string) : String(error);
-      this.downloaded.push({ name: basename(suggested) || "download", bytes: 0, error: reason });
+      this.failed(suggested, error);
     } finally {
       if (source) rmSync(source, { force: true }); // A saved profile outlives the session.
     }
+  }
+
+  private failed(suggested: string, error: unknown): void {
+    const reason = error instanceof Error ? (error.message.split("\n")[0] as string) : String(error);
+    this.downloaded.push({ name: basename(suggested) || "download", bytes: 0, error: reason });
   }
 
   private async save(suggested: string, write: (target: string) => void | Promise<void>): Promise<void> {
@@ -109,9 +116,15 @@ export class DownloadTracker {
     const dot = wanted.lastIndexOf(".");
     const [stem, extension] = dot > 0 ? [wanted.slice(0, dot), wanted.slice(dot)] : [wanted, ""];
     let name = wanted;
-    // Never over an existing file: a repeated name gets " (1)".
-    for (let n = 1; existsSync(join(dir, name)); n++) name = `${stem} (${n})${extension}`;
-    await write(join(dir, name));
+    // Never over an existing file, or one still being written: a repeated name gets " (1)".
+    const taken = () => this.claimed.has(name) || existsSync(join(dir, name));
+    for (let n = 1; taken(); n++) name = `${stem} (${n})${extension}`;
+    this.claimed.add(name);
+    try {
+      await write(join(dir, name));
+    } finally {
+      this.claimed.delete(name);
+    }
     this.downloaded.push({ name, bytes: statSync(join(dir, name)).size });
   }
 

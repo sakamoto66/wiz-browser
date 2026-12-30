@@ -1,4 +1,4 @@
-/** `wiz-browser mcp`: starts the MCP stdio server exposing wiz-browser's 7 compact browser tools. */
+/** `wiz-browser mcp`: starts the MCP stdio server exposing wiz-browser's 4 browser tools. */
 
 import { fileURLToPath } from "node:url";
 import { runMcpStdioServer } from "../mcp/server.ts";

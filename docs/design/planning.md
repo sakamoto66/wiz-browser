@@ -153,5 +153,5 @@ flowchart TD
 | Arbiter で各リスク階層の下限（Tier 0: `1.0` / Tier 1: `0.8` / Tier 2: `1.5`）以上の候補なし | 下限未満 | `decline`（解決不可なら `blocked`）または `stuck` |
 | Commit Gate（`commit_check`）または外部リンク境界（`external_nav_check`）の保留 | `< 0.75` | `escalate` |
 | `continue_work` のチェックポイントの連続失敗 / `stop` の不一致 | 2 回拒否後の 3 回目 / 即時 | `check_failed`（または `check_inconclusive`） |
-| `MutationUncertain` | 発生時即座に停止 | `uncertain` |
+| `MutationUncertain` | 発生時即座に停止。`restart: true` なしの継続は拒否 | `uncertain` |
 | 試行回数上限（`restart: true`） | 3 試行超 | エラー（`blocked` での終了を案内） |

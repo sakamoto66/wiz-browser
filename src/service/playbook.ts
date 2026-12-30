@@ -111,9 +111,19 @@ function withBareSite<T>(id: string, use: (site: SiteProfile) => T): T | undefin
   }
 }
 
+/** Whether the call names a site profile. Without `target_type`, a bare id may be either. */
+function wantsSite(input: PlaybookInput): boolean {
+  return input.target_type === "site" || input.kind === "site";
+}
+
+/** The site profile a bare id may mean, unless the call asked for a playbook. */
+function bareSiteUnlessPlaybook<T>(input: PlaybookInput, id: string, use: (site: SiteProfile) => T): T | undefined {
+  return input.target_type === "playbook" ? undefined : withBareSite(id, use);
+}
+
 function handleGet(input: PlaybookInput): PlaybookResult {
   if (!input.id) throw new CliExit('`id` is required for action="get".');
-  if (input.kind === "site") {
+  if (wantsSite(input)) {
     const site = loadSite(input.id);
     if (!site) throw new CliExit(notFoundMessage("Site profile", input.id));
     return siteGetResult(site);
@@ -127,7 +137,7 @@ function handleGet(input: PlaybookInput): PlaybookResult {
       ...(parentSite ? { site: parentSite } : {}),
     };
   }
-  const siteResult = withBareSite(input.id, siteGetResult);
+  const siteResult = bareSiteUnlessPlaybook(input, input.id, siteGetResult);
   if (siteResult) return siteResult;
   throw new CliExit(notFoundMessage("Playbook", input.id));
 }
@@ -189,7 +199,7 @@ function approveLesson(input: PlaybookInput): PlaybookResult {
 function handleApprove(input: PlaybookInput): PlaybookResult {
   if (input.lesson) return approveLesson(input);
   if (!input.id) throw new CliExit('`id` is required for action="approve".');
-  if (input.kind === "site") {
+  if (wantsSite(input)) {
     const approved = approveSite(input.id);
     return { action: "approve", site: approved, note: `Site profile "${approved.site}" is now approved.` };
   }
@@ -199,7 +209,7 @@ function handleApprove(input: PlaybookInput): PlaybookResult {
     return { action: "approve", playbook: approved, note: `Playbook "${approved.id}" is now approved.` };
   }
   const id = input.id;
-  const approved = withBareSite(id, () => approveSite(id));
+  const approved = bareSiteUnlessPlaybook(input, id, () => approveSite(id));
   if (approved) return { action: "approve", site: approved, note: `Site profile "${approved.site}" is now approved.` };
   throw new CliExit(notFoundMessage("Playbook", input.id));
 }
@@ -252,15 +262,14 @@ function handleRuns(input: PlaybookInput): PlaybookResult {
 
 function handleDelete(input: PlaybookInput): PlaybookResult {
   if (!input.id) throw new CliExit('`id` is required for action="delete".');
-  const isSite = input.target_type === "site" || input.kind === "site";
-  if (isSite) {
+  if (wantsSite(input)) {
     if (!deleteSite(input.id)) throw new CliExit(notFoundMessage("Site profile", input.id));
     return { action: "delete", deleted: input.id, note: `Deleted site profile "${input.id}".` };
   }
   if (deletePlaybook(input.id)) {
     return { action: "delete", deleted: input.id, note: `Deleted playbook "${input.id}".` };
   }
-  const removedSite = withBareSite(input.id, (s) => deleteSite(s.site));
+  const removedSite = bareSiteUnlessPlaybook(input, input.id, (s) => deleteSite(s.site));
   if (removedSite) {
     return { action: "delete", deleted: input.id, note: `Deleted site profile "${input.id}".` };
   }

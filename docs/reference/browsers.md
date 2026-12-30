@@ -34,7 +34,7 @@ Then ask your coding agent, for example "add Lightpanda to wiz-browser". The `wi
 | --- | --- |
 | 1 | Built-in definitions (`chrome`, `chrome:windows`, `headless-shell`) |
 | 2 | User: `~/.wiz-browser/browsers.json` (under `WIZ_BROWSER_HOME` when set) |
-| 3 | Project: `browsers.json` in the first `.wiz-browser/` found from the working directory upwards (searched below the home directory only) |
+| 3 | Project: `browsers.json` in the first `.wiz-browser/` found from the working directory upwards (below the home directory, up to it; elsewhere, up to the Git root, or only the working directory outside Git) |
 
 - Later wins. An entry replaces the earlier one of the same name whole; keys are not merged.
 - Files are read on each call, so an edit needs no restart. A running session keeps the definition it started with.

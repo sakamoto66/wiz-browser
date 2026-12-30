@@ -62,7 +62,7 @@ function parseBatchResults(rawText: string | null, claims: string[], prefix: str
       ? [parsed]
       : [];
   return claims.map((claim, idx) => {
-    const row = list[idx] ?? list.find((r) => String(r?.claim ?? "").trim() === claim);
+    const row = rowForClaim(list, claims, idx);
     if (!row) {
       return {
         check: `${prefix}${claim}`,
@@ -83,6 +83,22 @@ function parseBatchResults(rawText: string | null, claims: string[], prefix: str
       model,
     };
   });
+}
+
+/** The claim a row says it judges: as written, or without the number the claims were listed under. */
+function claimOf(row: Record<string, unknown> | undefined, claims: string[]): string | undefined {
+  const named = String(row?.claim ?? "").trim();
+  return [named, named.replace(/^\d+[.)]\s*/, "")].find((name) => claims.some((c) => c.trim() === name));
+}
+
+/** The row that names the claim. By position only when that row does not name another claim: models reorder rows. */
+function rowForClaim(
+  list: Record<string, unknown>[],
+  claims: string[],
+  idx: number,
+): Record<string, unknown> | undefined {
+  const named = list.find((row) => claimOf(row, claims) === claims[idx]?.trim());
+  return named ?? (claimOf(list[idx], claims) === undefined ? list[idx] : undefined);
 }
 
 function buildSystemInstructions(claimsCount: number, isVisual: boolean): string {

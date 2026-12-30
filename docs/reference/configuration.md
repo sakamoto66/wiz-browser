@@ -9,7 +9,7 @@ Where wiz-browser keeps things, how sessions and sign-in work, environment varia
 | Scope | Path | Contents |
 | --- | --- | --- |
 | User | `~/.wiz-browser/` (or `WIZ_BROWSER_HOME`) | `browsers.json`, `aux.json`, `playbooks/`, `playbooks-state/`, `memory/`, `runs/` (logs), `state/` (open sessions, saved profiles, saved logins) |
-| Project | The nearest `.wiz-browser/` from the working directory up | `browsers.json`, `aux.json`, and `playbooks/`, shared through Git; `memory/` and `playbooks-state/` of the project, kept out of Git |
+| Project | The nearest `.wiz-browser/` from the working directory up. [Where the search ends](browsers.md#where-browsersjson-lives) | `browsers.json`, `aux.json`, and `playbooks/`, shared through Git; `memory/` and `playbooks-state/` of the project, kept out of Git |
 
 - Saved profiles, saved logins and run logs are never written to the project.
 - The API key (`TYPESAFE_API_KEY`) is read from the environment only. It is never stored, and `.env` is not read.
@@ -106,7 +106,7 @@ Pass `"off"` to disable aux for a call or process even when `aux.json` sets a de
 | `WIZ_BROWSER_AUX` | *(off)* | Default text auxiliary model name from `aux.json`, or `off` (overridden by `browser_do(aux)`) |
 | `WIZ_BROWSER_AUX_VISION` | *(off)* | Default vision auxiliary model name from `aux.json` (`vision: true`), or `off` (overridden by `browser_do(aux_vision)`) |
 | `WIZ_BROWSER_HOME` | `~/.wiz-browser` | User data root (`playbooks/`, `playbooks-state/`, `memory/`, `runs/`, `state/`) |
-| `WIZ_BROWSER_LOG` | `~/.wiz-browser/runs/<stamp>/<name>.jsonl` | Override the JSONL run log file path (default creates a timestamped folder under `runs/`) |
+| `WIZ_BROWSER_LOG` | `~/.wiz-browser/runs/<stamp>-<hex>/<name>.jsonl` | Override the JSONL run log file path (default creates a timestamped folder under `runs/`) |
 | `WIZ_BROWSER_RUNS_KEEP_DAYS` | `30` | New sessions remove run folders older than this many days (at most once a day; `0` keeps all) |
 | `WIZ_BROWSER_ENGINE` | `auto` | Default browser name (built in or from `browsers.json`, see [Browsers](browsers.md)) |
 | `WIZ_BROWSER_VIEWPORT` | `1280x720` | Viewport override `WIDTHxHEIGHT` (`200..8192`; overridden by Playbook `viewport`) |
