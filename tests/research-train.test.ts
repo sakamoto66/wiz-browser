@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { ACPX_VERSION } from "../research/batch/acpx.ts";
 import { SHARED_BROWSER_NAME } from "../research/batch/local/shared-browser.ts";
@@ -15,6 +16,7 @@ import { distillAndSavePlaybook, distillPlaybook, normalizeTrainedStartUrl } fro
 import { extractFacts, parseFactsJson, sanitizeFacts } from "../research/train/facts.ts";
 import { buildOraclePrompt, oracleForWebArena } from "../research/train/oracle.ts";
 import { trainPlaybooks } from "../research/train-playbooks.ts";
+import { distillFromLog } from "../src/storage/playbook/distill.ts";
 import { parsePlaybookFile } from "../src/storage/playbook/format.ts";
 import { readEvents, tmpPath } from "./helpers.ts";
 
@@ -995,7 +997,7 @@ describe("train helpers", () => {
   it("keeps a page the host opened by URL as a portable goto step, but not the restart's return to the start page", () => {
     const dir = tmpPath();
     const start = "http://127.0.0.1:54321/tasks/fixtures/hotel.html";
-    const next = "http://127.0.0.1:54321/research/sites/rooms.html?token=abc";
+    const next = "http://127.0.0.1:54321/research/sites/rooms.html";
     const press = (attempt: number, action: string) => ({ type: "step", attempt, kind: "click", action });
     const distill = (name: string, ...events: Record<string, unknown>[]) => {
       const log = join(dir, name);
@@ -1043,7 +1045,52 @@ describe("train helpers", () => {
       return saved.saved && saved.spec.mode;
     };
     expect(modeOf("allowed.jsonl", ["choose basic"])).toBe("normal");
+    expect(modeOf("masked.jsonl", ["Choose {plan}"])).toBe("normal");
+    expect(modeOf("other.jsonl", ["Show {plan}"])).toBe("read_only");
     expect(modeOf("link.jsonl")).toBe("read_only");
+  });
+
+  it("starts at the task's page and goes to the page the host opened first", () => {
+    const dir = tmpPath();
+    const log = join(dir, "first.jsonl");
+    write(
+      log,
+      { type: "run_start", goal: "g", url: "http://127.0.0.1:54321/research/sites/rooms.html" },
+      { type: "step", step: 1, attempt: 1, kind: "click", action: "Book", page_changed: true },
+    );
+    const distill = (page: string) => {
+      const saved = distillPlaybook({
+        job: { spec: "hotel_filter", task: "hotel_filter", kind: "research", data: {} },
+        sites: ["forma"],
+        logPath: log,
+        playbooksOut: dir,
+        taskStartUrl: pathToFileURL(join(process.cwd(), page)).href,
+      });
+      return saved.saved && [saved.spec.start_url, ...(saved.spec.step_specs ?? []).map((s) => s.value ?? s.target)];
+    };
+    expect(distill("tasks/fixtures/hotel.html")).toEqual([
+      "tasks/fixtures/hotel.html",
+      "research/sites/rooms.html",
+      "Book",
+    ]);
+    expect(distill("research/sites/rooms.html")).toEqual(["research/sites/rooms.html", "Book"]);
+  });
+
+  it("warns instead of saving a goto whose query values were not logged", () => {
+    const dir = tmpPath();
+    const log = join(dir, "query.jsonl");
+    const start = "https://app.test/list?page=%3Credacted%3E";
+    const press = { type: "step", attempt: 1, kind: "click", action: "Open" };
+    write(
+      log,
+      { type: "run_start", goal: "g", url: start },
+      { type: "host_input", attempt: 1, url: start },
+      { type: "host_input", attempt: 1, url: "https://app.test/item?id=%3Credacted%3E" },
+      press,
+    );
+    const { spec, summary } = distillFromLog({ id: "app/item", logPath: log });
+    expect(spec.step_specs?.map((step) => step.action)).toEqual(["click"]);
+    expect(summary.warnings).toEqual([expect.stringContaining("https://app.test/item with query values")]);
   });
 
   it("keeps a long goal as the title, since a run given no goal uses it", () => {

@@ -438,7 +438,7 @@ expect = ["url-contains:/cart", "count:listitem>=1", "not:text:エラー", "cons
    - 通った途中の `checkpoint` は `checkpoint` ステップとして残す。`browser_verify` の結果は条件に変えない。
    - 通った最後の条件は、Playbook 末尾の `checkpoint` ステップにする。
    - セッションの `stop_if` を Playbook の `stop_if` へ引き継ぐ。
-   - `from_log` は、ホストが途中で `url` を渡して開いたページを `goto` ステップにする。`read_only` の実行で `allow_controls` により押したボタンは、`read_only` の Playbook では拒否されるため `warnings` に出す。
+   - `from_log` は、ホストが途中で `url` を渡して開いたページを `goto` ステップにする。クエリの値はログに残らないので、クエリ付きの URL は `goto` にせず `warnings` に出す。`read_only` の実行で `allow_controls` により押したボタンは、`read_only` の Playbook では拒否されるため `warnings` に出す。
    - 1回の実行ログには通らなかった経路がないため、分岐（`when` / `branch`）は `draft` 編集時にホストが追加し、ユーザーが確認して `approve` する。
 3. **ホスト誘導**:
    - `SERVER_INSTRUCTIONS`・`MCP_TOOLS` 説明・`skills/wiz-browser-site` に「自然文の確認・停止・分岐を `goal` に埋め込まず構造化パラメータ／Playbook に落とす」「単発・最終操作は `browser_do(close: true)` で1ターン完結する」「`browser_verify` をページ読取や一覧抽出に使わない」運用指針を反映する。

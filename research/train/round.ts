@@ -146,6 +146,7 @@ export async function learnRound(context: RoundContext, attempts: AttemptResult[
     logPath: successLog,
     playbooksOut: options.playbooksOut,
     goal: source.goal?.(job),
+    taskStartUrl: source.site?.(job)?.startUrl,
     webarenaConfigPath: taskEnv.WEBARENA_CONFIG ?? null,
   });
   if (!distilled.saved) {

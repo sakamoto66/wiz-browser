@@ -161,6 +161,18 @@ const controlKey = (name: unknown): string =>
     .trim()
     .toLowerCase();
 
+/** Matches an allowed button by name. A typed value in it was logged as `{label}`, which stands for any text. */
+function controlPattern(name: unknown): RegExp {
+  const parts = controlKey(name).split(/\{[^{}]+\}/);
+  return new RegExp(`^${parts.map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".+")}$`);
+}
+
+/** True when saving this URL would drop what picks the page: the log has no query values, so they cannot be kept. */
+function losesQuery(url: string): boolean {
+  const parsed = URL.canParse(url) ? new URL(url) : null;
+  return Boolean(parsed && (parsed.search || parsed.hash.includes("redacted")));
+}
+
 function distillRunEvents(
   id: string,
   events: LogEvent[],
@@ -186,7 +198,7 @@ function distillRunEvents(
   const derivedStopIf: StopRule[] = [];
   // The last call's final checkpoints that held. Their conditions are also in its `verify` event.
   let checkpoints: Checkpoint[] = [];
-  const allowedControls = new Set<string>();
+  const allowedControls: RegExp[] = [];
   const allowedPressed: string[] = [];
 
   for (const ev of events) {
@@ -197,11 +209,21 @@ function distillRunEvents(
       checkpoints = ev.passed as Checkpoint[];
     }
     if (ev.type === "host_input") {
-      if (typeof ev.url === "string") history.push({ attempt: ev.attempt, kind: "goto", url: ev.url });
-      if (Array.isArray(ev.allow_controls)) for (const name of ev.allow_controls) allowedControls.add(controlKey(name));
+      if (typeof ev.url === "string") {
+        if (ev.url === rawStartUrl || !losesQuery(ev.url)) {
+          history.push({ attempt: ev.attempt, kind: "goto", url: ev.url });
+        } else {
+          const page = stripUrlSecrets(ev.url).cleanUrl;
+          pushUnique(
+            warnings,
+            `The run opened ${page} with query values, which are not saved: add that \`goto\` step.`,
+          );
+        }
+      }
+      if (Array.isArray(ev.allow_controls)) allowedControls.push(...ev.allow_controls.map(controlPattern));
     }
     if (ev.type === "step") {
-      if (runStart?.mode === "read_only" && allowedControls.has(controlKey(ev.action))) {
+      if (runStart?.mode === "read_only" && allowedControls.some((one) => one.test(controlKey(ev.action)))) {
         pushUnique(allowedPressed, ev.action);
       }
       pushUnique(regionsUsed, ev.region, (r) => r.includes("<redacted>"));

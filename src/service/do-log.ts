@@ -37,7 +37,7 @@ export function recordHostInput(
       on_fail: c.on_fail,
       reason: masked(c.reason, mask),
     })),
-    allow_controls: input.allow_controls?.length ? input.allow_controls : undefined,
+    allow_controls: input.allow_controls?.length ? masked(input.allow_controls, mask) : undefined,
     note: masked(input.note, mask),
     human_done: input.human_done,
     restart: input.restart,
