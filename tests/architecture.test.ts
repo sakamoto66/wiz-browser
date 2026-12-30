@@ -15,7 +15,7 @@ const DEFAULT_MAX_LINES = 350;
  * Existing large files may shrink (and should have their cap lowered), but must not silently bloat further.
  */
 const LEGACY_LINE_CAPS: Readonly<Record<string, number>> = {
-  "src/browser/index.ts": 505,
+  "src/browser/index.ts": 475,
   "src/engines/local.ts": 380,
   "src/service/playbook.ts": 365,
   "src/storage/playbook/format.ts": 400,

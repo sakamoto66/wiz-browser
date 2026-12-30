@@ -11,6 +11,7 @@ import type { Downloaded } from "../core/types.ts";
 import { type Action, type Page, StalePage, type TextLine } from "../core/types.ts";
 import type { StorageState } from "../storage/auth.ts";
 import { dispatchAction } from "./actions/index.ts";
+import { DocumentGuards } from "./document-guards.ts";
 import { DownloadTracker } from "./downloads.ts";
 import { FrameRegistry, frameOf } from "./frames.ts";
 import { staleParts } from "./freshness.ts";
@@ -19,7 +20,6 @@ import { openAttachedBrowser, openThrowawayBrowser } from "./open.ts";
 import { PageCloseMonitor } from "./page-close.ts";
 import { PendingTracker } from "./pending.ts";
 import { inspectPoint, type PointInfo } from "./point.ts";
-import { type ContextGuard, guardContextDocuments, guardDocuments } from "./request-guard.ts";
 import {
   COMPAT,
   CONTEXTS,
@@ -70,12 +70,9 @@ export class Browser {
   private compat = false;
   private ownContext = false;
   private endpoint: NonNullable<OpenOptions["endpoint"]> | null = null;
-  private contextGuard: ContextGuard | null = null;
-  private browserCdp: CDPSession | null = null;
   private closing = false;
   private browserDisconnected = false;
   private readonly pageCloses: PageCloseMonitor;
-  private guarded: string[] | null = null;
   private viewport: { width: number; height: number } | null = null;
   private readonly downloads: DownloadTracker;
   private harPath: string | null = null;
@@ -84,6 +81,7 @@ export class Browser {
   private readonly pending = new PendingTracker();
   private readonly frameRegistry = new FrameRegistry();
   private readonly telemetry = new TelemetryTracker();
+  private readonly guards = new DocumentGuards();
   browser!: PlaywrightBrowser;
   context!: BrowserContext;
   page!: PlaywrightPage;
@@ -135,8 +133,7 @@ export class Browser {
       instance.page = opened.page;
       instance.cdp = opened.cdp;
       instance.ownContext = opened.ownContext;
-      instance.contextGuard = opened.contextGuard;
-      instance.browserCdp = opened.browserCdp;
+      instance.guards.adopt(opened.contextGuard, opened.browserCdp);
       instance.endpoint =
         options.endpoint ?? (options.port != null ? { url: `http://127.0.0.1:${options.port}`, headers: {} } : null);
       opened.browser.on("disconnected", () => {
@@ -222,43 +219,19 @@ export class Browser {
     return res.closed;
   }
 
-  /**
-   * allowed_domains for a browser a definition serves. A later call replaces the hosts. The browser as a whole is guarded,
-   * which reaches the windows a page opens, and so is the tab the run is on: some browsers accept the first and
-   * block nothing with it (Obscura 0.2.8).
-   */
-  async guardDocuments(allow: string[]): Promise<void> {
-    if (this.guarded !== null) {
-      this.guarded = allow;
-      return;
-    }
-    if (this.ownContext && this.endpoint) {
-      this.guarded = allow;
-      try {
-        this.contextGuard ??= await guardContextDocuments(this.endpoint, this.cdp, () => this.guarded ?? []);
-      } catch (error) {
-        this.guarded = null;
-        throw error;
-      }
-      return;
-    }
-    this.guarded = allow;
-    await guardDocuments(this.cdp, () => this.guarded ?? []);
-    let session: CDPSession | null = null;
-    try {
-      session = await this.browser.newBrowserCDPSession();
-      await guardDocuments(session, () => this.guarded ?? []);
-      // Kept, not detached here: Fetch stays on only while this session is attached. close() detaches it.
-      this.browserCdp = session;
-    } catch {
-      // No browser-wide session, or no Fetch on it: the tab's guard is what there is.
-      await session?.detach().catch(() => {});
-    }
+  /** Limits document requests to these hosts; a later call replaces them. */
+  guardDocuments(allow: string[]): Promise<void> {
+    return this.guards.allow(allow, {
+      ownContext: this.ownContext,
+      endpoint: this.endpoint,
+      cdp: this.cdp,
+      browser: this.browser,
+    });
   }
 
   /** Gives a tab's session what setViewport and guardDocuments put on the first one. */
   private async prepareTab(cdp: CDPSession): Promise<void> {
-    if (this.guarded && !this.contextGuard) await guardDocuments(cdp, () => this.guarded ?? []);
+    await this.guards.prepareTab(cdp);
     if (this.viewport) await this.emulate(cdp, this.viewport);
   }
 
@@ -488,12 +461,9 @@ export class Browser {
         // Closing the connection ends its sessions. Detaching an intercepting tab session first makes Lightpanda 1.1.0
         // nightly answer out of turn. An ownContext is closed as a context without ending the shared endpoint.
         if (this.ownContext) await settleWithin(this.context?.close());
-        else if (this.attached && !this.guarded) await settleWithin(this.cdp?.detach(), 3_000);
-        this.contextGuard?.close();
-        this.contextGuard = null;
+        else if (this.attached && !this.guards.active) await settleWithin(this.cdp?.detach(), 3_000);
         // Detach before close so the browser-wide guard drops while the CDP connection is still open.
-        await settleWithin(this.browserCdp?.detach(), 3_000);
-        this.browserCdp = null;
+        await this.guards.release();
         await settleWithin(this.browser.close());
       }
     }
