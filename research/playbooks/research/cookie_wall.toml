@@ -1,0 +1,19 @@
+id = "research/cookie_wall"
+title = "research/cookie_wall"
+status = "approved"
+start_url = "tasks/fixtures/cookie_wall.html"
+
+[[steps]]
+what = "Click \"Only necessary\""
+action = "click"
+target = "Only necessary"
+
+[[steps]]
+what = "Click \"Weekly digest\""
+action = "click"
+target = "Weekly digest"
+
+[[steps]]
+what = "Click \"Save preferences\""
+action = "click"
+target = "Save preferences"

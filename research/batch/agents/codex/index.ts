@@ -55,8 +55,8 @@ export const CODEX_MCP_ENV_VARS = [
 ];
 
 /** The rules a codex run's hook reads. */
-const runFiles = (_dir: string, guard: TaskGuard | null): RunFile[] =>
-  guard ? [{ path: RULES, text: JSON.stringify(denyRules(guard)) }] : [];
+const runFiles = (dir: string, guard: TaskGuard | null): RunFile[] =>
+  guard ? [{ path: RULES, text: JSON.stringify(denyRules(guard, dir)) }] : [];
 
 /**
  * Codex's environment for every run. codex-acp starts each turn with a sandbox policy of its own whose network is off

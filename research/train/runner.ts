@@ -1,8 +1,11 @@
 /** Per-task training runner: Attempt 1, oracle retries, Stage 2 facts extraction, and Playbook distillation. */
 
 import { randomUUID } from "node:crypto";
-import { appendFileSync, mkdirSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { writeFileAtomic } from "../../src/core/fs.ts";
+import { serializePlaybook } from "../../src/storage/playbook/serialize.ts";
 import { totalUsage } from "../batch/acpx.ts";
 import { cleanCommit } from "../batch/commit.ts";
 import { cleanLeftSessions } from "../batch/local/run-one.ts";
@@ -11,7 +14,7 @@ import { trySessions } from "../batch/sessions.ts";
 import { sourceFor } from "../batch/tasks/index.ts";
 import type { AgentAdapter, Deps, Job, Json, TaskSource, UsageCounts } from "../batch/types.ts";
 import {
-  distillAndSavePlaybook,
+  distillPlaybook,
   type ManifestEntry,
   peekDistilledSteps,
   playbookIdFor,
@@ -40,6 +43,8 @@ async function runAttempt(
   deps: Deps,
   adapter: AgentAdapter,
   onStart?: (home: string) => void,
+  sharedBrowserUrl: string | null = null,
+  playbooksDir: string | null = null,
 ): Promise<AttemptResult> {
   const outDir = job.kind === "webarena" ? join(options.out, `attempt${attempt}`) : options.out;
   const home = join(options.out, "homes", `attempt${attempt}-${job.task}-${randomUUID().slice(0, 8)}`);
@@ -51,8 +56,13 @@ async function runAttempt(
   mkdirSync(outDir, { recursive: true });
   onStart?.(home);
   const web = await leaseWeb(job, source, deps);
-  const runOpts = { model: options.model, full: options.full, out: outDir, playbooks: { arm: "off" as const } };
-  const row = await runTask(job, source, home, acpxLog, runOpts, adapter, deps, web);
+  const runOpts = {
+    model: options.model,
+    full: options.full,
+    out: outDir,
+    playbooks: playbooksDir ? { arm: "dir" as const, dir: playbooksDir, tracked: false } : { arm: "off" as const },
+  };
+  const row = await runTask(job, source, home, acpxLog, runOpts, adapter, deps, web, sharedBrowserUrl);
   const readSessions = source.sessions;
   const sessions = readSessions ? trySessions(() => readSessions(job, home), home, deps.out) : null;
   if (job.kind === "webarena") {
@@ -102,6 +112,7 @@ export interface TrainOneContext {
   onStart: (home: string) => void;
   onFinish: () => void;
   onSaved: () => void;
+  sharedBrowserUrl: string | null;
 }
 
 /** Runs one task through Attempt 1, optional oracle retries, Stage 2 facts, distillation, and JSONL recording. */
@@ -123,6 +134,7 @@ export async function trainOneTask(
     onStart,
     onFinish,
     onSaved,
+    sharedBrowserUrl,
   } = ctx;
   if (cleanCommit(deps, false) !== commit) {
     throw new Error(`HEAD moved from ${commit} during training. Stopped.`);
@@ -146,7 +158,7 @@ export async function trainOneTask(
   const targetId = playbookIdFor(job, sites);
 
   deps.out(`TRAIN ${job.task} (attempt 1)`);
-  const attempt1 = await runAttempt(job, source, 1, options, deps, adapter, onStart);
+  const attempt1 = await runAttempt(job, source, 1, options, deps, adapter, onStart, sharedBrowserUrl);
   const attempts: AttemptResult[] = [attempt1];
   let outcome: TrainOutcome = attempt1.verdict === "ok" ? "first_ok" : "failed";
   let winner: AttemptResult | null = attempt1.verdict === "ok" ? attempt1 : null;
@@ -155,6 +167,7 @@ export async function trainOneTask(
   let factsError: string | undefined;
   let factsLogPath: string | undefined;
   let factsUsage: UsageCounts | null | undefined;
+  let validated: boolean | null = null;
 
   for (let attempt = 2; !winner && lastAttempt.verdict === "ng" && attempt <= 1 + options.maxOracleRetries; attempt++) {
     if (!source.oracle) break;
@@ -176,7 +189,7 @@ export async function trainOneTask(
       prompt: (j, o, e) => buildOraclePrompt(source.prompt(j, o, e), hint),
     };
     deps.out(`TRAIN ${job.task} (attempt ${attempt}, oracle)`);
-    const retried = await runAttempt(job, oracleSource, attempt, options, deps, adapter, onStart);
+    const retried = await runAttempt(job, oracleSource, attempt, options, deps, adapter, onStart, sharedBrowserUrl);
     attempts.push(retried);
     lastAttempt = retried;
     if (retried.verdict === "ok") {
@@ -209,6 +222,7 @@ export async function trainOneTask(
           failureSummary: hint.failureSummary,
           attempt1Steps: peekDistilledSteps(targetId, failedLog),
           attempt2Steps: peekDistilledSteps(targetId, successLog),
+          expectedAnswer: hint.expectedAnswer,
           logPath: factsLogPath,
         });
         facts = extracted.facts;
@@ -229,15 +243,55 @@ export async function trainOneTask(
   if (winner) {
     const successLog = selectSuccessLog(winner.row, winner.sessions, source.logs(job, winner.home, winner.outDir));
     const taskEnv = source.env(job, { model: options.model, full: options.full, out: winner.outDir });
-    const distilled = distillAndSavePlaybook({
+    const distilled = distillPlaybook({
       job,
       sites,
       logPath: successLog,
       playbooksOut: options.playbooksOut,
-      facts,
+      goal: source.goal?.(job),
       webarenaConfigPath: taskEnv.WEBARENA_CONFIG ?? null,
     });
+    let validationError: string | undefined;
     if (distilled.saved) {
+      // Learnt only if a run that is given the playbook and the candidate facts, but no answer, passes verify().
+      // Do not write to options.playbooksOut until validation passes so interrupts can never leave unvalidated files.
+      const trial = mkdtempSync(join(tmpdir(), "wiz-browser-validate-"));
+      try {
+        const file = join(trial, distilled.relPath);
+        mkdirSync(dirname(file), { recursive: true });
+        writeFileSync(file, serializePlaybook({ ...distilled.spec, facts: [...distilled.facts, ...facts] }));
+        source.beforeRun?.(
+          job,
+          {
+            parallel: options.parallel,
+            serial: isSerial,
+            exclusive: isExclusive,
+            firstOfKind: false,
+            resetSerial: options.resetSerial,
+          },
+          deps,
+        );
+        deps.out(`TRAIN ${job.task} (validation)`);
+        const n = attempts.length + 1;
+        const check = await runAttempt(job, source, n, options, deps, adapter, onStart, sharedBrowserUrl, trial);
+        attempts.push(check);
+        lastAttempt = check;
+        validated = check.verdict === "ok";
+      } catch (error) {
+        // A validation run that fails to start must not leave an unvalidated playbook behind or stop the batch.
+        validated = false;
+        validationError = error instanceof Error ? error.message : String(error);
+      } finally {
+        rmSync(trial, { recursive: true, force: true });
+      }
+      if (validated) {
+        mkdirSync(dirname(distilled.fullPath), { recursive: true });
+        writeFileAtomic(distilled.fullPath, distilled.toml);
+      } else {
+        outcome = "failed";
+      }
+    }
+    if (distilled.saved && validated) {
       savedInfo = {
         playbook_id: distilled.id,
         playbook_path: distilled.fullPath,
@@ -247,20 +301,22 @@ export async function trainOneTask(
         path: distilled.relPath,
         sha256: distilled.sha256,
         outcome: outcome as Exclude<TrainOutcome, "failed">,
-        facts_count: facts.length,
+        facts_count: distilled.facts.length,
       };
     } else {
       savedInfo = {
         playbook_id: null,
         playbook_path: null,
-        skipped_playbook: distilled.skippedReason,
-        ...(distilled.error ? { distill_error: distilled.error } : {}),
+        skipped_playbook: distilled.saved ? "validation_failed" : distilled.skippedReason,
+        ...(!distilled.saved && distilled.error ? { distill_error: distilled.error } : {}),
+        ...(validationError ? { validation_error: validationError } : {}),
         ...(distilled.summary ? { distill_summary: distilled.summary } : {}),
       };
     }
   }
 
   counts[outcome] += 1;
+  const factsCount = manifestEntries[savedInfo.playbook_id ?? ""]?.facts_count ?? 0;
   const record = {
     task: job.task,
     spec: job.spec,
@@ -272,7 +328,9 @@ export async function trainOneTask(
     home: lastAttempt.home,
     attempts: attempts.map(attemptSummary),
     ...savedInfo,
-    facts_count: facts.length,
+    facts_count: factsCount,
+    fact_candidates: facts,
+    validated,
     ...(factsLogPath ? { facts_log: factsLogPath } : {}),
     ...(factsError ? { facts_error: factsError } : {}),
     usage: sumUsages([...attempts.map((a) => a.row.usage as UsageCounts | null | undefined), factsUsage]),
@@ -281,6 +339,10 @@ export async function trainOneTask(
   onSaved();
   onFinish();
   deps.out(
-    `  ${job.task} outcome=${outcome} playbook=${savedInfo.playbook_id ?? savedInfo.skipped_playbook ?? "none"} facts=${facts.length}`,
+    `  ${job.task} outcome=${outcome} playbook=${savedInfo.playbook_id ?? savedInfo.skipped_playbook ?? "none"} facts=${factsCount}`,
   );
+  if (facts.length) {
+    deps.out(`  ${job.task} fact candidates (not used until a person adds them to the Playbook's facts):`);
+    for (const fact of facts) deps.out(`    - ${fact}`);
+  }
 }

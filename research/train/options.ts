@@ -10,7 +10,7 @@ import type { Deps } from "../batch/types.ts";
 const USAGE =
   `usage: node research/train-playbooks.ts [--tasks A,B,webarena/0] [--webarena 0,11] (give one or both) --out DIR ` +
   `[--playbooks-out DIR] [--agent ${AGENT_CHOICES.join("|")}] [--model MODEL] [--full] ` +
-  "[--max-oracle-retries N] [--facts on|off] [--parallel N | --max-parallel N] [--serial A,B,webarena/0] [--reset-serial]";
+  "[--max-oracle-retries N] [--facts on|off] [--shared-browser] [--parallel N | --max-parallel N] [--serial A,B,webarena/0] [--reset-serial]";
 
 const split = (text: string | undefined) => (text ?? "").split(",").filter(Boolean);
 
@@ -27,6 +27,7 @@ export function readTrainOptions(argv: string[], deps: Deps) {
       full: { type: "boolean", default: false },
       "max-oracle-retries": { type: "string", default: "1" },
       facts: { type: "string", default: "on" },
+      "shared-browser": { type: "boolean", default: false },
       parallel: { type: "string" },
       "max-parallel": { type: "string" },
       serial: { type: "string" },
@@ -52,6 +53,10 @@ export function readTrainOptions(argv: string[], deps: Deps) {
   const askedMax =
     values["max-parallel"] === undefined ? Math.max(MAX_RUNNING, physicalCores()) : parsePosInt(values["max-parallel"]);
   if (!Number.isInteger(asked) || asked < 1 || !Number.isInteger(askedMax) || askedMax < 1) throw new Error(USAGE);
+  const sharedBrowser = values["shared-browser"];
+  if (sharedBrowser && process.env.WIZ_BROWSER_ENGINE) {
+    throw new Error(`--shared-browser cannot be combined with WIZ_BROWSER_ENGINE=${process.env.WIZ_BROWSER_ENGINE}`);
+  }
   const autoParallel = !explicitParallel;
   const parallel = autoParallel ? Math.min(asked, askedMax) : asked;
   const maxParallel = autoParallel ? Math.max(parallel, askedMax) : parallel;
@@ -65,6 +70,7 @@ export function readTrainOptions(argv: string[], deps: Deps) {
     playbooksOut: resolve(values["playbooks-out"] ?? DEFAULT_PLAYBOOKS_DIR),
     maxOracleRetries,
     factsEnabled: values.facts === "on",
+    sharedBrowser,
     parallel,
     maxParallel,
     autoParallel,

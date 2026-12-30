@@ -4,8 +4,9 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ACPX_VERSION } from "../research/batch/acpx.ts";
+import { SHARED_BROWSER_NAME } from "../research/batch/local/shared-browser.ts";
 import { readBatches, register, startsOf } from "../research/batch/registry.ts";
 import { summarize } from "../research/batch/summary.ts";
 import type { Deps, RunFile } from "../research/batch/types.ts";
@@ -146,7 +147,7 @@ describe("research/train-playbooks.ts", () => {
       host.deps,
     );
 
-    expect(host.calls).toHaveLength(1);
+    expect(host.calls).toHaveLength(2);
     const pbFile = join(pbOut, "research", "hotel_filter.toml");
     expect(existsSync(pbFile)).toBe(true);
     const pb = parsePlaybookFile(pbFile, pbOut, "user", pbOut);
@@ -163,7 +164,7 @@ describe("research/train-playbooks.ts", () => {
     expect(manifest.playbooks["research/hotel_filter"].path).toBe("research/hotel_filter.toml");
   });
 
-  it("retries with oracle hint on NG, extracts sanitized Stage 2 facts, and saves on oracle_ok", async () => {
+  it("retries with oracle hint on NG, keeps sanitized Stage 2 facts as candidates, and saves on oracle_ok", async () => {
     const out = tmpPath();
     const pbOut = tmpPath();
     let attempt = 0;
@@ -184,7 +185,7 @@ describe("research/train-playbooks.ts", () => {
         };
       }
       attempt += 1;
-      return { verified: attempt === 2, steps: 2 };
+      return { verified: attempt >= 2, steps: 2 };
     });
 
     await trainPlaybooks(
@@ -192,7 +193,7 @@ describe("research/train-playbooks.ts", () => {
       host.deps,
     );
 
-    expect(host.calls).toHaveLength(3);
+    expect(host.calls).toHaveLength(4);
     expect(host.calls[1].prompt).toContain("destination_lisbon");
     expect(host.calls[1].prompt).toContain("verify()");
     expect(host.calls[1].prompt).toContain("<untrusted_failure_summary>");
@@ -204,32 +205,173 @@ describe("research/train-playbooks.ts", () => {
     const pbFile = join(pbOut, "research", "hotel_filter.toml");
     const pb = parsePlaybookFile(pbFile, pbOut, "user", pbOut);
     expect(pb?.status).toBe("approved");
-    expect(pb?.facts).toEqual([
+    expect(pb?.facts).toEqual([]);
+    // The title is the task's goal, not the goal the host wrote after it was told the answer.
+    expect(pb?.title).toBe("research/hotel_filter"); // the GOAL is over the title limit
+    const [row] = readEvents(join(out, "train-results.jsonl"));
+    expect(row.outcome).toBe("oracle_ok");
+    expect(row.facts_count).toBe(0);
+    expect(row.fact_candidates).toEqual([
       "Press Find stays after typing the destination.",
       "Toggle Free cancellation only once.",
     ]);
-    const [row] = readEvents(join(out, "train-results.jsonl"));
-    expect(row.outcome).toBe("oracle_ok");
-    expect(row.facts_count).toBe(2);
-    expect(row.attempts).toHaveLength(2);
+    expect(row.attempts).toHaveLength(3);
+
+    // A fact a person approved stays when the task is trained again.
+    writeFileSync(
+      pbFile,
+      readFileSync(pbFile, "utf8").replace('status = "approved"', 'status = "approved"\nfacts = ["Approved fact."]'),
+    );
+    attempt = 1;
+    await trainPlaybooks(
+      ["--tasks", "hotel_filter", "--out", tmpPath(), "--playbooks-out", pbOut, "--model", "m"],
+      host.deps,
+    );
+    expect(parsePlaybookFile(pbFile, pbOut, "user", pbOut)?.facts).toEqual(["Approved fact."]);
     expect(row.attempts.map((a: { attempt: number; verdict: string }) => [a.attempt, a.verdict])).toEqual([
       [1, "ng"],
       [2, "ok"],
+      [3, "ok"],
     ]);
+  });
+
+  it("saves nothing when the run given the playbook and candidate facts fails verify(), without touching playbooksOut during validation", async () => {
+    const out = tmpPath();
+    const pbOut = tmpPath();
+    const pbFile = join(pbOut, "research", "hotel_filter.toml");
+    let attempt = 0;
+    let existedDuringValidation: boolean | null = null;
+    const host = fakeDeps((call) => {
+      if (!call.hasMcp) return { reply: '{"facts": ["Weights are in grams."]}' };
+      attempt += 1;
+      if (attempt === 3) existedDuringValidation = existsSync(pbFile);
+      return { verified: attempt === 2, steps: 2 };
+    });
+
+    await trainPlaybooks(
+      ["--tasks", "hotel_filter", "--out", out, "--playbooks-out", pbOut, "--model", "m"],
+      host.deps,
+    );
+
+    expect(existedDuringValidation).toBe(false);
+    expect(existsSync(pbFile)).toBe(false);
+    const [row] = readEvents(join(out, "train-results.jsonl"));
+    expect(row).toMatchObject({ outcome: "failed", validated: false, skipped_playbook: "validation_failed" });
+    expect(row.fact_candidates).toEqual(["Weights are in grams."]);
+  });
+
+  it("leaves the previous playbook untouched during and after a throwing validation run, and records the error", async () => {
+    const pbOut = tmpPath();
+    await trainPlaybooks(
+      ["--tasks", "hotel_filter", "--out", tmpPath(), "--playbooks-out", pbOut, "--model", "m"],
+      fakeDeps(() => ({ verified: true, steps: 1 })).deps,
+    );
+    const pbFile = join(pbOut, "research", "hotel_filter.toml");
+    const before = readFileSync(pbFile, "utf8");
+
+    const out = tmpPath();
+    const host = fakeDeps(() => ({ verified: true, steps: 2 }));
+    const outLine = host.deps.out;
+    let contentDuringValidation: string | null = null;
+    host.deps.out = (text: string) => {
+      if (text.includes("(validation)")) {
+        contentDuringValidation = readFileSync(pbFile, "utf8");
+        throw new Error("validation exploded");
+      }
+      outLine(text);
+    };
+    await trainPlaybooks(
+      ["--tasks", "hotel_filter", "--out", out, "--playbooks-out", pbOut, "--model", "m"],
+      host.deps,
+    );
+
+    expect(contentDuringValidation).toBe(before);
+    expect(readFileSync(pbFile, "utf8")).toBe(before);
+    const [row] = readEvents(join(out, "train-results.jsonl"));
+    expect(row).toMatchObject({ outcome: "failed", validated: false, skipped_playbook: "validation_failed" });
+    expect(row.validation_error).toContain("validation exploded");
+  });
+
+  it("rejects --shared-browser when WIZ_BROWSER_ENGINE is set, and otherwise shares one browser across all attempts", async () => {
+    vi.stubEnv("WIZ_BROWSER_ENGINE", "chrome");
+    try {
+      const blocked = fakeDeps(() => ({ verified: true, steps: 1 }));
+      await expect(
+        trainPlaybooks(
+          [
+            "--tasks",
+            "hotel_filter",
+            "--out",
+            tmpPath(),
+            "--playbooks-out",
+            tmpPath(),
+            "--shared-browser",
+            "--model",
+            "m",
+          ],
+          blocked.deps,
+        ),
+      ).rejects.toThrow(/--shared-browser cannot be combined with WIZ_BROWSER_ENGINE=chrome/);
+      expect(blocked.calls).toHaveLength(0);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+
+    const out = tmpPath();
+    const pbOut = tmpPath();
+    let started = 0;
+    let stopped = 0;
+    let attempt = 0;
+    const seenConfigs: string[] = [];
+    const base = fakeDeps((call) => {
+      if (!call.hasMcp) return { reply: '{"facts": []}' };
+      seenConfigs.push(readFileSync(join(call.env.WIZ_BROWSER_HOME, "browsers.json"), "utf8"));
+      attempt += 1;
+      return { verified: attempt >= 2, steps: 1 };
+    });
+    const deps: Deps = {
+      ...base.deps,
+      startSharedBrowser: async () => {
+        started += 1;
+        return {
+          url: "http://127.0.0.1:41234",
+          stop: async () => {
+            stopped += 1;
+          },
+        };
+      },
+    };
+
+    await trainPlaybooks(
+      ["--tasks", "hotel_filter", "--out", out, "--playbooks-out", pbOut, "--shared-browser", "--model", "m"],
+      deps,
+    );
+
+    expect(started).toBe(1);
+    expect(stopped).toBe(1);
+    expect(seenConfigs).toHaveLength(3);
+    for (const cfg of seenConfigs) {
+      expect(JSON.parse(cfg)).toMatchObject({
+        default: SHARED_BROWSER_NAME,
+        browsers: { [SHARED_BROWSER_NAME]: { url: "http://127.0.0.1:41234" } },
+      });
+    }
+    const recorded = readBatches(deps.registry()).find((b) => b.out === out);
+    expect(recorded?.browser).toBe(SHARED_BROWSER_NAME);
   });
 
   it("skips Stage 2 facts extraction when --facts off is passed", async () => {
     const out = tmpPath();
     const pbOut = tmpPath();
     let attempt = 0;
-    const host = fakeDeps(() => ({ verified: ++attempt === 2, steps: 1 }));
+    const host = fakeDeps(() => ({ verified: ++attempt >= 2, steps: 1 }));
 
     await trainPlaybooks(
       ["--tasks", "hotel_filter", "--out", out, "--playbooks-out", pbOut, "--facts", "off", "--model", "m"],
       host.deps,
     );
 
-    expect(host.calls).toHaveLength(2);
+    expect(host.calls).toHaveLength(3);
     const [row] = readEvents(join(out, "train-results.jsonl"));
     expect(row.outcome).toBe("oracle_ok");
     expect(row.facts_count).toBe(0);
@@ -280,7 +422,7 @@ describe("research/train-playbooks.ts", () => {
       ["--tasks", "hotel_filter", "--out", out, "--playbooks-out", pbOut, "--model", "m"],
       host1.deps,
     );
-    expect(host1.calls).toHaveLength(1);
+    expect(host1.calls).toHaveLength(2);
 
     const host2 = fakeDeps(() => ({ verified: true, steps: 1 }));
     await trainPlaybooks(
@@ -316,7 +458,7 @@ describe("research/train-playbooks.ts", () => {
     const base = fakeDeps((call) => {
       if (!call.hasMcp) return { reply: '{"facts": ["Wait after submit."]}' };
       attempt += 1;
-      return { verified: attempt === 3 ? true : undefined, steps: 2 };
+      return { verified: attempt >= 3 ? true : undefined, steps: 2 };
     });
     const deps: Deps = {
       ...base.deps,
@@ -349,11 +491,12 @@ describe("research/train-playbooks.ts", () => {
 
     const [row] = readEvents(join(out, "train-results.jsonl"));
     expect(row.outcome).toBe("oracle_ok");
-    expect(row.attempts).toHaveLength(3);
+    expect(row.attempts).toHaveLength(4);
     expect(row.attempts.map((a: { attempt: number; verdict: string }) => [a.attempt, a.verdict])).toEqual([
       [1, "ng"],
       [2, "ng"],
       [3, "ok"],
+      [4, "ok"],
     ]);
     const factsCall = base.calls.find((c) => !c.hasMcp);
     expect(factsCall?.prompt).toContain('Click "Early button"');
@@ -438,7 +581,7 @@ describe("research/train-playbooks.ts", () => {
     expect(sleepCount).toBe(1);
     expect(base.output.some((line) => line.startsWith("WAIT:"))).toBe(true);
     // beforeAll (1) + task 108 attempt 2 (1) + task 109 attempt 1 (1) = 3 bookmark resets.
-    expect(events.filter((e) => e === "resetBookmarks")).toHaveLength(3);
+    expect(events.filter((e) => e === "resetBookmarks")).toHaveLength(5);
     const factsCall = base.calls.find((c) => !c.hasMcp);
     expect(factsCall?.prompt).toContain("Task goal: Clean intent for 108");
     expect(factsCall?.prompt).not.toContain("task_type");

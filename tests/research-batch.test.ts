@@ -13,7 +13,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ACPX_VERSION,
@@ -622,14 +622,19 @@ describe("research/batch.ts", () => {
     await batch(args(tmpPath()), lean.deps);
     const full = fake({ hotel_filter: true });
     await batch(args(tmpPath(), "--full"), full.deps);
-    const { env, ...lighter } = lean.calls[0].settings;
+    const { env, permissions, ...lighter } = lean.calls[0].settings;
     expect(env.CLAUDE_CODE_DISABLE_AUTO_MEMORY).toBe("1");
+    // The guard's deny rules land in permissions.deny; the workspace deny is merged into the written settings.
+    expect(permissions.deny).toContain(`Read(/${resolve("tasks")}/**)`);
+    expect(permissions.deny).toContain(`Read(/${resolve("research")}/**)`);
+    expect(permissions.deny).toContain("Bash(*tasks/*)");
+    expect(permissions.deny).toContain("Bash(*research/*)");
     const shared = {
       claudeMdExcludes: [join(homedir(), ".claude", "**")],
       skillOverrides: { "auto-mode-setup": "off" },
     };
     expect(lighter).toEqual({ ...shared, disableBundledSkills: true });
-    const { env: _, ...whole } = full.calls[0].settings;
+    const { env: _, permissions: _permissions, ...whole } = full.calls[0].settings;
     expect(whole).toEqual(shared);
   });
 
@@ -1184,7 +1189,7 @@ describe("research/batch.ts", () => {
         agent_confirmed: false,
       });
       expect(row.isolation.applied.wiz_browser_mcp).toContain("--mcp-config");
-      expect(row.isolation.not_applied.guard).toBe("the task has no guard");
+      expect(row.isolation.applied.guard).toContain("PreToolUse hook");
     });
 
     it("says so, in the row and in a warning, when the host cannot be kept from a task's answer files", async () => {
@@ -1286,21 +1291,36 @@ describe("research/batch.ts", () => {
         expect(row.isolation.applied.guard).toContain("PI_ACP_PI_COMMAND");
       });
 
-      it("writes no guard files for an unguarded task while keeping MCP pinning, and leaves claude's guard to its settings", async () => {
+      it("guards a research task for the hosts that read rules from their working directory, and leaves claude's guard to its settings", async () => {
         for (const agent of ["agy", "pi"]) {
           const { call, row } = await started(agent);
-          expect(Object.keys(call.files)).toEqual([".wiz-browser-mcp.json"]);
-          expect(call.env).not.toHaveProperty("PI_ACP_PI_COMMAND");
-          expect(row.isolation.not_applied.guard).toBe("the task has no guard");
+          expect(Object.keys(call.files)).toContain(".wiz-browser-guard/rules.json");
+          expect(Object.keys(call.files)).toContain(".wiz-browser-mcp.json");
+          const rules = JSON.parse(call.files[".wiz-browser-guard/rules.json"]);
+          expect(rules.paths).toContain(resolve("tasks"));
+          expect(rules.paths).toContain(resolve("research"));
+          expect(rules.paths).toContain(resolve(call.cwd, "tasks"));
+          expect(rules.paths).toContain(resolve(call.cwd, "research"));
+          expect(rules.patterns).toEqual([]);
+          expect(rules.commandPatterns.some((p: string) => p.includes("tasks"))).toBe(true);
+          expect(rules.commandPatterns.some((p: string) => p.includes("research"))).toBe(true);
+          expect(row.isolation.applied.guard).toBeDefined();
+          expect(row.isolation.not_applied).not.toHaveProperty("guard");
+          if (agent === "pi") expect(call.env.PI_ACP_PI_COMMAND).toBeDefined();
         }
         const oc = await started("opencode");
         const ocConfig = JSON.parse(oc.call.files["opencode.json"]);
-        expect(ocConfig.permission).toBeUndefined();
+        expect(ocConfig.permission.read["tasks/**"]).toBe("deny");
+        expect(ocConfig.permission.read["research/**"]).toBe("deny");
+        expect(ocConfig.permission.read[`${resolve(oc.call.cwd, "tasks")}/**`]).toBe("deny");
+        expect(ocConfig.permission.read[`${resolve(oc.call.cwd, "research")}/**`]).toBe("deny");
+        expect(ocConfig.permission.bash["*tasks/*"]).toBe("deny");
+        expect(ocConfig.permission.bash["*research/*"]).toBe("deny");
         expect(ocConfig.mcp.servers["wiz-browser"]).toEqual({
           type: "local",
           command: [join(oc.call.cwd, "bin", "wiz-browser"), "mcp"],
         });
-        expect(oc.row.isolation.not_applied.guard).toBe("the task has no guard");
+        expect(oc.row.isolation.applied.guard).toContain("opencode.json");
 
         const { call } = await guarded("claude");
         expect(Object.keys(call.files)).toEqual([".wiz-browser-mcp.json"]);
@@ -1523,7 +1543,7 @@ describe("research/batch.ts", () => {
       expect(call.prompt).toMatch(/^Use wiz-browser\. /);
     });
 
-    it("starts codex through its adapter at an exact version, in full access, with MCP pinning and no hook for an unguarded task", async () => {
+    it("starts codex through its adapter at an exact version, in full access, with MCP pinning and its guard hook", async () => {
       vi.stubEnv("TYPESAFE_API_KEY", "secret-jev-key-never-in-config");
       const { call, row } = await started("codex");
       expect(call.args.slice(call.args.indexOf("--cwd") + 2, call.args.indexOf("exec"))).toEqual([
@@ -1535,13 +1555,13 @@ describe("research/batch.ts", () => {
       expect(call.env.INITIAL_AGENT_MODE).toBe("agent-full-access");
       expect(call.env.CODEX_CONFIG).not.toContain("secret-jev-key");
       const cfg = JSON.parse(call.env.CODEX_CONFIG);
-      expect(cfg.hooks).toBeUndefined();
+      expect(cfg.hooks.PreToolUse[0].matcher).toBe(".*");
       expect(cfg.mcp_servers["wiz-browser"]).toEqual({
         command: join(call.cwd, "bin", "wiz-browser"),
         args: ["mcp"],
         env_vars: CODEX_MCP_ENV_VARS,
       });
-      expect(call.files).toEqual({});
+      expect(Object.keys(call.files)).toEqual([".wiz-browser-guard/rules.json"]);
       expect(row.isolation.applied.wiz_browser_mcp).toContain("CODEX_CONFIG");
       expect(row.isolation.not_applied.sandbox).toContain("agent-full-access");
     });
@@ -1704,10 +1724,10 @@ describe("research/batch.ts", () => {
     expect(host.scored[0].at(-1)).toBe("0,11");
     expect(host.output).toContain("VERIFY ok=1 ng=0 pending=2 (3 run(s))");
     expect(host.output).toContain("RUNS 2/2 reached run_end");
-    // Only the WebArena runs are kept from the answer files.
+    // The WebArena runs and the research run are all kept from the answer files.
     const guarded = host.calls.filter((call) => call.settings?.permissions);
-    expect(guarded).toHaveLength(2);
-    expect(guarded[0].settings?.permissions.deny).toContain(`Read(/${out}/**)`);
+    expect(guarded).toHaveLength(3);
+    expect(guarded.some((call) => call.settings?.permissions.deny.includes(`Read(/${out}/**)`))).toBe(true);
   });
 
   it("scores WebArena runs every --eval-every runs, then all at the end", async () => {

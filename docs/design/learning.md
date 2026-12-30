@@ -122,6 +122,7 @@ flowchart TD
 | lesson の候補 | × | × | 一覧を求めたときだけ |
 
 - 開始ページの facts は残し、停止して返答を作るときに今のページの分を足す。`playbook` で指定した手順書の facts と `steps` は常に含める。
+- `browser_playbook(action: "list")` は、承認済みの Playbook の `facts` も返す。`done` で終わる実行は `facts` を返さないため、値の単位や形式は `params` を決める前にホストが読む必要がある。
 - `WIZ_BROWSER_PLAN_KNOWLEDGE=0` は、ホストへの `site_knowledge` を止める。
 
 ### 書き込み

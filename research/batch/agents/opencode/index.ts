@@ -1,29 +1,34 @@
 /** OpenCode: its own ACP server (`opencode acp`), with MCP pinning and optional guard rules in opencode.json. */
 
 import { execFileSync } from "node:child_process";
+import { resolve } from "node:path";
 import type { AgentAdapter, McpServerSpec, RunFile, TaskGuard } from "../../types.ts";
 import { denyRules } from "../rules.ts";
 import { plainIsolation } from "../shared.ts";
 
 /**
  * OpenCode reads `<working directory>/opencode.json`. A path inside the working directory is matched relative to it
- * and one outside it as an absolute path, and the guard's paths are outside it. `read` and `bash` rules stop the read
- * tool and shell commands; the grep and glob tools only ask `external_directory` about the folder they search, so the
- * guard's folders are denied there too. Only denials are written, so everything else is as it was. A search of a
- * folder above the guard's, or of the answer file itself, is not stopped (tried on opencode 2.4.5).
+ * and one outside it as an absolute path, and the guard's paths are outside it (plus `runFolders` inside it). `read`
+ * and `bash` rules stop the read tool and shell commands; the grep and glob tools only ask `external_directory` about
+ * the folder they search, so the guard's folders are denied there too. Only denials are written, so everything else
+ * is as it was. A search of a folder above the guard's, or of the answer file itself, is not stopped (tried on
+ * opencode 2.4.5).
  * When `mcp` is provided, `mcp.servers.<name>` overrides any user-global server with the same name.
  */
-function runFiles(_dir: string, guard: TaskGuard | null, mcp: McpServerSpec | null): RunFile[] {
+function runFiles(dir: string, guard: TaskGuard | null, mcp: McpServerSpec | null): RunFile[] {
   if (!guard && !mcp) return [];
   const config: Record<string, unknown> = { $schema: "https://opencode.ai/config.json" };
   if (guard) {
-    const rules = denyRules(guard);
+    const rules = denyRules(guard, dir);
     const deny = (patterns: string[]) => Object.fromEntries(patterns.map((pattern) => [pattern, "deny"]));
-    const folders = guard.folders.flatMap((folder) => [folder, `${folder}/*`]);
+    const runAbs = (guard.runFolders ?? []).map((folder) => resolve(dir, folder));
+    const runRel = (guard.runFolders ?? []).flatMap((folder) => [folder, `${folder}/*`, `${folder}/**`]);
+    const absFolders = [...guard.folders, ...runAbs];
+    const folders = absFolders.flatMap((folder) => [folder, `${folder}/*`, `${folder}/**`]);
     config.permission = {
-      read: deny([...guard.files, ...folders, ...guard.commands.map((pattern) => `*${pattern.glob}`)]),
+      read: deny([...guard.files, ...folders, ...runRel, ...guard.commands.map((pattern) => `*${pattern.glob}`)]),
       bash: deny([...rules.commands, ...guard.commands.map((pattern) => pattern.glob)].map((one) => `*${one}*`)),
-      external_directory: deny(folders),
+      external_directory: deny(absFolders.flatMap((folder) => [folder, `${folder}/*`])),
     };
   }
   if (mcp) {

@@ -120,7 +120,7 @@ npm run batch -- --tasks A,B --arms wiz,chrome --model MODEL --out DIR [--repeat
 
 - バージョンは `research/batch/acpx.ts` の定数 `ACPX_VERSION` で、`npx -y acpx@0.24.0` として実行します。何かを書く前に `npx -y acpx@0.24.0 --version` を実行して `ACPX 0.24.0` を出し、不一致や起動失敗なら停止します。
 - 起動コマンドは `acpx --approve-all --format json --timeout <秒> [--mcp-config <file>] --cwd <dir> <agent> exec "<起動文>"` です（`exec` は保存セッションを作らない1ターンの実行）。
-- 実行は **MCP のみ**（README 標準導入に合わせ、実行用ディレクトリの `.claude/skills` や `.agents/skills` にスキルを置かない）で行います。`tasks/` の実行の起動文は `Use wiz-browser. <GOAL> Start page: <url> Use a new temporary session. I cannot answer questions or sign in while you work. If approved playbooks are available for this site, check and use them via browser_playbook / browser_do.` です。`wiz-browser` MCP サーバはホストごとに `research/wiz-browser.ts mcp`（`WIZ_BROWSER_TASK` でタスク指定）へ固定し、ホストが渡した `goal` と `url` を保持したまま `<task>.jsonl` の記録と終了時 `verify()` を実行し、ホストへのツール応答には `verified` を返しません。`tasks/` と `research/` の読み取りは拒否します（`claude` のみ）。
+- 実行は **MCP のみ**（README 標準導入に合わせ、実行用ディレクトリの `.claude/skills` や `.agents/skills` にスキルを置かない）で行います。`tasks/` の実行の起動文は `Use wiz-browser. <GOAL> Start page: <url> Use a new temporary session. I cannot answer questions or sign in while you work. If approved playbooks are available for this site, check and use them via browser_playbook / browser_do.` です。`wiz-browser` MCP サーバはホストごとに `research/wiz-browser.ts mcp`（`WIZ_BROWSER_TASK` でタスク指定）へ固定し、ホストが渡した `goal` と `url` を保持したまま `<task>.jsonl` の記録と終了時 `verify()` を実行し、ホストへのツール応答には `verified` を返しません。`tasks/` と `research/` の読み取りは全ホストで guard により拒否します（`claude` は `.claude/settings.json` の `permissions.deny` で `Bash`・`WebFetch` も含め拒否、`codex`・`agy`・`opencode`・`pi` は各ホストの guard で拒否）。
 - WebArena の実行の起動文も MCP のみの依頼です（`Use wiz-browser. <intent> Start page: <url> ...` と回答の形。回答は `task_type`・`status`・`retrieved_data` を持つ JSON オブジェクト1つ）。バッチはその JSON を `agent_response.json` に書きます。有効な JSON がない実行には回答ファイルがなく、失敗として採点されます（行の `answered`）。`wiz-browser` MCP サーバは `research/webarena-wiz-browser.ts mcp` に固定し、`WIZ_BROWSER_WEBARENA_TASK` で `browser_do` にサインイン・HAR 出力先・`wiz-browser.jsonl` を取り付けつつ、ホストの `goal` と `url` はそのまま通します。どの実行も `WIZ_BROWSER_HOME` は DIR 下の実行専用です。
 - ホスト別の MCP サーバ固定方法:
   - `claude`・`agy`・`pi`: `acpx --mcp-config <runDir>/.wiz-browser-mcp.json`（`env: []` として秘密鍵を `acpx` ログに出さず、子プロセス環境変数を継承）。
@@ -158,7 +158,7 @@ npm run batch -- --tasks A,B --arms wiz,chrome --model MODEL --out DIR [--repeat
 
 作業コピー:
 
-- 各実行はチェックアウトのコピー（`AGENTS.md`・`CLAUDE.md`・`GEMINI.md`・`.mcp.json`・`mcp_config.json`・`tests`・`docs`・`state`・`runs`・`coverage`・`.git` は含めず、`node_modules` はリンク。`tasks/` と `research/` はコピーされるので、`tasks/` のタスクでは各タスクの `verify()` を含むコピーが実行の cwd に残り、guard があるのは WebArena だけです）で動きます。claude がスラッシュコマンドとして読むスキルは cwd の `.claude/skills` だけで、cwd がシンボリックリンクだと `node research/wiz-browser.ts` が動かないためです。
+- 各実行はチェックアウトのコピー（`AGENTS.md`・`CLAUDE.md`・`GEMINI.md`・`.mcp.json`・`mcp_config.json`・`tests`・`docs`・`state`・`runs`・`coverage`・`.git` は含めず、`node_modules` はリンク。`tasks/` と `research/` は実行の cwd にコピーされますが、WebArena と同様に `tasks/` のタスクでも全ホストで guard により読み取りとシェル参照を拒否します）で動きます。claude がスラッシュコマンドとして読むスキルは cwd の `.claude/skills` だけで、cwd がシンボリックリンクだと `node research/wiz-browser.ts` が動かないためです。
 - 呼び出し側の `WIZ_BROWSER_SCREENSHOTS`（画面は実行ログの横の `<log>-screenshots/` に保存）と `WIZ_BROWSER_HAR`（HAR は実行ログの横の `<log>.har` に保存）は各セッションに渡します。
 
 ### 順番待ち
@@ -239,7 +239,7 @@ npm run batch -- --tasks A,B --arms wiz,chrome --model MODEL --out DIR [--repeat
 `codex`・`agy`・`opencode`・`pi`:
 
 - `applied` になるのは `env`・`cwd`・`wiz_browser_mcp`（ホストごとの研究ラッパー固定）で、`not_applied` には `user_settings`・`user_instructions`・`guard`・`skills_scope`・`tools`・`permission_mode`・`ask_user_question`・`mcp` が入ります。
-- ただしガード付きタスク（WebArena）では `agy`・`opencode`・`pi`・`codex` も `guard` を `applied` にします（batch が実行 cwd に書くファイルで渡す）。
+- ただしガード付きタスク（`tasks/`・WebArena）では `agy`・`opencode`・`pi`・`codex` も `guard` を `applied` にします（batch が実行 cwd に書くファイルで渡す）。
 
 guard の実装:
 
@@ -272,11 +272,11 @@ guard の実装:
 ```bash
 node research/train-playbooks.ts --tasks hotel_filter,date_format --out runs/train-exp1 \
   [--playbooks-out research/playbooks] [--agent claude|codex|agy|opencode|pi] [--model MODEL] [--full] \
-  [--max-oracle-retries 1] [--facts on|off] [--parallel N | --max-parallel N] [--serial ...] [--reset-serial]
+  [--max-oracle-retries 1] [--facts on|off] [--shared-browser] [--parallel N | --max-parallel N] [--serial ...] [--reset-serial]
 ```
 
-- 1回目は答えなし・Playbook なしで実行し、`verify()` が `ok` ならログを蒸留して承認済み Playbook として保存します（`first_ok`）。
-- `ng` の場合は正解条件・失敗根拠（`TaskSource.oracle()`）を埋め込んで再実行し、`ok` になれば蒸留に加えてブラウザなしの振り返りターン（Stage 2、既定 `--facts on`）で再利用可能な `facts` を抽出・サニタイズして付与します（`oracle_ok`）。再実行後も `ng` の場合は Playbook を作成せず `failed` として記録します（既存 Playbook は削除・上書きしません）。
+- 1回目は答えなし・Playbook なしで実行し、`verify()` が `ok` ならログを蒸留します。蒸留した Playbook は候補の `facts` を付けた一時コピーを答えなしでもう一度実行して `verify()` が通ったときだけ保存します（`first_ok`）。確認が `ng`・例外の場合は保存せず、既存の Playbook を戻して `failed`（`validation_failed`／`validation_error`）として記録します。
+- `ng` の場合は正解条件・失敗根拠（`TaskSource.oracle()`）を埋め込んで再実行し、`ok` になれば蒸留と確認実行に加えてブラウザなしの振り返りターン（Stage 2、既定 `--facts on`）で`facts` の候補を抽出・サニタイズします（確認実行を通った場合に `oracle_ok` として保存）。候補は承認済み Playbook に書かず、`train-results.jsonl` の `fact_candidates` と標準出力に出します。内容を確認した人が Playbook の `facts` に書き写すと使われ、作り直しても残ります。再実行後も `ng` の場合は Playbook を作成せず `failed` として記録します（既存 Playbook は削除・上書きしません）。
 - 設計と詳細は [Playbook 学習モードと Playbook 参照検証の設計](playbook-training-design.md) を参照してください。
 
 ## 進捗と結果を見る

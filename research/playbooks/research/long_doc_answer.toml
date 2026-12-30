@@ -1,0 +1,18 @@
+id = "research/long_doc_answer"
+title = "research/long_doc_answer"
+status = "approved"
+start_url = "tasks/fixtures/long_doc_answer.html"
+
+[params]
+confirmation_code = "Value for Confirmation code"
+
+[[steps]]
+what = "Fill \"Confirmation code\" with {confirmation_code}"
+action = "fill"
+target = "Confirmation code"
+value = "{confirmation_code}"
+
+[[steps]]
+what = "Click \"Submit\""
+action = "click"
+target = "Submit"

@@ -229,6 +229,7 @@ export interface PlaybookResult {
     allowed_domains?: string[];
     params: string[];
     checks: number;
+    facts?: string[];
     stop_if?: StopRule[];
     scope: string;
   }>;

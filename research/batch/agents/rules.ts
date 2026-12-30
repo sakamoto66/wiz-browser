@@ -15,6 +15,8 @@ export interface DenyRules {
   commands: string[];
   /** Regular expressions neither a path nor a shell command may match. */
   patterns: string[];
+  /** Regular expressions only a shell command may match (never path tools or browser URLs). */
+  commandPatterns?: string[];
 }
 
 /** A path as a shell may be given it: as it is, with `~` for the home folder, and with `$HOME`. */
@@ -27,17 +29,28 @@ function shellForms(path: string): string[] {
 
 /**
  * Bash gets no `out`, because a run starts wiz-browser with `--out-dir` and that command would otherwise be blocked; the
- * path tools still cannot read it.
+ * path tools still cannot read it. When `runDir` is given, `guard.runFolders` are resolved under it so copies inside
+ * the run's working directory are denied too.
  */
-export function denyRules(guard: TaskGuard): DenyRules {
+export function denyRules(guard: TaskGuard, runDir?: string): DenyRules {
+  const runPaths = runDir ? (guard.runFolders ?? []).map((folder) => resolve(runDir, folder)) : [];
+  const patterns: string[] = [];
+  const commandPatterns: string[] = [];
+  for (const pattern of guard.commands) {
+    if (pattern.commandOnly) commandPatterns.push(pattern.regex);
+    else patterns.push(pattern.regex);
+  }
   return {
-    paths: [...guard.files, ...guard.folders],
-    commands: [...guard.files, ...guard.commandFolders].flatMap(shellForms),
-    patterns: guard.commands.map((pattern) => pattern.regex),
+    paths: [...guard.files, ...guard.folders, ...runPaths],
+    commands: [...guard.files, ...guard.commandFolders, ...runPaths].flatMap(shellForms),
+    patterns,
+    ...(commandPatterns.length > 0 ? { commandPatterns } : {}),
   };
 }
 
 const COMMAND_KEY = /^(command|commandline)$/i;
+const PLAYBOOK_ID_KEY = /^playbook$/i;
+const PLAYBOOK_TOOL = /(?:^|[:_./-])browser_playbook$/i;
 const MAX_PATH_LENGTH = 4096;
 
 /** Every string in a tool call's input with the name of the field it is in. */
@@ -50,12 +63,21 @@ function strings(value: unknown, key = "", depth = 0): [string, string][] {
 const under = (paths: string[], path: string) => paths.some((one) => path === one || path.startsWith(`${one}/`));
 
 /** True when a tool call's input names a path or runs a command the rules deny. Throws on a rule that is no pattern. */
-export function blocked(rules: DenyRules, input: unknown, cwd: string): boolean {
+export function blocked(rules: DenyRules, input: unknown, cwd: string, toolName?: string): boolean {
   const patterns = rules.patterns.map((pattern) => new RegExp(pattern));
+  const commandPatterns = (rules.commandPatterns ?? []).map((pattern) => new RegExp(pattern));
+  // Restricted `browser_playbook` only serves list/get from WIZ_BROWSER_HOME/playbooks, never repo files.
+  if (toolName && PLAYBOOK_TOOL.test(toolName)) return false;
   return strings(input).some(([key, value]) => {
     if (COMMAND_KEY.test(key)) {
-      return rules.commands.some((one) => value.includes(one)) || patterns.some((one) => one.test(value));
+      return (
+        rules.commands.some((one) => value.includes(one)) ||
+        patterns.some((one) => one.test(value)) ||
+        commandPatterns.some((one) => one.test(value))
+      );
     }
+    // A Playbook ID such as "research/hotel_filter" on browser_do is not a filesystem path.
+    if (PLAYBOOK_ID_KEY.test(key)) return false;
     // Text that is no path, such as the content of a file being written, is not looked at.
     if (value.includes("\n") || value.length > MAX_PATH_LENGTH) return false;
     const path = resolve(cwd, value.replace(/^~(?=\/|$)/, homedir()));

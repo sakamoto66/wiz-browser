@@ -10,7 +10,7 @@ import { blocked, type DenyRules, REASON } from "../rules.ts";
 try {
   const rules = JSON.parse(readFileSync(process.argv[2], "utf8")) as DenyRules;
   const call = JSON.parse(readFileSync(0, "utf8"));
-  if (blocked(rules, call.tool_input, call.cwd ?? process.cwd())) {
+  if (blocked(rules, call.tool_input, call.cwd ?? process.cwd(), call.tool_name)) {
     process.stderr.write(`${REASON}\n`);
     process.exit(2);
   }

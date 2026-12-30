@@ -1,11 +1,12 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import piGuard from "../research/batch/agents/pi/guard.ts";
 import { blocked, type DenyRules, denyRules, REASON } from "../research/batch/agents/rules.ts";
 import { guardScript } from "../research/batch/agents/shared.ts";
+import { researchSource } from "../research/batch/tasks/research.ts";
 import type { TaskGuard } from "../research/batch/types.ts";
 import { tmpPath } from "./helpers.ts";
 
@@ -65,6 +66,82 @@ describe("the guard's rules", () => {
 
   it("throw on a pattern that is none, so that the hosts can deny instead", () => {
     expect(() => blocked({ paths: [], commands: [], patterns: ["("] }, { path: "x" }, "/w")).toThrow();
+  });
+});
+
+describe("the research task guard", () => {
+  const runDir = "/tmp/wiz-browser-run-guardtest";
+  const researchGuard = researchSource.guard?.(
+    { spec: "kn_orders", task: "kn_orders", kind: "research", data: {} },
+    {},
+    "/tmp/out",
+  ) as TaskGuard;
+  const researchRules = denyRules(researchGuard, runDir);
+
+  it("denies file reads on tasks/ and research/ in both the runDir copy and the checkout", () => {
+    for (const file_path of [
+      "tasks/fixtures/kn_orders.html",
+      `${runDir}/tasks/fixtures/kn_orders.html`,
+      resolve("tasks/fixtures/kn_orders.html"),
+      "research/sites/kinari_shop.html",
+      `${runDir}/research/sites/kinari_shop.html`,
+      resolve("research/sites/kinari_shop.html"),
+      "tasks/knowledge/fieldnote-delivery/_site.toml",
+      "tasks/kn_orders.ts",
+      "research/tasks.ts",
+    ]) {
+      expect(blocked(researchRules, { file_path }, runDir, "read_file"), file_path).toBe(true);
+    }
+    expect(blocked(researchRules, { file_path: "package.json" }, runDir, "read_file")).toBe(false);
+  });
+
+  it("denies any shell command reading tasks/ or research/, not only cat/curl", () => {
+    for (const command of [
+      "sed -n '1,200p' tasks/fixtures/kn_orders.html",
+      "awk '{print}' tasks/fixtures/kn_orders.html",
+      "python3 -c \"print(open('tasks/fixtures/kn_orders.html').read())\"",
+      "node -e \"console.log(require('fs').readFileSync('research/sites/kinari_shop.html','utf8'))\"",
+      "cat research/sites/kinari_shop.html",
+      "curl http://127.0.0.1:12345/research/sites/kinari_shop.html",
+      "curl http://127.0.0.1:12345/tasks/fixtures/kn_orders.html",
+      "cd tasks && cat fixtures/kn_orders.html",
+      `sed -n 1,20p ${resolve("tasks/fixtures/kn_orders.html")}`,
+      `cat ${runDir}/tasks/knowledge/fieldnote-delivery/_site.toml`,
+    ]) {
+      expect(blocked(researchRules, { command }, runDir, "Bash"), command).toBe(true);
+    }
+    expect(blocked(researchRules, { command: "echo hi" }, runDir, "Bash")).toBe(false);
+  });
+
+  it("allows browser_do HTTP fixture URLs and browser_playbook IDs", () => {
+    expect(
+      blocked(
+        researchRules,
+        { url: "http://127.0.0.1:12345/tasks/fixtures/kn_orders.html", goal: "Look up order 17" },
+        runDir,
+        "mcp__wiz-browser__browser_do",
+      ),
+    ).toBe(false);
+    expect(
+      blocked(
+        researchRules,
+        {
+          playbook: "research/item_moved",
+          url: "http://127.0.0.1:12345/research/sites/kinari_shop.html",
+          params: { search_the_shop: "Moss Towel 23" },
+        },
+        runDir,
+        "browser_do",
+      ),
+    ).toBe(false);
+    expect(
+      blocked(
+        researchRules,
+        { action: "get", id: "research/hotel_filter" },
+        runDir,
+        "mcp__wiz-browser__browser_playbook",
+      ),
+    ).toBe(false);
   });
 });
 

@@ -1,0 +1,19 @@
+id = "research/qty_stepper"
+title = "research/qty_stepper"
+status = "approved"
+start_url = "tasks/fixtures/qty_stepper.html"
+
+[[steps]]
+what = "Click \"Increase quantity\""
+action = "click"
+target = "Increase quantity"
+
+[[steps]]
+what = "Click \"Increase quantity\""
+action = "click"
+target = "Increase quantity"
+
+[[steps]]
+what = "Click \"Place order\""
+action = "click"
+target = "Place order"
