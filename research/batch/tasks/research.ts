@@ -1,6 +1,6 @@
 /** Bare task names: the files in tasks/, verified independently by their verify(). */
 
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { listTasks, loadTask, type Task } from "../../tasks.ts";
 import { oracleForResearch, taskDescription } from "../../train/oracle.ts";
 import { researchStartUrl } from "../../wiz-browser.ts";
@@ -61,8 +61,17 @@ export const researchSource: TaskSource = {
     skills: [],
     command: "research/wiz-browser.ts",
     web: true,
-    // verify() must stay independent: the host is not to read the tasks or the pages' sources.
-    deny: ["Read(./tasks/**)", "Read(./research/**)", "Bash(*tasks/*.ts*)"],
+    // verify() must stay independent: the host is not to read the tasks or the pages' sources. It needs only the MCP
+    // tools: with a shell or a web fetch it can read a page's script over the fixture server, and the paths of the
+    // checkout are outside the run directory, so they are denied by their absolute names too.
+    deny: [
+      "Read(./tasks/**)",
+      "Read(./research/**)",
+      `Read(/${resolve("tasks")}/**)`,
+      `Read(/${resolve("research")}/**)`,
+      "Bash",
+      "WebFetch",
+    ],
   }),
   logs: (job, home) => list(join(home, "runs")).map((stamp) => join(home, "runs", stamp, `${job.task}.jsonl`)),
   sessions: (job, home) => readSessions(home, job.task),
