@@ -4,6 +4,7 @@
 
 import type { Browser } from "../browser/index.ts";
 import { CliExit, deps } from "../commands/context.ts";
+import { deferred } from "../core/async.ts";
 import { sleep } from "../core/format.ts";
 import { gitState, Recorder, safeUrl } from "../core/metrics.ts";
 import { browserUrl } from "../engines/chrome.ts";
@@ -168,10 +169,7 @@ export async function handleRecordStart(input: PlaybookInput): Promise<PlaybookR
     (target) => target.close(),
   );
   let recorder: Recorder | null = null;
-  let resolveDone!: () => void;
-  const done = new Promise<void>((resolve) => {
-    resolveDone = resolve;
-  });
+  const done = deferred();
   pendingRecordings.set(id, {
     abort: async () => {
       aborted = true;
@@ -179,7 +177,7 @@ export async function handleRecordStart(input: PlaybookInput): Promise<PlaybookR
       await closeBrowserOnce();
       await stopChromeOnce();
     },
-    done,
+    done: done.promise,
   });
 
   try {
@@ -232,7 +230,7 @@ export async function handleRecordStart(input: PlaybookInput): Promise<PlaybookR
     throw error;
   } finally {
     pendingRecordings.delete(id);
-    resolveDone();
+    done.resolve();
   }
 
   return {

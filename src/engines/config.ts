@@ -10,8 +10,9 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { SessionError } from "../core/errors.ts";
-import { jsonErrorWithoutText, quote } from "../core/format.ts";
+import { quote } from "../core/format.ts";
 import { isFile } from "../core/fs.ts";
+import { anything, type Check, fail, flag, isObject, parseJsonFile, positiveInt, shape, table } from "../core/shape.ts";
 import { home, projectRoot } from "../core/workspace.ts";
 
 interface Command {
@@ -91,48 +92,12 @@ const NAME = /^[A-Za-z0-9][A-Za-z0-9_.:-]*$/;
 
 // --- Validation ------------------------------------------------------------------------------
 
-type Check = (value: unknown, where: string) => void;
-
-function fail(where: string, expected: string): never {
-  throw new SessionError(`${where} must be ${expected}`);
-}
-
 const text: Check = (value, where) => {
   if (typeof value !== "string" || !value) fail(where, "a non-empty string");
-};
-const flag: Check = (value, where) => {
-  if (typeof value !== "boolean") fail(where, "true or false");
-};
-const millis: Check = (value, where) => {
-  if (!Number.isInteger(value) || (value as number) <= 0) fail(where, "a positive integer");
 };
 const texts: Check = (value, where) => {
   if (!Array.isArray(value) || value.some((v) => typeof v !== "string")) fail(where, "an array of strings");
 };
-const table: Check = (value, where) => {
-  if (!isObject(value) || Object.values(value).some((v) => typeof v !== "string")) fail(where, "an object of strings");
-};
-const anything: Check = () => {};
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-/** An object with these keys only; a name ending in ! is required. */
-function shape(keys: Record<string, Check>): Check {
-  return (value, where) => {
-    if (!isObject(value)) fail(where, "an object");
-    const known = new Map(Object.entries(keys).map(([key, check]) => [key.replace(/!$/, ""), { key, check }]));
-    for (const name of Object.keys(value)) {
-      if (!known.has(name)) throw new SessionError(`${where} has an unknown key ${quote(name)}`);
-    }
-    for (const [name, { key, check }] of known) {
-      if (value[name] !== undefined) check(value[name], `${where}.${name}`);
-      else if (key.endsWith("!")) throw new SessionError(`${where}.${name} is required`);
-    }
-  };
-}
-
 const command = { "command!": text, args: texts };
 const request = { method: text, "url!": text, headers: table };
 const shared = { "type!": text, env: table };
@@ -146,7 +111,7 @@ const LOCAL = {
   profile: shape({ "args!": texts }),
   headed: shape({ "args!": texts }),
   headless: shape({ "args!": texts }),
-  startup_ms: millis,
+  startup_ms: positiveInt,
   compat: flag,
   dedupe_targets: flag,
   allowed_domains: flag,
@@ -171,7 +136,7 @@ const TYPES: Record<BrowserDef["type"], Check> = {
       id_from: text,
       delete: shape(request),
     }),
-    startup_ms: millis,
+    startup_ms: positiveInt,
     compat: flag,
     dedupe_targets: flag,
     remote_tmp_dir: text,
@@ -220,12 +185,7 @@ function basedOn(def: LocalDef): LocalDef {
 
 function read(path: string, into: Browsers): void {
   if (!isFile(path)) return;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(readFileSync(path, "utf8"));
-  } catch (error) {
-    throw new SessionError(`${path} is not valid JSON: ${jsonErrorWithoutText(error)}`);
-  }
+  const parsed = parseJsonFile(path);
   shape({ default: text, browsers: anything })(parsed, path);
   const { default: fallback, browsers = {} } = parsed as { default?: string; browsers?: unknown };
   if (!isObject(browsers)) fail(`${path}: browsers`, "an object");

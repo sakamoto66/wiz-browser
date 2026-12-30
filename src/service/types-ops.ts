@@ -101,7 +101,8 @@ interface PlaybookSaveSpec {
   login?: SiteLogin;
 }
 
-export interface PlaybookInput {
+/** `spec` fields may also be given flat; `kind` and `url` mean other things at the top level. */
+export interface PlaybookInput extends Omit<PlaybookSaveSpec, "kind" | "url"> {
   action: PlaybookAction;
   id?: string;
   target_type?: "playbook" | "site";
@@ -112,29 +113,9 @@ export interface PlaybookInput {
   scope?: PlaybookScope;
   /** Nested save specification (preferred MCP schema). */
   spec?: PlaybookSaveSpec;
-  /** save options (flat form kept for CLI/internal callers) */
+  /** save options (flat form kept for CLI/internal callers): the other fields come from the save spec. */
   from_session?: boolean;
   from_log?: string;
-  title?: string;
-  description?: string;
-  start_url?: string;
-  base_url?: string;
-  domains?: string[];
-  allowed_domains?: string[];
-  mode?: PlaybookMode;
-  fallback?: PlaybookFallback;
-  wait_ms?: number;
-  no_checkpoint_reason?: string;
-  viewport?: string;
-  focus?: string[];
-  skip?: string[];
-  facts?: string[];
-  params?: Record<string, string>;
-  stop_if?: StopRuleInput[];
-  steps?: PlaybookStepInput[];
-  output?: PlaybookOutput;
-  pages?: SitePage[];
-  login?: SiteLogin;
   /** record / record_start / record_stop options */
   url?: string;
   profile?: string;
