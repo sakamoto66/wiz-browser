@@ -159,9 +159,15 @@ describe("research/train-playbooks.ts", () => {
     const [row] = readEvents(join(out, "train-results.jsonl"));
     expect(row.outcome).toBe("first_ok");
     expect(row.playbook_id).toBe("research/hotel_filter");
-    const manifest = JSON.parse(readFileSync(join(pbOut, "manifest.json"), "utf8"));
-    expect(manifest.counts).toEqual({ first_ok: 1, oracle_ok: 0, failed: 0 });
-    expect(manifest.playbooks["research/hotel_filter"].path).toBe("research/hotel_filter.toml");
+    const lines = readFileSync(join(pbOut, "manifest.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(lines).toHaveLength(1);
+    expect(lines[0].id).toBe("research/hotel_filter");
+    expect(lines[0].path).toBe("research/hotel_filter.toml");
+    expect(lines[0].outcome).toBe("first_ok");
+    expect(lines[0].commit).toBe(row.commit);
   });
 
   it("retries with oracle hint on NG, keeps sanitized Stage 2 facts as candidates, and saves on oracle_ok", async () => {
@@ -396,9 +402,14 @@ describe("research/train-playbooks.ts", () => {
     const [row] = readEvents(join(outFail, "train-results.jsonl"));
     expect(row.outcome).toBe("failed");
     expect(row.playbook_id).toBeNull();
-    const manifest = JSON.parse(readFileSync(join(pbOut, "manifest.json"), "utf8"));
-    expect(manifest.playbooks["research/hotel_filter"]).toBeDefined();
-    expect(manifest.counts).toEqual({ first_ok: 1, oracle_ok: 0, failed: 1 });
+    // The failed retrain appends no line and does not erase the earlier success.
+    const lines = readFileSync(join(pbOut, "manifest.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(lines).toHaveLength(1);
+    expect(lines[0].id).toBe("research/hotel_filter");
+    expect(lines[0].outcome).toBe("first_ok");
   });
 
   it("records skipped_playbook=no_steps for 0-action successful logs without writing an empty TOML", async () => {
@@ -830,7 +841,6 @@ describe("train helpers", () => {
       agent: "claude",
       model: "m",
       factsEnabled: true,
-      failedCount: 0,
       entries: {
         "research/a": { path: "research/a.toml", sha256: "1", outcome: "first_ok", facts_count: 0 },
       },
@@ -840,11 +850,26 @@ describe("train helpers", () => {
       agent: "claude",
       model: "m",
       factsEnabled: true,
-      failedCount: 1,
       entries: {
         "research/b": { path: "research/b.toml", sha256: "2", outcome: "oracle_ok", facts_count: 2 },
       },
     });
-    expect(merged.counts).toEqual({ first_ok: 1, oracle_ok: 1, failed: 1 });
+    expect(merged.counts).toEqual({ first_ok: 1, oracle_ok: 1 });
+    expect(merged.playbooks["research/a"]?.path).toBe("research/a.toml");
+    expect(merged.playbooks["research/b"]?.facts_count).toBe(2);
+
+    // Re-flushing the same entries (as the training CLI does after each task) appends no duplicate lines.
+    mergeManifest(pbOut, {
+      commit: HEAD,
+      agent: "claude",
+      model: "m",
+      factsEnabled: true,
+      entries: {
+        "research/a": { path: "research/a.toml", sha256: "1", outcome: "first_ok", facts_count: 0 },
+        "research/b": { path: "research/b.toml", sha256: "2", outcome: "oracle_ok", facts_count: 2 },
+      },
+    });
+    const lines = readFileSync(join(pbOut, "manifest.jsonl"), "utf8").trim().split("\n");
+    expect(lines).toHaveLength(2);
   });
 });

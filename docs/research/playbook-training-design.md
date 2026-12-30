@@ -50,7 +50,7 @@ research/
   webarena-wiz-browser.ts         # [変更] WebArena MCP 実行でも同様に browser_playbook (list/get)・browser_session (close/list) を制限
   train-playbooks.ts              # [新規] Phase 1 エントリポイント
   playbooks/                      # [新規・Git 管理] 学習済み Playbook の既定格納先（npm 非配布）
-    manifest.json                 #   生成メタデータ・SHA-256 ハッシュ
+    manifest.jsonl                #   1行=1Playbook の来歴（追記のみ・merge=union）
     research/<task>.toml          #   tasks/ 由来の承認済み Playbook
     <site>/webarena_<id>.toml     #   WebArena 由来の承認済み Playbook
   train/
@@ -221,7 +221,7 @@ export interface OracleHint {
     - プロジェクト通常利用の `.wiz-browser/playbooks/` やユーザーの `~/.wiz-browser/playbooks/` には一切書き込まないため、普段使いの `wiz-browser` が研究用 Playbook を自動読み込みすることはない。
   - `verify() === "ok"` の実行から蒸留し、答えなしの確認実行も `verify()` が通った場合だけ保存する（確認が NG・例外なら保存せず既存ファイルを復元・保持し、`validation_failed`／`validation_error` として記録する）。検証用として `status = "approved"` を付与する。秘密情報・資格情報・PII を含めない（既存の蒸留リダクション＋`facts` サニタイズ）。
 - **追加学習・再学習・途中再開のルール**:
-  - **部分追加（マージ更新）**: 一部のタスクだけ追加学習したとき、出力先の既存 `.toml` と `manifest.json` の他タスク項目は消去せずマージ更新する。
+  - **部分追加（マージ更新）**: 一部のタスクだけ追加学習したとき、出力先の既存 `.toml` は消去せず、`manifest.jsonl` には成功した Playbook の来歴行を追記するだけなので、並行ブランチの学習同士も `.gitattributes` の `merge=union` で衝突なく統合できる（同一 Playbook の再学習は新しい行が追記され、最新行が有効）。
   - **再学習失敗時の保護**: すでに Playbook が存在するタスクを再学習して `failed` になった場合、既存の成功済み Playbook は削除・上書きせず保持する。
   - **途中再開**: `batch.ts` と同様に、同じ `--out` で再実行した場合は `train-results.jsonl` に完了記録があるタスクをスキップして再開する。
 
@@ -230,7 +230,7 @@ export interface OracleHint {
 失敗実行もログから除外せず全件記録する。生ログ（`.gitignore` 対象）と共有用 Playbook（Git 管理対象）を分離する。`train-playbooks.ts` も `batch.ts` と同じ `~/.wiz-browser/research/batches.db` の順番待ちキューに参加し（同時実行による Docker コンテナ・Magento `ui_bookmark`・RAM の競合を防止）、Attempt 1 およびリトライ前の双方で `source.beforeRun()` を実行する。
 
 - `TRAIN_OUT/train-results.jsonl`（コミットしない）: タスクごとに 1 行。`task`, `spec`, `commit`, `agent`, `model`, `outcome`（`first_ok` | `oracle_ok` | `failed`）, `fact_candidates`, `attempts`（全試行の結果・`verify`・ログパス・`usage` の配列）, `playbook_id`, `playbook_path`, `facts_count`, `distill_summary`, `validated`, `validation_error`／`skipped_playbook`, `usage` を記録。
-- `PLAYBOOKS_OUT/manifest.json`（既定 `research/playbooks/manifest.json`、Git 管理対象）: `commit`, `agent`, `model`, `facts_enabled`, 件数内訳（`first_ok` / `oracle_ok` / `failed`）, 各 Playbook の相対パスと SHA-256 ハッシュ。
+- `PLAYBOOKS_OUT/manifest.jsonl`（既定 `research/playbooks/manifest.jsonl`、Git 管理対象）: 1行が1 Playbook の来歴 `{id, path, sha256, outcome（first_ok | oracle_ok）, facts_count, commit, agent, model, facts_enabled}`。追記のみで書き換えず、`.gitattributes` の `merge=union` により並行学習のマージが衝突しない。件数内訳（`first_ok` / `oracle_ok`）は最新行から導出し、`failed` は含まない（失敗を含む全件は `train-results.jsonl` が正）。旧 `manifest.json` 形式の出力先は初回書き込み時に JSONL へ移行する。
 
 ## Phase 2: 検証モードの拡張（`research/batch.ts`）
 

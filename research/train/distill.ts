@@ -1,7 +1,7 @@
-/** Phase 1 Playbook distillation, portable URL normalization, isolated saving, and manifest merging. */
+/** Phase 1 Playbook distillation, portable URL normalization, and isolated saving. */
 
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { writeFileAtomic } from "../../src/core/fs.ts";
 import { type DistillSummary, distillFromLog } from "../../src/storage/playbook/distill.ts";
@@ -21,21 +21,7 @@ import { SITES } from "../webarena/sites.ts";
 
 export type TrainOutcome = "first_ok" | "oracle_ok" | "failed";
 
-export interface ManifestEntry {
-  path: string;
-  sha256: string;
-  outcome: Exclude<TrainOutcome, "failed">;
-  facts_count: number;
-}
-
-export interface TrainManifest {
-  commit: string;
-  agent: string;
-  model: string | null;
-  facts_enabled: boolean;
-  counts: { first_ok: number; oracle_ok: number; failed: number };
-  playbooks: Record<string, ManifestEntry>;
-}
+export { type ManifestEntry, mergeManifest } from "./manifest.ts";
 
 /** Deterministic Playbook ID: `research/<task>` for tasks/, `<site>/webarena_<id>` for WebArena. */
 export function playbookIdFor(job: Job, sites: string[] = []): string {
@@ -295,52 +281,4 @@ export function distillAndSavePlaybook(options: DistillPlaybookOptions): Distill
     writeFileAtomic(result.fullPath, result.toml);
   }
   return result;
-}
-
-/** Merges new training outcomes into `playbooksOut/manifest.json` while keeping `counts` consistent with `playbooks`. */
-export function mergeManifest(
-  playbooksOut: string,
-  update: {
-    commit: string;
-    agent: string;
-    model: string | null;
-    factsEnabled: boolean;
-    failedCount: number;
-    entries: Record<string, ManifestEntry>;
-  },
-): TrainManifest {
-  const file = join(playbooksOut, "manifest.json");
-  let existingPlaybooks: Record<string, ManifestEntry> = {};
-  if (existsSync(file)) {
-    try {
-      const parsed = JSON.parse(readFileSync(file, "utf8")) as Partial<TrainManifest>;
-      if (parsed.playbooks && typeof parsed.playbooks === "object") {
-        existingPlaybooks = { ...parsed.playbooks };
-      }
-    } catch {
-      // Overwrite corrupted manifest with the fresh merged structure.
-    }
-  }
-  const mergedEntries: Record<string, ManifestEntry> = {};
-  const merged = { ...existingPlaybooks, ...update.entries };
-  for (const key of Object.keys(merged).sort()) {
-    mergedEntries[key] = merged[key];
-  }
-  let firstOk = 0;
-  let oracleOk = 0;
-  for (const entry of Object.values(mergedEntries)) {
-    if (entry.outcome === "first_ok") firstOk += 1;
-    else if (entry.outcome === "oracle_ok") oracleOk += 1;
-  }
-  const manifest: TrainManifest = {
-    commit: update.commit,
-    agent: update.agent,
-    model: update.model,
-    facts_enabled: update.factsEnabled,
-    counts: { first_ok: firstOk, oracle_ok: oracleOk, failed: update.failedCount },
-    playbooks: mergedEntries,
-  };
-  mkdirSync(playbooksOut, { recursive: true });
-  writeFileAtomic(file, `${JSON.stringify(manifest, null, 2)}\n`);
-  return manifest;
 }

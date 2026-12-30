@@ -141,7 +141,6 @@ export async function trainPlaybooks(argv: string[], deps: Deps = defaults): Pro
       agent: options.agent,
       model: options.model,
       factsEnabled: options.factsEnabled,
-      failedCount: counts.failed,
       entries: manifestEntries,
     });
   };
