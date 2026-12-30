@@ -786,6 +786,36 @@ describe("train helpers", () => {
     expect(skipped).toMatchObject({ saved: false, skippedReason: "no_steps" });
   });
 
+  it("saves a checkpoint-only playbook for a 0-action run whose checkpoints passed", () => {
+    const dir = tmpPath();
+    const pbOut = tmpPath();
+    const log = join(dir, "scan-only.jsonl");
+    write(
+      log,
+      { type: "run_start", goal: "Scan only", url: "http://127.0.0.1:54321/tasks/fixtures/hotel.html" },
+      {
+        type: "checkpoints",
+        attempt: 1,
+        passed: [{ expect: ["text:Answer sent"], on_fail: "continue_work", reason: "Not approved" }],
+      },
+      { type: "run_end", status: "done", verified: true },
+    );
+    const saved = distillAndSavePlaybook({
+      job: { spec: "hotel_filter", task: "hotel_filter", kind: "research", data: {} },
+      sites: ["forma"],
+      logPath: log,
+      playbooksOut: pbOut,
+    });
+    expect(saved.saved).toBe(true);
+    if (saved.saved) {
+      expect(saved.spec.step_specs?.length).toBeGreaterThan(0);
+      expect(saved.spec.step_specs?.every((s) => s.action === "checkpoint")).toBe(true);
+      expect(saved.spec.no_checkpoint_reason).toBeUndefined();
+      const parsed = parsePlaybookFile(saved.fullPath, pbOut, "user", pbOut);
+      expect(parsed?.step_specs?.at(-1)?.action).toBe("checkpoint");
+    }
+  });
+
   it("keeps passed checkpoints without the host's reason or environment URLs, and spots an unmet one", () => {
     const dir = tmpPath();
     const log = join(dir, "checkpoints.jsonl");

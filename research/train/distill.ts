@@ -222,7 +222,9 @@ export function distillPlaybook(options: DistillPlaybookOptions): DistillSaveRes
     };
   }
   const cleanSteps = portableCheckpoints(distilled.spec.step_specs ?? []);
-  if (distilled.summary.actions_count === 0 || stripCheckpoints(cleanSteps).length === 0) {
+  // A scan-only run (no actions, e.g. a collect task) still teaches its passed final checkpoints: they guard
+  // completion reporting when the playbook is used. Only a run with nothing to keep is skipped.
+  if (cleanSteps.length === 0) {
     return { saved: false, id, skippedReason: "no_steps", summary: distilled.summary };
   }
   const normalized = normalizeTrainedStartUrl(options.job.kind, distilled.spec.start_url, distilled.spec.domains, {
