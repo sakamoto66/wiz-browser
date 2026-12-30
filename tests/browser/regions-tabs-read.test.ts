@@ -8,7 +8,7 @@ import { loadTask } from "../../research/tasks.ts";
 import { runAgent } from "../../src/agent/index.ts";
 import { Browser, type ViewChoice } from "../../src/browser/index.ts";
 import { Recorder } from "../../src/core/metrics.ts";
-import { type Action, type Page, StalePage } from "../../src/core/types.ts";
+import { type Action, type Page, type PlanStep, StalePage } from "../../src/core/types.ts";
 import { actionSpace } from "../../src/policies/base.ts";
 import { ScriptedPolicy } from "../../src/policies/scripted.ts";
 import { ROOT, tmpPath } from "../helpers.ts";
@@ -153,6 +153,27 @@ test("a link that opens a new tab is offered as a tab to switch to, and the form
   recorder.close();
   expect(result.outcome).toBe("GOAL_REPORTED");
   expect(result.page.tabs).toEqual({ count: 2, current: 2 });
+  expect((await tabTask.verify(instance)).success).toBe(true);
+});
+
+test("a playbook click that opens a tab switches to it and goes on there", async () => {
+  const tabTask = await loadTask("tab_form");
+  await browser.close();
+  const instance = await open(tabTask.startUrl(ROOT));
+  const recorder = new Recorder(join(tmpPath(), "run.jsonl"));
+  const step = (action: "click" | "fill", target: string, value?: string): PlanStep => ({
+    what: `${action} ${target}`,
+    actor: "agent",
+    action,
+    target,
+    ...(value ? { value } : {}),
+  });
+  const steps = [step("click", "Open guest form"), step("fill", "Guest", "Tab Tester"), step("click", "Register")];
+  const plan = { goal: tabTask.GOAL, steps, values: [] };
+  const result = await runAgent(instance, new ScriptedPolicy([{ operation: "BLOCKED" }]), plan, recorder);
+  recorder.close();
+  expect(result.outcome).toBe("GOAL_REPORTED");
+  expect(instance.context.pages()).toHaveLength(2);
   expect((await tabTask.verify(instance)).success).toBe(true);
 });
 
