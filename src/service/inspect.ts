@@ -6,7 +6,7 @@ import type { Driver } from "../browser/driver.ts";
 import { Browser } from "../browser/index.ts";
 import { CliExit, OK } from "../commands/context.ts";
 import { resolve as resolveDomAction } from "../policies/base.ts";
-import * as session from "../storage/session.ts";
+import type * as session from "../storage/session.ts";
 import {
   attachDriver,
   forgetAllPagesClosed,
@@ -14,6 +14,7 @@ import {
   runSessionOp,
   saveActiveSession,
   throwIfOpAborted,
+  useSession,
 } from "./runtime.ts";
 import type { InspectInput, InspectResult, InspectWhat } from "./types.ts";
 
@@ -82,11 +83,11 @@ const INSPECT_HANDLERS: Record<InspectWhat, (ctx: InspectContext) => InspectResu
 };
 
 export async function executeInspect(input: InspectInput): Promise<InspectResult> {
-  const state = requireActiveSession(input.session);
-  const sid = session.id();
+  const sid = useSession(input.session);
   const handler = INSPECT_HANDLERS[input.what];
   if (!handler) throw new CliExit(`Unknown inspect target: ${input.what}`);
   return await runSessionOp(sid, async ({ signal }) => {
+    const state = requireActiveSession(sid);
     const { driver, release } = await attachDriver(state, null, state.view, sid);
     try {
       throwIfOpAborted(signal);

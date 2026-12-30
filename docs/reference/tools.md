@@ -13,7 +13,7 @@ What the four MCP tools take, do and return. The exact input schema of each tool
 | [`browser_playbook`](#browser_playbook) | Site profiles, playbooks, recordings, deletion, batch runs, site memory |
 | [`browser_session`](#browser_session) | Close and list sessions, local `diagnostics` (raw console/network logs), saved profiles, saved logins |
 
-Omitting `session` on `browser_do` with `url` or `playbook` opens a new session and returns its `session` id. Pass that `session` id to continue, navigate, verify, inspect diagnostics, close, save auth, or distill from a session; omitting it otherwise returns an error. An explicit name locked by another process returns a busy error. See [Sessions and sign-in](configuration.md#sessions-and-sign-in).
+Omitting `session` on `browser_do` with `url` or `playbook` opens a new session and returns its `session` id. Pass that `session` id to continue, navigate, verify, inspect diagnostics, close, save auth, or distill from a session; omitting it otherwise returns an error. An explicit name locked by another process returns a busy error. Calls on one session run one at a time, in the order they arrive: a `browser_verify` sent during a `browser_do` waits for it to end. A call still waiting when the running `browser_do` closes the session (`close: true`) returns an error. See [Sessions and sign-in](configuration.md#sessions-and-sign-in).
 
 ### Who does what
 
