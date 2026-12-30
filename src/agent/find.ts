@@ -13,6 +13,8 @@ const MIN_ROWS = 200;
 /** Medium-long pages (>=3 viewports tall) still benefit from deterministic word-only jumping (0 Jev calls). */
 const MEDIUM_MIN_ROWS = 30;
 const MEDIUM_MIN_IDF_SCORE = 2.5;
+const TOP_ORDINAL_GOAL_RE =
+  /\b(first|1st|top\s*(?:1|one|post|submission|item|comment|result)|latest|newest|most\s+recent)\b|最初の|先頭|一番上/i;
 const MAX_ROWS = 5000;
 // Jev is asked about this many rows a request, and at most this many requests run at once.
 const BATCH = 40;
@@ -158,7 +160,13 @@ export async function findOnLongPage(run: Attempt, searched: Set<string>): Promi
 
   if (found.rows.length <= MIN_ROWS) {
     const scrollHeight = found.scrollHeight ?? Number(page.scroll?.height ?? 0);
-    if (found.rows.length <= MEDIUM_MIN_ROWS || scrollHeight < found.height * 3) return false;
+    if (
+      found.rows.length <= MEDIUM_MIN_ROWS ||
+      scrollHeight < found.height * 3 ||
+      TOP_ORDINAL_GOAL_RE.test(plan.goal)
+    ) {
+      return false;
+    }
     const scores = scoreRows(plan.goal, found.rows);
     const best = onePlace(scores, found.rows, found.height, 0);
     if (best === null || scores[best] < MEDIUM_MIN_IDF_SCORE || found.rows[best].y < found.height * 1.5) return false;

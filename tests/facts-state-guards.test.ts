@@ -109,6 +109,45 @@ describe("candidates: 9 semantic UI zones & balanced selection", () => {
     );
     expect(wantsExternal.slice(0, 2).map((c) => c.raw.id)).toContain("ext");
   });
+
+  test("numbers duplicate contextual controls (#1, #2, ...) and keeps visible #1 ahead of offscreen stopword matches", () => {
+    const goal =
+      "Go to the gadgets forum, sort by top of all time, and downvote the top post. Stop once the downvote is registered.";
+    const actions: Action[] = [
+      {
+        id: "d1",
+        kind: "click",
+        node: 1,
+        role: "button",
+        label: "Downvote",
+        context: "A custom gaming PC built inside",
+      },
+      { id: "d2", kind: "click", node: 2, role: "button", label: "Downvote", context: "Solar battery pack review" },
+      ...Array.from({ length: 18 }, (_, i) => ({
+        id: `d${i + 3}`,
+        kind: "click",
+        node: i + 3,
+        role: "button",
+        label: "Downvote",
+        offscreen: true,
+        // Packed with English stopwords ("the", "to", "of", "in", "on", "for", "and", "all") and substring noise
+        context: `The photo of all gadgets in the box to go on for and with item ${i + 3}`,
+      })),
+    ];
+    const usable = buildAllUsableCandidates(actions, goal);
+    expect(usable[0]?.summary).toContain('#1, ctx="A custom gaming PC');
+    expect(usable[1]?.summary).toContain('#2, ctx="Solar battery pack');
+    expect(usable[19]?.summary).toContain("#20, ctx=");
+
+    const selected = selectBalancedCandidates(usable, goal, 5);
+    expect(selected[0]?.raw.id).toBe("d1");
+    expect(selected[1]?.raw.id).toBe("d2");
+
+    // Genuine entity match in an offscreen item still wins when the goal names that item.
+    const namedGoal = "Downvote the Solar battery pack review post";
+    const namedSel = selectBalancedCandidates(buildAllUsableCandidates(actions, namedGoal), namedGoal, 5);
+    expect(namedSel[0]?.raw.id).toBe("d2");
+  });
 });
 
 describe("diff & AgentState", () => {

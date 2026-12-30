@@ -10,6 +10,11 @@ const MEDIA_GOAL_RE =
   /\b(image|images|photo|photos|picture|pictures|pic|pics|img|jpg|jpeg|png|gif|webp|pdf|download)\b|画像|写真|PDF/i;
 const EXTERNAL_GOAL_RE = /\b(external|outside|source|article|website|site|visit)\b|外部/i;
 const REMOVE_GOAL_RE = /\b(remove|delete|clear|unassign|revoke|deselect|drop|kick)\b|削除|解除/i;
+const STOPWORDS = new Set(
+  "the to of in on at by for and or is are was be an as it its this that with from into once then stop go open click press my your our all any can not has have get set make do did does will would should after before when where which who what how".split(
+    " ",
+  ),
+);
 
 function isPasswordField(action: Action): boolean {
   return PASSWORD_HINT_RE.test([action.role, action.type, action.label, action.placeholder].filter(Boolean).join(" "));
@@ -20,8 +25,27 @@ function tokenize(text: string): Set<string> {
     text
       .toLowerCase()
       .split(/[^a-z0-9]+/)
-      .filter((w) => w.length >= 2),
+      .filter((w) => w.length >= 2 && !STOPWORDS.has(w)),
   );
+}
+
+function countTokenHits(goalTokens: ReadonlySet<string>, text: string): number {
+  const words = text
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 2 && !STOPWORDS.has(w));
+  if (!words.length) return 0;
+  const wordSet = new Set(words);
+  let hits = 0;
+  for (const token of goalTokens) {
+    if (
+      wordSet.has(token) ||
+      (token.length >= 4 && words.some((w) => w.length >= 4 && (w.startsWith(token) || token.startsWith(w))))
+    ) {
+      hits += 1;
+    }
+  }
+  return hits;
 }
 
 /** Classifies an observed browser action into one of 9 semantic UI zones. */
@@ -80,7 +104,13 @@ export function classifyZone(action: Action): ZoneKind {
   return "MAIN_CONTENT";
 }
 
-function formatSummary(action: Action, newlyRevealed: boolean, failCount: number, revertedOnBlur: boolean): string {
+function formatSummary(
+  action: Action,
+  newlyRevealed: boolean,
+  failCount: number,
+  revertedOnBlur: boolean,
+  dupIndex?: number,
+): string {
   const meta: string[] = [];
   if (action.role) meta.push(`role=${String(action.role)}`);
   if (action.ext) meta.push(`ext=${String(action.ext).slice(0, 40)}`);
@@ -96,6 +126,7 @@ function formatSummary(action: Action, newlyRevealed: boolean, failCount: number
   }
   if (newlyRevealed) meta.push("NEWLY_REVEALED");
   if (action.offscreen) meta.push("offscreen");
+  if (dupIndex !== undefined) meta.push(`#${dupIndex}`);
   if (action.context) meta.push(`ctx=${JSON.stringify(String(action.context).slice(0, 60))}`);
   if (failCount > 0) meta.push(`FAILED_${failCount}x`);
   if (revertedOnBlur) meta.push("REVERTED_ON_BLUR_DO_NOT_TYPE");
@@ -117,6 +148,14 @@ export function buildAllUsableCandidates(
   const goalTokens = tokenize(goal);
   const goalLower = goal.toLowerCase();
   const selectSamples = new Map<string, number>();
+  const dupTotals = new Map<string, number>();
+  const dupKeyOf = (a: Action) => `${String(a.kind ?? "")}|${String(a.role ?? "")}|${String(a.label ?? "")}`;
+  for (const a of actions) {
+    if (a.kind === "wait" || a.kind === "select" || !a.context) continue;
+    const k = dupKeyOf(a);
+    dupTotals.set(k, (dupTotals.get(k) ?? 0) + 1);
+  }
+  const dupSeen = new Map<string, number>();
   const usable: ActionCandidate[] = [];
 
   for (const action of actions) {
@@ -141,15 +180,24 @@ export function buildAllUsableCandidates(
     const newlyRevealed = newlyAppearedSigs.has(sig);
     const failCount = noEffectCount.get(sig) ?? 0;
     const revertedOnBlur = action.kind === "fill" && revertedLabels.has(labelStr.trim());
+    let dupIndex: number | undefined;
+    if (action.kind !== "select" && action.context) {
+      const dk = dupKeyOf(action);
+      if ((dupTotals.get(dk) ?? 0) >= 2) {
+        dupIndex = (dupSeen.get(dk) ?? 0) + 1;
+        dupSeen.set(dk, dupIndex);
+      }
+    }
     usable.push({
       key: `A${usable.length + 1}`,
       sig,
       zone: classifyZone(action),
       raw: action,
-      summary: formatSummary(action, newlyRevealed, failCount, revertedOnBlur),
+      summary: formatSummary(action, newlyRevealed, failCount, revertedOnBlur, dupIndex),
       ...(newlyRevealed ? { newlyRevealed: true } : {}),
       ...(failCount > 0 ? { failCount } : {}),
       ...(revertedOnBlur ? { revertedOnBlur: true } : {}),
+      ...(dupIndex !== undefined ? { dupIndex } : {}),
     });
   }
 
@@ -164,15 +212,13 @@ function candidatePriority(
 ): number {
   const a = candidate.raw;
   const label = String(a.label ?? "");
-  const text = `${label} ${String(a.context ?? "")}`.toLowerCase();
-  let hits = 0;
-  for (const token of goalTokens) {
-    if (text.includes(token)) hits += 1;
-  }
+  const ctx = String(a.context ?? "");
+  const labelHits = countTokenHits(goalTokens, label);
+  const ctxHits = ctx ? countTokenHits(goalTokens, ctx) : 0;
+  const hits = labelHits + ctxHits;
 
   const roleLower = String(a.role ?? "").toLowerCase();
-  const unnamedFallback =
-    Boolean(roleLower) && label.trim().toLowerCase() === roleLower && !String(a.context ?? "").trim();
+  const unnamedFallback = Boolean(roleLower) && label.trim().toLowerCase() === roleLower && !ctx.trim();
 
   let typePriority = 10;
   if (a.kind === "fill") typePriority = 40;
@@ -200,6 +246,12 @@ function candidatePriority(
   const extPenalty =
     a.ext && !goalLower.includes(String(a.ext).toLowerCase()) && !EXTERNAL_GOAL_RE.test(goalLower) ? -6 : 0;
   const viewportBias = a.offscreen ? -4 : 4;
+  const dupIdx = candidate.dupIndex;
+  const dupPosBias =
+    dupIdx === undefined
+      ? 0
+      : (a.offscreen ? -12 : 8) +
+        (dupIdx === 1 ? 18 : dupIdx === 2 ? 12 : dupIdx <= 4 ? 6 : a.offscreen && ctxHits === 0 ? -10 : 0);
 
   return (
     typePriority +
@@ -211,7 +263,8 @@ function candidatePriority(
     tokenRemovePenalty +
     mediaPenalty +
     extPenalty +
-    viewportBias
+    viewportBias +
+    dupPosBias
   );
 }
 

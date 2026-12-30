@@ -57,6 +57,8 @@ export interface ActionCandidate {
   failCount?: number;
   /** True if FILL previously reverted on blur for this field label. */
   revertedOnBlur?: boolean;
+  /** 1-based document-order position among controls sharing (kind, role, label) with disambiguating context. */
+  dupIndex?: number;
 }
 
 export interface NumericTargetFact {
