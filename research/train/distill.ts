@@ -143,13 +143,16 @@ function sha256Hex(content: string | Buffer): string {
   return createHash("sha256").update(content).digest("hex");
 }
 
-/** Produces a PII/placeholder-free Playbook title, falling back to the playbook `id`. */
+/**
+ * The task's goal as a PII/placeholder-free Playbook title, falling back to the playbook `id`. It is not shortened: a
+ * run that is given no `goal` takes the title as its goal.
+ */
 function safePlaybookTitle(id: string, rawTitle: string | undefined): string {
   const clean = String(rawTitle ?? "")
     .replace(/\s+/g, " ")
     .replace(/[{}]/g, "")
     .trim();
-  if (!clean || clean.length > 120 || /@|https?:|\d{5,}/.test(clean)) return id;
+  if (!clean || /@|https?:|\d{5,}/.test(clean)) return id;
   return clean;
 }
 

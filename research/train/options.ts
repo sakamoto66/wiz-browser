@@ -25,7 +25,7 @@ export function readTrainOptions(argv: string[], deps: Deps) {
       agent: { type: "string" },
       model: { type: "string" },
       full: { type: "boolean", default: false },
-      "max-oracle-retries": { type: "string", default: "1" },
+      "max-oracle-retries": { type: "string", default: "3" },
       facts: { type: "string", default: "on" },
       "shared-browser": { type: "boolean", default: false },
       parallel: { type: "string" },
