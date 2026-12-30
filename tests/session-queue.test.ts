@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import * as engines from "../src/engines/index.ts";
 import { closeAllPersistentSessions, enablePersistentMode } from "../src/service/index.ts";
+import { executePlaybook } from "../src/service/playbook.ts";
 import { executeSession } from "../src/service/session.ts";
 import { abortSessionForShutdown, runSessionOp } from "../src/service/session-ops.ts";
 import { requireActiveSession, saveActiveSession } from "../src/service/session-use.ts";
@@ -68,6 +69,36 @@ afterEach(async () => {
   await closeAllPersistentSessions();
   enablePersistentMode(false);
   vi.restoreAllMocks();
+});
+
+const saveFromSession = (sid: string) =>
+  executePlaybook({ action: "save", id: "demo/queued", from_session: true, session: sid });
+
+test("a save from a session waits, and distills what the operation before it saved", async () => {
+  seed("q-distill");
+  vi.spyOn(process, "cwd").mockReturnValue(tmpPath());
+  const first = longOp("q-distill");
+  const second = saveFromSession("q-distill");
+  first.finish();
+  await first.done;
+  expect((await second).playbook?.steps).toEqual(['Click "Save"']);
+});
+
+test("a save from a session is refused while it closes, and ended by a shutdown", async () => {
+  seed("q-distill-end");
+  vi.spyOn(process, "cwd").mockReturnValue(tmpPath());
+  const first = longOp("q-distill-end");
+  const waiting = expect(saveFromSession("q-distill-end")).rejects.toThrow("aborted by MCP shutdown");
+  const down = abortSessionForShutdown("q-distill-end", 200);
+  await waiting;
+  first.finish();
+  await Promise.all([first.done, down]);
+
+  const second = longOp("q-distill-end");
+  const close = executeSession({ action: "close", session: "q-distill-end", status: "done" });
+  await expect(saveFromSession("q-distill-end")).rejects.toThrow('Session "q-distill-end" is closing.');
+  second.finish();
+  await Promise.all([second.done, close]);
 });
 
 const verify = (sid: string) => executeVerify({ session: sid, expect: ["text:Hello"] });
