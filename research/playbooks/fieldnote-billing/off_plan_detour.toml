@@ -2,7 +2,6 @@ id = "fieldnote-billing/off_plan_detour"
 title = "On the Fieldnote billing page, open the March 2026 invoice. Stop when Invoice March 2026 is shown."
 status = "approved"
 start_url = "tasks/fixtures/off_plan_detour.html"
-no_checkpoint_reason = "No checkpoint passed in the training run; the task's verify() judged it"
 
 [[steps]]
 what = "Click \"Invoices\""
@@ -18,3 +17,9 @@ target = "Accept and continue"
 what = "Click \"March 2026\""
 action = "click"
 target = "March 2026"
+
+[[steps]]
+what = "Checkpoint text:Invoice March 2026"
+action = "checkpoint"
+on_fail = "continue_work"
+expect = ["text:Invoice March 2026"]

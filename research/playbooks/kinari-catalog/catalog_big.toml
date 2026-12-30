@@ -1,5 +1,5 @@
 id = "kinari-catalog/catalog_big"
-title = "kinari-catalog/catalog_big"
+title = "On the Catalog page, add one Moss Towel 15 to the cart with its Add to cart button, and add nothing else. Stop when Added Moss Towel 15 to the cart is shown."
 status = "approved"
 start_url = "tasks/fixtures/catalog_big.html"
 

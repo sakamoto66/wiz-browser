@@ -1,5 +1,5 @@
 id = "fieldnote-shop/qty_stepper"
-title = "fieldnote-shop/qty_stepper"
+title = "On the Fieldnote Shop Notebook page, order 3 Notebooks: set the quantity to 3 and press Place order. Stop when Order placed is shown."
 status = "approved"
 start_url = "tasks/fixtures/qty_stepper.html"
 

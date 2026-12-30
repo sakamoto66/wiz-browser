@@ -1,7 +1,7 @@
 id = "kinari/kn_account"
 title = "On the Kinari account pages, download the March invoice. Stop when Invoice downloaded is shown."
 status = "approved"
-start_url = "tasks/fixtures/kn_statements.html"
+start_url = "tasks/fixtures/kn_account.html"
 
 [[steps]]
 what = "Click \"Download\""

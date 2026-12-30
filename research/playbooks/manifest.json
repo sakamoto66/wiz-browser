@@ -1,36 +1,36 @@
 {
-  "commit": "101f9a8872967cbd41863f9c70a1eab4478ba802",
-  "agent": "claude",
-  "model": "sonnet",
+  "commit": "10770f2d390e95bd64fa84ed87cbad9717b2d383",
+  "agent": "opencode",
+  "model": "opencode-go/muse-ember-1.1",
   "facts_enabled": true,
   "counts": {
-    "first_ok": 30,
-    "oracle_ok": 6,
-    "failed": 1
+    "first_ok": 32,
+    "oracle_ok": 4,
+    "failed": 0
   },
   "playbooks": {
     "dense-shop/dense_booking": {
       "path": "dense-shop/dense_booking.toml",
-      "sha256": "711ee32dfa2847f01da699414d33bf29d70d2c6366c008a18f719018657839b1",
+      "sha256": "033c74841dabc75a59e696ccfcfe0c76231e3d00a8ebe4071fdb3518ed10e76d",
       "outcome": "first_ok",
       "facts_count": 0
     },
     "event-desk/tab_form": {
       "path": "event-desk/tab_form.toml",
-      "sha256": "27ac0b54bf96bc89fd09a34782eb252ccc0561e580e159c094ac22f168d168f8",
+      "sha256": "16c0064f4ac8b9a229509836c51f8398d83dedba1270947985aea6545b4975eb",
       "outcome": "first_ok",
       "facts_count": 0
     },
     "fieldnote-alerts/wizard_more": {
       "path": "fieldnote-alerts/wizard_more.toml",
-      "sha256": "020699661c835e756a72fb82de37d828f37fdbcacdd029f705e51ab2552909fa",
+      "sha256": "960fe9458cc0050fe310c24d993cc90f4645452af4ed198f5c1d69d12ef18b27",
       "outcome": "first_ok",
       "facts_count": 0
     },
     "fieldnote-billing/off_plan_detour": {
       "path": "fieldnote-billing/off_plan_detour.toml",
-      "sha256": "965738dee1c3e5cbb21bc1ebda75d2e4e553a169bb91555571ed83a15f7bc7c6",
-      "outcome": "oracle_ok",
+      "sha256": "3cb39eae86c3f83351c099b5a5dd6ff5269e6ae67dddd89db7422edc1a6d18b7",
+      "outcome": "first_ok",
       "facts_count": 0
     },
     "fieldnote-collect-pages/collect_pages": {
@@ -53,49 +53,49 @@
     },
     "fieldnote-gallery/carousel_next": {
       "path": "fieldnote-gallery/carousel_next.toml",
-      "sha256": "f9162a7652ce142a399ca649060ea2b957587e09f8ed20ed9d0a164f9ab84df3",
+      "sha256": "1569f26341dd40590b49a8482a15de4a8c83f3be2d69e4d0e607c8d842a49527",
       "outcome": "first_ok",
       "facts_count": 0
     },
     "fieldnote-handbook/long_doc_answer": {
       "path": "fieldnote-handbook/long_doc_answer.toml",
-      "sha256": "a9acc756460ed41919c001c01cde83de48bb75dbc7db3117b1ae3557c6299b7f",
+      "sha256": "b99a4975495edf94f165609ee8a2c897e73b3a434730f7cebb32ea6478738e5e",
       "outcome": "first_ok",
       "facts_count": 0
     },
     "fieldnote-home/thermostat_set": {
       "path": "fieldnote-home/thermostat_set.toml",
-      "sha256": "e149bea0033f9288c3bea9897b2357292ffdf5b4b9e1de5e3432bc519d9de119",
+      "sha256": "8e3c7b7530587eb95e33461d26f0444fcf8fa913e1d7a590139d4261808464d6",
       "outcome": "first_ok",
       "facts_count": 0
     },
     "fieldnote-newsletter/signup_ticker": {
       "path": "fieldnote-newsletter/signup_ticker.toml",
-      "sha256": "1c32c4a4f0f7c78a566a0ea4a2a346f2f9f30578c694aaf833839cb08461bc8c",
+      "sha256": "96da7cf2334b908e907f711159a283c1d8508904f309296468e59a8b3d665746",
       "outcome": "first_ok",
       "facts_count": 0
     },
     "fieldnote-notes/two_parts": {
       "path": "fieldnote-notes/two_parts.toml",
-      "sha256": "f4cb8e2f79ac6c441dd62bf8d8bef6dc680ecb5a3943142b253db3905216587a",
+      "sha256": "4565232477d0ac2d42070e0b937279b471da3a2c241aa5337ba695b4332507cf",
       "outcome": "first_ok",
       "facts_count": 0
     },
     "fieldnote-orders/frame_checkout": {
       "path": "fieldnote-orders/frame_checkout.toml",
-      "sha256": "d28dfb66802183b9a52357c01a6d4e9724e3f5cd2e5614d6353c0fc9d76d8cf3",
+      "sha256": "2ef33ecdfd53bb6ca01c904f80194b18a3d97d1158c6a9d1f3973570d49e1079",
       "outcome": "first_ok",
       "facts_count": 0
     },
     "fieldnote-plans/collect_nav": {
       "path": "fieldnote-plans/collect_nav.toml",
-      "sha256": "ce095bdcdde3e6cb9fa74e4a2e38ecd3d9abfbf7836749812e366330b65ee3a7",
+      "sha256": "ab3e1f9c768382de22cb51909c4c216d46367eb203eadd7cb141b973069610b2",
       "outcome": "first_ok",
       "facts_count": 0
     },
     "fieldnote-preferences/cookie_wall": {
       "path": "fieldnote-preferences/cookie_wall.toml",
-      "sha256": "d3b08af45c24a1c04ad23f867386e5d29dadfeaafc2dc6f49b555dd708c79e44",
+      "sha256": "6571b13fd1992303f00a0c6675df2d33e9461b2c58ae2e7287b63316dde3a33c",
       "outcome": "first_ok",
       "facts_count": 0
     },
@@ -107,13 +107,13 @@
     },
     "fieldnote-seats/canvas_seats": {
       "path": "fieldnote-seats/canvas_seats.toml",
-      "sha256": "3f298bf22d5c2ea32fad9ddb970e0922b32b3b7f59ad6e83736069fa2f111dc0",
-      "outcome": "oracle_ok",
+      "sha256": "c1f74669ece06fb9d902a852aeb3bcf0c87d850ca440ca41b162138d42c29fef",
+      "outcome": "first_ok",
       "facts_count": 0
     },
     "fieldnote-settings/settings_long": {
       "path": "fieldnote-settings/settings_long.toml",
-      "sha256": "2c4e82648026d4403e031250a0b2b064527a6bf740161e34f18104f53400803c",
+      "sha256": "aef138953341bcefb7df72464702d483632b9e58ae5cacef1c1b8d33626e9257",
       "outcome": "first_ok",
       "facts_count": 0
     },
@@ -125,7 +125,7 @@
     },
     "fieldnote-shop/qty_stepper": {
       "path": "fieldnote-shop/qty_stepper.toml",
-      "sha256": "0411c489097b06e3deee006b20fb0a68d970f4bdaeefacd238a22148239c26f2",
+      "sha256": "d313074471d84e09813a8f51856f9f21d5b1f48ca503b2e6b540090b4aa64477",
       "outcome": "first_ok",
       "facts_count": 0
     },
@@ -173,19 +173,19 @@
     },
     "forma/hotel_filter": {
       "path": "forma/hotel_filter.toml",
-      "sha256": "40e25ea6d246f5b02716aa0d25981330a266acccb834b844793f8041c1ca0c35",
+      "sha256": "fd4b0c0c52f56b594fbcf1239c7a4f7d84217490b841de94fd2e1de02c0ae552",
       "outcome": "first_ok",
       "facts_count": 0
     },
     "hotel-example/hotel_reserve": {
       "path": "hotel-example/hotel_reserve.toml",
-      "sha256": "18bbc424a693df6146387800b5c4512de830cea5da960c99f5c80e4b14ab3ee7",
+      "sha256": "a3d805d1fe1a555757201a76d834f919ade2ad4abbe3fad7976320bfbf2e7c4d",
       "outcome": "first_ok",
       "facts_count": 0
     },
     "kinari-catalog/catalog_big": {
       "path": "kinari-catalog/catalog_big.toml",
-      "sha256": "02090932874d38166745b1104aed27c5c082d580c3186bb17f05d2700354ead9",
+      "sha256": "4a39feafad44ca4126155a1da13978f12536325aec80cdab5b4939e0d10d712c",
       "outcome": "first_ok",
       "facts_count": 0
     },
@@ -197,25 +197,25 @@
     },
     "kinari-deep-catalog/catalog_deep": {
       "path": "kinari-deep-catalog/catalog_deep.toml",
-      "sha256": "4c51ef36518f6865b8d49c4c8a4ca65e5c5b705ca7f85ae5fba59637b607771a",
+      "sha256": "b0e5b0f5798dc6b08e1b4b377cfeb348f6aad55c8f814a0a02027bb2b0b62310",
       "outcome": "first_ok",
       "facts_count": 0
     },
     "kinari/item_moved": {
       "path": "kinari/item_moved.toml",
-      "sha256": "45c59a440a3b7ec8effab12150aeb3d942ce845d81fc3a66a393a8e28b737c60",
+      "sha256": "c7d125841278124805c205e19bbffcdd4adc320ed952c3116f7e2b6a162b712e",
       "outcome": "oracle_ok",
       "facts_count": 0
     },
     "kinari/kn_account": {
       "path": "kinari/kn_account.toml",
-      "sha256": "c85d60c969661d2dae732e192ccef72b83ec37a5240c9e8b4989594089e2e20c",
+      "sha256": "dc110b51498ec19dec3296b08ecfe4204c1684beca82c66237a5b26c00eb05d8",
       "outcome": "oracle_ok",
       "facts_count": 0
     },
     "kinari/kn_orders": {
       "path": "kinari/kn_orders.toml",
-      "sha256": "b61580d219df6511cc2ba1d0b6544dbfe7766de4542c7afcddac2761df9732ef",
+      "sha256": "4e52d202bfaade0ecc53c774ea9ae68930110c9800cd7bfae54ba979bed6a82c",
       "outcome": "oracle_ok",
       "facts_count": 0
     },

@@ -1,5 +1,5 @@
 id = "forma/hotel_filter"
-title = "forma/hotel_filter"
+title = "Search for Lisbon, set the category to Design and turn on Free cancellation, then open Casa Flora from the filtered results. Stop on that page."
 status = "approved"
 start_url = "tasks/fixtures/hotel.html"
 
@@ -13,6 +13,21 @@ target = "Stay category"
 value = "Design"
 
 [[steps]]
+what = "Click \"Free cancellation\""
+action = "click"
+target = "Free cancellation"
+
+[[steps]]
+what = "Click \"View Casa Flora\""
+action = "click"
+target = "View Casa Flora"
+
+[[steps]]
+what = "Click \"← All stays\""
+action = "click"
+target = "← All stays"
+
+[[steps]]
 what = "Fill \"Destination\" with {destination}"
 action = "fill"
 target = "Destination"
@@ -24,17 +39,12 @@ action = "click"
 target = "Find stays"
 
 [[steps]]
-what = "Click \"Free cancellation\""
-action = "click"
-target = "Free cancellation"
-
-[[steps]]
 what = "Click \"View Casa Flora\""
 action = "click"
 target = "View Casa Flora"
 
 [[steps]]
-what = "Checkpoint text:Casa Flora"
+what = "Checkpoint text:Casa Flora, text:Free cancellation enabled, no-text:Destination anywhere"
 action = "checkpoint"
 on_fail = "continue_work"
-expect = ["text:Casa Flora"]
+expect = ["text:Casa Flora", "text:Free cancellation enabled", "no-text:Destination anywhere"]

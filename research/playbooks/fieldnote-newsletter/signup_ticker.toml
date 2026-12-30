@@ -27,5 +27,5 @@ target = "Sign up"
 [[steps]]
 what = "Checkpoint text:Thanks for signing up"
 action = "checkpoint"
-on_fail = "continue_work"
+on_fail = "stop"
 expect = ["text:Thanks for signing up"]

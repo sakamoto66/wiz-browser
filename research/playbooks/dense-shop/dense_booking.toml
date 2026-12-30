@@ -1,5 +1,5 @@
 id = "dense-shop/dense_booking"
-title = "dense-shop/dense_booking"
+title = "In the Booking form, set Arrival to arrival 12, Departure to departure 14, and Region to region 30, enter Dense Tester as Guest, and press Book. Do not touch any other field. Stop when Booking received is shown."
 status = "approved"
 start_url = "tasks/fixtures/dense.html"
 
