@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ACPX_VERSION } from "../research/batch/acpx.ts";
-import { readBatches, register } from "../research/batch/registry.ts";
+import { readBatches, register, startsOf } from "../research/batch/registry.ts";
 import { summarize } from "../research/batch/summary.ts";
 import type { Deps, RunFile } from "../research/batch/types.ts";
 import { distillAndSavePlaybook, mergeManifest, normalizeTrainedStartUrl } from "../research/train/distill.ts";
@@ -450,6 +450,83 @@ describe("research/train-playbooks.ts", () => {
     expect(summary.missing).toBe(false);
     expect(summary.ok).toBe(2);
     expect(summary.ng).toBe(0);
+  });
+
+  it("summarizes resumed train-results.jsonl starts without double-counting (both home-keyed and legacy rows)", () => {
+    const regFile = join(tmpPath(), "batches.db");
+    const out = tmpPath();
+    const info = { out, cwd: process.cwd(), agent: "claude", model: "m", browser: "chrome", commit: HEAD, parallel: 1 };
+
+    // Start 1 completes hotel_filter, is interrupted on date_format, and drops qty_stepper.
+    const start1 = register(regFile, info, [
+      { task: "hotel_filter", n: 1, kind: "research", serial: false },
+      { task: "date_format", n: 1, kind: "research", serial: false },
+      { task: "qty_stepper", n: 1, kind: "research", serial: false },
+    ]);
+    const hHotel = join(out, "homes", "attempt1-hotel_filter-1111");
+    const hDateOld = join(out, "homes", "attempt1-date_format-2222");
+    start1.start(0, hHotel);
+    start1.finish(0);
+    start1.start(1, hDateOld);
+    start1.end("stopped");
+
+    // Start 2 resumes date_format and qty_stepper on the same --out.
+    const start2 = register(regFile, info, [
+      { task: "date_format", n: 1, kind: "research", serial: false },
+      { task: "qty_stepper", n: 1, kind: "research", serial: false },
+    ]);
+    const hDateNew = join(out, "homes", "attempt2-date_format-3333");
+    const hQtyNew = join(out, "homes", "attempt1-qty_stepper-4444");
+    start2.start(0, hDateNew);
+    start2.finish(0);
+    start2.start(1, hQtyNew);
+    start2.finish(1);
+    start2.end("finished");
+
+    write(
+      join(out, "train-results.jsonl"),
+      { task: "hotel_filter", home: hHotel, outcome: "first_ok" },
+      { task: "date_format", home: hDateNew, outcome: "oracle_ok" },
+      { task: "qty_stepper", home: hQtyNew, outcome: "failed" },
+    );
+
+    const batches = readBatches(regFile);
+    const latest = batches.find((b) => b.out === out);
+    expect(latest).toBeDefined();
+    const starts = startsOf(batches, latest as NonNullable<typeof latest>);
+    expect(starts).toHaveLength(2);
+    const summary = summarize(...starts);
+    expect(summary).toMatchObject({ total: 3, done: 3, ok: 2, ng: 1, pending: 0, missing: false });
+
+    // Legacy fallback: rows without `home` still match at most once (latest start wins).
+    const legacyOut = tmpPath();
+    const legacyInfo = { ...info, out: legacyOut };
+    const legacyStart1 = register(regFile, legacyInfo, [
+      { task: "hotel_filter", n: 1, kind: "research", serial: false },
+      { task: "date_format", n: 1, kind: "research", serial: false },
+    ]);
+    legacyStart1.start(0, join(legacyOut, "homes", "attempt1-hotel_filter-1"));
+    legacyStart1.finish(0);
+    legacyStart1.start(1, join(legacyOut, "homes", "attempt1-date_format-1"));
+    legacyStart1.end("stopped");
+
+    const legacyStart2 = register(regFile, legacyInfo, [
+      { task: "date_format", n: 1, kind: "research", serial: false },
+    ]);
+    legacyStart2.start(0, join(legacyOut, "homes", "attempt1-date_format-2"));
+    legacyStart2.finish(0);
+    legacyStart2.end("finished");
+
+    write(
+      join(legacyOut, "train-results.jsonl"),
+      { task: "hotel_filter", outcome: "first_ok" },
+      { task: "date_format", outcome: "failed" },
+    );
+
+    const legacyBatches = readBatches(regFile);
+    const legacyLatest = legacyBatches.find((b) => b.out === legacyOut);
+    const legacySummary = summarize(...startsOf(legacyBatches, legacyLatest as NonNullable<typeof legacyLatest>));
+    expect(legacySummary).toMatchObject({ total: 2, done: 2, ok: 1, ng: 1, pending: 0, missing: false });
   });
 });
 

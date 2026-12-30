@@ -58,14 +58,26 @@ function trainResultOf(row: Json): Result {
   return "pending";
 }
 
-const outcomesOf = (batch: BatchRecord): Outcome[] => {
+const outcomesOf = (batch: BatchRecord, claimedLegacyTrain: Set<string>): Outcome[] => {
   const host = `${batch.agent}/${batch.model ?? "-"}`;
   const resultsPath = join(batch.out, "results.jsonl");
   const trainPath = join(batch.out, "train-results.jsonl");
   if (!existsSync(resultsPath) && existsSync(trainPath)) {
-    const byTask = new Map<string, Json>(jsonLines(trainPath).map((row) => [String(row.task), row]));
+    const byHome = new Map<string, Json>();
+    const legacyByTask = new Map<string, Json>();
+    for (const row of jsonLines(trainPath)) {
+      if (typeof row?.home === "string" && row.home) byHome.set(row.home, row);
+      else if (row?.task !== undefined) legacyByTask.set(String(row.task), row);
+    }
     return batch.runs.map((run) => {
-      const row = byTask.get(run.task) ?? null;
+      let row: Json = (run.home && byHome.get(run.home)) || null;
+      if (!row && legacyByTask.has(run.task)) {
+        const claimKey = `${batch.out}\0${run.task}`;
+        if (!claimedLegacyTrain.has(claimKey)) {
+          claimedLegacyTrain.add(claimKey);
+          row = legacyByTask.get(run.task) ?? null;
+        }
+      }
       return { run, host, row, result: trainResultOf(row), clean: null };
     });
   }
@@ -82,7 +94,8 @@ const outcomesOf = (batch: BatchRecord): Outcome[] => {
  * counts once, as its latest start had it, and not when an earlier or later start has its line.
  */
 export function summarize(...starts: BatchRecord[]): Summary {
-  const all = starts.flatMap(outcomesOf);
+  const claimedLegacyTrain = new Set<string>();
+  const all = starts.flatMap((batch) => outcomesOf(batch, claimedLegacyTrain));
   const keyOf = (one: Outcome) => JSON.stringify([one.host, one.run.task, one.run.n]);
   const seen = new Set(all.filter((one) => one.row).map(keyOf));
   const outcomes = all.filter((one) => {
