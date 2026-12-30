@@ -457,8 +457,8 @@ describe("aux-drilldown, aux-visual, and do-extract (opt-in Aux LLM)", () => {
     const stuckOut = await runAuxVisualStuck(run, new AgentState(), visCtx, {
       fetchFn: stubFetch([JSON.stringify({ action: "answer", answer: "380", hint: "Q3 is 380" })]),
     });
-    expect(stuckOut.done?.outcome).toBe(GOAL_REPORTED);
-    expect(stuckOut.done?.extracted).toContain("380");
+    // A visual answer is a claim: the done gate finishes the run.
+    expect(stuckOut.candidateDone?.extra?.extracted).toContain("380");
   });
 
   test("do-extract saves page_extract + drilldown TSV and runs optional aux_extract", async () => {

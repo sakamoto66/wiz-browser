@@ -134,7 +134,7 @@ flowchart TD
 - **鮮度確認と非リトライ**: `Browser.act` 実行直前に `fresh()` を確認する。変更操作の結果が曖昧な `MutationUncertain` ではリトライも再計画も行わず即 `UNCERTAIN` で停止する。
 - **`read_only` モード（最優先）**: `src/agent/readonly.ts` がフォーム送信（非 GET）、アップロード、フォーム外の未知ボタン、未承認の視覚クリック（`click_box`）を Form-Readiness ピボットや実行より先に拒否する。`Next Page` / `Previous Page` や `aria-expanded` 付きフィルタ・列表示切替、`Reset Filter` 等の明示的な閲覧 UI コントロールは `actions.js` で安全な閲覧操作として区別する。Fast-Path や 0-Jev スキャナ内でも同じ検査を通す。
 - **Form-Readiness Contract（`src/agent/value-guard.ts`）**: フォーム送信ボタン実行前に、同一領域内の「未消費の `plan.values` に対応する空欄」「ゴールが本文を引用している空の本文欄」「`required: true` の空欄」を検査する。未入力があれば送信を拒否し、ソフト警告で諦めるのではなく Layer 3 が直接その空欄への `FILL`（値解決→`aux_value`→不可なら `NEEDS_VALUE`）へピボットする。数値不一致時は確定クリックをハードブロックし、2 回拒否後に `ESCALATE` でホストへ返す。
-- **統一完了ゲートと変更不変条件（`src/agent/done-gate.ts`）**: Arbiter の `done` に加え、`aux_replan("done")`・`aux_visual_read("answer")`・`auto_scan` の完了申告もすべて `verifyBeforeFinalize` を通し、`[person]` ゲート・残ステップ・最後のチェックポイントを検証する。変更を求めるゴール（`asksChange(goal)`）で変更操作が 1 回も実行されていない状態（`state.mutationsExecuted === 0`）では、`aux_replan` / `aux_visual_read` による完了を拒否（再試行または `ESCALATE`）する。
+- **統一完了ゲートと変更不変条件（`src/agent/done-gate.ts`）**: Arbiter の `done` に加え、`aux_replan("done")`・`aux_visual_read("answer")`・`auto_scan` の完了申告もすべて `verifyBeforeFinalize` を通し、`[person]` ゲート・残ステップ・最後のチェックポイントを検証する。goal の停止文言（`Stop when … is shown`、`fast-path.ts`）と一覧→詳細巡回の完了は `finishIfMet`（`checkpoint.ts`）を通し、最後のチェックポイントを判定してから終える。変更を求めるゴール（`asksChange(goal)`）で変更操作が 1 回も実行されていない状態（`state.mutationsExecuted === 0`）では、`aux_replan` / `aux_visual_read` による完了を拒否（再試行または `ESCALATE`）する。
 
 ### 停止条件
 

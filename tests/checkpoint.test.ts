@@ -1,6 +1,6 @@
 /** `checkpoint`: final checkpoints and checkpoint steps, `on_fail`, `reason`, and the stop after a commit. */
 
-import { writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import * as agent from "../src/agent/index.ts";
@@ -236,5 +236,36 @@ describe("approval needs a final checkpoint", () => {
     };
     expect(run()).toBe("Completion was not checked (no final checkpoint): No confirmation shown");
     expect(run([{ expect: ["text:Added"], on_fail: "stop" }])).toBeUndefined();
+  });
+});
+
+describe("a finish outside the done gate still judges the final checkpoints", () => {
+  const stopOnText = (expected: string): Plan => ({
+    goal: "Buy the item. Stop when Thanks is shown",
+    values: [],
+    steps: [{ what: 'Click "Buy"', actor: "agent", action: "click", target: "Buy", role: "button" }],
+    checkpoints: [{ expect: [expected], on_fail: "stop" }],
+  });
+
+  test("goal text `Stop when … is shown` does not skip an unmet one", async () => {
+    const { browser, clicked } = pageWith("Thanks", ["Buy"]);
+    const result = await run(browser, claimsDone().policy, stopOnText("text:Order number"));
+    expect(clicked).toEqual(["Buy"]);
+    expect(result.outcome).toBe(agent.CHECK_FAILED);
+  });
+
+  test("a met one is recorded as judged", async () => {
+    const { browser } = pageWith("Thanks", ["Buy"]);
+    const result = await run(browser, claimsDone().policy, stopOnText("text:Thanks"));
+    expect(result.outcome).toBe(agent.GOAL_REPORTED);
+    expect(result.check_items).toEqual([expect.objectContaining({ check: "text:Thanks", verdict: "PASS" })]);
+  });
+
+  test("only the gates call finalizeDone, so no new finish can skip them", () => {
+    const callers = readdirSync("src/agent")
+      .filter((file) => file.endsWith(".ts"))
+      .filter((file) => /(?<!function )finalizeDone\(/.test(readFileSync(join("src/agent", file), "utf8")))
+      .sort();
+    expect(callers).toEqual(["checkpoint.ts", "done-gate.ts", "playbook-finish.ts"]);
   });
 });

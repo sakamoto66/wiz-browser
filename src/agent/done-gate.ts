@@ -137,7 +137,7 @@ export async function runDoneGate(params: {
   if (base.retry) return base;
   if (base.done && base.done.outcome !== "GOAL_REPORTED") return base;
 
-  const av = await runAuxVisualDoneCheck(run, state, visCtx, needsVisual, unseenCanvases, { deferDone: true });
+  const av = await runAuxVisualDoneCheck(run, state, visCtx, needsVisual, unseenCanvases);
   if (av.done) return { done: av.done, beforePage: av.beforePage, verifyRejections };
   if (av.candidateDone) {
     return {
@@ -172,9 +172,7 @@ export async function runReplanWithGate(params: {
   verifyRejections: number;
 }): Promise<DoneGateOutcome> {
   const { run, state, options, replanState, visCtx, pageUrl, step } = params;
-  const rep = await runAuxReplanStep(run, state, replanState, visCtx, pageUrl, step, state.noEffectCount, {
-    deferDone: true,
-  });
+  const rep = await runAuxReplanStep(run, state, replanState, visCtx, pageUrl, step, state.noEffectCount);
   if (rep.done) return { done: rep.done, beforePage: rep.beforePage, verifyRejections: params.verifyRejections };
   if (rep.candidateDone) {
     const gated = await verifyBeforeFinalize({
@@ -201,7 +199,7 @@ export async function recoverFromStuck(
   const v = await visCtx.vision.recover(run, state, visCtx);
   if (v?.result) return { result: v.result };
   if (v?.beforePage) return { beforePage: v.beforePage, retry: true };
-  const av = await runAuxVisualStuck(run, state, visCtx, { deferDone: true });
+  const av = await runAuxVisualStuck(run, state, visCtx);
   if (av.done) return { result: av.done, beforePage: av.beforePage };
   if (av.candidateDone) {
     const gated = await verifyBeforeFinalize({

@@ -135,7 +135,6 @@ describe("Pillar 3: asksChange & mutation-execution invariant", () => {
     state.mutationsExecuted = 1;
     const second = await runAuxReplanStep(run, state, replanState, visCtx, "https://forum.test/f/news", 12, new Map(), {
       fetchFn: stubFetch('{"action":"done","hint":"upvoted"}'),
-      deferDone: true,
     });
     expect(second.candidateDone?.reason).toBe("upvoted");
 

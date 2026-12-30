@@ -164,6 +164,7 @@ export async function runAgent(
           reobserve,
           execStep,
           onAttemptedChoice,
+          options,
         }),
       );
       if (fp === "continue") continue;
