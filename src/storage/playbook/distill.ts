@@ -3,7 +3,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { PlaybookError } from "../../core/errors.ts";
-import type { HistoryEntry, StopRule } from "../../core/types.ts";
+import type { Checkpoint, HistoryEntry, StopRule } from "../../core/types.ts";
 import { buildDraftSpec, cleanLabel, distillFromHistory, slugParamKey, stripUrlSecrets } from "./distill-history.ts";
 import { type PlaybookMode, type PlaybookSpec, validatePlaybookId } from "./format.ts";
 
@@ -176,10 +176,15 @@ function distillRunEvents(
   const warnings: string[] = [];
   const derivedChecks: string[] = [...(options.checks ?? [])];
   const derivedStopIf: StopRule[] = [];
+  // The last call's final checkpoints that held. Their conditions are also in its `verify` event.
+  let checkpoints: Checkpoint[] = [];
 
   for (const ev of events) {
     if ((ev.type === "page" || ev.type === "step") && typeof ev.url === "string") {
       pushUnique(pagesVisited, stripUrlSecrets(ev.url).cleanUrl);
+    }
+    if (ev.type === "checkpoints" && Array.isArray(ev.passed)) {
+      checkpoints = ev.passed as Checkpoint[];
     }
     if (ev.type === "step") {
       pushUnique(regionsUsed, ev.region, (r) => r.includes("<redacted>"));
@@ -235,7 +240,8 @@ function distillRunEvents(
     history,
     valueLabels,
     facts: options.facts,
-    checks: derivedChecks,
+    checks: derivedChecks.filter((c) => !checkpoints.some((point) => point.expect.includes(c))),
+    checkpoints,
     stop_if: derivedStopIf,
     mode,
   });

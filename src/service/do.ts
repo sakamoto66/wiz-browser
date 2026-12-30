@@ -20,7 +20,7 @@ import * as session from "../storage/session.ts";
 import { firstCall, laterCall, targetUrlFor } from "./do-entry.ts";
 import { buildDeterministicPageExtract, isAutoPageExtractEnabled, saveDoDrilldown } from "./do-extract.ts";
 import { recordHostInput, recordHostReply } from "./do-log.ts";
-import { applyPlaybookReceipt, computeVerified } from "./do-receipt.ts";
+import { applyPlaybookReceipt, computeVerified, passedCheckpoints } from "./do-receipt.ts";
 import { addDelta, buildDoResult, snapshotSession } from "./do-result.ts";
 import { buildLoopEvalCallbacks } from "./do-spec.ts";
 import { refreshFacts, siteKnowledge } from "./knowledge.ts";
@@ -162,7 +162,12 @@ async function runAttempt(
       });
     }
     // Met final checkpoints are evidence of success, as met `checks` are.
-    if (state.plan.checkpoints && res.outcome === agent.GOAL_REPORTED) state.checks_passed = true;
+    if (state.plan.checkpoints) {
+      // Distilling a playbook keeps only the checkpoints that held.
+      const passed = passedCheckpoints(state.plan.checkpoints, checkItems);
+      recorder.event("checkpoints", { attempt: state.plan.attempt ?? 1, passed });
+      if (res.outcome === agent.GOAL_REPORTED) state.checks_passed = true;
+    }
     await noteLoopResult(state, res, attemptDeps);
     const drilldown = res.drilldown ? saveDoDrilldown(sid, state, res.drilldown, false) : undefined;
     const EXTRACT_OUTCOMES = new Set<string>([

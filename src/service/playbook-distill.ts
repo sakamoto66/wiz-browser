@@ -22,6 +22,7 @@ import {
   validatePlaybookId,
   validateSiteId,
 } from "../storage/playbook.ts";
+import { passedCheckpoints } from "./do-receipt.ts";
 import { requireActiveSession } from "./runtime.ts";
 import type { PlaybookInput, PlaybookResult } from "./types.ts";
 
@@ -144,6 +145,7 @@ export function handleSave(input: PlaybookInput): PlaybookResult {
           valueLabels: (state.plan?.values ?? []).map((v: { label: string }) => v.label),
           facts: f.facts ?? state.plan?.service?.facts ?? [],
           checks: [...new Set([...sessionChecks, ...(f.checks ?? [])])],
+          checkpoints: passedCheckpoints(state.plan?.checkpoints ?? [], state.check_items ?? []),
           stop_if: f.stopIf !== undefined ? parseStopIf(f.stopIf) : sessionStopIf,
           mode: f.mode ?? (state.read_only ? "read_only" : "normal"),
         });

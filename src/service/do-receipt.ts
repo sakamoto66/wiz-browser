@@ -66,6 +66,15 @@ export function validateCheckpoints(raw: NonNullable<DoInput["checkpoints"]>): C
   });
 }
 
+/** The checkpoints whose every condition last evaluated to PASS. */
+export function passedCheckpoints(
+  checkpoints: Checkpoint[],
+  items: { check: string; verdict: string }[] = [],
+): Checkpoint[] {
+  const last = new Map(items.map((item) => [item.check, item.verdict]));
+  return checkpoints.filter((point) => point.expect.every((c) => last.get(c) === "PASS"));
+}
+
 /** Expands `{param}` placeholders across structured Playbook steps and validates upload/goto targets. */
 export function expandPlaybookSteps(pb: Playbook, params: Record<string, string>): PlanStep[] | undefined {
   if (!pb.step_specs.length) return undefined;

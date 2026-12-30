@@ -1,12 +1,14 @@
 /** `checkpoint`: final checkpoints and checkpoint steps, `on_fail`, `reason`, and the stop after a commit. */
 
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import * as agent from "../src/agent/index.ts";
 import type { Actor } from "../src/agent/outcomes.ts";
 import { Recorder } from "../src/core/metrics.ts";
 import type { Plan, Policy } from "../src/core/types.ts";
-import { validateCheckpoints } from "../src/service/do-receipt.ts";
+import { passedCheckpoints, validateCheckpoints } from "../src/service/do-receipt.ts";
+import { distillFromLog } from "../src/storage/playbook/distill.ts";
 import { parseSteps, serializeSteps } from "../src/storage/playbook/steps.ts";
 import { validatePlaybookRules } from "../src/storage/playbook.ts";
 import { tmpPath } from "./helpers.ts";
@@ -144,5 +146,37 @@ describe("checkpoint steps", () => {
     const invalid = { steps: [{ action: "checkpoint", checks: ["text:A"], on_fail: "continue_work" }], kind: "e2e" };
     expect(() => validatePlaybookRules(invalid)).toThrow(/e2e/);
     expect(() => validatePlaybookRules({ steps: [{ action: "checkpoint" }] })).toThrow(/expect/);
+  });
+});
+
+describe("distilling", () => {
+  test("keeps passed final checkpoints with on_fail and reason, not as plain checks", () => {
+    const points = validateCheckpoints([
+      { expect: ["text:Ordered"], on_fail: "human", reason: "Look" },
+      { expect: ["text:Missing"], on_fail: "warn" },
+    ]);
+    const passed = passedCheckpoints(points, [
+      { check: "text:Ordered", verdict: "PASS" },
+      { check: "text:Missing", verdict: "FAIL" },
+    ]);
+    expect(passed).toEqual([points[0]]);
+
+    const log = join(tmpPath(), "run.jsonl");
+    const url = "https://shop.test/order";
+    const lines = [
+      { type: "run_start", goal: "Order", url },
+      { type: "step", step: 1, attempt: 1, kind: "click", action: "Place order", url, page_changed: true },
+      { type: "verify", attempt: 1, scope: "final", checks: ["text:Ordered"] },
+      { type: "checkpoints", attempt: 1, passed },
+    ];
+    writeFileSync(log, lines.map((line) => JSON.stringify(line)).join("\n"));
+    const { spec } = distillFromLog({ id: "shop/order", logPath: log });
+    expect(spec.checks).toEqual([]);
+    expect(spec.step_specs?.at(-1)).toMatchObject({
+      action: "checkpoint",
+      checks: ["text:Ordered"],
+      on_fail: "human",
+      reason: "Look",
+    });
   });
 });

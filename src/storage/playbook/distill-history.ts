@@ -1,6 +1,6 @@
 /** Distills an executed session history into a secret-redacted draft Playbook spec. */
 
-import type { HistoryEntry, StopRule } from "../../core/types.ts";
+import type { Checkpoint, HistoryEntry, StopRule } from "../../core/types.ts";
 import { type PlaybookMode, type PlaybookSpec, validatePlaybookId } from "./format.ts";
 import { inferStructuredSteps, type PlaybookStep, stepToSummary } from "./steps.ts";
 
@@ -100,6 +100,18 @@ function parseStepChecks(entry: HistoryEntry): string[] {
   return Array.isArray(entry.checks) ? entry.checks.map((c) => String(c).trim()).filter(Boolean) : [];
 }
 
+/** Final checkpoints become checkpoint steps after the last action, keeping `on_fail` and `reason`. */
+function checkpointSteps(checkpoints: Checkpoint[]): PlaybookStep[] {
+  return checkpoints.map(({ expect, on_fail, reason }) => ({
+    what: `Checkpoint ${expect.join(", ")}`,
+    actor: "agent",
+    action: "checkpoint",
+    checks: [...expect],
+    on_fail,
+    ...(reason ? { reason } : {}),
+  }));
+}
+
 /** Distills a session's executed history into a safe, secret-redacted draft playbook. */
 export function distillFromHistory(options: {
   id: string;
@@ -109,6 +121,7 @@ export function distillFromHistory(options: {
   valueLabels?: string[];
   facts?: string[];
   checks?: string[];
+  checkpoints?: Checkpoint[];
   stop_if?: StopRule[];
   mode?: PlaybookMode;
 }): PlaybookSpec {
@@ -178,6 +191,10 @@ export function distillFromHistory(options: {
       steps.push(line);
       stepSpecs.push({ what: line, actor: "agent" });
     }
+  }
+  for (const step of checkpointSteps(options.checkpoints ?? [])) {
+    steps.push(step.what);
+    stepSpecs.push(step);
   }
   for (const label of options.valueLabels ?? []) {
     const key = slugParamKey(label);
