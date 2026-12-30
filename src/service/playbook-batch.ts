@@ -23,7 +23,7 @@ function resolveBatchTargets(input: PlaybookInput): BatchTarget[] {
   } else if (input.playbooks?.length) {
     for (const entry of input.playbooks) targets.push({ id: entry.id, params: entry.params ?? {} });
   } else if (input.site) {
-    const wantedKind = input.playbook_kind ?? "e2e";
+    const wantedKind = input.playbook_kind ?? (input.kind === "workflow" || input.kind === "e2e" ? input.kind : "e2e");
     const matching = listPlaybooks().filter(
       (pb) => pb.status === "approved" && pb.id.startsWith(`${input.site}/`) && pb.kind === wantedKind,
     );
@@ -52,12 +52,16 @@ export async function handleRunBatch(input: PlaybookInput): Promise<PlaybookResu
   const targets = resolveBatchTargets(input);
   const stopOnUncertain = input.stop_on_uncertain ?? true;
   const stopOnError = input.stop_on_error ?? false;
+  const stopOnStopped = input.stop_on_stopped ?? false;
   const started = performance.now();
   const batchTag = randomBytes(3).toString("hex");
 
   const results: PlaybookBatchItemResult[] = [];
   let passed = 0;
-  let failed = 0;
+  let stopped = 0;
+  let checkFailed = 0;
+  let checkInconclusive = 0;
+  let execFailed = 0;
   let uncertain = 0;
   let needsHuman = 0;
   let regressions = 0;
@@ -93,9 +97,13 @@ export async function handleRunBatch(input: PlaybookInput): Promise<PlaybookResu
             ? "abandoned"
             : res.status === "budget"
               ? "budget"
-              : res.status === "done"
-                ? "done"
-                : "blocked";
+              : res.status === "stopped"
+                ? "stopped"
+                : res.status === "check_failed"
+                  ? "failed"
+                  : res.status === "done"
+                    ? "done"
+                    : "blocked";
         await executeSession({ action: "close", session: sid, status: closeStatus, reason: "batch cleanup" }).catch(
           () => {},
         );
@@ -103,7 +111,7 @@ export async function handleRunBatch(input: PlaybookInput): Promise<PlaybookResu
 
       const isReg = res.regression === "REGRESSION";
       if (isReg) regressions += 1;
-      const ok = res.status === "done" && res.verified !== false && !isReg;
+      const ok = res.status === "done" && res.verified !== false && res.verified !== null && !isReg;
 
       if (ok) {
         passed += 1;
@@ -118,12 +126,16 @@ export async function handleRunBatch(input: PlaybookInput): Promise<PlaybookResu
       } else {
         if (res.status === "uncertain") uncertain += 1;
         else if (res.status === "needs_human") needsHuman += 1;
-        else failed += 1;
+        else if (res.status === "stopped") stopped += 1;
+        else if (res.status === "check_failed" || isReg || res.verified === false) checkFailed += 1;
+        else if (res.status === "check_inconclusive" || res.verified === null) checkInconclusive += 1;
+        else execFailed += 1;
         const failedChecks = res.checks?.filter((c) => c.verdict !== "PASS");
         results.push({
           index: i,
           playbook: target.id,
           status: res.status,
+          ...(res.verified !== undefined ? { verified: res.verified } : {}),
           ...(res.regression ? { regression: res.regression } : {}),
           ...(res.needs?.why ? { why: res.needs.why } : {}),
           ...(failedChecks?.length ? { checks: failedChecks } : {}),
@@ -137,13 +149,17 @@ export async function handleRunBatch(input: PlaybookInput): Promise<PlaybookResu
           stoppedEarly = "needs_human";
           break;
         }
-        if (stopOnError) {
+        if (res.status === "stopped" && stopOnStopped) {
+          stoppedEarly = "stopped";
+          break;
+        }
+        if (stopOnError && res.status !== "stopped") {
           stoppedEarly = res.status;
           break;
         }
       }
     } catch (error) {
-      failed += 1;
+      execFailed += 1;
       await executeSession({ action: "close", session: sid, status: "error", reason: "batch error cleanup" }).catch(
         () => {},
       );
@@ -164,7 +180,11 @@ export async function handleRunBatch(input: PlaybookInput): Promise<PlaybookResu
     total: targets.length,
     ran: results.length,
     passed,
-    failed,
+    stopped,
+    check_failed: checkFailed,
+    check_inconclusive: checkInconclusive,
+    exec_failed: execFailed,
+    failed: checkFailed + execFailed,
     uncertain,
     needs_human: needsHuman,
     regressions,

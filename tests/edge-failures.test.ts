@@ -117,4 +117,5 @@ test("a Jev timeout is recorded by its error name", async () => {
   });
   const error = await postJson(fetchJson as never, "key", { q: 1 }).catch((e: unknown) => e);
   expect((error as PolicyError).diagnostic).toEqual({ connection: "TimeoutError" });
+  expect(fetchJson).toHaveBeenCalledTimes(2);
 });

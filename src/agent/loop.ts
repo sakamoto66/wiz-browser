@@ -3,13 +3,12 @@
 import type { Recorder } from "../core/metrics.ts";
 import { type Action, type Page, type Plan, type Policy, StalePage } from "../core/types.ts";
 import { decideWithArbiter } from "./arbiter.ts";
-import { Attempt, finalizeDone, needsValue, pauseForHumanGate, routeZonesIfLarge, throwIfAborted } from "./attempt.ts";
-import { answerVisualQuestion, detectVisualIntent } from "./auto-visual.ts";
+import { Attempt, needsValue, routeZonesIfLarge, throwIfAborted } from "./attempt.ts";
+import { detectVisualIntent } from "./auto-visual.ts";
 import { tryAuxNeedsValue } from "./aux-luna.ts";
-import { type AuxVisualOutcome, runAuxReplanStep, runAuxVisualStuck } from "./aux-visual.ts";
 import { DeadEnd } from "./dead-end.ts";
 import { Decline } from "./decline.ts";
-import { runDoneGate } from "./done-gate.ts";
+import { recoverFromStuck, runDoneGate, runReplanWithGate } from "./done-gate.ts";
 import { type ExecuteChoice, noteDropped, noteRefused, runStepExecution } from "./execute.ts";
 import { buildAllUsableCandidates, selectBalancedCandidates } from "./facts/candidates.ts";
 import { actionSig, computeLastActionDiff } from "./facts/diff.ts";
@@ -17,7 +16,6 @@ import { extractDomFacts } from "./facts/dom-facts.ts";
 import { runFastPathIfReady } from "./fast-path.ts";
 import { asksSeparateJobs, DO_NOT_SUBMIT_RE, notePressCounts } from "./goal-intent.ts";
 import { executed, stopReason } from "./guards.ts";
-import { crossesHumanBoundary, pendingHumanStep } from "./human-gate.ts";
 import {
   type Actor,
   type AgentOptions,
@@ -33,6 +31,7 @@ import { pressAsAsked } from "./press-run.ts";
 import { refusal } from "./readonly.ts";
 import { runPrePerceptionScans } from "./scans.ts";
 import { AgentState } from "./state.ts";
+import { evaluateGlobalStopIf } from "./stop-if.ts";
 import { ValueGuard } from "./value-guard.ts";
 import { VisionFallback } from "./vision-fallback.ts";
 
@@ -54,15 +53,18 @@ export async function runAgent(
   const initialPage = options.page || (await browser.observe());
   throwIfAborted(options.signal);
 
-  const runBase = { browser, policy, plan, recorder, history: options.history ?? [] };
-  const runOpts = { onChange: options.onChange ?? (() => {}), onDecision: options.onDecision, started };
+  if (plan.attempt_started_ts === undefined) plan.attempt_started_ts = (options.now ?? Date.now)();
   const run = new Attempt({
-    ...runBase,
-    ...runOpts,
+    ...options,
+    browser,
+    policy,
+    plan,
+    recorder,
+    started,
     page: initialPage,
+    history: options.history ?? [],
+    onChange: options.onChange ?? (() => {}),
     decisions: options.decisions ?? 0,
-    signal: options.signal,
-    aux: options.aux,
   });
   const [state, runDecline, runDeadEnd] = [new AgentState(), new Decline(run), new DeadEnd(run)];
   const auxTriedFields = new Set<string>();
@@ -81,23 +83,10 @@ export async function runAgent(
   const execStep = (c: ExecuteChoice, sig: string, by: string) =>
     runStepExecution(run, state, c, sig, step, by, allValues, options);
   const visCtx = { vision, readOnly: ro, memory: options.memory, screenshots: options.screenshots };
-  const handleVis = (o: AuxVisualOutcome) => {
-    if (o.beforePage) prevPage = o.beforePage;
-    return o;
-  };
   const recoverStuck = async (reason: string): Promise<AgentResult | "retry"> => {
-    const v = await vision.recover(run, state, visCtx);
-    if (v?.result) return v.result;
-    if (v?.beforePage) {
-      prevPage = v.beforePage;
-      return "retry";
-    }
-    const av = handleVis(await runAuxVisualStuck(run, state, visCtx));
-    if (av.done) return av.done;
-    if (av.retry) return "retry";
-    const visualAns = await answerVisualQuestion(run, state, run.page);
-    if (visualAns) return finalizeDone(run, state, "visual_goal_answer", { visual: visualAns });
-    return run.finish(STUCK, reason);
+    const out = await recoverFromStuck(run, state, visCtx, reason, options);
+    if (out.beforePage) prevPage = out.beforePage;
+    return out.retry ? "retry" : (out.result as AgentResult);
   };
 
   while (true) {
@@ -120,26 +109,30 @@ export async function runAgent(
         run.throwIfAborted();
         run.onChange(run.page);
       }
+      const stopGuard = await evaluateGlobalStopIf(run, options, "observe");
+      if (stopGuard.done) return stopGuard.done;
+
       const pageUrl = String(run.page.url ?? "");
       state.cycles.observe(run.page);
 
       const [diff, allActions] = [computeLastActionDiff(prevPage, run.page), (run.page.actions ?? []) as Action[]];
-      const { newlyAppearedSigs, noEffectCount, revertedFillLabels } = state;
       const usable = buildAllUsableCandidates(
         allActions,
         plan.goal,
-        newlyAppearedSigs,
-        noEffectCount,
-        revertedFillLabels,
+        state.newlyAppearedSigs,
+        state.noEffectCount,
+        state.revertedFillLabels,
       );
       let candidates = selectBalancedCandidates(usable, plan.goal, 34);
-      const ctx = {
+      const facts = await extractDomFacts({
+        page: run.page,
+        goal: plan.goal,
+        candidates,
         state,
         actor: browser,
         lastActionDiff: prevPage ? diff : undefined,
         serviceFacts: plan.service?.facts,
-      };
-      const facts = await extractDomFacts({ page: run.page, goal: plan.goal, candidates, ...ctx });
+      });
       run.throwIfAborted();
 
       const noOps =
@@ -154,41 +147,35 @@ export async function runAgent(
       const onAttemptedChoice = (c: ExecuteChoice) => {
         attemptedChoice = c;
       };
-      const fp = await runFastPathIfReady({
-        run,
-        state,
-        prevPage,
-        facts,
-        startUrl,
-        step,
-        separateJobs: () => asksSeparateJobs(policy, plan.goal, state),
-        refuse,
-        reobserve,
-        execStep,
-        onAttemptedChoice,
-      });
-      if (fp.done) return fp.done;
-      if (fp.handled) {
-        if (fp.page && fp.before) [run.page, prevPage] = [fp.page, fp.before];
-        continue;
-      }
+      const applyEarly = (r: { done?: AgentResult; handled?: boolean; page?: Page; before?: Page }) => {
+        if (r.handled && r.page && r.before) [run.page, prevPage] = [r.page, r.before];
+        return r.done ?? (r.handled ? "continue" : null);
+      };
+      const fp = applyEarly(
+        await runFastPathIfReady({
+          run,
+          state,
+          prevPage,
+          facts,
+          startUrl,
+          step,
+          separateJobs: () => asksSeparateJobs(policy, plan.goal, state),
+          refuse,
+          reobserve,
+          execStep,
+          onAttemptedChoice,
+        }),
+      );
+      if (fp === "continue") continue;
+      if (fp) return fp;
 
-      const pbStep = await runPlaybookStepIfReady({
-        run,
-        state,
-        options,
-        refuse,
-        reobserve,
-        execStep,
-        onAttemptedChoice,
-      });
-      if (pbStep.done) return pbStep.done;
-      if (pbStep.handled) {
-        if (pbStep.page && pbStep.before) [run.page, prevPage] = [pbStep.page, pbStep.before];
-        continue;
-      }
+      const pb = applyEarly(
+        await runPlaybookStepIfReady({ run, state, options, refuse, reobserve, execStep, onAttemptedChoice }),
+      );
+      if (pb === "continue") continue;
+      if (pb) return pb;
 
-      const scanOut = await runPrePerceptionScans(run, state, step, options.allowedDomains, refuse);
+      const scanOut = await runPrePerceptionScans(run, state, step, options, refuse);
       if (scanOut && "done" in scanOut) return scanOut.done;
       if (scanOut?.reobserve) {
         await reobserve();
@@ -200,7 +187,18 @@ export async function runAgent(
       run.flushCalls();
 
       const hintsBefore = run.tacticalHints.length;
-      const rep = handleVis(await runAuxReplanStep(run, state, replanState, visCtx, pageUrl, step, noEffectCount));
+      const rep = await runReplanWithGate({
+        run,
+        state,
+        options,
+        replanState,
+        visCtx,
+        pageUrl,
+        step,
+        verifyRejections,
+      });
+      verifyRejections = rep.verifyRejections;
+      if (rep.beforePage) prevPage = rep.beforePage;
       if (run.tacticalHints.length > hintsBefore) auxTriedFields.clear();
       if (rep.done) return rep.done;
       if (rep.retry) continue;
@@ -209,21 +207,19 @@ export async function runAgent(
       if (usable.length > 34 && policy.scoreZones) candidates = await routeZonesIfLarge(run, usable, step);
       const doNotSubmit = DO_NOT_SUBMIT_RE.test(plan.goal);
       const attemptHistory = run.history.filter((h) => (h.attempt ?? 1) === run.number);
-      const reqA = {
+      const perception = await policy.perceive({
         goal: plan.goal,
         page: run.page,
         facts,
         candidates,
         history: attemptHistory,
         values: plan.values ?? [],
-      };
-      const reqB = {
         files: plan.files,
         goalAllowsDestructive: DESTRUCTIVE_RE.test(plan.goal),
         doNotSubmit,
         notes: plan.notes,
-      };
-      const perception = await policy.perceive({ ...reqA, ...reqB, instructions: run.activePlan().instructions });
+        instructions: run.activePlan().instructions,
+      });
       await notePressCounts(policy, plan.goal, candidates, state);
       run.throwIfAborted();
       run.flushCalls();
@@ -235,26 +231,22 @@ export async function runAgent(
         pageUrl,
         allActions,
         numericMismatch,
+        allowedDomains: options.allowedDomains,
       });
       const top = decision.rankedPreview?.[0];
-      const pm = {
-        type: "perceive" as const,
+      recorder.metric({
+        type: "perceive",
         attempt: run.number,
         step,
         goal_done: perception.goalDone,
         has_blocker: perception.hasBlocker,
-      };
-      recorder.metric({
-        ...pm,
         candidates: candidates.length,
         top_key: top?.key ?? null,
         top_score: top?.score ?? decision.score,
         margin: decision.margin,
       });
 
-      const chosenCandidate = decision.candidate ?? null;
-      const fillText = decision.text ?? null;
-
+      const [chosenCandidate, fillText] = [decision.candidate ?? null, decision.text ?? null];
       if (decision.kind === "done") {
         const doneOut = await runDoneGate({
           run,
@@ -312,15 +304,25 @@ export async function runAgent(
         };
       }
 
-      const pendingHuman = pendingHumanStep(run.plan);
-      const destScore = chosenCandidate ? (perception.destructive.get(chosenCandidate.key) ?? 0) : 0;
-      if (pendingHuman && crossesHumanBoundary(run.plan, pendingHuman, attemptedChoice.action, destScore)) {
-        return pauseForHumanGate(run, pendingHuman, "playbook_human_boundary");
-      }
-      const guarded = valueGuard.checkClick(run, attemptedChoice.action);
-      if (guarded === "refused") continue;
-      if (guarded) return guarded;
-      const sig = chosenCandidate ? chosenCandidate.sig : actionSig(attemptedChoice.action);
+      const dest = chosenCandidate ? (perception.destructive.get(chosenCandidate.key) ?? 0) : 0;
+      const pre = await valueGuard.guardBeforeExecute(
+        run,
+        attemptedChoice,
+        decision,
+        step,
+        pageUrl,
+        allActions,
+        auxTriedFields,
+        dest,
+        refuse,
+      );
+      if (pre.kind === "refused") continue;
+      if (pre.kind === "done") return pre.result;
+      attemptedChoice = pre.choice;
+      const sig =
+        chosenCandidate && pre.choice.action === chosenCandidate.raw
+          ? chosenCandidate.sig
+          : actionSig(pre.choice.action);
       const res = await pressAsAsked(run, state, budget, attemptedChoice, sig, execStep);
       if (res.refusedResult) return res.refusedResult;
       run.page = res.page;

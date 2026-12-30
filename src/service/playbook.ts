@@ -11,6 +11,8 @@ import {
   approvePlaybook,
   approveSite,
   brokenPlaybooks,
+  deletePlaybook,
+  deleteSite,
   listPlaybooks,
   listSites,
   loadPlaybook,
@@ -56,6 +58,7 @@ function handleList(): PlaybookResult {
       ...(pb.allowed_domains.length ? { allowed_domains: pb.allowed_domains } : {}),
       params: Object.keys(pb.params),
       checks: pb.checks.length,
+      ...(pb.stop_if.length ? { stop_if: pb.stop_if } : {}),
       scope: pb.scope,
     })),
     memory: { hosts: memory.hosts() },
@@ -245,11 +248,29 @@ function handleRuns(input: PlaybookInput): PlaybookResult {
   };
 }
 
+function handleDelete(input: PlaybookInput): PlaybookResult {
+  if (!input.id) throw new CliExit('`id` is required for action="delete".');
+  const isSite = input.target_type === "site" || input.kind === "site";
+  if (isSite) {
+    if (!deleteSite(input.id)) throw new CliExit(notFoundMessage("Site profile", input.id));
+    return { action: "delete", deleted: input.id, note: `Deleted site profile "${input.id}".` };
+  }
+  if (deletePlaybook(input.id)) {
+    return { action: "delete", deleted: input.id, note: `Deleted playbook "${input.id}".` };
+  }
+  const removedSite = withBareSite(input.id, (s) => deleteSite(s.site));
+  if (removedSite) {
+    return { action: "delete", deleted: input.id, note: `Deleted site profile "${input.id}".` };
+  }
+  throw new CliExit(notFoundMessage("Playbook", input.id));
+}
+
 const PLAYBOOK_HANDLERS: Record<PlaybookAction, (input: PlaybookInput) => PlaybookResult | Promise<PlaybookResult>> = {
   list: handleList,
   get: handleGet,
   save: handleSave,
   approve: handleApprove,
+  delete: handleDelete,
   record: handleRecord,
   record_start: handleRecordStart,
   record_stop: handleRecordStop,

@@ -62,6 +62,8 @@ beforeAll(async () => {
     res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
     if (req.url === "/orders?p=2") res.end(ORDERS_HTML(2));
     else if (req.url === "/orders") res.end(ORDERS_HTML(1));
+    else if (req.url === "/closed-reviews")
+      res.end(REVIEWS_HTML.replace('<div id="customer-reviews">', '<div id="customer-reviews" style="display:none">'));
     else res.end(REVIEWS_HTML);
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
@@ -96,4 +98,11 @@ test("scans paginated order history table and returns to page 1", async () => {
   expect(res.rows).toBe(2);
   expect(res.pages).toBe(2);
   expect((await browser.observe()).url).toBe(`${baseUrl}/orders`);
+});
+
+test("leaves reviews in an unopened tab unscanned instead of calling page 1 complete", async () => {
+  browser = await Browser.open(`${baseUrl}/closed-reviews`);
+  const res = await scanPaginatedSectionIfPresent(browser, "reviews");
+  expect(res.scanned).toBe(false);
+  expect(res.complete).toBeUndefined();
 });

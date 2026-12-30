@@ -1,7 +1,7 @@
 /** TOML serialization for Playbooks (`<site>/<task>.toml`) and Site Profiles (`<site>/_site.toml`). */
 
 import type { PlaybookSpec, SiteSpec } from "./format.ts";
-import { parseSteps, serializeOutput, serializeSteps } from "./steps.ts";
+import { isStructuredStep, parseSteps, serializeOutput, serializeSteps, serializeStopIf } from "./steps.ts";
 
 function tomlString(value: string): string {
   return JSON.stringify(value);
@@ -15,7 +15,11 @@ function pushTomlArray(lines: string[], key: string, values: string[], leadingBl
   lines.push("]");
 }
 
-/** Serializes a Playbook into clean, human-editable, Git-diffable TOML. */
+/**
+ * Serializes a Playbook into clean, human-editable, Git-diffable TOML.
+ * Top-level keys (`fallback`, `wait_ms`, `checks`, etc.) are always emitted BEFORE tables
+ * (`[params]`, `[[stop_if]]`, `[[steps]]`, `[output]`).
+ */
 export function serializePlaybook(spec: PlaybookSpec): string {
   const lines: string[] = [
     `id = ${tomlString(spec.id)}`,
@@ -29,14 +33,14 @@ export function serializePlaybook(spec: PlaybookSpec): string {
   }
   if (spec.start_url) lines.push(`start_url = ${tomlString(spec.start_url)}`);
   if (spec.mode !== "normal") lines.push(`mode = ${tomlString(spec.mode)}`);
+  if (spec.fallback) lines.push(`fallback = ${tomlString(spec.fallback)}`);
+  if (spec.wait_ms !== undefined) lines.push(`wait_ms = ${spec.wait_ms}`);
   if (spec.viewport) lines.push(`viewport = ${tomlString(spec.viewport)}`);
   if (spec.focus?.length) lines.push(`focus = [${spec.focus.map(tomlString).join(", ")}]`);
   if (spec.skip?.length) lines.push(`skip = [${spec.skip.map(tomlString).join(", ")}]`);
   pushTomlArray(lines, "facts", spec.facts);
   const stepSpecs = spec.step_specs?.length ? spec.step_specs : parseSteps(spec.steps);
-  const structuredSteps = stepSpecs.some((s) =>
-    Boolean(s.id || s.action || s.target || s.role || s.within || s.value !== undefined || s.checks?.length),
-  );
+  const structuredSteps = stepSpecs.some(isStructuredStep);
   if (!structuredSteps) serializeSteps(lines, stepSpecs);
   pushTomlArray(lines, "checks", spec.checks, true);
   const paramKeys = Object.keys(spec.params);
@@ -44,6 +48,7 @@ export function serializePlaybook(spec: PlaybookSpec): string {
     lines.push("", "[params]");
     for (const k of paramKeys) lines.push(`${k} = ${tomlString(spec.params[k])}`);
   }
+  serializeStopIf(lines, spec.stop_if);
   if (structuredSteps) serializeSteps(lines, stepSpecs);
   serializeOutput(lines, spec.output);
   return `${lines.join("\n")}\n`;
@@ -69,7 +74,11 @@ export function serializeSite(spec: SiteSpec): string {
   }
   for (const page of spec.pages) {
     lines.push("", "[[pages]]", `url = ${tomlString(page.url)}`);
-    if (page.purpose) lines.push(`purpose = ${tomlString(page.purpose)}`);
+    if (page.purpose) lines.push(`purpose = ${tomlStr(page.purpose)}`);
   }
   return `${lines.join("\n")}\n`;
+}
+
+function tomlStr(value: string): string {
+  return tomlString(value);
 }

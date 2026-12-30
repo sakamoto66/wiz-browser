@@ -1,6 +1,13 @@
 /** Shared data shapes. Pages and actions are the plain objects produced by assets/snapshot/. */
 
-import type { ModelCall, PerceptionRequest, PerceptionResult, ZoneKind } from "./types-v3.ts";
+import type {
+  CheckItemRecord,
+  ModelCall,
+  PerceptionRequest,
+  PerceptionResult,
+  StopRule,
+  ZoneKind,
+} from "./types-v3.ts";
 
 export * from "./types-v3.ts";
 
@@ -76,20 +83,30 @@ export interface PlanStep {
   id?: string;
   what: string;
   actor: "agent" | "human";
-  action?: "click" | "fill" | "select" | "upload" | "goto";
+  action?: "click" | "fill" | "select" | "upload" | "goto" | "assert" | "stop" | "branch";
   target?: string;
   role?: string;
   within?: string;
   value?: string;
   checks?: string[];
+  when?: string[];
+  on_inconclusive?: "stop" | "skip";
+  then_goto?: string;
+  else_goto?: string;
+  next?: string;
+  reason?: string;
+  wait_ms?: number;
+  phase_index?: number;
 }
 
 export interface PlaybookStepTrace {
   index: number;
   id?: string;
   what: string;
-  mode: "fast_path" | "jev_fallback" | "human" | "failed";
+  mode: "fast_path" | "jev_fallback" | "human" | "assert" | "branch" | "stop" | "skipped" | "failed";
   reason?: string;
+  branch_to?: string;
+  checks?: CheckItemRecord[];
 }
 
 export interface Plan {
@@ -102,8 +119,16 @@ export interface Plan {
   instructions?: string[];
   attempt?: number;
   service?: { description: string; facts: string[] } | null;
-  /** Optional deterministic / visual checks to verify before reporting GOAL_REPORTED. */
+  /** Optional deterministic / visual / aux checks to verify before reporting GOAL_REPORTED (completion gate). */
   checks?: string[];
+  /** Optional strict assertions evaluated immediately on completion or phase boundary (no Jev retry). */
+  assert?: string[];
+  /** Optional global stop conditions evaluated on every observation (deterministic only, OR across rules). */
+  stop_if?: StopRule[];
+  /** Default fallback mode when a structured Playbook target is missing/ambiguous. */
+  fallback?: "jev" | "none";
+  /** Read-only observe polling timeout (ms, 0..10000) for async assertion settling. */
+  wait_ms?: number;
   /** Structured Playbook steps for Layer 3 Fast-Path + `[person]` human gates + Layer 2 Jev fallback. */
   steps?: PlanStep[];
   /** Next Playbook step index to execute (0-based). */
@@ -112,6 +137,14 @@ export interface Plan {
   awaiting_human_cursor?: number;
   /** Playbook step index just completed by `human_done: true`. */
   human_step_done_cursor?: number;
+  /** Playbook step index paused at `action = "stop"` awaiting `resume_stop: true`. */
+  awaiting_stop_cursor?: number;
+  /** Playbook step index whose action already executed but post-check failed (blocks blind re-execution). */
+  failed_post_check_cursor?: number;
+  /** Timestamp (ms) when the current attempt started (scopes attempt-level telemetry checks). */
+  attempt_started_ts?: number;
+  /** Timestamp (ms) when the current step started (scopes step-level telemetry checks). */
+  step_started_ts?: number;
   /** Playbook kind (`"workflow"` or `"e2e"`). */
   playbook_kind?: "workflow" | "e2e";
   /** URLs where a previous attempt replanned without navigating away; never sent to Jev. */

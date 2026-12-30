@@ -20,7 +20,7 @@ function isPlausibleEmail(text: string): boolean {
   return t.length > 0 && t.length <= 120 && !/\s/.test(t) && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(t);
 }
 
-function valueLabelMatchesField(valueLabel: string, raw: Record<string, unknown>): boolean {
+export function valueLabelMatchesField(valueLabel: string, raw: Record<string, unknown>): boolean {
   const vl = valueLabel.trim().toLowerCase();
   if (!vl) return false;
   const labelLower = String(raw.label ?? "")

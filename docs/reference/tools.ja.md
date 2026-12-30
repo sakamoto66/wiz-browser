@@ -2,19 +2,18 @@
 
 [English](tools.md) | 日本語
 
-5つの MCP ツールの入力、動き、返答をまとめます。各ツールの正確な入力スキーマは MCP クライアントに表示されるもので、このページはその説明です。仕事別の使い方は[利用ガイド](../guide/usage.ja.md)を参照してください。
+4つの MCP ツールの入力、動き、返答をまとめます。各ツールの正確な入力スキーマは MCP クライアントに表示されるもので、このページはその説明です。仕事別の使い方は[利用ガイド](../guide/usage.ja.md)を参照してください。
 
 ## 一覧
 
 | ツール | 用途 |
 | --- | --- |
-| [`browser_do`](#browser_do) | 3層 Jev＋決定論エンジンで、1回の呼び出しから即座に目的まで実行する（自動詳細巡回・表/長文抽出・Jev Vision 内蔵） |
-| [`browser_verify`](#browser_verify) | 期待どおりかを確かめる。Playbook の検査で回帰も見る |
-| [`browser_inspect`](#browser_inspect) | タブ、コンソール、ネットワーク、ダウンロード |
-| [`browser_playbook`](#browser_playbook) | サイトプロファイル、Playbook、録画、サイト記憶 |
-| [`browser_session`](#browser_session) | セッションの終了と一覧、保存プロファイル、保存ログイン |
+| [`browser_do`](#browser_do) | 3層 Jev＋決定論エンジンで、1回の呼び出しから即座に目的まで実行する（`checks`・`assert`・`stop_if`・`phases`・自動詳細巡回・表/長文抽出・Jev Vision 内蔵） |
+| [`browser_verify`](#browser_verify) | 統一条件式（DOM・テレメトリ・ダウンロード・`visual:`・`aux:`・`aux-visual:`）で検証する。Playbook の検査で回帰も見る |
+| [`browser_playbook`](#browser_playbook) | サイトプロファイル、Playbook、録画、削除、一括実行、サイト記憶 |
+| [`browser_session`](#browser_session) | セッションの終了と一覧、ローカル診断ログ `diagnostics`、保存プロファイル、保存ログイン |
 
-`browser_do` で `session` を省略して `url` または `playbook` を渡すと新しいセッションを開き、返答の `session` で ID を返します。継続・遷移・`verify`/`inspect`/`close`/`auth_save`/`save(from_session)` ではその `session` ID が必須で、省略するとエラーになります。別プロセスがロック中の名前を明示すると busy エラーです。[セッションとログイン](configuration.ja.md#セッションとログイン)を参照してください。
+`browser_do` で `session` を省略して `url` または `playbook` を渡すと新しいセッションを開き、返答の `session` で ID を返します。継続・遷移・`verify`/`diagnostics`/`close`/`auth_save`/`save(from_session)` ではその `session` ID が必須で、省略するとエラーになります。別プロセスがロック中の名前を明示すると busy エラーです。[セッションとログイン](configuration.ja.md#セッションとログイン)を参照してください。
 
 ### 役割分担
 
@@ -48,14 +47,19 @@ browser_do(
 | 入力 | 意味 |
 | --- | --- |
 | `goal` | 到達したい状態。画面で見える状態で終える。新しいセッションでは必須（`playbook` があれば省略可） |
-| `url` | 開くページ。新しいセッションでは必須（Playbook に `start_url` があれば省略可）。2回目以降は別のページを開く |
-| `checks` | 任意の DOM [期待の書式](#期待の書式) または `visual:...` 検証。`done` を返す前に確認する |
+| `url` | 開くページ。新しいセッションでは必須（Playbook に `start_url` があれば省略可）。既存セッションや `restart: true` 指定時は、その URL へ直接遷移する |
+| `checks` | 完了ゲートとしての[期待の書式](#期待の書式)（最大2回まで Jev 再試行） |
+| `assert` | 完了時の厳格な[期待の書式](#期待の書式)（Jev 再試行なし。`FAIL` → `check_failed`、`INCONCLUSIVE` → `check_inconclusive`） |
+| `stop_if` | 毎観測で評価する決定論停止ガード（要素間 OR、`when` 内 AND。`visual:`/`aux:`/`aux-visual:` 不可） |
+| `phases` | 1コール内の多段階チェックポイント（`[{ id?, goal, checks?, assert?, stop_if?, wait_ms? }]`） |
+| `wait_ms` | 非同期描画向けの読み取り専用ポーリング上限（`0`〜`10000` ms。操作は再実行しない） |
+| `resume_stop` | `action = "stop"` で停止した後に次ステップへ進む再開指定 |
 | `values` | Jev が入力してよい文字列。キーは入力欄のラベル。目的が設定する数値欄や `needs_value` が示した欄も含める。同じラベルは上書き |
 | `files` | Jev がアップロードしてよいファイル。キーは入力欄のラベル。[ファイル](#ファイル)を参照 |
 | `note` | 続きの実行へのヒント（`stuck`・`escalate`・`restart` で使う） |
 | `lesson` | サイトについての事実。ユーザーが承認するまでは[候補](playbooks.ja.md#教訓の候補)として残るだけ |
 | `human_done` | `needs_human` で頼まれた操作を人が終えた |
-| `restart` | `start_url` から新しい試行を始める（1セッション最大3試行） |
+| `restart` | `url` 指定時はその URL、省略時は `start_url` から新しい試行を始める（1セッション最大3試行） |
 | `close` | `done` ならセッションを自動的に閉じ、サイト記憶を確定する |
 | `playbook`・`params`・`allow_draft` | 指定した [Playbook](playbooks.ja.md) を使う |
 | `mode`・`allow_controls` | `read_only` は何かを変えうる操作を拒否する。`allow_controls` はユーザーが承認したボタン名 |
@@ -68,7 +72,10 @@ browser_do(
 
 | ステータス | 意味 | 次にすること |
 | --- | --- | --- |
-| `done` | 目的達成と判断された（`checks` 指定時はすべて合格） | 必要なら結果を確かめ、閉じる（`close: true` 以外） |
+| `done` | 目的達成と判断された（`checks`/`assert` 指定時はすべて合格） | 必要なら結果を確かめ、閉じる（`close: true` 以外） |
+| `stopped` | `stop_if` または `action = "stop"` により意図的に停止した | `stopped_by` を報告するか、`resume_stop: true` で次へ進む |
+| `check_failed` | 厳格アサート、または上限に達した完了ゲートが失敗した | 変更ステップを盲目的に再実行せず、報告または `restart: true` |
+| `check_inconclusive` | 厳格アサート・ガード・分岐条件が `INCONCLUSIVE` になった | 画面や設定を確認して報告する |
 | `needs_value` | `values` にない値が必要な欄がある | `values` に足す。分からなければユーザーに聞く |
 | `needs_human` | サインイン障壁、確認コード、CAPTCHA | `headed: true` の窓で人が操作し、その後 `human_done: true` |
 | `escalate` | ホストエージェントへ判断を委ねた | `needs.why` を読み、同じセッションで続ける |
@@ -88,20 +95,26 @@ browser_do(
 
 30操作／60判断／180秒の上限に達したときのほか、次の場合に（該当時は Vision フォールバックを試みた上で）`stuck` で止まります。
 
-- 直近の回復／回答以降、3回続けて操作しても画面が変わらない。または、スクロール、クリック、ホバーが6手にわたり往復している
+- 直近の回復／回答以降、3回続けて操作しても画面が変わらない。スクロールや同一操作が6手にわたり反復している。または、2操作の交互往復（トグル開閉など）が4手（2往復）続いた
+- 同じ `<select>` を低確信（`< 0.4`）で3回連続選び直した。または、フォーム進捗のない低確信操作（`< 0.5`）が5回連続した
 - 同じ `hover`、`scroll`、`scroll_element` が画面変化なしで2回連続した
 - 不可視要素（canvas / frame）がある画面で、必要な要素が2回連続で提示されなかった
-- Policy Arbiter の下で下限スコア（`0.5`）以上の候補がなかった
-- インライン `checks` の検証（`verifyChecks`）が2回拒否した後の3回目に達した
+- Policy Arbiter の下で各リスク階層の下限スコア（Tier 0 閲覧/移動: `1.0`、Tier 1 ローカル入力: `0.8`、Tier 2 変更操作: `1.5`）以上の候補がなかった
+
+インライン `checks` の検証が2回拒否後の3回目に失敗したときは `check_failed`（または `check_inconclusive`）で止まり、不確かな変更操作や未許可の外部リンク遷移が保留されたときは `escalate` で止まります。
 
 ### 操作前のガード
 
 | ガード | 拒否・防止するもの |
 | --- | --- |
 | 鮮度 | 読み取った後にページが変わった場合の、すべての操作（`StalePage`） |
-| `read_only` | `GET` 以外のフォーム送信、アップロード、フォーム外のボタン、未承認の視覚クリック（`click_box`）。Fast-Path と決定論スキャナ内でも適用 |
+| `read_only` | `GET` 以外のフォーム送信、アップロード、フォーム外の未知ボタン（明示的なページ送りや閲覧フィルタ開閉を除く）、未承認の視覚クリック（`click_box`）。Fast-Path と決定論スキャナ内でも適用 |
+| Form-Readiness | フォーム送信前に、同一フォーム内の未消費 `values` 対応空欄・引用された空本文欄・空の `required` 欄を検査し、空送信せず直接 `FILL` / `NEEDS_VALUE` へ切り替える。数値不一致時は確定操作をハードブロックする |
+| Commit Gate | 操作を Tier 0（閲覧/移動）・Tier 1（ローカル入力）・Tier 2（変更操作）に分類し、境界スコア（`1.5 <= score < 2.5`）または競合する Tier 2 操作は単発の Jev `commit_check` で確認して不確かなら `escalate` する |
+| やわらかい外部境界 | 未許可の外部ドメインリンク（`ext`）と画像/PDF リンク（`media`）を減点して同一サイト内リンクを優先し、それでも外部リンクが選ばれた場合は遷移前に単発の `external_nav_check` で確認する（OAuth 等のリダイレクトは遮断しない） |
 | `blur` 検証 | `fill` 直後に通常の text/number/tel 入力欄からフォーカスを外し（combobox / autocomplete 欄はスキップ）再観測。ページ側で値が戻されたら登録し、Arbiter が再入力を避ける |
 | Arbiter 減点 | ゴールが許していない破壊的・ログイン操作、送信禁止時の送信ボタン、数値目標（`°C`・`kg`・人数・数量・写真番号）や未送信検索が残る状態での確定ボタン、同一状態での無変化操作の繰り返しを強く減点する |
+| 統一完了ゲート | Jev・`aux_replan`・`aux_visual_read`・決定論走査の完了申告をすべて `checks`/`assert` 経由にし、変更を求めるゴールで変更操作が 0 回のまま読み取り完了することを拒否する |
 | サインイン障壁 | 厳密なサインイン障壁を検知した際、goal に無関係な別の用事もあるかを Jev に聞く。あれば `start_url` へ戻り、サインインの壁へ進んだ操作は使わずに続ける。完了は goal の残りの部分で判定し、詳細にサインインしなかったページを書く。なければ `NEEDS_HUMAN` で停止する |
 
 ### Vision への切り替え
@@ -116,42 +129,48 @@ browser_do(
 
 | 書式 | 合格の条件 |
 | --- | --- |
-| `text:文字` | その文字がページにある |
-| `no-text:文字` | その文字がページになく、ページ全体を見ている |
-| `field:ラベル=値` | 入力欄の値が完全に一致する。`=` の前後の空白は値に含めない。 |
+| `text:文字` | その文字がページにある（`in:<region>\|` 対応） |
+| `no-text:文字` | `not:text:文字` の互換別名（`in:<region>\|` 対応） |
+| `url:URL`・`url-contains:部分` | アドレス（またはパス）の一致／部分一致 |
+| `title:タイトル`・`title-contains:部分` | タイトルの一致／部分一致 |
+| `field:ラベル=値`・`field:ラベル<op>N` | 入力欄の完全一致、または数値比較 `<op>`（`=` `!=` `>=` `<=` `>` `<`）。password 欄は `INCONCLUSIVE` |
+| `field-contains:ラベル=部分` | 入力欄値の部分一致 |
 | `checked:ラベル=true` | チェックボックスやラジオがその状態（`true`・`false`） |
-| `count:ロール=N` | そのロールの要素がちょうど N 個で、ページ全体を見ている |
-| `url:URL`、`url:/path` | アドレス、またはパスだけが一致する。`:` の後ろの空白は無視する |
-| `title:タイトル` | タイトルが一致する。`:` の後ろの空白は無視する |
-| `visual:主張` | 画面の JPEG を見た Jev Vision が真と判定する |
+| `exists:ラベル` | 観測済み操作要素（有効・無効問わず）が存在する |
+| `enabled:ラベル=true` | 操作要素が有効（`true`）または無効（`false`） |
+| `count:ロール<op>N` | 既知 ARIA ロール要素件数が `<op>N` を満たす（CSS セレクタは構文エラー） |
+| `number:ラベル<op>N` | フォーム欄または `ラベル: 値` 行の数値が `<op>N` を満たす（通貨・桁区切り・全角数字・単位を正規化） |
+| `not:<条件>` | 3値否定（`PASS` ↔ `FAIL`、`INCONCLUSIVE` は維持。二重 `not:` は構文エラー） |
+| `in:<region>\|<条件>` | 指定領域のみを対象に評価（入れ子 `in:` は構文エラー） |
+| `console-errors<op>N` | 観測済み `console.error` / `pageerror` 件数が `<op>N` を満たす |
+| `no-network-error`・`network-errors<op>N` | HTTP 4xx/5xx および `requestfailed` 件数（現在オリジン＋`allowed_domains`、`/favicon.ico` 404 除外） |
+| `network-errors-all<op>N` | サードパーティ・`/favicon.ico` を含む全ネットワークエラー件数 |
+| `network:部分=ステータス` | 一致する最新リクエストのステータスコードまたはクラス一致（`200`・`2xx` 等） |
+| `downloaded:部分` | エラーなしで完了したダウンロードに `部分` を含むファイルがある |
+| `visual:主張` | 画面の JPEG を見た Jev Vision の真偽判定（本文読取や一覧抽出には使用不可） |
+| `aux:主張`・`aux-visual:主張` | オプトイン補助 LLM / Vision LLM の意味判定（未有効時は `INCONCLUSIVE (aux_disabled)`、`deterministic: false`） |
 
-ページの一部を見ていないなど、判定できなかった検査は `FAIL` ではなく `INCONCLUSIVE` です。
+ページの一部を見ていないなど、判定できなかった検査は `FAIL` ではなく `INCONCLUSIVE` です。`not_visible` 発生時は同一ページ状態につき1回だけ読み取り専用の全文観測（`read: ["text"]`）を自動実行してから確定します。
 
 ### 結果
 
 - `checks` の場合: `ACCEPT`、`REJECT`（`FAIL` が1つ以上）、`NOT CONFIRMED`。
-- `playbook` の場合: `NO REGRESSION`、`REGRESSION`、`NOT CONFIRMED`。検査ごとに前回と比べ、`PASS`、`NEW FAIL`、`STILL FAILING`、`RECOVERED`、`INCONCLUSIVE`、間に Playbook を編集していれば `CHANGED` になります。前から失敗している検査は、新しい回帰には数えません。
-
-## `browser_inspect`
-
-| `what` | 返すもの |
-| --- | --- |
-| `tabs` | 開いているタブ。`tab_action` は `list`・`switch`・`new`・`close`。`tab_index` と `url` を使う |
-| `console` | 最近のコンソールのメッセージとエラー（100件まで）。`filter` で絞る |
-| `network` | 最近の通信と失敗（100件まで）。`filter` で絞る |
-| `downloads` | このセッションで保存したファイル |
+- `playbook` の場合: `NO REGRESSION`、`REGRESSION`、`NOT CONFIRMED`。検査ごとに前回と比べ、`PASS`、`NEW FAIL`、`STILL FAILING`、`RECOVERED`、`INCONCLUSIVE`、間に Playbook を編集していれば `CHANGED` になります。非決定論チェック（`aux:`・`aux-visual:`）は `REGRESSION` を発火させず、途中停止時は未到達の過去履歴を上書きしません。
 
 ## `browser_playbook`
 
 | `action` | 動き | 主な入力 |
 | --- | --- | --- |
-| `list`・`get` | Playbook、サイトプロファイル、記憶のあるサイトを表示する | `id`、`kind` |
-| `save` | セッション、ログ、または渡した内容から `draft` を書く | `id`、`kind: "site"`、`scope`、`from_session`、`from_log`、[ファイルのキー](playbooks.ja.md#playbook-のファイル) |
-| `approve` | 下書きを `approved` に、または教訓の候補を facts にする | `id`、`kind`。または `url` と `lesson` |
-| `record_start`・`record_stop` | 人の実演を録画する | `id`、`url`、`profile` |
-| `record` | 同じことを1回で行い、窓が閉じるまで待つ | `id`、`url`、`save` |
+| `list`・`get` | Playbook、サイトプロファイル、記憶のあるサイトを表示する | `id`、`target_type` |
+| `save` | セッション、ログ、または `spec` から `draft` を書く | `id`、`target_type: "site"`、`scope`、`from_session`、`from_log`、`spec` |
+| `approve` | 下書きを `approved` に、または教訓の候補を facts にする | `id`、`target_type`。または `url` と `lesson` |
+| `delete` | Playbook またはサイトプロファイルを削除する | `id`、`target_type` |
+| `record_start`・`record_stop` | 人の実演を録画する | `id`、`url`、`profile`、`save` |
 | `memory` | サイト記憶を表示・消去する。教訓の候補を足す・却下する | `host`、`clear`、`url`、`lesson` |
 | `runs` | 直近5回の実行を要約する。呼び出し回数、Jev の利用量、停止、計画の直し | `id` か `host` |
+| `run_batch` | パラメータ一覧または承認済み Playbook スイートを一括実行する | `id`＋`items`、`playbooks`、`site`＋`kind`、`stop_on_stopped` |
+
+`browser_inspect` とブロッキング版 `browser_playbook(action: "record")` は MCP から廃止されました。統一条件式、`DoResult.downloads`、`browser_session(action: "diagnostics")`、および `record_start`/`record_stop` を使ってください。
 
 [Playbook とサイト記憶](playbooks.ja.md)を参照してください。
 
@@ -159,8 +178,9 @@ browser_do(
 
 | `action` | 動き |
 | --- | --- |
-| `close` | セッションとブラウザを終える。`status` は `done`（既定）・`blocked`・`budget`・`error`・`abandoned`。ほかに `reason`、`lesson` |
+| `close` | セッションとブラウザを終える。`status` は `done`（既定）・`stopped`・`failed`・`blocked`・`budget`・`error`・`abandoned`。ほかに `reason`、`lesson` |
 | `list` | 開いているセッション |
+| `diagnostics` | ローカル開発デバッグ用の `console`・`network` 生ログ参照（読み取り専用、`what`・任意 `filter`） |
 | `profile_login`・`profile_list`・`profile_delete` | 保存プロファイル |
 | `auth_save`・`auth_list`・`auth_delete` | 保存ログイン |
 

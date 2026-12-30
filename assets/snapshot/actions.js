@@ -3,7 +3,8 @@
   const { walkDeep, queryAllDeep, closestDeep, flatParent, deepElementFromPoint } = dom;
   const { regionOf, actionRegions, viewing, decide } = reg;
 
-  const centerOf = (rect) => ({ x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 });
+  // A DOMRect has width and height; the rect of an action has w and h.
+  const centerOf = (rect) => ({ x: rect.x + (rect.width ?? rect.w) / 2, y: rect.y + (rect.height ?? rect.h) / 2 });
   const centerInViewport = (rect) => {
     const { x, y } = centerOf(rect);
     return x >= 0 && y >= 0 && x < innerWidth && y < innerHeight;
@@ -64,8 +65,27 @@
     return null;
   };
 
+  const SAFE_VIEW_PAGINATION_RE = /^(?:next|prev(?:ious)?|first|last)\s+page$/i;
+  const SAFE_VIEW_FILTER_RE =
+    /^(?:columns?|filters?|show\s+filters?|hide\s+filters?|reset\s+filters?|clear\s+filters?|sort\b.*)$/i;
+  const isSafeViewButton = (element) => {
+    if (element.form && element.matches(C.SUBMIT_SELECTOR)) return false;
+    const label = el.squash(el.accessibleName(element), 80);
+    if (!label) return false;
+    if (SAFE_VIEW_PAGINATION_RE.test(label)) return true;
+    if (
+      element.closest?.('.admin__data-grid-pager,.pager,.pagination,[role="navigation"]') &&
+      /^(?:next|prev(?:ious)?|\d+)$/i.test(label)
+    ) {
+      return true;
+    }
+    if (element.hasAttribute("aria-expanded") && SAFE_VIEW_FILTER_RE.test(label)) return true;
+    if (/^(?:reset\s+filters?|clear\s+filters?)$/i.test(label)) return true;
+    return false;
+  };
+
   // What a read-only session needs to refuse: non-GET form submits (including methodless JS forms with no action
-  // and no search role/input), or buttons outside forms.
+  // and no search role/input), or buttons outside forms (except explicit read-only view/pagination controls).
   const changeOf = (element, role) => {
     const form = element.form || null;
     if (form && element.matches(C.SUBMIT_SELECTOR)) {
@@ -80,7 +100,7 @@
       );
       return (hasAction && !hasOnSubmit) || isSearch ? null : "form";
     }
-    if (role === "button" && !element.matches("summary,a[href]")) return "control";
+    if (role === "button" && !element.matches("summary,a[href]") && !isSafeViewButton(element)) return "control";
     return null;
   };
 
@@ -120,6 +140,7 @@
       if (value !== null) base[key] = value;
     }
     if (["checkbox", "radio"].includes(element.type)) base.checked = String(element.checked);
+    if (element.hasAttribute?.("required") || element.getAttribute?.("aria-required") === "true") base.required = true;
     const change = changeOf(element, role);
     if (change) base.change = change;
     // A submit control in a form that also holds an empty password field: pressing it attempts a sign-in
@@ -238,7 +259,12 @@
       const editorRect = el.codeEditorBox(element);
       if (editorRect) return { rect: editorRect, hidden: null };
     }
-    if (el.isVisible(element)) return { rect: element.getBoundingClientRect(), hidden: null };
+    if (el.isVisible(element)) {
+      const rect = element.getBoundingClientRect();
+      // A radio or checkbox shrunk to a pixel and drawn by its label (star ratings): the label is what is on screen.
+      const drawnByLabel = rect.width <= 1 && rect.height <= 1 && el.isToggleWithVisibleLabel(element);
+      return { rect: drawnByLabel ? el.labelBoxOf(element) : rect, hidden: null };
+    }
     if (file) {
       const hidden = el.fileTrigger(element);
       return hidden ? { rect: hidden.rect, hidden } : null;
@@ -250,6 +276,7 @@
   };
 
   const beyond = [];
+  const disabledActions = [];
 
   const collectActions = () => {
     const actions = [];
@@ -257,7 +284,19 @@
       if (element.type === "password") state.everPassword?.add(element);
       const role = el.targetRole(element);
       const file = el.isFileInput(element);
-      if (!role || !(el.isObservableInput(element) || file) || el.isDisabled(element)) continue;
+      if (!role || !(el.isObservableInput(element) || file)) continue;
+      if (el.isDisabled(element)) {
+        if (element.type !== "password" && el.isVisible(element)) {
+          const region = regionOf(element);
+          disabledActions.push({
+            role,
+            label: el.accessibleName(element) || "",
+            region: region.key,
+            disabled: true,
+          });
+        }
+        continue;
+      }
       const box = resolveElementBox(element, file);
       if (!box?.rect || !isTarget(element, role, box.rect)) continue;
       const { rect, hidden } = box;
@@ -476,5 +515,5 @@
     return { actions: visibleActions, activeDialogs };
   };
 
-  return { collectActions, scopeToActiveDialogs, attachDuplicateContexts, takeCapped, beyond };
+  return { collectActions, scopeToActiveDialogs, attachDuplicateContexts, takeCapped, beyond, disabledActions };
 };

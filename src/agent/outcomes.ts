@@ -2,12 +2,14 @@
 
 import type { PageCheck, PointInfo } from "../browser/index.ts";
 import type {
+  CheckItemRecord,
   Downloaded,
   HistoryEntry,
   NormalizedBox,
   Page,
   PlaybookStepTrace,
   ScannedListSummary,
+  StoppedByInfo,
 } from "../core/types.ts";
 import type { DrilldownResult } from "../scans/drilldown/types.ts";
 import type { AuxSelection } from "./aux-config.ts";
@@ -23,9 +25,15 @@ export const ESCALATE = "ESCALATE"; // Control handed back to the host agent. `a
 export const JEV_FAILED = "JEV_FAILED"; // No usable decision. Nothing was executed.
 export const UNCERTAIN = "UNCERTAIN"; // A mutation may have happened. Never retried, never replanned.
 export const READ_ONLY = "READ_ONLY"; // A read-only session refused the action. Nothing was executed.
+export const STOP_CONDITION = "STOP_CONDITION"; // A `stop_if` rule or `action="stop"` step stopped the run intentionally.
+export const CHECK_FAILED = "CHECK_FAILED"; // A strict assertion or exhausted completion gate failed.
+export const CHECK_INCONCLUSIVE = "CHECK_INCONCLUSIVE"; // A strict assertion, guard, or branch condition was inconclusive.
 
 type AgentOutcomeCode =
   | typeof GOAL_REPORTED
+  | typeof STOP_CONDITION
+  | typeof CHECK_FAILED
+  | typeof CHECK_INCONCLUSIVE
   | typeof NEEDS_VALUE
   | typeof NEEDS_HUMAN
   | typeof STUCK
@@ -79,6 +87,7 @@ export interface Actor {
   sentRequest?(): Promise<boolean>;
   /** Files the last act downloaded, once. Needs a download directory. */
   takeDownloads?(): Downloaded[] | Promise<Downloaded[]>;
+  takeDialogs?(): string[];
 }
 
 export interface AgentOptions {
@@ -105,8 +114,46 @@ export interface AgentOptions {
   signal?: AbortSignal;
   /** Runtime auxiliary LLM / Vision model overrides (names from aux.json, or "off"). */
   aux?: AuxSelection;
-  /** Optional URL/DOM/visual checks evaluated before accepting GOAL_REPORTED. */
-  verifyChecks?: (page: Page) => Promise<{ ok: boolean; failed: string[] }>;
+  /** Optional URL/DOM/visual/aux checks evaluated before accepting GOAL_REPORTED (completion gate). */
+  verifyChecks?: (
+    page: Page,
+    options?: {
+      checks?: string[];
+      sinceTs?: number;
+      stepId?: string;
+      stepIndex?: number;
+      phaseIndex?: number;
+      skipNonDeterministic?: boolean;
+    },
+  ) => Promise<{ ok: boolean; inconclusive?: boolean; failed: string[]; items?: CheckItemRecord[]; page?: Page }>;
+  /** Evaluates a list of predicate strings with the unified evaluator (read-only). */
+  evalChecks?: (
+    page: Page,
+    checks: string[],
+    options?: {
+      sinceTs?: number;
+      stepId?: string;
+      stepIndex?: number;
+      phaseIndex?: number;
+      shortCircuitOnFail?: boolean;
+      skipNonDeterministic?: boolean;
+      waitMs?: number;
+    },
+  ) => Promise<{
+    verdict: "PASS" | "FAIL" | "INCONCLUSIVE";
+    items: CheckItemRecord[];
+    failed: string[];
+    page: Page;
+  }>;
+  /** Test seam: clock and sleep overrides for deterministic wait_ms tests. */
+  now?: () => number;
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  /** Session-scoped completed downloads accumulated across acts. */
+  downloads?: Downloaded[];
+  /** Persistent step traces carried across session pauses/resumes. */
+  stepTraces?: PlaybookStepTrace[];
+  /** Persistent check items carried across session pauses/resumes. */
+  checkItems?: CheckItemRecord[];
 }
 
 export interface AgentResult {
@@ -128,6 +175,12 @@ export interface AgentResult {
   visual?: { answer: boolean | string; confidence: number; noul?: number };
   /** Extracted answer produced by the optional opt-in auxiliary LLM after a scan. */
   extracted?: string;
-  /** Per-step execution traces for structured Playbooks (Fast-Path, Jev fallback, human gates). */
+  /** Per-step execution traces for structured Playbooks (Fast-Path, Jev fallback, human gates, assert/branch/stop/skip). */
   step_traces?: PlaybookStepTrace[];
+  /** Detailed check verdicts evaluated during this run (and carried from prior paused steps). */
+  check_items?: CheckItemRecord[];
+  /** Stop details when outcome is STOP_CONDITION. */
+  stopped_by?: StoppedByInfo;
+  /** Completed downloads captured during this attempt/session. */
+  downloads?: Downloaded[];
 }

@@ -796,12 +796,11 @@ describe("Layer 3 Playbook Fast-Path + [person] human gate + Jev fallback", () =
         failPlan,
         recorder,
       );
-      expect(failRes.outcome).toBe(agent.STUCK);
+      expect(failRes.outcome).toBe(agent.CHECK_FAILED);
       expect(failPlan.step_cursor).toBe(0);
+      expect(failPlan.failed_post_check_cursor).toBe(0);
       expect(gotos).toEqual(["https://portal.example.com/denied"]);
-      expect(failRes.step_traces).toContainEqual(
-        expect.objectContaining({ index: 0, id: "nav_fail", mode: "jev_fallback" }),
-      );
+      expect(failRes.step_traces).toContainEqual(expect.objectContaining({ index: 0, id: "nav_fail", mode: "failed" }));
     } finally {
       recorder.close();
     }

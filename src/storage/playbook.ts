@@ -8,7 +8,7 @@
  * Safety rule preserved: `status = "draft"` playbooks/sites never run automatically until explicitly approved.
  */
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseToml } from "smol-toml";
@@ -20,26 +20,33 @@ import {
   assertScopeAllowsLocations,
   fillParams,
   type Playbook,
-  type PlaybookCheckRecord,
+  type PlaybookFallback,
   type PlaybookKind,
   type PlaybookMode,
   type PlaybookOutput,
   type PlaybookScope,
   type PlaybookSpec,
   type PlaybookStepInput,
+  parseFallback,
   parsePlaybookFile,
   parseSiteFile,
   parseSteps,
+  parseStopIf,
+  parseWaitMs,
   requiredParams,
   resolvePlaybookUrl,
   type SiteLogin,
   type SitePage,
   type SiteProfile,
   type SiteSpec,
+  type StopRule,
+  type StopRuleInput,
   stepToSummary,
   validatePlaybookId,
+  validatePlaybookRules,
   validateSiteId,
 } from "./playbook/format.ts";
+import { loadCheckRecord, removeCheckRecord, saveCheckRecord } from "./playbook/records.ts";
 import { serializePlaybook, serializeSite } from "./playbook/serialize.ts";
 
 export {
@@ -47,23 +54,31 @@ export {
   distillFromHistory,
   distillFromLog,
   fillParams,
+  loadCheckRecord,
   type Playbook,
-  type PlaybookCheckRecord,
+  type PlaybookFallback,
   type PlaybookKind,
   type PlaybookMode,
   type PlaybookOutput,
   type PlaybookScope,
   type PlaybookSpec,
   type PlaybookStepInput,
+  parseFallback,
   parseSteps,
+  parseStopIf,
+  parseWaitMs,
   requiredParams,
   resolvePlaybookUrl,
   type SiteLogin,
   type SitePage,
   type SiteProfile,
   type SiteSpec,
+  type StopRule,
+  type StopRuleInput,
+  saveCheckRecord,
   stepToSummary,
   validatePlaybookId,
+  validatePlaybookRules,
   validateSiteId,
 };
 
@@ -92,10 +107,6 @@ function readRoots(cwd = process.cwd()): PlaybooksRoot[] {
   const project = projectPlaybooksReadDir(cwd);
   if (project) roots.push(project);
   return roots;
-}
-
-function stateDir(): string {
-  return join(home(), "playbooks-state");
 }
 
 function collectTomlFiles(root: string): string[] {
@@ -348,12 +359,20 @@ export function matchPlaybooks(
 /** Saves a playbook (always starting as `draft` unless explicitly approving an existing draft). */
 export function savePlaybook(spec: PlaybookSpec, scope: PlaybookScope = "project", cwd = process.cwd()): Playbook {
   const id = validatePlaybookId(spec.id);
+  const stepSpecs = spec.step_specs?.length ? spec.step_specs : parseSteps(spec.steps);
+  validatePlaybookRules({
+    checks: spec.checks,
+    stop_if: spec.stop_if,
+    steps: stepSpecs,
+    wait_ms: spec.wait_ms,
+    fallback: spec.fallback,
+  });
   assertScopeAllowsLocations(scope, [spec.start_url], spec.domains);
   const root =
     scope === "project" ? projectPlaybooksWriteDir(cwd) : { dir: userPlaybooksDir(), baseDir: home(), scope };
   const filePath = join(root.dir, `${id}.toml`);
   mkdirSync(dirname(filePath), { recursive: true });
-  writeFileAtomic(filePath, serializePlaybook({ ...spec, id }));
+  writeFileAtomic(filePath, serializePlaybook({ ...spec, id, step_specs: stepSpecs }));
   return parsePlaybookFile(filePath, root.dir, scope, root.baseDir) as Playbook;
 }
 
@@ -388,6 +407,9 @@ export function approvePlaybook(id: string, cwd = process.cwd()): Playbook {
       steps: pb.steps,
       step_specs: pb.step_specs,
       checks: pb.checks,
+      stop_if: pb.stop_if,
+      ...(pb.fallback ? { fallback: pb.fallback } : {}),
+      ...(pb.wait_ms !== undefined ? { wait_ms: pb.wait_ms } : {}),
       ...(pb.output ? { output: pb.output } : {}),
       ...(pb.viewport ? { viewport: pb.viewport } : {}),
       ...(pb.focus ? { focus: pb.focus } : {}),
@@ -423,40 +445,19 @@ export function approveSite(site: string, cwd = process.cwd()): SiteProfile {
   );
 }
 
-type CheckedPlaybook = Pick<Playbook, "id" | "scope" | "digest">;
-
-const checkRecordName = (id: string) => `${validatePlaybookId(id).replace(/\//g, "__")}.json`;
-
-/** A project's playbook keeps its history in the project: another project may use the same id. */
-function checkRecordDir(pb: CheckedPlaybook): string {
-  const project = pb.scope === "project" ? projectRoot() : null;
-  return project ? join(project, "playbooks-state") : stateDir();
+/** Deletes a saved playbook file (and its check record if present). Returns true when removed. */
+export function deletePlaybook(id: string, cwd = process.cwd()): boolean {
+  const pb = loadPlaybook(id, cwd);
+  if (!pb) return false;
+  rmSync(pb.path, { force: true });
+  removeCheckRecord(pb);
+  return true;
 }
 
-function readCheckRecord(file: string): PlaybookCheckRecord | null {
-  if (!existsSync(file)) return null;
-  try {
-    return JSON.parse(readFileSync(file, "utf8")) as PlaybookCheckRecord;
-  } catch {
-    return null;
-  }
-}
-
-/** The last recorded verdicts of this playbook. */
-export function loadCheckRecord(pb: CheckedPlaybook): PlaybookCheckRecord | null {
-  const name = checkRecordName(pb.id);
-  const dir = checkRecordDir(pb);
-  const record = readCheckRecord(join(dir, name));
-  if (record || dir === stateDir()) return record;
-  // A project's history used to be in the user's folder; take it over only for the same file content.
-  const earlier = readCheckRecord(join(stateDir(), name));
-  return earlier?.digest === pb.digest ? earlier : null;
-}
-
-export function saveCheckRecord(record: PlaybookCheckRecord, pb: CheckedPlaybook): void {
-  const dir = checkRecordDir(pb);
-  mkdirSync(dir, { recursive: true });
-  writeFileAtomic(join(dir, checkRecordName(record.id)), JSON.stringify(record, null, 2), { mode: 0o600 });
-  const ignore = join(dir, ".gitignore");
-  if (dir !== stateDir() && !existsSync(ignore)) writeFileSync(ignore, "*\n");
+/** Deletes a saved site profile (`<site>/_site.toml`). Returns true when removed. */
+export function deleteSite(site: string, cwd = process.cwd()): boolean {
+  const existing = loadSite(site, cwd);
+  if (!existing) return false;
+  rmSync(existing.path, { force: true });
+  return true;
 }

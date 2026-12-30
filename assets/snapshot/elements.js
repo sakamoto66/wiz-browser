@@ -235,7 +235,8 @@
     if (referenced) return referenced;
 
     const ariaLabel = element.getAttribute("aria-label");
-    if (ariaLabel) return ariaLabel;
+    // An aria-label that only repeats the described-by id (Magento admin selects) names nothing.
+    if (ariaLabel && ariaLabel !== element.getAttribute("aria-describedby")) return ariaLabel;
 
     const labels = [...(element.labels || [])].map(nameOf).filter(Boolean).join(" ");
     if (labels) return labels;

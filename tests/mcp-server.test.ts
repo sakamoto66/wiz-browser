@@ -47,7 +47,6 @@ test("MCP server exposes exactly 7 compact browser_* tools and concise instructi
     expect(listed.tools.map((t) => t.name)).toEqual([
       "browser_do",
       "browser_verify",
-      "browser_inspect",
       "browser_playbook",
       "browser_session",
     ]);
@@ -94,9 +93,11 @@ test("MCP server exposes exactly 7 compact browser_* tools and concise instructi
         action: "save",
         id: "mcp/demo",
         scope: "user",
-        title: "MCP Demo",
-        start_url: "https://demo.test/",
-        steps: ["Click Start"],
+        spec: {
+          title: "MCP Demo",
+          url: "https://demo.test/",
+          steps: ["Click Start"],
+        },
       },
     });
     expect(saved.isError).not.toBe(true);
@@ -233,7 +234,6 @@ test("wiz-browser mcp stays alive over stdio and handles initialize, listTools, 
     expect(listed.tools.map((t) => t.name)).toEqual([
       "browser_do",
       "browser_verify",
-      "browser_inspect",
       "browser_playbook",
       "browser_session",
     ]);
@@ -1026,9 +1026,9 @@ test("MCP allocates a fresh session per browser_do(url/playbook) without session
       ["browser_do", { goal: "continue without session" }],
       ["browser_do", { goal: "whitespace url", url: "   ", session: "   " }],
       ["browser_verify", { checks: ["text:OK"] }],
-      ["browser_inspect", { what: "tabs" }],
       ["browser_session", { action: "close" }],
       ["browser_session", { action: "auth_save", name: "acct" }],
+      ["browser_session", { action: "diagnostics", what: "console" }],
       ["browser_playbook", { action: "save", id: "demo/x", from_session: true }],
     ] as const) {
       const res = await server1.call(nextId++, name, args);

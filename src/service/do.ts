@@ -20,8 +20,9 @@ import * as session from "../storage/session.ts";
 import { firstCall, laterCall, targetUrlFor } from "./do-entry.ts";
 import { buildDeterministicPageExtract, isAutoPageExtractEnabled, saveDoDrilldown } from "./do-extract.ts";
 import { recordHostInput, recordHostReply } from "./do-log.ts";
-import { applyPlaybookReceipt, evaluateInlineChecks } from "./do-receipt.ts";
+import { applyPlaybookReceipt, computeVerified } from "./do-receipt.ts";
 import { addDelta, buildDoResult, snapshotSession } from "./do-result.ts";
+import { buildLoopEvalCallbacks } from "./do-spec.ts";
 import { refreshFacts, siteKnowledge } from "./knowledge.ts";
 import {
   attachDriver,
@@ -55,7 +56,19 @@ async function runJevLoop(
   onCheckItems?: (items: CheckItemResult[]) => void,
 ): Promise<agent.AgentResult> {
   const { driver, policy, recorder, signal, memory, captureShots, aux } = attemptDeps;
-  const checks = state.plan.checks;
+  if (!Array.isArray(state.step_traces)) state.step_traces = [];
+  if (!Array.isArray(state.check_items)) state.check_items = [];
+  if (!Array.isArray(state.downloads)) state.downloads = [];
+  const { step_traces: stepTraces, check_items: checkItems, downloads } = state;
+  const { evalChecks, verifyChecks } = buildLoopEvalCallbacks({
+    state,
+    driver,
+    policy,
+    recorder,
+    aux,
+    signal,
+    onCheckItems,
+  });
   return await agent.runAgent(
     driver,
     policy,
@@ -78,16 +91,11 @@ async function runJevLoop(
       screenshots: captureShots,
       signal,
       ...(aux ? { aux } : {}),
-      ...(checks?.length
-        ? {
-            verifyChecks: async (page: Page) => {
-              const res = await evaluateInlineChecks(page, checks, driver, policy, recorder);
-              state.checks_passed = res.ok;
-              onCheckItems?.(res.items);
-              return res;
-            },
-          }
-        : {}),
+      stepTraces,
+      checkItems,
+      downloads,
+      evalChecks,
+      ...(verifyChecks ? { verifyChecks } : {}),
     },
   );
 }
@@ -144,6 +152,15 @@ async function runAttempt(
     const res = await runJevLoop(state, attemptDeps, (items) => {
       checkItems = items;
     });
+    if (res.check_items?.length) checkItems = res.check_items;
+    if (checkItems?.length) {
+      recorder.event("verify", {
+        attempt: state.plan.attempt ?? 1,
+        scope: "final",
+        checks: checkItems.map((i) => i.check),
+        verified: computeVerified(checkItems),
+      });
+    }
     await noteLoopResult(state, res, attemptDeps);
     const drilldown = res.drilldown ? saveDoDrilldown(sid, state, res.drilldown, false) : undefined;
     const EXTRACT_OUTCOMES = new Set<string>([
@@ -282,6 +299,9 @@ function replyFor(
       checkItems,
       allowDraft: input.allow_draft,
     });
+  } else if (checkItems?.length) {
+    result.checks = checkItems;
+    result.verified = computeVerified(checkItems);
   }
   return result;
 }

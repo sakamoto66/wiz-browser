@@ -4,7 +4,15 @@ import { join } from "node:path";
 import { describe, expect, test, vi } from "vitest";
 import { blurVerifyAfterFill, LEAVE_AND_BLUR_JS } from "../src/agent/blur-verify.ts";
 import { intoView } from "../src/agent/execute.ts";
-import { type Actor, Budget, GOAL_REPORTED, NEEDS_VALUE, READ_ONLY, runAgent, STUCK } from "../src/agent/index.ts";
+import {
+  type Actor,
+  Budget,
+  CHECK_FAILED,
+  GOAL_REPORTED,
+  NEEDS_VALUE,
+  READ_ONLY,
+  runAgent,
+} from "../src/agent/index.ts";
 import { CliExit } from "../src/commands/context.ts";
 import { Recorder } from "../src/core/metrics.ts";
 import { type Action, type Page, type PerceptionRequest, type Policy, StalePage } from "../src/core/types.ts";
@@ -138,7 +146,7 @@ describe("blur-verify & intoView", () => {
 });
 
 describe("loop.ts integrated 4-layer flows", () => {
-  test("verifyChecks rejects premature completion and stops STUCK after 2 rejections", async () => {
+  test("verifyChecks rejects premature completion and stops CHECK_FAILED after 2 rejections", async () => {
     const log = join(tmpPath(), "checks.jsonl");
     const recorder = new Recorder(log);
     const browser: Actor = {
@@ -163,7 +171,7 @@ describe("loop.ts integrated 4-layer flows", () => {
       verifyChecks: async () => ({ ok: false, failed: ["text:Saved"] }),
     });
     recorder.close();
-    expect(res.outcome).toBe(STUCK);
+    expect(res.outcome).toBe(CHECK_FAILED);
     expect(res.detail).toContain("verification checks failed");
   });
 

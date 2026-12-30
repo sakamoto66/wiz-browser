@@ -1,11 +1,13 @@
-/** Distills an executed session history or JSONL log (record/run) into a secret-redacted draft Playbook. */
+/** Distills a JSONL log (record/run) or session history into a secret-redacted draft Playbook. */
 
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { PlaybookError } from "../../core/errors.ts";
-import type { HistoryEntry } from "../../core/types.ts";
+import type { HistoryEntry, StopRule } from "../../core/types.ts";
+import { buildDraftSpec, cleanLabel, distillFromHistory, slugParamKey, stripUrlSecrets } from "./distill-history.ts";
 import { type PlaybookMode, type PlaybookSpec, validatePlaybookId } from "./format.ts";
-import { inferStructuredSteps } from "./steps.ts";
+
+export { distillFromHistory };
 
 export interface DistillSummary {
   source: "record" | "run";
@@ -20,137 +22,11 @@ export interface DistillSummary {
   warnings: string[];
 }
 
-const NOOP_CHECK_KINDS = new Set(["click", "click_box", "hover", "press"]);
-const SKIP_KINDS = new Set(["missing", "stale", "wait", "answer"]);
-
-function slugParamKey(label: string): string {
-  return label
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "_")
-    .replace(/^_|_$/g, "")
-    .slice(0, 24);
-}
-
-function cleanLabel(raw: unknown): string {
-  return String(raw ?? "")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 60);
-}
-
-function stripUrlSecrets(rawUrl: string): { cleanUrl: string; domains: string[] } {
-  const domains: string[] = [];
-  let cleanUrl = rawUrl.trim();
-  if (!cleanUrl) return { cleanUrl: "", domains };
-  try {
-    const u = new URL(cleanUrl);
-    if ((u.protocol === "http:" || u.protocol === "https:") && u.host) {
-      domains.push(u.host.toLowerCase());
-    }
-    // Strip query values and value-bearing hashes to avoid leaking personal/session data into Git playbooks
-    u.search = "";
-    if (u.hash.includes("=")) u.hash = "";
-    cleanUrl = u.toString();
-  } catch {
-    const qIdx = cleanUrl.indexOf("?");
-    if (qIdx >= 0) cleanUrl = cleanUrl.slice(0, qIdx);
-  }
-  return { cleanUrl, domains };
-}
-
 function pushUnique(list: string[], value: unknown, skipIf?: (s: string) => boolean): void {
   if (typeof value !== "string") return;
   const clean = value.trim();
   if (!clean || skipIf?.(clean) || list.includes(clean)) return;
   list.push(clean);
-}
-
-/** Builds the draft spec shared by every distiller; the start URL is stripped of query values here. */
-function buildDraftSpec(
-  id: string,
-  source: { title?: string; startUrl: string; mode?: PlaybookMode; facts?: string[]; checks?: string[] },
-  body: { params: Record<string, string>; steps: string[] },
-): PlaybookSpec {
-  const { cleanUrl, domains } = stripUrlSecrets(source.startUrl);
-  return {
-    id,
-    title: source.title?.trim() || id,
-    status: "draft",
-    domains,
-    allowed_domains: [],
-    start_url: cleanUrl,
-    mode: source.mode ?? "normal",
-    facts: source.facts ?? [],
-    params: body.params,
-    steps: body.steps,
-    step_specs: inferStructuredSteps(body.steps),
-    checks: source.checks ?? [],
-  };
-}
-
-/** Distills a session's executed history into a safe, secret-redacted draft playbook. */
-export function distillFromHistory(options: {
-  id: string;
-  title?: string;
-  startUrl: string;
-  history: HistoryEntry[];
-  valueLabels?: string[];
-  facts?: string[];
-  checks?: string[];
-  mode?: PlaybookMode;
-}): PlaybookSpec {
-  const id = validatePlaybookId(options.id);
-  const attempts = options.history.map((h) => h.attempt).filter((a): a is number => typeof a === "number");
-  const maxAttempt = attempts.length ? Math.max(...attempts) : null;
-
-  const params: Record<string, string> = {};
-  const steps: string[] = [];
-  let paramCounter = 1;
-  let lastFillLabel: string | null = null;
-
-  // The last press that was kept: a press with nothing to show for it, right after the same one that changed the page,
-  // is a repeat that was needed (a counter the page does not display).
-  let pressed: string | null = null;
-
-  for (const entry of options.history) {
-    if (maxAttempt !== null && typeof entry.attempt === "number" && entry.attempt !== maxAttempt) continue;
-    const kind = String(entry.kind ?? "");
-    if (!kind || SKIP_KINDS.has(kind)) continue;
-    const label = cleanLabel(entry.action);
-    const press = `${kind}|${label}`;
-    if (entry.page_changed === false && NOOP_CHECK_KINDS.has(kind) && press !== pressed) continue;
-    pressed = press;
-
-    if (kind === "fill" || kind === "fill_box") {
-      if (lastFillLabel !== null && lastFillLabel === label && label) continue;
-      const paramKey = slugParamKey(label) || `value_${paramCounter++}`;
-      params[paramKey] = `Value for ${label || paramKey}`;
-      steps.push(`Fill "${label || paramKey}" with {${paramKey}}`);
-      lastFillLabel = label;
-    } else {
-      lastFillLabel = null;
-      if (kind === "click" || kind === "click_box") {
-        if (label) steps.push(`Click "${label}"`);
-      } else if (kind === "select") {
-        if (label) steps.push(`Select "${label}"`);
-      } else if (kind === "tab") {
-        steps.push("Switch to the newly opened tab");
-      } else if (kind === "human") {
-        steps.push(`[person] ${label || "Complete manual step"}`);
-      } else if (kind === "upload") {
-        steps.push(`Upload file for "${label || "file"}"`);
-      } else if (kind === "press") {
-        steps.push(`Press "${label || "key"}"`);
-      } else if (kind === "hover") {
-        if (label) steps.push(`Hover "${label}"`);
-      }
-    }
-  }
-  for (const label of options.valueLabels ?? []) {
-    const key = slugParamKey(label);
-    if (key && !(key in params)) params[key] = `Value for ${label}`;
-  }
-  return buildDraftSpec(id, options, { params, steps });
 }
 
 // biome-ignore lint/suspicious/noExplicitAny: log lines are untyped JSON events.
@@ -199,10 +75,7 @@ function distillRecordEvents(
   let lastFillStep: { label: string; index: number } | null = null;
 
   for (const ev of events) {
-    if (typeof ev.url === "string") {
-      const { cleanUrl: visited } = stripUrlSecrets(ev.url);
-      pushUnique(pagesVisited, visited);
-    }
+    if (typeof ev.url === "string") pushUnique(pagesVisited, stripUrlSecrets(ev.url).cleanUrl);
     if (ev.type === "action") {
       actionsCount += 1;
       pushUnique(regionsUsed, ev.region, (r) => r.includes("<redacted>"));
@@ -216,36 +89,29 @@ function distillRecordEvents(
           lastFillStep = null;
         } else {
           if (lastFillStep && lastFillStep.label === label && label) {
-            // Collapse repeated fills on the same field without overwriting its param
             lastOp = op;
             continue;
           }
           const key = slugParamKey(label) || `value_${paramCounter++}`;
           params[key] = `Value for ${label || key}`;
-          const stepText = `Fill "${label || key}" with {${key}}`;
-          steps.push(stepText);
+          steps.push(`Fill "${label || key}" with {${key}}`);
           lastFillStep = { label, index: steps.length - 1 };
         }
       } else {
         lastFillStep = null;
-        // Recordings made before plain-area clicks were dropped carry them as role "none" with
-        // the page's text as the label; no action on replay matches that, so they make no row.
         const unnamed = ev.role === "none";
         if (op === "select") {
           const value = cleanLabel(ev.value);
           const chosen = value && value !== "<redacted>" ? `${label} → ${value}` : label;
           if (chosen) steps.push(`Select "${chosen}"`);
         } else if (op === "toggle") {
-          const state = ev.checked ? "checked" : "unchecked";
-          if (label) steps.push(`Set "${label}" to ${state}`);
+          if (label) steps.push(`Set "${label}" to ${ev.checked ? "checked" : "unchecked"}`);
         } else if (op === "click") {
           if (label && !unnamed) steps.push(`Click "${label}"`);
         } else if (op === "press_enter") {
           if (!unnamed) steps.push(`Press Enter on "${label || "field"}"`);
-        } else if (op === "submit") {
-          if (lastOp !== "click" && lastOp !== "press_enter") {
-            steps.push(`Submit form "${label || "form"}"`);
-          }
+        } else if (op === "submit" && lastOp !== "click" && lastOp !== "press_enter") {
+          steps.push(`Submit form "${label || "form"}"`);
         }
       }
       lastOp = op;
@@ -255,26 +121,21 @@ function distillRecordEvents(
         steps.push("Switch to the newly opened tab");
         lastOp = "tab";
       } else if (ev.change === "switched" && steps.length > 0) {
-        const title = cleanLabel(ev.title);
-        steps.push(`Switch to tab "${title || "tab"}"`);
+        steps.push(`Switch to tab "${cleanLabel(ev.title) || "tab"}"`);
         lastOp = "tab";
       }
     } else if (ev.type === "unsupported") {
       lastFillStep = null;
       unsupportedCount += 1;
-      const reason = cleanLabel(ev.reason) || "operation";
       const label = cleanLabel(ev.label);
-      steps.push(`[person] Handle unsupported ${reason}${label ? ` (${label})` : ""}`);
+      steps.push(`[person] Handle unsupported ${cleanLabel(ev.reason) || "operation"}${label ? ` (${label})` : ""}`);
       lastOp = "unsupported";
     }
   }
 
-  if (unsupportedCount > 0) {
+  if (unsupportedCount > 0)
     warnings.push(`Recording has ${unsupportedCount} unsupported operation(s) marked [person].`);
-  }
-  if (redactedCount > 0) {
-    warnings.push(`Recording has ${redactedCount} redacted secret input(s) marked [person].`);
-  }
+  if (redactedCount > 0) warnings.push(`Recording has ${redactedCount} redacted secret input(s) marked [person].`);
 
   return {
     spec: buildDraftSpec(id, { ...options, startUrl: rawStartUrl }, { params, steps }),
@@ -313,11 +174,12 @@ function distillRunEvents(
   const regionsUsed: string[] = [];
   const pagesVisited: string[] = [];
   const warnings: string[] = [];
+  const derivedChecks: string[] = [...(options.checks ?? [])];
+  const derivedStopIf: StopRule[] = [];
 
   for (const ev of events) {
     if ((ev.type === "page" || ev.type === "step") && typeof ev.url === "string") {
-      const { cleanUrl: visited } = stripUrlSecrets(ev.url);
-      pushUnique(pagesVisited, visited);
+      pushUnique(pagesVisited, stripUrlSecrets(ev.url).cleanUrl);
     }
     if (ev.type === "step") {
       pushUnique(regionsUsed, ev.region, (r) => r.includes("<redacted>"));
@@ -336,6 +198,17 @@ function distillRunEvents(
               ? (stepResults.get(ev.step) ?? null)
               : null,
       });
+    } else if ((ev.type === "verify" || ev.type === "assert") && Array.isArray(ev.checks) && ev.checks.length) {
+      const list = ev.checks.map((c: unknown) => String(c).trim()).filter(Boolean);
+      if (ev.scope === "final") {
+        for (const c of list) pushUnique(derivedChecks, c);
+      } else if (list.length) {
+        history.push({ step: ev.step, attempt: ev.attempt, kind: "assert", checks: list });
+      }
+    } else if (ev.type === "run_start" && Array.isArray(ev.stop_if)) {
+      for (const r of ev.stop_if) {
+        if (r && typeof r === "object" && Array.isArray(r.when) && r.when.length) derivedStopIf.push(r as StopRule);
+      }
     } else if ((ev.type === "escalation" || ev.type === "attempt_end") && typeof ev.reason === "string") {
       pushUnique(warnings, `${ev.type}: ${ev.reason}`);
     } else if (ev.type === "jev_failed" || ev.type === "error") {
@@ -362,7 +235,8 @@ function distillRunEvents(
     history,
     valueLabels,
     facts: options.facts,
-    checks: options.checks,
+    checks: derivedChecks,
+    stop_if: derivedStopIf,
     mode,
   });
 

@@ -180,12 +180,16 @@ export class Browser {
     return this.browserDisconnected || (!this.closing && Boolean(this.browser) && !this.browser.isConnected());
   }
 
-  getConsoleMessages(filter?: string): ConsoleEntry[] {
-    return this.telemetry.consoleMessages(filter);
+  takeDialogs(): string[] {
+    return this.telemetry.takeDialogs();
   }
 
-  getNetworkRequests(filter?: string): NetworkEntry[] {
-    return this.telemetry.networkRequests(filter);
+  getConsoleMessages(filter?: string, sinceTs?: number): ConsoleEntry[] {
+    return this.telemetry.consoleMessages(filter, sinceTs);
+  }
+
+  getNetworkRequests(filter?: string, sinceTs?: number): NetworkEntry[] {
+    return this.telemetry.networkRequests(filter, sinceTs);
   }
 
   listTabs(): Promise<{ index: number; active: boolean; url: string; title: string }[]> {

@@ -7,14 +7,15 @@ import { resolveViewport, type ViewChoice } from "../browser/index.ts";
 import { parseViewport } from "../browser/viewport.ts";
 import { CliExit, deps, type Hooks } from "../commands/context.ts";
 import { pageEvent, Recorder, safeUrl } from "../core/metrics.ts";
-import type { Plan, PlanStep, Value } from "../core/types.ts";
+import type { Plan } from "../core/types.ts";
 import { engineFor } from "../engines/index.ts";
 import * as authStore from "../storage/auth.ts";
 import { memoryEnabled, memoryUseEnabled, SiteMemory } from "../storage/memory.ts";
-import { fillParams, type Playbook, resolvePlaybookUrl, type SiteProfile } from "../storage/playbook.ts";
+import { type Playbook, parseStopIf, parseWaitMs, type SiteProfile } from "../storage/playbook.ts";
 import { autoPrune } from "../storage/runs.ts";
 import * as session from "../storage/session.ts";
-import { assertEngineCapabilities, expandPlaybookSteps, NO_FILES, validateChecks } from "./do-receipt.ts";
+import { assertEngineCapabilities, NO_FILES, validateChecks } from "./do-receipt.ts";
+import { compilePhases, mergeValues, resolveSessionSpec, valuesFromRecord } from "./do-spec.ts";
 import {
   attachDriver,
   defaultLog,
@@ -30,63 +31,12 @@ import type { DoInput, SessionMode } from "./types.ts";
 const DEFAULT_MAX_ATTEMPTS = 3;
 const HUMAN_DONE_MSG = "The user completed the manual step in the browser. Continue from the current page.";
 
-const valuesFromRecord = (record?: Record<string, string>): Value[] =>
-  record ? Object.entries(record).map(([label, value]) => ({ label, value: String(value) })) : [];
-
-const mergeValues = (existing: Value[], incoming: Value[]): Value[] => [
-  ...new Map([...existing, ...incoming].map((v) => [v.label, v])).values(),
-];
-
 function buildView(input: DoInput): ViewChoice | null {
   const view: ViewChoice = {};
   if (input.focus?.length) view.focus = input.focus;
   if (input.skip?.length) view.skip = input.skip;
   if (input.read?.length && !input.read.includes("none")) view.read = input.read;
   return Object.keys(view).length ? view : null;
-}
-
-function resolveSessionSpec(input: DoInput, matchedPb: Playbook | null, domainFacts: string[]) {
-  let startUrl = input.url?.trim() || "";
-  let goal = input.goal?.trim() || "";
-  let values = valuesFromRecord(input.values);
-  const facts = [...domainFacts];
-  const notes: string[] = [];
-  let steps: PlanStep[] | undefined;
-  let playbookKind: "workflow" | "e2e" | undefined;
-  const rawChecks: string[] = [];
-  let mode: SessionMode = input.mode ?? "normal";
-
-  if (matchedPb) {
-    const params = input.params ?? {};
-    if (!startUrl && matchedPb.start_url) {
-      startUrl = resolvePlaybookUrl(fillParams(matchedPb.start_url, params), matchedPb.baseDir, { mustExist: true });
-    }
-    if (!goal) goal = fillParams(matchedPb.title, params);
-    const paramValues: Value[] = Object.entries(params).map(([k, v]) => ({ label: k, value: v }));
-    values = mergeValues(paramValues, values);
-    for (const f of matchedPb.facts) {
-      if (!facts.includes(f)) facts.push(f);
-    }
-    for (const s of matchedPb.steps) {
-      const step = fillParams(s, params).trim();
-      if (step && !notes.includes(step)) notes.push(step);
-    }
-    steps = expandPlaybookSteps(matchedPb, params);
-    for (const c of matchedPb.checks) rawChecks.push(fillParams(c, params));
-    playbookKind = matchedPb.kind;
-    if (matchedPb.mode === "read_only" && !input.mode) mode = "read_only";
-  }
-  if (input.checks?.length) rawChecks.push(...input.checks);
-
-  if (startUrl && !/^[A-Za-z][A-Za-z0-9+.-]*:/.test(startUrl)) {
-    startUrl = resolvePlaybookUrl(startUrl, process.cwd(), { mustExist: true });
-  }
-  if (!startUrl) {
-    throw new CliExit("`url` is required when starting a new session (or specify a playbook with `start_url`).");
-  }
-  if (!goal) throw new CliExit("`goal` is required (or specify a playbook).");
-  const checks = rawChecks.length ? validateChecks([...new Set(rawChecks)]) : undefined;
-  return { startUrl, goal, values, facts, notes, steps, playbookKind, mode, checks };
 }
 
 export async function openNewSession(
@@ -101,11 +51,21 @@ export async function openNewSession(
   signal?: AbortSignal,
 ): Promise<session.State> {
   if (input.auth && input.profile) throw new CliExit("Cannot use both `auth` and `profile` on the same session.");
-  const { startUrl, goal, values, facts, notes, steps, playbookKind, mode, checks } = resolveSessionSpec(
-    input,
-    matchedPb,
-    domainFacts,
-  );
+  const {
+    startUrl,
+    goal,
+    values,
+    facts,
+    notes,
+    steps,
+    playbookKind,
+    fallback,
+    waitMs,
+    mode,
+    checks,
+    assertChecks,
+    stopIf,
+  } = resolveSessionSpec(input, matchedPb, domainFacts);
   const engine = resolveEngine({
     browser: input.browser,
     headed: Boolean(input.headed),
@@ -180,8 +140,13 @@ export async function openNewSession(
       ...(playbookKind ? { playbook_kind: playbookKind } : {}),
       ...(input.note ? { instructions: [input.note] } : {}),
       attempt: 1,
+      attempt_started_ts: Date.now(),
       ...(facts.length ? { service: { description: serviceDesc, facts } } : {}),
       ...(checks?.length ? { checks } : {}),
+      ...(assertChecks?.length ? { assert: assertChecks } : {}),
+      ...(stopIf.length ? { stop_if: stopIf } : {}),
+      ...(fallback ? { fallback } : {}),
+      ...(waitMs !== undefined ? { wait_ms: waitMs } : {}),
     };
 
     const viewInput: DoInput = {
@@ -204,6 +169,9 @@ export async function openNewSession(
       plan,
       view: buildView(viewInput),
       history: [],
+      step_traces: [],
+      check_items: [],
+      downloads: [],
       decisions: 0,
       ran: false,
       checks_passed: false,
@@ -234,6 +202,7 @@ export async function openNewSession(
         task: state.task,
         playbook: state.playbook,
         mode,
+        ...(plan.stop_if?.length ? { stop_if: plan.stop_if } : {}),
       });
       recorder.event("page", pageEvent(state.page, 1));
       await agent.checkPage(attached.driver, recorder, "start", 1, state.page.url);
@@ -296,6 +265,29 @@ export function applySessionUpdates(state: session.State, input: DoInput): void 
     plan.checks = input.checks.length ? validateChecks(input.checks) : undefined;
     state.checks_passed = false;
   }
+  if (input.assert !== undefined) {
+    plan.assert = input.assert.length ? validateChecks(input.assert) : undefined;
+    state.checks_passed = false;
+  }
+  if (input.stop_if !== undefined) {
+    const rules = parseStopIf(input.stop_if);
+    for (const r of rules) validateChecks(r.when, { forbidModel: true });
+    plan.stop_if = rules.length ? rules : undefined;
+  }
+  if (input.wait_ms !== undefined) {
+    plan.wait_ms = parseWaitMs(input.wait_ms);
+  }
+  if (input.phases?.length) {
+    if (state.playbook) throw new CliExit("Cannot combine `phases` with a playbook session.");
+    const compiled = compilePhases(input.phases);
+    plan.steps = compiled.steps;
+    plan.step_cursor = 0;
+    plan.awaiting_human_cursor = undefined;
+    plan.human_step_done_cursor = undefined;
+    plan.awaiting_stop_cursor = undefined;
+    plan.failed_post_check_cursor = undefined;
+    if (compiled.stopIf.length) plan.stop_if = [...(plan.stop_if ?? []), ...compiled.stopIf];
+  }
   if (input.allow_controls?.length && state.read_only) {
     state.read_only.allow = [...new Set([...state.read_only.allow, ...input.allow_controls])];
     if (plan.scanned?.length) plan.scanned = plan.scanned.filter((k) => !k.startsWith("read_list\n"));
@@ -327,8 +319,18 @@ export function applySessionUpdates(state: session.State, input: DoInput): void 
       plan.step_cursor = 0;
       plan.awaiting_human_cursor = undefined;
       plan.human_step_done_cursor = undefined;
+      plan.awaiting_stop_cursor = undefined;
+      plan.failed_post_check_cursor = undefined;
     }
+    plan.attempt_started_ts = Date.now();
+    plan.step_started_ts = undefined;
+    state.step_traces = [];
+    state.check_items = [];
     state.decisions = 0;
+  }
+  if (input.resume_stop && plan.awaiting_stop_cursor !== undefined) {
+    plan.step_cursor = plan.awaiting_stop_cursor + 1;
+    plan.awaiting_stop_cursor = undefined;
   }
   if (input.human_done) {
     if (plan.awaiting_human_cursor !== undefined) {
