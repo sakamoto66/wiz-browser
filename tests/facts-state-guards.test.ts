@@ -109,6 +109,45 @@ describe("candidates: 9 semantic UI zones & balanced selection", () => {
     );
     expect(wantsExternal.slice(0, 2).map((c) => c.raw.id)).toContain("ext");
   });
+
+  test("numbers duplicate contextual controls (#1, #2, ...) and keeps visible #1 ahead of offscreen stopword matches", () => {
+    const goal =
+      "Go to the gadgets forum, sort by top of all time, and downvote the top post. Stop once the downvote is registered.";
+    const actions: Action[] = [
+      {
+        id: "d1",
+        kind: "click",
+        node: 1,
+        role: "button",
+        label: "Downvote",
+        context: "A custom gaming PC built inside",
+      },
+      { id: "d2", kind: "click", node: 2, role: "button", label: "Downvote", context: "Solar battery pack review" },
+      ...Array.from({ length: 18 }, (_, i) => ({
+        id: `d${i + 3}`,
+        kind: "click",
+        node: i + 3,
+        role: "button",
+        label: "Downvote",
+        offscreen: true,
+        // Packed with English stopwords ("the", "to", "of", "in", "on", "for", "and", "all") and substring noise
+        context: `The photo of all gadgets in the box to go on for and with item ${i + 3}`,
+      })),
+    ];
+    const usable = buildAllUsableCandidates(actions, goal);
+    expect(usable[0]?.summary).toContain('#1, ctx="A custom gaming PC');
+    expect(usable[1]?.summary).toContain('#2, ctx="Solar battery pack');
+    expect(usable[19]?.summary).toContain("#20, ctx=");
+
+    const selected = selectBalancedCandidates(usable, goal, 5);
+    expect(selected[0]?.raw.id).toBe("d1");
+    expect(selected[1]?.raw.id).toBe("d2");
+
+    // Genuine entity match in an offscreen item still wins when the goal names that item.
+    const namedGoal = "Downvote the Solar battery pack review post";
+    const namedSel = selectBalancedCandidates(buildAllUsableCandidates(actions, namedGoal), namedGoal, 5);
+    expect(namedSel[0]?.raw.id).toBe("d2");
+  });
 });
 
 describe("diff & AgentState", () => {
@@ -311,6 +350,44 @@ describe("guards: 0-step latch regression & helpers", () => {
       noChange(5),
     ];
     expect(stopReason(recoveredHistory, { actions: [] }, 1, new Budget(), 0)).toBeNull();
+  });
+
+  test("Pillar 4 fail-fast guards: 2 alternating toggle round trips and 5 consecutive low-confidence actions", () => {
+    const step = (n: number, action: string, confidence = 0.9, kind = "click"): HistoryEntry => ({
+      step: n,
+      attempt: 1,
+      kind,
+      operation: kind.toUpperCase(),
+      action,
+      url: "https://shop.test/",
+      page_changed: true,
+      confidence,
+    });
+
+    // 2 alternating round trips (My Cart <-> Close x2) trigger STUCK immediately
+    const twoRoundTrips = [step(1, "My Cart"), step(2, "Close"), step(3, "My Cart"), step(4, "Close")];
+    expect(stopReason(twoRoundTrips, { actions: [] }, 1, new Budget(), 0)?.[0]).toBe("STUCK");
+
+    // 5 consecutive low-confidence wandering steps (< 0.5) trigger STUCK
+    const drifting = [
+      step(1, "Shoes", 0.35),
+      step(2, "Storage", 0.4),
+      step(3, "Racks", 0.25),
+      step(4, "Boxes", 0.45),
+      step(5, "Organizers", 0.3),
+    ];
+    expect(stopReason(drifting, { actions: [] }, 1, new Budget(), 0)).toEqual([
+      "STUCK",
+      "five consecutive low-confidence actions without form progress",
+    ]);
+
+    // Filling a field breaks drift
+    const withFill = [...drifting.slice(0, 4), step(5, "Search", 0.3, "fill")];
+    expect(stopReason(withFill, { actions: [] }, 1, new Budget(), 0)).toBeNull();
+
+    // Confident navigation does not trigger drift
+    const confident = drifting.map((d) => ({ ...d, confidence: 0.75 }));
+    expect(stopReason(confident, { actions: [] }, 1, new Budget(), 0)).toBeNull();
   });
 
   test("revealedNewContent and missingValue handle new elements/lines and mask passwords", () => {

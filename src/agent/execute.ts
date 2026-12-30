@@ -5,6 +5,7 @@ import { pageEvent, type Recorder, type ScreenshotAfter, safeUrl } from "../core
 import { type Action, type HistoryEntry, type Page, StalePage, type Value } from "../core/types.ts";
 import { dateShape } from "../core/value-shape.ts";
 import { validateUploadPath } from "../service/upload-path.ts";
+import { classifyActionRisk } from "./action-risk.ts";
 import type { Attempt } from "./attempt.ts";
 import { blurVerifyAfterFill } from "./blur-verify.ts";
 import { addedOffscreenText, computeLastActionDiff } from "./facts/diff.ts";
@@ -85,6 +86,7 @@ export async function execute(
     values?: Value[];
     memory?: AgentOptions["memory"];
     screenshots?: boolean;
+    downloads?: AgentOptions["downloads"];
   },
 ): Promise<Page> {
   const onChange = options.onChange ?? (() => {});
@@ -106,7 +108,10 @@ export async function execute(
     page_changed: null,
   };
   const downloads = (await browser.takeDownloads?.()) ?? [];
-  if (downloads.length) step.downloads = downloads;
+  if (downloads.length) {
+    step.downloads = downloads;
+    options.downloads?.push(...downloads);
+  }
   history.push(step);
   recorder.event("step", logged(step, action, options.values ?? []));
   onChange(page);
@@ -115,6 +120,7 @@ export async function execute(
   const sentMutation =
     MUTATING_ACTION_KINDS.has(String(action.kind ?? "")) && Boolean(await browser.sentRequest?.().catch(() => false));
   step.page_changed = !samePage(newPage, page) || sentMutation;
+  if (sentMutation) step.sent_request = true;
   recorder.event("step_result", {
     step: step.step,
     page_changed: step.page_changed,
@@ -239,11 +245,17 @@ export async function runStepExecution(
     values,
     memory: options.memory,
     screenshots: options.screenshots,
+    downloads: run.downloads,
   };
   let nextPage = await execute(run.browser, before, choice, run.history, run.recorder, execOpts);
   run.throwIfAborted();
   state.cycles.pressed(sig, choice.action);
   const [ran, act, pageUrl] = [run.history[run.history.length - 1], choice.action, String(before.url ?? "")];
+  // A dismissed alert is often the only trace of why a press did nothing.
+  for (const dialog of run.browser.takeDialogs?.() ?? []) {
+    run.pushNote("dialog", "DIALOG", dialog, false);
+    run.recorder.event("dialog", { attempt: run.number, step, message: dialog });
+  }
   if (act.kind === "fill" && choice.text !== null && choice.text !== undefined) {
     const blur = await blurVerifyAfterFill(run.browser, act, choice.text, step);
     run.throwIfAborted();
@@ -260,6 +272,13 @@ export async function runStepExecution(
     state.noteFill(act, choice.text, pageUrl);
   } else if (act.kind === "click") state.noteClick(act, pageUrl);
   const rawDiff = computeLastActionDiff(before, nextPage);
+  const ranMutated =
+    Boolean(ran?.sent_request) ||
+    act.kind === "fill" ||
+    act.kind === "select" ||
+    act.kind === "upload" ||
+    (Boolean(ran?.page_changed) && classifyActionRisk(act) === 2);
+  if (ranMutated) state.mutationsExecuted += 1;
   const clickKey = `${pageUrl}|${sig}`;
   // Background POSTs (e.g. GraphQL) without visible DOM change must never be clicked a second time on the same URL.
   const silentMutationClick = act.kind === "click" && Boolean(ran?.page_changed) && !rawDiff.pageChanged;

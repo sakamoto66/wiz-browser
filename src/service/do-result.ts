@@ -1,14 +1,18 @@
 /** The reply of `browser_do`: the status of an outcome, the page, and what changed since the last call. */
 
 import * as agent from "../agent/index.ts";
-import { BUDGET, OK, UNCERTAIN } from "../commands/context.ts";
+import { BUDGET, CHECK_FAIL, CHECK_INCONCLUSIVE, OK, UNCERTAIN } from "../commands/context.ts";
 import type { HistoryEntry } from "../core/types.ts";
 import type * as session from "../storage/session.ts";
+import { computeVerified } from "./do-receipt.ts";
 import { compactElements, compactPageText, sessionArtifacts } from "./runtime.ts";
 import type { DoDrilldownResult, DoPageExtractResult, DoResult, DoStatus } from "./types.ts";
 
 const OUTCOME_STATUS: Record<string, DoStatus> = {
   [agent.GOAL_REPORTED]: "done",
+  [agent.STOP_CONDITION]: "stopped",
+  [agent.CHECK_FAILED]: "check_failed",
+  [agent.CHECK_INCONCLUSIVE]: "check_inconclusive",
   [agent.NEEDS_VALUE]: "needs_value",
   [agent.NEEDS_HUMAN]: "needs_human",
   [agent.ESCALATE]: "escalate",
@@ -57,6 +61,11 @@ export function buildDoResult(
           },
         }
       : {}),
+    ...(agentResult.stopped_by ? { stopped_by: agentResult.stopped_by } : {}),
+    ...(agentResult.check_items?.length
+      ? { checks: agentResult.check_items, verified: computeVerified(agentResult.check_items) }
+      : {}),
+    ...(agentResult.downloads?.length ? { downloads: agentResult.downloads } : {}),
     ...(agentResult.list ? { list: agentResult.list } : {}),
     ...(extras.drilldown ? { drilldown: extras.drilldown } : {}),
     ...(agentResult.visual ? { visual: agentResult.visual } : {}),
@@ -65,7 +74,16 @@ export function buildDoResult(
     ...(state.site ? { matched_site: state.site } : {}),
     log: state.log,
     ...sessionArtifacts(state),
-    exit_code: status === "uncertain" ? UNCERTAIN : status === "budget" ? BUDGET : OK,
+    exit_code:
+      status === "uncertain"
+        ? UNCERTAIN
+        : status === "budget"
+          ? BUDGET
+          : status === "check_failed"
+            ? CHECK_FAIL
+            : status === "check_inconclusive"
+              ? CHECK_INCONCLUSIVE
+              : OK,
   };
 }
 

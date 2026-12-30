@@ -122,6 +122,8 @@ async function sendWithRetry(
       });
     } catch (error) {
       if (externalSignal?.aborted) throw abortError(externalSignal);
+      // A decision changes nothing, so one that never arrived is asked for once more.
+      if (attempt === 0 && (error as Error | undefined)?.name === "TimeoutError") continue;
       throw new PolicyError("Jev connection failed; no action executed.", { connection: connectionReason(error) });
     }
     if (externalSignal?.aborted) throw abortError(externalSignal);

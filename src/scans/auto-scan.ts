@@ -8,22 +8,17 @@ import { type Actor, READ_ONLY } from "../agent/outcomes.ts";
 import { sleep } from "../core/format.ts";
 import type { Action, Page, ScannedListSummary } from "../core/types.ts";
 import { StalePage } from "../core/types.ts";
-import { extractRowsScript, formatScannedList, HAS_SCANNABLE_LIST_JS } from "./auto-scan-rows.ts";
+import {
+  extractRowsScript,
+  filterCollectMatches,
+  findLargerPageSizeSelect,
+  findLowestAction,
+  formatScannedList,
+  HAS_SCANNABLE_LIST_JS,
+  type ScannedRow,
+} from "./auto-scan-rows.ts";
 
 export type RefuseFn = (action: Action) => string | null;
-
-interface ScannedRow {
-  key: string;
-  name: string;
-  text: string;
-  price: number | null;
-  storageGb: number | null;
-  buttonText: string | null;
-  href?: string | null;
-  pageUrl: string;
-  scrollY: number;
-  inFeatured: boolean;
-}
 
 interface ReadOnlyOutcome {
   outcome?: typeof READ_ONLY;
@@ -149,11 +144,12 @@ export async function scanEntireList(
   browser: Actor,
   maxPages = 15,
   refuse: RefuseFn | null = null,
-  options: { requireMetric?: boolean; maxRows?: number } = {},
+  options: { requireMetric?: boolean; maxRows?: number; maxMs?: number } = {},
 ): Promise<ScanResult> {
   const rowsByKey = new Map<string, ScannedRow>();
   const none = { rows: [], pagesVisited: 0, scrollSteps: 0, loadMoreClicks: 0, startUrl: "", complete: false };
   if (!browser.evaluate) return none;
+  const deadline = options.maxMs ? Date.now() + options.maxMs : 0;
   const visitedPageSignatures = new Set<string>();
   const startUrl = String((await browser.observe()).url ?? "");
   let pagesVisited = 0;
@@ -176,6 +172,7 @@ export async function scanEntireList(
   const AFTER_WAIT_JS = `({ h: Math.max(document.documentElement.scrollHeight, document.body.scrollHeight), rows: document.querySelectorAll('table tr, [role="row"], article, .card, .item, [role="listitem"], main li').length })`;
 
   for (let pageIdx = 0; pageIdx < maxPages; pageIdx++) {
+    if (deadline && Date.now() >= deadline) break;
     pagesVisited += 1;
     const topRes = await scrollToTargetY(browser, 0, refuse);
     if (!topRes.ok && topRes.outcome === READ_ONLY) return finishRes(topRes);
@@ -183,6 +180,7 @@ export async function scanEntireList(
     let sameBottomCount = 0;
     let reachedEnd = false;
     for (let s = 0; s < 120; s++) {
+      if (deadline && Date.now() >= deadline) break;
       const page = await browser.observe();
       const snap = (await browser.evaluate(extractJs)) as {
         rows: ScannedRow[];
@@ -248,22 +246,6 @@ export async function scanEntireList(
   return finish();
 }
 
-function findLowestAction(actions: Action[], best: ScannedRow): Action | undefined {
-  const clicks = actions.filter((a) => a.kind === "click");
-  const isFeat = (a: Action) => /\(featured\)|^featured:/i.test(`${String(a.label ?? "")} ${String(a.context ?? "")}`);
-  const pool = best.inFeatured ? clicks : clicks.filter((a) => !isFeat(a));
-  const cands = pool.length ? pool : clicks;
-  const nameLower = best.name.toLowerCase();
-  const btn = best.buttonText ?? "";
-  const ctxOf = (a: Action) => String(a.context ?? "").toLowerCase();
-  const lblOf = (a: Action) => String(a.label ?? "");
-  return (
-    cands.find((a) => ctxOf(a).includes(nameLower) && (!btn || lblOf(a).trim() === btn)) ??
-    cands.find((a) => lblOf(a).toLowerCase().includes(nameLower)) ??
-    (btn ? cands.find((a) => lblOf(a).trim() === btn) : undefined)
-  );
-}
-
 async function goAndScroll(browser: Actor, url: string, y: number, refuse: RefuseFn | null): Promise<ActStepResult> {
   const page = await browser.observe();
   if (url && page.url !== url && browser.goto) {
@@ -290,21 +272,6 @@ export async function solveLowestPrice(browser: Actor, refuse: RefuseFn | null =
   if (!target) return { ok: false, chosen: best, scan };
   const actRes = await safeAct(browser, page, target, null, refuse);
   return actRes.ok ? { ok: true, chosen: best, scan } : { ok: false, chosen: best, scan, ...roExtra(actRes) };
-}
-
-function filterCollectMatches(pool: ScannedRow[], goal: string): string[] {
-  const storageReq = /\b(\d+(?:\.\d+)?)\s*(GB|TB)\b/i.exec(goal);
-  const ltPriceReq = /\b(?:less than|under|below)\s*[€$£]\s*(\d+(?:\.\d+)?)/i.exec(goal);
-  const ltePriceReq = /\b(?:at most|up to|<=)\s*[€$£]\s*(\d+(?:\.\d+)?)/i.exec(goal);
-  if (storageReq && (ltPriceReq || ltePriceReq)) {
-    const reqGb = Number(storageReq[1]) * (storageReq[2].toUpperCase() === "TB" ? 1024 : 1);
-    const maxPrice = Number((ltPriceReq ?? ltePriceReq)?.[1] ?? 0);
-    const okPrice = (p: number) => (ltPriceReq ? p < maxPrice : p <= maxPrice);
-    return [
-      ...new Set(pool.filter((r) => r.storageGb === reqGb && r.price !== null && okPrice(r.price)).map((r) => r.name)),
-    ];
-  }
-  return [];
 }
 
 /** Deterministically filters collected rows based on storage + price criteria; other conditions match nothing. */
@@ -336,9 +303,21 @@ export async function solveCollectList(
   return submitRes.ok ? { ok: true, matches, scan } : { ok: false, matches, scan, ...roExtra(submitRes) };
 }
 
+const READ_LIST_MAX_MS = 45_000;
+
 /** Traverses an entire list without submitting or selecting anything, returning all deduplicated items. */
-export async function readEntireList(browser: Actor, refuse: RefuseFn | null = null): Promise<ReadListResult> {
-  const scan = await scanEntireList(browser, 30, refuse, { requireMetric: false, maxRows: 500 });
+export async function readEntireList(
+  browser: Actor,
+  refuse: RefuseFn | null = null,
+  maxMs = READ_LIST_MAX_MS,
+): Promise<ReadListResult> {
+  const initial = await browser.observe();
+  const bigger = findLargerPageSizeSelect((initial.actions ?? []) as Action[]);
+  if (bigger) {
+    const res = await safeAct(browser, initial, bigger, null, refuse);
+    if (res.ok) await sleep(150);
+  }
+  const scan = await scanEntireList(browser, 30, refuse, { requireMetric: false, maxRows: 500, maxMs });
   if (scan.outcome === READ_ONLY) return { ok: false, list: null, scan, outcome: READ_ONLY, detail: scan.detail };
   const topRes = await goAndScroll(browser, scan.startUrl, 0, refuse);
   if (!topRes.ok && topRes.outcome === READ_ONLY) return { ok: false, list: null, scan, ...roExtra(topRes) };

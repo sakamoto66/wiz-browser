@@ -17,6 +17,7 @@ import {
   handleAuthDelete,
   handleAuthList,
   handleAuthSave,
+  handleDiagnostics,
   handleList,
   handleProfileDelete,
   handleProfileList,
@@ -26,7 +27,15 @@ import {
 } from "./session-profiles.ts";
 import type { SessionAction, SessionInput, SessionResult } from "./types.ts";
 
-const ALLOWED_CLOSE_STATUSES = new Set<string>(["done", "blocked", "budget", "error", "abandoned"]);
+const ALLOWED_CLOSE_STATUSES = new Set<string>([
+  "done",
+  "stopped",
+  "failed",
+  "blocked",
+  "budget",
+  "error",
+  "abandoned",
+]);
 const closingSessions = new Map<string, Promise<SessionResult>>();
 
 type ShutdownCloseHooksResolver = (
@@ -204,7 +213,7 @@ async function handleClose(
 ): Promise<SessionResult> {
   if (!internal?.shutdownFallback && input.status !== undefined && !ALLOWED_CLOSE_STATUSES.has(input.status)) {
     throw new CliExit(
-      `Invalid close status "${input.status}". Expected one of: done, blocked, budget, error, abandoned.`,
+      `Invalid close status "${input.status}". Expected one of: done, stopped, failed, blocked, budget, error, abandoned.`,
     );
   }
   const sid = rt.useSession(input.session);
@@ -297,6 +306,7 @@ const SESSION_HANDLERS: Record<
 > = {
   list: () => handleList(),
   close: handleClose,
+  diagnostics: handleDiagnostics,
   profile_list: handleProfileList,
   profile_delete: handleProfileDelete,
   profile_login: handleProfileLogin,

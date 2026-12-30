@@ -12,6 +12,8 @@ import {
   ATTEMPT_BUDGET,
   BLOCKED,
   Budget,
+  CHECK_FAILED,
+  CHECK_INCONCLUSIVE,
   CHECKED_OUTCOMES,
   ESCALATE,
   GOAL_REPORTED,
@@ -20,6 +22,7 @@ import {
   NEEDS_VALUE,
   READ_ONLY,
   REPEATED_CLICK,
+  STOP_CONDITION,
   STUCK,
   UNCERTAIN,
 } from "./outcomes.ts";
@@ -30,6 +33,8 @@ export {
   ATTEMPT_BUDGET,
   BLOCKED,
   Budget,
+  CHECK_FAILED,
+  CHECK_INCONCLUSIVE,
   CHECKED_OUTCOMES,
   captureScreenshot,
   checkPage,
@@ -42,6 +47,7 @@ export {
   READ_ONLY,
   REPEATED_CLICK,
   runAgent,
+  STOP_CONDITION,
   STUCK,
   UNCERTAIN,
 };

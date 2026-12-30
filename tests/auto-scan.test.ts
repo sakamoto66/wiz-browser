@@ -1,8 +1,10 @@
 /** Unit tests for `auto-scan.ts` and `paginated-section.ts` with fake Actor (0 Jev calls). */
 
 import { describe, expect, test } from "vitest";
+import { asksChange } from "../src/agent/goal-intent.ts";
 import { type Actor, READ_ONLY } from "../src/agent/outcomes.ts";
 import type { Action, Page } from "../src/core/types.ts";
+import { MCP_TOOLS } from "../src/mcp/schemas.ts";
 import {
   hasScannableList,
   readEntireList,
@@ -10,6 +12,7 @@ import {
   solveCollectList,
   solveLowestPrice,
 } from "../src/scans/auto-scan.ts";
+import { findLargerPageSizeSelect } from "../src/scans/auto-scan-rows.ts";
 import { fallbackDateMatchedRows } from "../src/scans/drilldown/date-match.ts";
 import { scanPaginatedSectionIfPresent } from "../src/scans/paginated-section.ts";
 
@@ -41,6 +44,71 @@ describe("auto-scan unit tests", () => {
     expect(await hasScannableList(nonMetricCards)).toBe(true);
     expect(await hasScannableList(nonMetricCards, "List all open issues")).toBe(true);
     expect(await hasScannableList(nonMetricCards, "Add one Moss Towel 15 to the cart")).toBe(false);
+  });
+
+  test("Pillar 5: findLargerPageSizeSelect picks largest <=100 per-page option and browser_do.url documents navigation", () => {
+    const actions: Action[] = [
+      { id: "p12", kind: "select", label: "Show per page → 12", current_value: "12" },
+      { id: "p24", kind: "select", label: "Show per page → 24", current_value: "12" },
+      { id: "p36", kind: "select", label: "Show per page → 36", current_value: "12" },
+      { id: "p500", kind: "select", label: "Show per page → 500", current_value: "12" },
+      { id: "sort", kind: "select", label: "Sort By → Price", current_value: "Position" },
+    ];
+    expect(findLargerPageSizeSelect(actions)?.id).toBe("p36");
+    expect(
+      findLargerPageSizeSelect([{ id: "p36", kind: "select", label: "Show per page → 36", current_value: "36" }]),
+    ).toBeNull();
+
+    const doTool = MCP_TOOLS.find((t) => t.name === "browser_do");
+    const urlDesc = (doTool?.inputSchema.properties as Record<string, { description?: string }> | undefined)?.url
+      ?.description;
+    expect(urlDesc).toMatch(/existing session|restart/i);
+  });
+
+  test("Pillar 5: readEntireList switches to larger page size before scanning", async () => {
+    let pageSize = 12;
+    const browser: Actor = {
+      observe: async (): Promise<Page> => ({
+        url: "https://shop.test/cat",
+        title: "Cat",
+        text: `Size ${pageSize}`,
+        scroll: { y: 0, height: 600 },
+        h: 600,
+        actions: [
+          { id: "p36", kind: "select", node: 1, label: "Limiter → 36", value: "36", current_value: String(pageSize) },
+        ],
+      }),
+      fresh: async () => true,
+      act: async (a) => {
+        if (a.id === "p36") pageSize = 36;
+      },
+      evaluate: async (js: string) => {
+        if (js.includes("rowsByKey") || js.includes("parseRow")) {
+          return {
+            rows: [
+              {
+                key: "r1",
+                name: "Item 1",
+                text: "Item 1 $10",
+                price: 10,
+                storageGb: null,
+                buttonText: null,
+                pageUrl: "https://shop.test/cat",
+                scrollY: 0,
+                inFeatured: false,
+              },
+            ],
+            scrollY: 0,
+            scrollHeight: 600,
+            innerHeight: 600,
+          };
+        }
+        return { h: 600, rows: 1 };
+      },
+    };
+    const res = await readEntireList(browser);
+    expect(res.ok).toBe(true);
+    expect(pageSize).toBe(36);
   });
 
   test("scanEntireList collects rows across scroll, Load more, and Next page, and stops on read_only refusal", async () => {
@@ -354,5 +422,15 @@ describe("paginated-section unit tests", () => {
     const matched = fallbackDateMatchedRows("Orders placed on April 19, 2023", rows);
     expect(matched.map((r) => r.links[0].href)).toEqual(["/o/180", "/o/181", "/o/182"]);
     expect(fallbackDateMatchedRows("Orders with status Canceled", rows)).toEqual([]);
+  });
+});
+
+describe("asksChange", () => {
+  test("is true for a goal that changes something, and false for one that only reads", () => {
+    expect(asksChange("Find the sweatshirt in all sizes and reduce the price of each size by $5")).toBe(true);
+    expect(asksChange("Open the cart; remove all items. Then list the products with prices")).toBe(true);
+    expect(asksChange("List every pending review with its rating (do not delete yet)")).toBe(false);
+    expect(asksChange("List all cancelled orders without changing anything")).toBe(false);
+    expect(asksChange("Read the last updated date of every page. Do not submit anything.")).toBe(false);
   });
 });

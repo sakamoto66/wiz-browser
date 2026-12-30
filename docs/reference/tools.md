@@ -2,19 +2,18 @@
 
 English | [日本語](tools.ja.md)
 
-What the five MCP tools take, do and return. The exact input schema of each tool is what your MCP client shows; this page explains it. For workflows, see the [usage guide](../guide/usage.md).
+What the four MCP tools take, do and return. The exact input schema of each tool is what your MCP client shows; this page explains it. For workflows, see the [usage guide](../guide/usage.md).
 
 ## Overview
 
 | Tool | Purpose |
 | --- | --- |
-| [`browser_do`](#browser_do) | Execute a goal immediately in 1 call via the 3-layer Jev + deterministic engine (including automatic drilldown, page/table extract, and Jev Vision) |
-| [`browser_verify`](#browser_verify) | Check the page against expectations, or a playbook's checks for regressions |
-| [`browser_inspect`](#browser_inspect) | Tabs, console, network, downloads |
-| [`browser_playbook`](#browser_playbook) | Site profiles, playbooks, recordings, site memory |
-| [`browser_session`](#browser_session) | Close and list sessions, saved profiles, saved logins |
+| [`browser_do`](#browser_do) | Execute a goal immediately in 1 call via the 3-layer Jev + deterministic engine (including `checks`, `assert`, `stop_if`, `phases`, automatic drilldown, page/table extract, and Jev Vision) |
+| [`browser_verify`](#browser_verify) | Check the page against unified predicates (DOM, telemetry, downloads, `visual:`, `aux:`, `aux-visual:`), or a playbook's checks for regressions |
+| [`browser_playbook`](#browser_playbook) | Site profiles, playbooks, recordings, deletion, batch runs, site memory |
+| [`browser_session`](#browser_session) | Close and list sessions, local `diagnostics` (raw console/network logs), saved profiles, saved logins |
 
-Omitting `session` on `browser_do` with `url` or `playbook` opens a new session and returns its `session` id. Pass that `session` id to continue, navigate, verify, inspect, close, save auth, or distill from a session; omitting it otherwise returns an error. An explicit name locked by another process returns a busy error. See [Sessions and sign-in](configuration.md#sessions-and-sign-in).
+Omitting `session` on `browser_do` with `url` or `playbook` opens a new session and returns its `session` id. Pass that `session` id to continue, navigate, verify, inspect diagnostics, close, save auth, or distill from a session; omitting it otherwise returns an error. An explicit name locked by another process returns a busy error. See [Sessions and sign-in](configuration.md#sessions-and-sign-in).
 
 ### Who does what
 
@@ -48,14 +47,19 @@ browser_do(
 | Input | Meaning |
 | --- | --- |
 | `goal` | What to reach, ending in a visible state. Required on a new session unless `playbook` is given |
-| `url` | Page to open. Required on a new session unless the playbook has `start_url`; on a later call, opens another page |
-| `checks` | Optional DOM [expectations](#expectations) or `visual:...` checks verified before reporting `done` |
+| `url` | Page to open. Required on a new session unless the playbook has `start_url`; on an existing session or with `restart: true`, navigates directly to that URL |
+| `checks` | Optional completion-gate [predicates](#expectations) verified before reporting `done` (up to 2 Jev retries) |
+| `assert` | Optional strict [predicates](#expectations) evaluated on completion (no Jev retry; `FAIL` → `check_failed`, `INCONCLUSIVE` → `check_inconclusive`) |
+| `stop_if` | Optional global deterministic stop guards (OR across rules, AND inside `when`; no `visual:`/`aux:`/`aux-visual:`) |
+| `phases` | Optional multi-stage checkpoints (`[{ id?, goal, checks?, assert?, stop_if?, wait_ms? }]`) run sequentially in 1 call |
+| `wait_ms` | Read-only observe polling timeout (`0`–`10000` ms) for async assertions (never re-executes mutations) |
+| `resume_stop` | Advance past an `action = "stop"` pause step to continue with the next step |
 | `values` | Text Jev may type, by field label. Include numeric fields set by the goal or values named by `needs_value`. A repeated label replaces the earlier value |
 | `files` | Files Jev may upload, by field label; see [Files](#files) |
 | `note` | A hint for the rest of the run (used on `stuck` / `escalate` or `restart`) |
 | `lesson` | A fact about the site, kept as a [candidate](playbooks.md#candidate-lessons) until the user approves it |
 | `human_done` | The person finished the step a `needs_human` asked for |
-| `restart` | Start a new attempt from `start_url` (at most 3 attempts per session) |
+| `restart` | Start a new attempt from `url` if provided, else `start_url` (at most 3 attempts per session) |
 | `close` | Auto-close the session and confirm site memory when `status` is `done` |
 | `playbook`, `params`, `allow_draft` | Run a named [playbook](playbooks.md) |
 | `mode`, `allow_controls` | `read_only` refuses what may change something; `allow_controls` names buttons the user approved |
@@ -68,7 +72,10 @@ browser_do(
 
 | Status | Meaning | What to do next |
 | --- | --- | --- |
-| `done` | Goal reported reached (and `checks`, if given, all passed) | Verify the result if needed, then close (unless `close: true`) |
+| `done` | Goal reported reached (and `checks`/`assert`, if given, all passed) | Verify the result if needed, then close (unless `close: true`) |
+| `stopped` | Global `stop_if` or step `action = "stop"` matched intentionally | Report `stopped_by`, or resume with `resume_stop: true` (for step stops) |
+| `check_failed` | A strict assertion or exhausted completion gate failed | Do not blindly retry a mutating step; report or `restart: true` |
+| `check_inconclusive` | A strict assertion, guard, or branch condition was `INCONCLUSIVE` | Inspect page/config and report |
 | `needs_value` | A field needs a value that `values` does not give | Add it to `values`; ask the user if it is unknown |
 | `needs_human` | Sign-in gate, 2FA code, or CAPTCHA | Have the person act in a `headed: true` window, then `human_done: true` |
 | `escalate` | Escalated to the host agent | Read `needs.why`, then continue in the same session |
@@ -88,20 +95,26 @@ The reply also includes `actions` (what ran in this call), `text` (or `extracted
 
 Besides the 30-action / 60-decision / 180-second budget, an attempt stops as `stuck` (after trying the Vision fallback if applicable) when:
 
-- three operations in a row since the last recovery/answer did not change the page, or scrolling, clicking, or hovering loops back and forth across six steps;
+- three operations in a row since the last recovery/answer did not change the page, scrolling loops across six steps, or two alternating clicks/hovers repeat across four steps (two round trips);
+- the same dropdown (`<select>`) is picked three times in a row at low confidence (`< 0.4`), or five consecutive non-form actions run at low confidence (`< 0.5`);
 - the same `hover`, `scroll`, or `scroll_element` runs twice in a row with no page change;
 - the needed element was missing twice in a row on a page with unseen canvases/frames;
-- the policy arbiter finds no candidate above its viability score floor (`0.5`);
-- inline `checks` rejected completion three times (`verifyChecks` rejects premature `done` twice before stopping).
+- the policy arbiter finds no candidate above its risk-tier score floor (Tier 0 read/nav: `1.0`, Tier 1 local input: `0.8`, Tier 2 commit: `1.5`).
+
+Inline `checks` that fail twice before a third completion claim stop with `check_failed` (or `check_inconclusive`), and held borderline commits or external links stop with `escalate`.
 
 ### Guards before an action
 
 | Guard | What it refuses or prevents |
 | --- | --- |
 | Freshness | Any action when the page changed after it was observed (`StalePage`) |
-| `read_only` | Non-`GET` form submits, uploads, buttons outside a form, and unapproved visual clicks (`click_box`) — including inside fast-path rules and deterministic scanners |
+| `read_only` | Non-`GET` form submits, uploads, unknown buttons outside a form (excluding explicit view pagination/filter disclosures), and unapproved visual clicks (`click_box`) — including inside fast-path rules and deterministic scanners |
+| Form-readiness | Before submitting a form, checks for unused matching `values`, quoted empty body fields, or empty `required` fields in the same form and pivots directly to filling (`FILL` / `NEEDS_VALUE`) instead of submitting empty; hard-blocks numeric mismatches |
+| Commit gate | Classifies actions into Tier 0 (read/nav), Tier 1 (local input), and Tier 2 (state mutations); borderline (`1.5 <= score < 2.5`) or contested Tier 2 commits run a single-shot Jev `commit_check` and escalate (`escalate`) when uncertain |
+| Soft external boundary | Penalizes unrequested external-domain (`ext`) and media (`media`) links so same-site links win; if an unrequested external link still leads, runs a single-shot `external_nav_check` before leaving the site (without blocking OAuth redirects) |
 | Blur-revert check | After a `fill`, blurs plain text/number/tel inputs (skipping combobox/autocomplete fields) and re-observes; if the page reverted the value, marks the field so the arbiter switches away from typing |
 | Arbiter vetoes | Penalizes destructive/sign-in actions not in the goal, submit buttons when the goal says not to submit, premature finalize clicks while numeric targets (`°C`, `kg`, guests, quantity, photo index) or unsubmitted searches are incomplete, and repeated no-effect actions in the same page state |
+| Unified completion gate | Routes completion claims from Jev, `aux_replan`, `aux_visual_read`, and deterministic scans through `checks`/`assert`, and refuses read-only completion claims on mutating goals when zero mutations have executed |
 | Sign-in gate | When a strict sign-in gate is detected, Jev is asked whether the goal also holds an unrelated task. If so, the run returns to `start_url` and goes on with it, without using the control that led to the sign-in again. Completion is then judged on the rest of the goal, and its detail names the page it did not sign in to. Otherwise it stops with `NEEDS_HUMAN` |
 
 ### Vision fallback
@@ -116,42 +129,48 @@ Pass `checks`, or `playbook` (with `params`) to run its checks. `read_whole: tru
 
 | Form | Passes when |
 | --- | --- |
-| `text:WORDS` | The text is on the page |
-| `no-text:WORDS` | The text is not on the page, and the whole page was seen |
-| `field:LABEL=VALUE` | The field has exactly this value. Spaces around `=` are not part of the value. |
+| `text:WORDS` | The text is on the page (supports `in:<region>\|`) |
+| `no-text:WORDS` | Alias of `not:text:WORDS` (supports `in:<region>\|`) |
+| `url:URL` / `url-contains:SUBSTR` | The address (or path) equals `URL`, or contains `SUBSTR` |
+| `title:TITLE` / `title-contains:SUBSTR` | The title equals `TITLE`, or contains `SUBSTR` |
+| `field:LABEL=VALUE` / `field:LABEL<op>N` | The field equals `VALUE`, or satisfies numeric comparison `<op>` (`=`, `!=`, `>=`, `<=`, `>`, `<`). Password fields return `INCONCLUSIVE` |
+| `field-contains:LABEL=SUBSTR` | The field value contains `SUBSTR` |
 | `checked:LABEL=true` | The checkbox or radio is in this state (`true` or `false`) |
-| `count:ROLE=N` | Exactly N elements have this role, and the whole page was seen |
-| `url:URL` or `url:/path` | The address, or only its path, is equal. Spaces after `:` are ignored |
-| `title:TITLE` | The title is equal. Spaces after `:` are ignored |
-| `visual:CLAIM` | Jev Vision judges the claim true on a viewport JPEG |
+| `exists:LABEL` | An observed control (enabled or disabled) matching `LABEL` exists |
+| `enabled:LABEL=true` | The control is enabled (`true`) or disabled (`false`) |
+| `count:ROLE<op>N` | Count of observed elements with known ARIA `ROLE` satisfies `<op>N` (CSS selectors rejected) |
+| `number:LABEL<op>N` | Numeric value from a field or `LABEL: VALUE` line satisfies `<op>N` (normalizes currency, commas, full-width digits, units) |
+| `not:<predicate>` | 3-value negation (`PASS` ↔ `FAIL`, `INCONCLUSIVE` unchanged; double `not:` rejected) |
+| `in:<region>\|<predicate>` | Evaluates `<predicate>` within the named region (nested `in:` rejected) |
+| `console-errors<op>N` | Observed `console.error` / `pageerror` count satisfies `<op>N` |
+| `no-network-error` / `network-errors<op>N` | HTTP 4xx/5xx or `requestfailed` count (current origin + `allowed_domains`, `/favicon.ico` 404 excluded) |
+| `network-errors-all<op>N` | Network errors across all origins including `/favicon.ico` |
+| `network:SUBSTR=STATUS` | Latest matching request satisfies status code or class (`200`, `2xx`, etc.) |
+| `downloaded:SUBSTR` | A completed download without error matches `SUBSTR` |
+| `visual:CLAIM` | Jev Vision boolean claim check on a viewport JPEG (never for reading or listing page content) |
+| `aux:CLAIM` / `aux-visual:CLAIM` | Opt-in auxiliary LLM / Vision LLM semantic check (`INCONCLUSIVE (aux_disabled)` when disabled; `deterministic: false`) |
 
-A check that could not be judged, for example because part of the page was not seen, is `INCONCLUSIVE`, not `FAIL`.
+A check that could not be judged, for example because part of the page was not seen, is `INCONCLUSIVE`, not `FAIL`. When `not_visible` occurs on a partial observation, wiz-browser automatically runs one read-only full-text observation (`read: ["text"]`) before returning `INCONCLUSIVE`.
 
 ### Result
 
 - With `checks`: `ACCEPT`, `REJECT` (at least one `FAIL`) or `NOT CONFIRMED`.
-- With `playbook`: `NO REGRESSION`, `REGRESSION` or `NOT CONFIRMED`. Each check is compared with its last result: `PASS`, `NEW FAIL`, `STILL FAILING`, `RECOVERED`, `INCONCLUSIVE`, or `CHANGED` when the playbook was edited in between. A check that was already failing is not a new regression.
-
-## `browser_inspect`
-
-| `what` | Returns |
-| --- | --- |
-| `tabs` | Open tabs. `tab_action`: `list`, `switch`, `new`, `close`, with `tab_index` and `url` |
-| `console` | The latest console messages and errors (up to 100). `filter` narrows them |
-| `network` | The latest requests and failures (up to 100). `filter` narrows them |
-| `downloads` | Files saved in this session |
+- With `playbook`: `NO REGRESSION`, `REGRESSION` or `NOT CONFIRMED`. Each check is compared with its last result: `PASS`, `NEW FAIL`, `STILL FAILING`, `RECOVERED`, `INCONCLUSIVE`, or `CHANGED` when the playbook was edited in between. Non-deterministic checks (`aux:`, `aux-visual:`) do not trigger `REGRESSION`. Partial runs preserve unreached downstream verdicts.
 
 ## `browser_playbook`
 
 | `action` | Does | Main inputs |
 | --- | --- | --- |
-| `list`, `get` | Shows playbooks, site profiles and remembered sites | `id`, `kind` |
-| `save` | Writes a `draft` from the session, a log, or the given fields | `id`, `kind: "site"`, `scope`, `from_session`, `from_log`, and the [file's keys](playbooks.md#playbook-file) |
-| `approve` | Makes a draft `approved`, or a candidate lesson a fact | `id`, `kind`; or `url` and `lesson` |
-| `record_start`, `record_stop` | Records a person's demonstration | `id`, `url`, `profile` |
-| `record` | The same in one call that waits for the window to close | `id`, `url`, `save` |
+| `list`, `get` | Shows playbooks, site profiles and remembered sites | `id`, `target_type` |
+| `save` | Writes a `draft` from the session, a log, or `spec` | `id`, `target_type: "site"`, `scope`, `from_session`, `from_log`, `spec` |
+| `approve` | Makes a draft `approved`, or a candidate lesson a fact | `id`, `target_type`; or `url` and `lesson` |
+| `delete` | Deletes a playbook or site profile file | `id`, `target_type` |
+| `record_start`, `record_stop` | Records a person's demonstration | `id`, `url`, `profile`, `save` |
 | `memory` | Shows or clears site memory; adds or rejects a candidate lesson | `host`, `clear`, `url`, `lesson` |
 | `runs` | Summarizes the last five runs: calls, Jev use, stops and replans | `id` or `host` |
+| `run_batch` | Runs N parameter sets or a suite of approved playbooks | `id` + `items`, `playbooks`, or `site` + `kind`, `stop_on_stopped` |
+
+`browser_inspect` and blocking `browser_playbook(action: "record")` were removed from MCP: use predicates, `DoResult.downloads`, `browser_session(action: "diagnostics")`, and `record_start`/`record_stop` instead.
 
 See [Playbooks and site memory](playbooks.md).
 
@@ -159,8 +178,9 @@ See [Playbooks and site memory](playbooks.md).
 
 | `action` | Does |
 | --- | --- |
-| `close` | Ends the session and its browser. `status`: `done` (default), `blocked`, `budget`, `error`, `abandoned`; also `reason` and `lesson` |
+| `close` | Ends the session and its browser. `status`: `done` (default), `stopped`, `failed`, `blocked`, `budget`, `error`, `abandoned`; also `reason` and `lesson` |
 | `list` | Open sessions |
+| `diagnostics` | Read-only raw `console` or `network` logs for local Chromium debugging (`what`, optional `filter`) |
 | `profile_login`, `profile_list`, `profile_delete` | Saved profiles |
 | `auth_save`, `auth_list`, `auth_delete` | Saved logins |
 

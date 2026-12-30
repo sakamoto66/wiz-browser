@@ -91,15 +91,22 @@ export async function runSectionScansWithAux(
       pages: sec.pages,
       scrolls: 0,
     });
+    const summary = `scanned ${sec.rows} ${kind} across ${sec.pages} page(s)`;
     const out = await withAuxExtract(
-      `scanned ${sec.rows} ${kind} across ${sec.pages} page(s)`,
+      summary,
       plan.goal,
-      doneAfter ? sec.text : undefined,
+      sec.text,
       recorder,
       { ...run.aux, signal: run.signal },
       sec.complete,
     );
     run.throwIfAborted();
+    if (!doneAfter && sec.text?.trim()) {
+      const preserved =
+        out.extracted ?? `[scan: ${summary}; complete=${Boolean(sec.complete)}]\n\n${sec.text.slice(0, 4000)}`;
+      state.scannedSectionData = preserved;
+      run.tacticalHints.push(`Scanned ${kind} data:\n${preserved.slice(0, 1500)}`);
+    }
     run.pushNote("recovery", `AUTO_SCAN_${kind.toUpperCase()}`, out.detail);
     return { detail: out.detail, ...(out.extracted ? { extracted: out.extracted } : {}), doneAfter };
   }

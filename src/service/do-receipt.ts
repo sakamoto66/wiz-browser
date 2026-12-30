@@ -1,14 +1,13 @@
 /**
- * Playbook v2.4 Compact Receipt, `[output]` extraction, E2E regression integration, and trial diagnostics.
+ * Playbook Compact Receipt, `[output]` extraction, E2E regression integration, and trial diagnostics.
+ * Reuses the unified predicate evaluator (`src/service/eval-checks.ts`).
  */
 
 import type * as agent from "../agent/index.ts";
 import { resolveGotoUrl } from "../agent/playbook-step-helpers.ts";
-import type { Driver } from "../browser/driver.ts";
 import * as check from "../check/index.ts";
 import { CliExit } from "../commands/context.ts";
-import type { Recorder } from "../core/metrics.ts";
-import type { Action, Page, PlanStep, Policy } from "../core/types.ts";
+import type { Action, Page, PlanStep } from "../core/types.ts";
 import { engineFor } from "../engines/index.ts";
 import * as extract from "../extract/index.ts";
 import { fillParams, type Playbook, type PlaybookOutput } from "../storage/playbook.ts";
@@ -17,7 +16,6 @@ import type { CheckItemResult, DoInput, DoPlaybookStats, DoResult, DoTrialDiagno
 import { validateUploadPath } from "./upload-path.ts";
 import { applyRegression } from "./verify.ts";
 
-const VISUAL_PREFIX = "visual:";
 export const NO_FILES = "`files` needs a browser on this machine: a remote browser cannot read your files";
 
 /** Validates that the chosen browser engine supports files, download_dir, and allow_domains. */
@@ -39,6 +37,7 @@ export function assertEngineCapabilities(
     throw new CliExit(`Browser ${engineDef.label} does not support allowed_domains enforcement.`);
   }
 }
+
 const norm = (s: unknown): string =>
   String(s ?? "")
     .replace(/\s+/g, " ")
@@ -46,14 +45,10 @@ const norm = (s: unknown): string =>
     .toLowerCase();
 
 /** Validates inline / Playbook check strings at session entry. */
-export function validateChecks(checks: string[]): string[] {
+export function validateChecks(checks: string[], options?: { forbidModel?: boolean }): string[] {
   return checks.map((raw) => {
     const trimmed = raw.trim();
-    if (trimmed.toLowerCase().startsWith(VISUAL_PREFIX)) {
-      if (!trimmed.slice(VISUAL_PREFIX.length).trim()) throw new CliExit(`Empty visual check: "${raw}"`);
-      return trimmed;
-    }
-    check.parseExpectation(trimmed);
+    check.validateExpectation(trimmed, { forbidModel: options?.forbidModel });
     return trimmed;
   });
 }
@@ -74,75 +69,11 @@ export function expandPlaybookSteps(pb: Playbook, params: Record<string, string>
       what: fillParams(s.what, params).trim(),
       ...(s.target ? { target: fillParams(s.target, params).trim() } : {}),
       ...(value !== undefined ? { value } : {}),
+      ...(s.reason ? { reason: fillParams(s.reason, params).trim() } : {}),
+      ...(s.when?.length ? { when: s.when.map((w) => fillParams(w, params)) } : {}),
       ...(s.checks?.length ? { checks: s.checks.map((c) => fillParams(c, params)) } : {}),
     };
   });
-}
-
-/** Evaluates inline DOM + `visual:` checks before accepting `GOAL_REPORTED`. */
-export async function evaluateInlineChecks(
-  page: Page,
-  checks: string[],
-  driver: Driver,
-  policy: Policy,
-  recorder: Recorder,
-): Promise<{ ok: boolean; failed: string[]; items: CheckItemResult[] }> {
-  const domChecks: string[] = [];
-  const visualChecks: string[] = [];
-  const failed: string[] = [];
-  const items: CheckItemResult[] = [];
-  for (const raw of checks) {
-    if (raw.toLowerCase().startsWith(VISUAL_PREFIX)) {
-      const claim = raw.slice(VISUAL_PREFIX.length).trim();
-      if (claim) visualChecks.push(claim);
-      else {
-        failed.push(raw);
-        items.push({ check: raw, verdict: "FAIL", evidence: "empty visual check" });
-      }
-    } else {
-      domChecks.push(raw);
-    }
-  }
-  for (const raw of domChecks) {
-    try {
-      const outcome = check.evaluate(page, check.parseExpectation(raw));
-      items.push({ check: raw, verdict: outcome.verdict, evidence: outcome.evidence || outcome.reason || "" });
-      if (outcome.verdict !== "PASS") {
-        failed.push(`${raw} (${outcome.verdict}: ${outcome.evidence || outcome.reason || "failed"})`);
-      }
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
-      items.push({ check: raw, verdict: "FAIL", evidence: msg });
-      failed.push(`${raw} (${msg})`);
-    }
-  }
-  if (visualChecks.length > 0) {
-    if (!driver.screenshotJpeg || !policy.verifyVisualClaims) {
-      for (const claim of visualChecks) {
-        failed.push(`${VISUAL_PREFIX}${claim} (visual verification unsupported)`);
-        items.push({
-          check: `${VISUAL_PREFIX}${claim}`,
-          verdict: "INCONCLUSIVE",
-          evidence: "visual verification unsupported",
-        });
-      }
-    } else {
-      const jpeg = await driver.screenshotJpeg(70);
-      const verdicts = await policy.verifyVisualClaims(jpeg, visualChecks);
-      recorder.flushCalls(policy);
-      for (const claim of visualChecks) {
-        const v = verdicts.get(claim);
-        const verdict = v?.verdict === "MET" ? "PASS" : v?.verdict === "NOT_MET" ? "FAIL" : "INCONCLUSIVE";
-        items.push({
-          check: `${VISUAL_PREFIX}${claim}`,
-          verdict,
-          evidence: v ? `Jev vision noul=${v.confidence.toFixed(2)}` : "no visual response",
-        });
-        if (verdict !== "PASS") failed.push(`${VISUAL_PREFIX}${claim} (${v?.verdict ?? "UNKNOWN"})`);
-      }
-    }
-  }
-  return { ok: failed.length === 0, failed, items };
 }
 
 /** Extracts only the fields/table requested by a Playbook's `[output]` section. */
@@ -221,6 +152,13 @@ function buildTrialDiagnostics(state: session.State, agentResult: agent.AgentRes
   };
 }
 
+/** Computes 3-value `verified` flag from check item verdicts. */
+export function computeVerified(items: CheckItemResult[]): boolean | null {
+  if (items.some((i) => i.verdict === "FAIL")) return false;
+  if (items.some((i) => i.verdict === "INCONCLUSIVE")) return null;
+  return true;
+}
+
 /** Computes Playbook execution stats and applies Compact Receipt + E2E regression tracking to `DoResult`. */
 export function applyPlaybookReceipt(params: {
   result: DoResult;
@@ -239,6 +177,9 @@ export function applyPlaybookReceipt(params: {
     fast_path_steps: traces.filter((t) => t.mode === "fast_path").length,
     jev_fallback_steps: traces.filter((t) => t.mode === "jev_fallback").length,
     human_steps: traces.filter((t) => t.mode === "human").length,
+    assert_steps: traces.filter((t) => t.mode === "assert").length,
+    branch_steps: traces.filter((t) => t.mode === "branch").length,
+    skipped_steps: traces.filter((t) => t.mode === "skipped").length,
     jev_calls: agentResult.decisions,
     elapsed_ms: agentResult.elapsed_ms,
   };
@@ -247,7 +188,7 @@ export function applyPlaybookReceipt(params: {
 
   if (checkItems?.length) {
     result.checks = checkItems;
-    result.verified = checkItems.every((i) => i.verdict === "PASS");
+    result.verified = computeVerified(checkItems);
     if (playbook.kind === "e2e" || playbook.checks.length > 0) {
       result.regression = applyRegression(playbook, checkItems);
     }

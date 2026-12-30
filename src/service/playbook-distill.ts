@@ -1,5 +1,6 @@
 /**
  * Playbook / Site Profile save and log/session distillation helpers.
+ * Supports both nested `input.spec` (preferred MCP schema) and flat fields (CLI/internal callers).
  */
 
 import { CliExit } from "../commands/context.ts";
@@ -9,8 +10,12 @@ import {
   distillFromHistory,
   distillFromLog,
   type Playbook,
+  type PlaybookKind,
   type PlaybookSpec,
+  parseFallback,
   parseSteps,
+  parseStopIf,
+  parseWaitMs,
   savePlaybook,
   saveSite,
   stepToSummary,
@@ -20,16 +25,51 @@ import {
 import { requireActiveSession } from "./runtime.ts";
 import type { PlaybookInput, PlaybookResult } from "./types.ts";
 
-function applyPlaybookOverrides(spec: PlaybookSpec, input: PlaybookInput): PlaybookSpec {
+function resolveSaveFields(input: PlaybookInput) {
+  const s = input.spec;
+  const playbookKind: PlaybookKind | undefined =
+    s?.kind ?? input.playbook_kind ?? (input.kind === "workflow" || input.kind === "e2e" ? input.kind : undefined);
+  return {
+    playbookKind,
+    title: s?.title ?? input.title,
+    description: s?.description ?? input.description,
+    startUrl: s?.start_url ?? s?.url ?? input.start_url ?? input.url,
+    baseUrl: s?.base_url ?? s?.url ?? input.base_url ?? input.start_url ?? input.url,
+    domains: s?.domains ?? input.domains,
+    allowedDomains: s?.allowed_domains ?? input.allowed_domains,
+    mode: s?.mode ?? input.mode,
+    fallback: s?.fallback ?? input.fallback,
+    waitMs: s?.wait_ms ?? input.wait_ms,
+    viewport: s?.viewport ?? input.viewport,
+    focus: s?.focus ?? input.focus,
+    skip: s?.skip ?? input.skip,
+    facts: s?.facts ?? input.facts,
+    params: s?.params ?? input.params,
+    stopIf: s?.stop_if ?? input.stop_if,
+    steps: s?.steps ?? input.steps,
+    checks: s?.checks ?? input.checks,
+    output: s?.output ?? input.output,
+    pages: s?.pages ?? input.pages,
+    login: s?.login ?? input.login,
+  };
+}
+
+function applyPlaybookOverrides(spec: PlaybookSpec, f: ReturnType<typeof resolveSaveFields>): PlaybookSpec {
+  const parsedFallback = f.fallback !== undefined ? parseFallback(f.fallback) : spec.fallback;
+  const parsedWaitMs = f.waitMs !== undefined ? parseWaitMs(f.waitMs) : spec.wait_ms;
+  const mergedStopIf = f.stopIf !== undefined ? parseStopIf(f.stopIf) : spec.stop_if;
   return {
     ...spec,
-    ...(input.playbook_kind ? { kind: input.playbook_kind } : {}),
-    ...(input.domains?.length ? { domains: input.domains } : {}),
-    ...(input.allowed_domains?.length ? { allowed_domains: input.allowed_domains } : {}),
-    ...(input.viewport ? { viewport: input.viewport } : {}),
-    ...(input.focus?.length ? { focus: input.focus } : {}),
-    ...(input.skip?.length ? { skip: input.skip } : {}),
-    ...(input.output ? { output: input.output } : {}),
+    ...(f.playbookKind ? { kind: f.playbookKind } : {}),
+    ...(f.domains?.length ? { domains: f.domains } : {}),
+    ...(f.allowedDomains?.length ? { allowed_domains: f.allowedDomains } : {}),
+    ...(parsedFallback ? { fallback: parsedFallback } : {}),
+    ...(parsedWaitMs !== undefined ? { wait_ms: parsedWaitMs } : {}),
+    ...(mergedStopIf?.length ? { stop_if: mergedStopIf } : {}),
+    ...(f.viewport ? { viewport: f.viewport } : {}),
+    ...(f.focus?.length ? { focus: f.focus } : {}),
+    ...(f.skip?.length ? { skip: f.skip } : {}),
+    ...(f.output ? { output: f.output } : {}),
   };
 }
 
@@ -39,27 +79,29 @@ export function handleSave(input: PlaybookInput): PlaybookResult {
     throw new CliExit("Cannot combine `from_session` and `from_log`.");
   }
   const scope = input.scope ?? "project";
+  const f = resolveSaveFields(input);
+  const isSite = input.target_type === "site" || input.kind === "site";
 
-  if (input.kind === "site") {
+  if (isSite) {
     const siteId = validateSiteId(input.id);
-    const baseUrl = input.base_url ?? input.start_url ?? input.url ?? "";
-    const pages = input.pages ?? [];
-    const domains = input.domains?.length ? input.domains : inferHostsFromUrls([baseUrl, ...pages.map((p) => p.url)]);
+    const baseUrl = f.baseUrl ?? "";
+    const pages = f.pages ?? [];
+    const domains = f.domains?.length ? f.domains : inferHostsFromUrls([baseUrl, ...pages.map((p) => p.url)]);
     const saved = saveSite(
       {
         site: siteId,
-        title: input.title ?? siteId,
-        description: input.description ?? "",
+        title: f.title ?? siteId,
+        description: f.description ?? "",
         status: "draft",
         base_url: baseUrl,
         domains,
-        allowed_domains: input.allowed_domains ?? [],
-        ...(input.viewport ? { viewport: input.viewport } : {}),
-        ...(input.focus?.length ? { focus: input.focus } : {}),
-        ...(input.skip?.length ? { skip: input.skip } : {}),
-        ...(input.login ? { login: input.login } : {}),
+        allowed_domains: f.allowedDomains ?? [],
+        ...(f.viewport ? { viewport: f.viewport } : {}),
+        ...(f.focus?.length ? { focus: f.focus } : {}),
+        ...(f.skip?.length ? { skip: f.skip } : {}),
+        ...(f.login ? { login: f.login } : {}),
         pages,
-        facts: input.facts ?? [],
+        facts: f.facts ?? [],
       },
       scope,
     );
@@ -74,13 +116,13 @@ export function handleSave(input: PlaybookInput): PlaybookResult {
   if (input.from_log) {
     const { spec, summary } = distillFromLog({
       id,
-      title: input.title,
+      title: f.title,
       logPath: input.from_log,
-      facts: input.facts,
-      checks: input.checks,
-      mode: input.mode,
+      facts: f.facts,
+      checks: f.checks,
+      mode: f.mode,
     });
-    const saved = savePlaybook(applyPlaybookOverrides(spec, input), scope);
+    const saved = savePlaybook(applyPlaybookOverrides(spec, f), scope);
     return {
       action: "save",
       playbook: saved,
@@ -92,40 +134,46 @@ export function handleSave(input: PlaybookInput): PlaybookResult {
   const spec: PlaybookSpec = input.from_session
     ? (() => {
         const state = requireActiveSession(input.session);
+        const sessionStopIf = Array.isArray(state.plan?.stop_if) ? state.plan.stop_if : [];
+        const sessionChecks = Array.isArray(state.plan?.checks) ? state.plan.checks : [];
         return distillFromHistory({
           id,
-          title: input.title || state.plan?.goal || id,
-          startUrl: input.start_url || state.start_url || state.page?.url || "",
+          title: f.title || state.plan?.goal || id,
+          startUrl: f.startUrl || state.start_url || state.page?.url || "",
           history: state.history ?? [],
           valueLabels: (state.plan?.values ?? []).map((v: { label: string }) => v.label),
-          facts: input.facts ?? state.plan?.service?.facts ?? [],
-          checks: input.checks ?? [],
-          mode: input.mode ?? (state.read_only ? "read_only" : "normal"),
+          facts: f.facts ?? state.plan?.service?.facts ?? [],
+          checks: [...new Set([...sessionChecks, ...(f.checks ?? [])])],
+          stop_if: f.stopIf !== undefined ? parseStopIf(f.stopIf) : sessionStopIf,
+          mode: f.mode ?? (state.read_only ? "read_only" : "normal"),
         });
       })()
     : (() => {
-        const startUrl = input.start_url ?? input.url ?? "";
-        const domains = input.domains?.length ? input.domains : inferHostsFromUrls([startUrl]);
-        const stepSpecs = parseSteps(input.steps ?? []);
+        const startUrl = f.startUrl ?? "";
+        const domains = f.domains?.length ? f.domains : inferHostsFromUrls([startUrl]);
+        const stepSpecs = parseSteps(f.steps ?? []);
         return {
           id,
-          title: input.title ?? id,
-          kind: input.playbook_kind ?? ("workflow" as const),
+          title: f.title ?? id,
+          kind: f.playbookKind ?? ("workflow" as const),
           status: "draft" as const,
           domains,
-          allowed_domains: input.allowed_domains ?? [],
+          allowed_domains: f.allowedDomains ?? [],
           start_url: startUrl,
-          mode: input.mode ?? ("normal" as const),
-          facts: input.facts ?? [],
-          params: input.params ?? {},
+          mode: f.mode ?? ("normal" as const),
+          ...(f.fallback ? { fallback: parseFallback(f.fallback) } : {}),
+          ...(f.waitMs !== undefined ? { wait_ms: parseWaitMs(f.waitMs) } : {}),
+          facts: f.facts ?? [],
+          params: f.params ?? {},
           steps: stepSpecs.map(stepToSummary),
           step_specs: stepSpecs,
-          checks: input.checks ?? [],
-          ...(input.output ? { output: input.output } : {}),
+          checks: f.checks ?? [],
+          stop_if: parseStopIf(f.stopIf ?? []),
+          ...(f.output ? { output: f.output } : {}),
         };
       })();
 
-  const saved = savePlaybook(applyPlaybookOverrides(spec, input), scope);
+  const saved = savePlaybook(applyPlaybookOverrides(spec, f), scope);
   return {
     action: "save",
     playbook: saved,
@@ -142,18 +190,19 @@ export function distillRecordedOutput(
 ): { summary?: DistillSummary; saved?: Playbook } {
   const hasEvents = Object.values(counts).some((n) => n > 0);
   if (!hasEvents) return {};
+  const f = resolveSaveFields(input);
   try {
     const { spec, summary } = distillFromLog({
       id,
-      title: input.title,
+      title: f.title,
       logPath: log,
-      facts: input.facts,
-      checks: input.checks,
-      mode: input.mode,
+      facts: f.facts,
+      checks: f.checks,
+      mode: f.mode,
     });
     const hasActivity = (counts.action ?? 0) + (counts.unsupported ?? 0) + (counts.tab ?? 0) > 0;
     const saved =
-      autoSave && hasActivity ? savePlaybook(applyPlaybookOverrides(spec, input), input.scope ?? "project") : undefined;
+      autoSave && hasActivity ? savePlaybook(applyPlaybookOverrides(spec, f), input.scope ?? "project") : undefined;
     return { summary, saved };
   } catch {
     return {};

@@ -16,7 +16,7 @@ export interface NetworkEntry {
   ts: number;
 }
 
-const MAX_LOG_ENTRIES = 100;
+const MAX_LOG_ENTRIES = 300;
 
 function pushRing<T>(buf: T[], entry: T): void {
   if (buf.length >= MAX_LOG_ENTRIES) buf.shift();
@@ -27,6 +27,7 @@ export class TelemetryTracker {
   private readonly consoleLog: ConsoleEntry[] = [];
   private readonly networkLog: NetworkEntry[] = [];
   private readonly watchedPages = new WeakSet<PlaywrightPage>();
+  private dialogs: string[] = [];
 
   watch(context: BrowserContext): void {
     const attachPage = (p: PlaywrightPage) => {
@@ -43,23 +44,18 @@ export class TelemetryTracker {
         });
       });
       p.on("dialog", (dialog) => {
-        pushRing(this.consoleLog, {
-          level: "dialog",
-          text: `${dialog.type()}: ${dialog.message()}`.slice(0, 300),
-          ts: Date.now(),
-        });
+        const text = `${dialog.type()}: ${dialog.message()}`.slice(0, 300);
+        pushRing(this.consoleLog, { level: "dialog", text, ts: Date.now() });
+        pushRing(this.dialogs, text);
         void dialog.dismiss().catch(() => {});
       });
       p.on("response", (res) => {
-        const status = res.status();
-        if (status >= 400 || this.networkLog.length < MAX_LOG_ENTRIES) {
-          pushRing(this.networkLog, {
-            method: res.request().method(),
-            url: res.url().slice(0, 300),
-            status,
-            ts: Date.now(),
-          });
-        }
+        pushRing(this.networkLog, {
+          method: res.request().method(),
+          url: res.url().slice(0, 300),
+          status: res.status(),
+          ts: Date.now(),
+        });
       });
       p.on("requestfailed", (req) => {
         pushRing(this.networkLog, {
@@ -75,18 +71,23 @@ export class TelemetryTracker {
     context.on("page", attachPage);
   }
 
-  consoleMessages(filter?: string): ConsoleEntry[] {
-    if (!filter) return [...this.consoleLog];
-    const needle = filter.toLowerCase();
-    return this.consoleLog.filter(
-      (e) => e.level.toLowerCase().includes(needle) || e.text.toLowerCase().includes(needle),
-    );
+  /** Native dialogs dismissed since the last call. */
+  takeDialogs(): string[] {
+    return this.dialogs.splice(0);
   }
 
-  networkRequests(filter?: string): NetworkEntry[] {
-    if (!filter) return [...this.networkLog];
+  consoleMessages(filter?: string, sinceTs?: number): ConsoleEntry[] {
+    const base = sinceTs !== undefined ? this.consoleLog.filter((e) => e.ts >= sinceTs) : [...this.consoleLog];
+    if (!filter) return base;
     const needle = filter.toLowerCase();
-    return this.networkLog.filter(
+    return base.filter((e) => e.level.toLowerCase().includes(needle) || e.text.toLowerCase().includes(needle));
+  }
+
+  networkRequests(filter?: string, sinceTs?: number): NetworkEntry[] {
+    const base = sinceTs !== undefined ? this.networkLog.filter((e) => e.ts >= sinceTs) : [...this.networkLog];
+    if (!filter) return base;
+    const needle = filter.toLowerCase();
+    return base.filter(
       (e) =>
         e.url.toLowerCase().includes(needle) ||
         e.method.toLowerCase().includes(needle) ||

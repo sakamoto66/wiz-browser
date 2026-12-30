@@ -10,13 +10,14 @@
 import type { Action, Page } from "../core/types.ts";
 import { hasScannableList, readEntireList, solveCollectList, solveLowestPrice } from "../scans/auto-scan.ts";
 import { formatScannedList } from "../scans/auto-scan-rows.ts";
-import { type Attempt, finalizeDone } from "./attempt.ts";
+import type { Attempt } from "./attempt.ts";
 import { drilldownCheckKey, isSummaryPreviewWithFullListLink } from "./auto-drilldown.ts";
 import { runAuxAutoDrilldown } from "./aux-drilldown.ts";
 import { runSectionScansWithAux, withAuxListExtract } from "./aux-luna.ts";
+import { verifyBeforeFinalize } from "./done-gate.ts";
 import { findOnLongPage } from "./find.ts";
-import { askedScan, listOnThisPage } from "./goal-intent.ts";
-import type { AgentResult } from "./outcomes.ts";
+import { askedScan, asksChange, listOnThisPage } from "./goal-intent.ts";
+import type { AgentOptions, AgentResult } from "./outcomes.ts";
 import type { AgentState } from "./state.ts";
 
 const NAVIGATE_LIST_CUE_RE = /\b(navigate to|go to|open|show)\b/i;
@@ -41,9 +42,10 @@ async function executeListScanMode(
   run: Attempt,
   state: AgentState,
   step: number,
+  options: AgentOptions,
   refuse: ((a: Action) => string | null) | null,
   mode: "lowest_price" | "collect" | "read_list",
-): Promise<{ done: AgentResult } | null> {
+): Promise<{ done: AgentResult } | { reobserve: true } | null> {
   const { browser, plan, recorder } = run;
   const pageUrl = String(run.page.url ?? "");
   const listKey = drilldownCheckKey(pageUrl);
@@ -76,6 +78,8 @@ async function executeListScanMode(
   if (!res.ok) return null;
   const list =
     "list" in res && res.list ? res.list : formatScannedList(res.scan.rows, res.scan.complete, res.scan.pagesVisited);
+  // One row is not a list (a product page read as one, say), so reading it does not finish the goal.
+  if (mode === "read_list" && list.count <= 1 && list.pages <= 1) return null;
   const chosen = "chosen" in res && res.chosen ? `; selected ${res.chosen.name}` : "";
   const summary = `scanned ${list.count} items across ${list.pages} page(s)${chosen}`;
   const out = await withAuxListExtract(
@@ -89,9 +93,15 @@ async function executeListScanMode(
   );
   run.throwIfAborted();
   run.pushNote("recovery", `AUTO_SCAN_${mode.toUpperCase()}`, out.detail);
-  return {
-    done: finalizeDone(run, state, out.detail, { list, ...(out.extracted ? { extracted: out.extracted } : {}) }),
-  };
+  const gated = await verifyBeforeFinalize({
+    run,
+    state,
+    options,
+    reason: out.detail,
+    extra: { list, ...(out.extracted ? { extracted: out.extracted } : {}) },
+  });
+  if (gated.retry) return { reobserve: true };
+  return gated.done ? { done: gated.done } : null;
 }
 
 /** Runs all pre-perception scans in priority order before invoking Layer 2 Jev `perceive`. */
@@ -99,7 +109,7 @@ export async function runPrePerceptionScans(
   run: Attempt,
   state: AgentState,
   step: number,
-  allowedDomains: string[] | null | undefined,
+  options: AgentOptions,
   refuse: ((a: Action) => string | null) | null,
 ): Promise<{ done: AgentResult } | { reobserve: true } | null> {
   const { browser, plan } = run;
@@ -109,19 +119,28 @@ export async function runPrePerceptionScans(
   run.throwIfAborted();
 
   if (mode === "lowest_price" || (mode === "collect" && hasAnswerForm(run.page))) {
-    const out = await executeListScanMode(run, state, step, refuse, mode);
+    const out = await executeListScanMode(run, state, step, options, refuse, mode);
     if (out) return out;
   }
 
   const sec = await runSectionScansWithAux(run, state, browser, refuse, pageUrl, step);
   if (sec) {
     if (sec.readOnly) return { done: run.refuseReadOnly("auto_scan", sec.readOnly.kind, sec.readOnly.detail) };
-    return sec.doneAfter
-      ? { done: finalizeDone(run, state, sec.detail ?? "", sec.extracted ? { extracted: sec.extracted } : undefined) }
-      : { reobserve: true };
+    if (sec.doneAfter) {
+      const gated = await verifyBeforeFinalize({
+        run,
+        state,
+        options,
+        reason: sec.detail ?? "",
+        extra: sec.extracted ? { extracted: sec.extracted } : undefined,
+      });
+      if (gated.retry) return { reobserve: true };
+      if (gated.done) return { done: gated.done };
+    }
+    return { reobserve: true };
   }
 
-  const ddOut = await runAuxAutoDrilldown(run, state, step, allowedDomains, refuse);
+  const ddOut = await runAuxAutoDrilldown(run, state, step, options.allowedDomains, refuse);
   if (ddOut) return ddOut;
 
   const listCheckKey = drilldownCheckKey(pageUrl);
@@ -130,13 +149,14 @@ export async function runPrePerceptionScans(
     state.scanMode === "read_list" &&
     !state.listCheckedUrls.has(listCheckKey) &&
     !isPureNavigationFilterGoal(plan.goal) &&
+    !asksChange(plan.goal) &&
     !isSummaryPreviewWithFullListLink(plan.goal, pageUrl, run.page)
   ) {
     state.listCheckedUrls.add(listCheckKey);
     const actionable = await listOnThisPage(run.policy, plan.goal, run.page);
     run.throwIfAborted();
     if (actionable) {
-      const listOut = await executeListScanMode(run, state, step, refuse, "read_list");
+      const listOut = await executeListScanMode(run, state, step, options, refuse, "read_list");
       if (listOut) return listOut;
     }
   }

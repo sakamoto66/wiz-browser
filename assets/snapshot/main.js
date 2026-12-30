@@ -12,7 +12,7 @@
 
   const { state } = nodes;
   const { regions, pageRegion, regionOf, actionRegions, viewing, decide, positionOf } = reg;
-  const { beyond } = actMod;
+  const { beyond, disabledActions } = actMod;
 
   const rawActions = actMod.collectActions();
   const { actions, activeDialogs } = actMod.scopeToActiveDialogs(rawActions);
@@ -150,6 +150,19 @@
   const read = readMod.buildReadLayer(lines);
   const offscreenTables = readMod.buildOffscreenTables();
 
+  const regionTexts = {};
+  const regionTextLen = {};
+  for (const line of lines) {
+    const key = line.region?.key;
+    if (!key) continue;
+    const prev = regionTextLen[key] ?? 0;
+    if (prev >= 12000) continue;
+    if (!(key in regionTexts) && Object.keys(regionTexts).length >= 50) continue;
+    const piece = line.value.slice(0, 12000 - prev);
+    regionTexts[key] = key in regionTexts ? `${regionTexts[key]}\n${piece}` : piece;
+    regionTextLen[key] = prev + piece.length + 1;
+  }
+
   return {
     url: location.href,
     title: document.title,
@@ -170,6 +183,8 @@
     omitted_actions,
     regions: regionSummary,
     omitted_regions: outline.length - regionSummary.length,
+    ...(Object.keys(regionTexts).length ? { region_texts: regionTexts } : {}),
+    ...(disabledActions.length ? { disabled_actions: disabledActions } : {}),
     ...(read ? { read } : {}),
     ...(offscreenTables ? { offscreen_tables: offscreenTables } : {}),
     ...(beyond.length > beyondKept.length ? { omitted_beyond: beyond.length - beyondKept.length } : {}),

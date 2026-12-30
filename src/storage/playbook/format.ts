@@ -8,18 +8,32 @@ import { parse as parseToml } from "smol-toml";
 import { PlaybookError } from "../../core/errors.ts";
 import { isLocalHostname } from "../../core/hosts.ts";
 import {
+  type PlaybookFallback,
   type PlaybookKind,
   type PlaybookOutput,
   type PlaybookStep,
+  parseFallback,
   parseKind,
   parseOutput,
   parseSteps,
+  parseStopIf,
+  parseWaitMs,
+  type StopRule,
   stepParamTexts,
   stepToSummary,
 } from "./steps.ts";
 
-export type { PlaybookKind, PlaybookOutput, PlaybookStep, PlaybookStepInput } from "./steps.ts";
-export { parseSteps, stepToSummary } from "./steps.ts";
+export type {
+  PlaybookFallback,
+  PlaybookKind,
+  PlaybookOutput,
+  PlaybookStep,
+  PlaybookStepInput,
+  StopRule,
+  StopRuleInput,
+} from "./steps.ts";
+export { parseFallback, parseSteps, parseStopIf, parseWaitMs, stepToSummary } from "./steps.ts";
+export { validatePlaybookRules } from "./validate.ts";
 
 type PlaybookStatus = "draft" | "approved";
 export type PlaybookMode = "normal" | "read_only";
@@ -77,9 +91,12 @@ export interface Playbook {
   params: Record<string, string>;
   /** Human-readable step summaries (derived from `step_specs`). */
   steps: string[];
-  /** Canonical structured steps (supports Layer 3 Fast-Path, `[person]` human gates, and per-step checks). */
+  /** Canonical structured steps (supports Layer 3 Fast-Path, `[person]` human gates, assert/stop/branch, and per-step checks). */
   step_specs: PlaybookStep[];
   checks: string[];
+  stop_if: StopRule[];
+  fallback?: PlaybookFallback;
+  wait_ms?: number;
   output?: PlaybookOutput;
   viewport?: string;
   focus?: string[];
@@ -100,11 +117,12 @@ export interface PlaybookCheckRecord {
 
 export type PlaybookSpec = Omit<
   Playbook,
-  "scope" | "path" | "baseDir" | "digest" | "allowed_domains" | "kind" | "step_specs"
+  "scope" | "path" | "baseDir" | "digest" | "allowed_domains" | "kind" | "step_specs" | "stop_if"
 > & {
   allowed_domains?: string[];
   kind?: PlaybookKind;
   step_specs?: PlaybookStep[];
+  stop_if?: StopRule[];
 };
 
 const VALID_ID = /^[a-z0-9][a-z0-9/_-]{0,80}$/i;
@@ -271,6 +289,9 @@ export function parsePlaybookFile(
     const focus = stringArray(parsed.focus);
     const skip = stringArray(parsed.skip);
     const step_specs = parseSteps(parsed.steps);
+    const stop_if = parseStopIf(parsed.stop_if);
+    const fallback = parsed.fallback !== undefined ? parseFallback(parsed.fallback) : undefined;
+    const wait_ms = parsed.wait_ms !== undefined ? parseWaitMs(parsed.wait_ms) : undefined;
     const output = parseOutput(parsed.output);
     return {
       id,
@@ -286,6 +307,9 @@ export function parsePlaybookFile(
       steps: step_specs.map(stepToSummary),
       step_specs,
       checks: stringArray(parsed.checks),
+      stop_if,
+      ...(fallback ? { fallback } : {}),
+      ...(wait_ms !== undefined ? { wait_ms } : {}),
       ...(output ? { output } : {}),
       ...(typeof parsed.viewport === "string" && parsed.viewport.trim() ? { viewport: parsed.viewport.trim() } : {}),
       ...(focus.length ? { focus } : {}),

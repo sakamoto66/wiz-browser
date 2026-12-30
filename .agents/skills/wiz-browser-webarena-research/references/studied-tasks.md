@@ -37,6 +37,45 @@ One line per task, with the change designed from its answer. No answers and no t
 | 2026-12-13 | 573 | 165 | none yet |
 | 2026-12-13 | 574 | 165 | none yet |
 | 2026-12-13 | 575 | 165 | none yet |
+| 2026-12-30 | 21 | 222 | none yet |
+| 2026-12-30 | 47 | 197 | none yet |
+| 2026-12-30 | 141 | 162 | none yet |
+| 2026-12-30 | 279 | 204 | none yet |
+| 2026-12-30 | 284 | 207 | none yet |
+| 2026-12-30 | 319 | 160 | none yet |
+| 2026-12-30 | 329 | 147 | none yet |
+| 2026-12-30 | 368 | 188 | none yet |
+| 2026-12-30 | 386 | 1355 | none yet |
+| 2026-12-30 | 506 | 172 | none yet |
+| 2026-12-30 | 528 | 154 | none yet |
+| 2026-12-30 | 585 | 194 | none yet |
+| 2026-12-30 | 689 | 163 | none yet |
+| 2026-12-30 | 157 | 255 | none yet |
+| 2026-12-30 | 491 | 280 | an alert's message reaches Jev and the host |
+| 2026-12-30 | 694 | 256 | none yet |
+| 2026-12-30 | 699 | 258 | none yet |
+| 2026-12-30 | 772 | 246 | none yet |
+| 2026-12-30 | 777 | 742 | read_list does not finish a goal that asks for a change |
+| 2026-12-30 | 409 | 23 | none yet |
+| 2026-12-30 | 595 | 4 | none yet |
+| 2026-12-30 | 600 | 3765 | none yet |
+| 2026-12-30 | 605 | 5 | none yet |
+| 2026-12-30 | 610 | 9 | none yet |
+| 2026-12-30 | 625 | 13 | ask once before posting a form whose quoted body is still empty |
+| 2026-12-30 | 630 | 15 | ask once before posting a form whose quoted body is still empty |
+| 2026-12-30 | 635 | 6100 | ask once before posting a form whose quoted body is still empty |
+| 2026-12-30 | 640 | 16 | ask once before posting a form whose quoted body is still empty |
+| 2026-12-30 | 714 | 24 | none yet |
+| 2026-12-30 | 719 | 25 | none yet |
+| 2026-12-30 | 102 | 349 | none yet |
+| 2026-12-30 | 259 | 312 | none yet |
+| 2026-12-30 | 411 | 355 | none yet |
+| 2026-12-30 | 431 | 145 | none yet |
+| 2026-12-30 | 446 | 999 | none yet |
+| 2026-12-30 | 475 | 292 | none yet |
+| 2026-12-30 | 481 | 294 | none yet |
+| 2026-12-30 | 661 | 328 | none yet |
+| 2026-12-30 | 747 | 2100 | none yet |
 
 ## Left out of improvement targets
 
