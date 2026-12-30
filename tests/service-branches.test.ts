@@ -882,6 +882,36 @@ test("a new session with a goal executes immediately in 1 call and verifies inli
   expect(session.load("one-call-checks")?.checks_passed).toBe(true);
 });
 
+test("browser_do logs its final checkpoints without the typed values", async () => {
+  deps.startChrome = async () => ({ pid: 99994, port: 44443, engine: "chrome" }) as never;
+  mockAttach({
+    observe: async () => ({
+      url: "https://demo.test/form",
+      title: "Form",
+      text: "Saved alice@secret.example",
+      w: 1280,
+      h: 720,
+      actions: [],
+    }),
+    fresh: async () => true,
+  });
+
+  const res = await executeDo({
+    session: "masked-finals",
+    url: "https://demo.test/form",
+    goal: "Check the saved address",
+    values: { email: "alice@secret.example" },
+    checkpoints: [{ expect: ["text:alice@secret.example"], reason: "alice@secret.example is missing" }],
+  });
+  expect(res.status).toBe("done");
+  const logged = readFileSync(session.load("masked-finals")?.log ?? "", "utf8")
+    .split("\n")
+    .filter((line) => /"type":"(checkpoints|verify|host_input)"/.test(line));
+  expect(logged).toHaveLength(3);
+  expect(logged.join("\n")).not.toContain("alice@secret.example");
+  expect(logged.join("\n")).toContain("text:{email}");
+});
+
 test("a repeat browser_do on an unchanged page returns a delta instead of resending text", async () => {
   deps.startChrome = async () => ({ pid: 99995, port: 44444, engine: "chrome" }) as never;
   let clicked = false;

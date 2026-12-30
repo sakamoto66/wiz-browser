@@ -106,7 +106,7 @@ nights = "Number of nights"
 | `start_url` | 開始ページ。相対パスは、`.wiz-browser/` があるフォルダから解決する |
 | `mode` | `normal` または `read_only` |
 | `steps` / `[[steps]]` | 順番に並べた手順。文字列配列（`[person] ` で始まる手順は必ず `needs_human` 停止）または構造化テーブル（`id`・`what`・`actor`・`action`・`target`・`role`・`within`・`value`）。確認のステップは `action = "checkpoint"` で、条件を `expect`、NG の時の対応を `on_fail`（`stop`（既定）・`continue_work`・`human`・`warn`）、返す文を `reason` に書く。`continue_work` は確定ボタンを押した後は `stop` になり、`e2e` では指定できない。`action`＋`target` が一意に一致するステップは Layer 3 Fast-Path が 0-Jev で実行し、UI 変化時は Layer 2 Jev へ自動フォールバックする |
-| `expect` | チェックポイントの条件。[期待の書式](tools.ja.md#期待の書式) または `visual:...`。末尾に並ぶ `checkpoint` ステップが Playbook の最後の条件で、`browser_do(playbook)` の完了時に判定し、回帰状態を記録する（途中のステップの条件も `e2e` では記録する） |
+| `expect` | チェックポイントの条件。[期待の書式](tools.ja.md#期待の書式) または `visual:...`。末尾に並ぶ `checkpoint` ステップが Playbook の最後の条件で、`browser_do(playbook)` の完了時に判定し、回帰状態を記録する（途中のステップの条件も `e2e` では記録する）。末尾でも `id`・`when`・`on_inconclusive`・`wait_ms`・`next` を持つステップは、手順の順番で判定する |
 | `no_checkpoint_reason` | `workflow` の Playbook に最後のチェックポイントがない理由。なしで承認するには必須。`done` の実行結果には `unconfirmed` が付き、ページ本文も省かない |
 | `[output]` | 任意。成功時の Compact Receipt に含める抽出項目（`fields`・`table`） |
 | `focus`・`skip` | 先に読む領域と、本文から外す領域（その領域の操作も選べなくなる） |

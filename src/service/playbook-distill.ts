@@ -4,6 +4,7 @@
  */
 
 import { CliExit } from "../commands/context.ts";
+import { maskCheckpoints, masker } from "../core/mask.ts";
 import { inferHostsFromUrls } from "../storage/playbook/format.ts";
 import {
   type DistillSummary,
@@ -146,7 +147,10 @@ export function handleSave(input: PlaybookInput): PlaybookResult {
           history: state.history ?? [],
           valueLabels: (state.plan?.values ?? []).map((v: { label: string }) => v.label),
           facts: f.facts ?? state.plan?.service?.facts ?? [],
-          checkpoints: passedCheckpoints(state.plan?.checkpoints ?? [], state.check_items ?? []),
+          checkpoints: maskCheckpoints(
+            passedCheckpoints(state.plan?.checkpoints ?? [], state.check_items ?? []),
+            masker(state.plan?.values ?? []),
+          ),
           stop_if: f.stopIf !== undefined ? parseStopIf(f.stopIf) : sessionStopIf,
           mode: f.mode ?? (state.read_only ? "read_only" : "normal"),
         });

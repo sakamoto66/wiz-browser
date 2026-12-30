@@ -10,6 +10,13 @@ export function recordWarning(plan: Plan, key: string, verdict: CheckVerdict, me
   };
 }
 
+export function clearWarning(plan: Plan, key: string): void {
+  if (!plan.checkpoint_warnings || !(key in plan.checkpoint_warnings)) return;
+  const { [key]: _removed, ...rest } = plan.checkpoint_warnings;
+  if (Object.keys(rest).length) plan.checkpoint_warnings = rest;
+  else delete plan.checkpoint_warnings;
+}
+
 /** How a run with unmet `warn` checkpoints ends, or null when there are none. */
 export function warnedEnd(plan: Plan) {
   const warnings = Object.values(plan.checkpoint_warnings ?? {});

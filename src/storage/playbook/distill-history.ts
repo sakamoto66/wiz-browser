@@ -83,6 +83,31 @@ function checkpointSteps(checkpoints: Checkpoint[]): PlaybookStep[] {
   }));
 }
 
+/**
+ * Masked checkpoint conditions name their value as `{label}`. Renames each to the key the fill steps use and declares
+ * it as a param.
+ */
+function declareMaskedParams(specs: PlaybookStep[], params: Record<string, string>, valueLabels: string[]): void {
+  // A label with no ASCII letters or digits has no slug, and `fillParams` cannot substitute the label itself.
+  const keys = new Map(valueLabels.map((label, n) => [label, slugParamKey(label) || `checked_${n + 1}`]));
+  const rename = (text: string): string => {
+    let out = text;
+    for (const [label, key] of keys) {
+      if (!out.includes(`{${label}}`)) continue;
+      out = out.replaceAll(`{${label}}`, `{${key}}`);
+      params[key] ??= `Value for ${label}`;
+    }
+    for (const [, key] of out.matchAll(/\{([A-Za-z_][A-Za-z0-9_-]*)\}/g)) params[key] ??= `Value for ${key}`;
+    return out;
+  };
+  for (const spec of specs) {
+    if (spec.action !== "checkpoint") continue;
+    spec.expect = spec.expect?.map(rename);
+    if (spec.reason) spec.reason = rename(spec.reason);
+    spec.what = rename(spec.what);
+  }
+}
+
 /** Distills a session's executed history into a safe, secret-redacted draft playbook. */
 export function distillFromHistory(options: {
   id: string;
@@ -170,5 +195,6 @@ export function distillFromHistory(options: {
     const key = slugParamKey(label);
     if (key && !(key in params)) params[key] = `Value for ${label}`;
   }
+  declareMaskedParams(stepSpecs, params, options.valueLabels ?? []);
   return buildDraftSpec(id, options, { params, steps, step_specs: stepSpecs });
 }

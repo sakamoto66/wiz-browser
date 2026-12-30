@@ -7,7 +7,7 @@ import type { AgentAdapter, Deps, Job, UsageCounts } from "../batch/types.ts";
 import { type AttemptResult, attemptSummary } from "./attempt.ts";
 import { playbookIdFor } from "./distill.ts";
 import type { TrainOptions } from "./options.ts";
-import { learnRound, type RoundContext } from "./round.ts";
+import { learnRound, type Round, type RoundContext } from "./round.ts";
 
 function sumUsages(items: Array<UsageCounts | null | undefined>): UsageCounts | null {
   const valid = items.filter((u): u is UsageCounts => Boolean(u && Object.keys(u).length > 0));
@@ -60,13 +60,22 @@ export async function trainOneTask(
 
   const round: RoundContext = { job, source, sites, targetId, isSerial, isExclusive, ...ctx };
   const attempts: AttemptResult[] = [];
-  const rounds = [await learnRound(round, attempts, 1)];
+  const rounds: Round[] = [await learnRound(round, attempts, 1)];
   // A Playbook that fails its validation run is learnt again from the start, once: the same one is not retried.
-  if (rounds[0].relearn) rounds.push(await learnRound(round, attempts, 2));
+  let relearnFailure: { error: unknown } | null = null;
+  if (rounds[0].relearn) {
+    try {
+      rounds.push(await learnRound(round, attempts, 2));
+    } catch (error) {
+      // The first round's failed validation is recorded before the error stops the batch.
+      relearnFailure = { error };
+    }
+  }
   const last = rounds[rounds.length - 1];
-  // A second round that never got to a Playbook leaves the first one's reason for saving nothing.
-  const { savedInfo, validated } = last.validated === null && rounds.length > 1 ? rounds[0] : last;
-  const { outcome, factsError, factsLogPath } = last;
+  // A second round that never got to a Playbook leaves the first one's failure and its reason for saving nothing.
+  const { outcome, savedInfo, validated } = last.validated === null ? rounds[0] : last;
+  // A second round that extracted no facts keeps the first one's log and error.
+  const { factsError, factsLogPath } = rounds.findLast((one) => one.factsLogPath) ?? last;
   const facts = [...new Set(rounds.flatMap((one) => one.facts))];
 
   counts[outcome] += 1;
@@ -85,10 +94,16 @@ export async function trainOneTask(
     facts_count: factsCount,
     fact_candidates: facts,
     validated,
-    learn_rounds: rounds.length,
+    learn_rounds: relearnFailure ? 2 : rounds.length,
     oracle_retries: last.retries,
     ...(factsLogPath ? { facts_log: factsLogPath } : {}),
     ...(factsError ? { facts_error: factsError } : {}),
+    ...(relearnFailure
+      ? {
+          relearn_error:
+            relearnFailure.error instanceof Error ? relearnFailure.error.message : String(relearnFailure.error),
+        }
+      : {}),
     usage: sumUsages([
       ...attempts.map((a) => a.row.usage as UsageCounts | null | undefined),
       ...rounds.map((one) => one.factsUsage),
@@ -105,4 +120,5 @@ export async function trainOneTask(
     );
     for (const fact of facts) deps.out(`    - ${fact}`);
   }
+  if (relearnFailure) throw relearnFailure.error;
 }

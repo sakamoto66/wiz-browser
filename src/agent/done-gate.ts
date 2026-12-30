@@ -35,7 +35,7 @@ export async function verifyBeforeFinalize(params: {
   verifyRejections?: number;
 }): Promise<DoneGateOutcome> {
   const { run, state, options, reason, extra } = params;
-  let verifyRejections = params.verifyRejections ?? 0;
+  let verifyRejections = params.verifyRejections ?? state.verifyRejections;
   const pendingHuman = pendingHumanStep(run.plan);
   if (pendingHuman) {
     return { done: pauseForHumanGate(run, pendingHuman, "playbook_human_done_gate"), verifyRejections };
@@ -73,6 +73,7 @@ export async function verifyBeforeFinalize(params: {
           };
         }
         verifyRejections += 1;
+        state.verifyRejections = verifyRejections;
         run.tacticalHints.push(`Cannot finish yet: ${msg}`);
         run.pushNote("verify", "STEPS_INCOMPLETE", msg);
         return { retry: true, verifyRejections };
@@ -83,6 +84,7 @@ export async function verifyBeforeFinalize(params: {
     const final = await runFinalCheckpoints(run, options, verifyRejections);
     if (final.done) return { done: final.done, verifyRejections };
     if (final.retry) {
+      state.verifyRejections = final.rejections;
       run.tacticalHints.push(`Verification rejected premature completion: ${final.retry}`);
       run.pushNote("verify", "CHECKPOINT", final.retry);
       return { retry: true, verifyRejections: final.rejections };
@@ -123,7 +125,7 @@ export async function runDoneGate(params: {
   needsVisual: boolean;
   unseenCanvases: number;
   reason: string;
-  verifyRejections: number;
+  verifyRejections?: number;
 }): Promise<DoneGateOutcome> {
   const { run, state, options, visCtx, needsVisual, unseenCanvases, reason } = params;
   const base = await verifyBeforeFinalize({
@@ -131,7 +133,7 @@ export async function runDoneGate(params: {
     state,
     options,
     reason,
-    verifyRejections: params.verifyRejections,
+    verifyRejections: params.verifyRejections ?? state.verifyRejections,
   });
   const verifyRejections = base.verifyRejections;
   if (base.retry) return base;
@@ -169,11 +171,12 @@ export async function runReplanWithGate(params: {
   visCtx: AuxVisualCtx;
   pageUrl: string;
   step: number;
-  verifyRejections: number;
+  verifyRejections?: number;
 }): Promise<DoneGateOutcome> {
   const { run, state, options, replanState, visCtx, pageUrl, step } = params;
+  const rejections = params.verifyRejections ?? state.verifyRejections;
   const rep = await runAuxReplanStep(run, state, replanState, visCtx, pageUrl, step, state.noEffectCount);
-  if (rep.done) return { done: rep.done, beforePage: rep.beforePage, verifyRejections: params.verifyRejections };
+  if (rep.done) return { done: rep.done, beforePage: rep.beforePage, verifyRejections: rejections };
   if (rep.candidateDone) {
     const gated = await verifyBeforeFinalize({
       run,
@@ -181,11 +184,11 @@ export async function runReplanWithGate(params: {
       options,
       reason: rep.candidateDone.reason,
       extra: rep.candidateDone.extra,
-      verifyRejections: params.verifyRejections,
+      verifyRejections: rejections,
     });
     return { ...gated, beforePage: rep.beforePage };
   }
-  return { retry: rep.retry, beforePage: rep.beforePage, verifyRejections: params.verifyRejections };
+  return { retry: rep.retry, beforePage: rep.beforePage, verifyRejections: rejections };
 }
 
 /** Attempts Vision/Aux-Vision stuck recovery before returning STUCK, gating any completion claim. */

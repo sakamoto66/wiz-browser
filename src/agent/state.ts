@@ -48,8 +48,10 @@ export class AgentState {
   reviewsScanned = false;
   ordersScanned = false;
   listScanDone = false;
-  /** Completions sent back to Jev by a finish outside the done gate. */
-  finishRejections = 0;
+  /** Premature completions sent back to Jev by the done gate or a finish outside it. */
+  verifyRejections = 0;
+  /** Suppresses the goal's `Stop when … is shown` shortcut once final checkpoints reject it. */
+  explicitStopRejected = false;
   drilldownDone = false;
   readonly drilldownCheckedUrls = new Set<string>();
   readonly sortDeferCount = new Map<string, number>();

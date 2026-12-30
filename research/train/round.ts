@@ -167,7 +167,8 @@ export async function learnRound(context: RoundContext, attempts: AttemptResult[
     const check = await run(context, source, attempts.length + 1, trial);
     attempts.push(check);
     // verify() can pass although the Playbook's own checkpoint stops the run: that one is not learnt.
-    if (endedOnUnmetCheckpoint(check.sessions)) validationError = "checkpoint_unmet";
+    const validationLogs = check.sessions ?? source.logs(job, check.home, check.outDir).map((log) => ({ log }));
+    if (endedOnUnmetCheckpoint(validationLogs)) validationError = "checkpoint_unmet";
     round.validated = check.verdict === "ok" && !validationError;
     round.relearn = !round.validated && (check.verdict === "ng" || Boolean(validationError));
   } catch (error) {
