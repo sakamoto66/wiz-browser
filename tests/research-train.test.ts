@@ -4,8 +4,9 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ACPX_VERSION } from "../research/batch/acpx.ts";
+import { SHARED_BROWSER_NAME } from "../research/batch/local/shared-browser.ts";
 import { readBatches, register, startsOf } from "../research/batch/registry.ts";
 import { summarize } from "../research/batch/summary.ts";
 import type { Deps, RunFile } from "../research/batch/types.ts";
@@ -234,26 +235,32 @@ describe("research/train-playbooks.ts", () => {
     ]);
   });
 
-  it("saves nothing when the run given the playbook and candidate facts fails verify()", async () => {
+  it("saves nothing when the run given the playbook and candidate facts fails verify(), without touching playbooksOut during validation", async () => {
     const out = tmpPath();
     const pbOut = tmpPath();
+    const pbFile = join(pbOut, "research", "hotel_filter.toml");
     let attempt = 0;
-    const host = fakeDeps((call) =>
-      call.hasMcp ? { verified: ++attempt === 2, steps: 2 } : { reply: '{"facts": ["Weights are in grams."]}' },
-    );
+    let existedDuringValidation: boolean | null = null;
+    const host = fakeDeps((call) => {
+      if (!call.hasMcp) return { reply: '{"facts": ["Weights are in grams."]}' };
+      attempt += 1;
+      if (attempt === 3) existedDuringValidation = existsSync(pbFile);
+      return { verified: attempt === 2, steps: 2 };
+    });
 
     await trainPlaybooks(
       ["--tasks", "hotel_filter", "--out", out, "--playbooks-out", pbOut, "--model", "m"],
       host.deps,
     );
 
-    expect(existsSync(join(pbOut, "research", "hotel_filter.toml"))).toBe(false);
+    expect(existedDuringValidation).toBe(false);
+    expect(existsSync(pbFile)).toBe(false);
     const [row] = readEvents(join(out, "train-results.jsonl"));
     expect(row).toMatchObject({ outcome: "failed", validated: false, skipped_playbook: "validation_failed" });
     expect(row.fact_candidates).toEqual(["Weights are in grams."]);
   });
 
-  it("restores the previous playbook when the validation run itself throws, and records the error", async () => {
+  it("leaves the previous playbook untouched during and after a throwing validation run, and records the error", async () => {
     const pbOut = tmpPath();
     await trainPlaybooks(
       ["--tasks", "hotel_filter", "--out", tmpPath(), "--playbooks-out", pbOut, "--model", "m"],
@@ -263,10 +270,14 @@ describe("research/train-playbooks.ts", () => {
     const before = readFileSync(pbFile, "utf8");
 
     const out = tmpPath();
-    const host = fakeDeps(() => ({ verified: true, steps: 1 }));
+    const host = fakeDeps(() => ({ verified: true, steps: 2 }));
     const outLine = host.deps.out;
+    let contentDuringValidation: string | null = null;
     host.deps.out = (text: string) => {
-      if (text.includes("(validation)")) throw new Error("validation exploded");
+      if (text.includes("(validation)")) {
+        contentDuringValidation = readFileSync(pbFile, "utf8");
+        throw new Error("validation exploded");
+      }
       outLine(text);
     };
     await trainPlaybooks(
@@ -274,10 +285,79 @@ describe("research/train-playbooks.ts", () => {
       host.deps,
     );
 
+    expect(contentDuringValidation).toBe(before);
     expect(readFileSync(pbFile, "utf8")).toBe(before);
     const [row] = readEvents(join(out, "train-results.jsonl"));
     expect(row).toMatchObject({ outcome: "failed", validated: false, skipped_playbook: "validation_failed" });
     expect(row.validation_error).toContain("validation exploded");
+  });
+
+  it("rejects --shared-browser when WIZ_BROWSER_ENGINE is set, and otherwise shares one browser across all attempts", async () => {
+    vi.stubEnv("WIZ_BROWSER_ENGINE", "chrome");
+    try {
+      const blocked = fakeDeps(() => ({ verified: true, steps: 1 }));
+      await expect(
+        trainPlaybooks(
+          [
+            "--tasks",
+            "hotel_filter",
+            "--out",
+            tmpPath(),
+            "--playbooks-out",
+            tmpPath(),
+            "--shared-browser",
+            "--model",
+            "m",
+          ],
+          blocked.deps,
+        ),
+      ).rejects.toThrow(/--shared-browser cannot be combined with WIZ_BROWSER_ENGINE=chrome/);
+      expect(blocked.calls).toHaveLength(0);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+
+    const out = tmpPath();
+    const pbOut = tmpPath();
+    let started = 0;
+    let stopped = 0;
+    let attempt = 0;
+    const seenConfigs: string[] = [];
+    const base = fakeDeps((call) => {
+      if (!call.hasMcp) return { reply: '{"facts": []}' };
+      seenConfigs.push(readFileSync(join(call.env.WIZ_BROWSER_HOME, "browsers.json"), "utf8"));
+      attempt += 1;
+      return { verified: attempt >= 2, steps: 1 };
+    });
+    const deps: Deps = {
+      ...base.deps,
+      startSharedBrowser: async () => {
+        started += 1;
+        return {
+          url: "http://127.0.0.1:41234",
+          stop: async () => {
+            stopped += 1;
+          },
+        };
+      },
+    };
+
+    await trainPlaybooks(
+      ["--tasks", "hotel_filter", "--out", out, "--playbooks-out", pbOut, "--shared-browser", "--model", "m"],
+      deps,
+    );
+
+    expect(started).toBe(1);
+    expect(stopped).toBe(1);
+    expect(seenConfigs).toHaveLength(3);
+    for (const cfg of seenConfigs) {
+      expect(JSON.parse(cfg)).toMatchObject({
+        default: SHARED_BROWSER_NAME,
+        browsers: { [SHARED_BROWSER_NAME]: { url: "http://127.0.0.1:41234" } },
+      });
+    }
+    const recorded = readBatches(deps.registry()).find((b) => b.out === out);
+    expect(recorded?.browser).toBe(SHARED_BROWSER_NAME);
   });
 
   it("skips Stage 2 facts extraction when --facts off is passed", async () => {

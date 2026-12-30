@@ -12,6 +12,7 @@ import {
   formatScaleEvent,
   readMemorySnapshot,
 } from "../batch/local/auto-parallel.ts";
+import { SHARED_BROWSER_NAME } from "../batch/local/shared-browser.ts";
 import { checkOut, type Registration, register } from "../batch/registry.ts";
 import { jsonLines } from "../batch/shared.ts";
 import { sourceFor, TASK_SOURCES } from "../batch/tasks/index.ts";
@@ -119,7 +120,7 @@ export async function trainPlaybooks(argv: string[], deps: Deps = defaults): Pro
     return;
   }
 
-  const browser = resolveEngine({});
+  const browser = options.sharedBrowser ? SHARED_BROWSER_NAME : resolveEngine({});
   const registration = register(
     deps.registry(),
     {

@@ -9,10 +9,10 @@ import { guardScript, plainIsolation, quote, RULES } from "../shared.ts";
  * Antigravity reads `<working directory>/.agents/hooks.json`; its PreToolUse hook runs from that folder and may deny a
  * call. `agy acp` takes no `--settings`, so its `permissions.deny` cannot be given here.
  */
-function guardFiles(guard: TaskGuard): RunFile[] {
+function guardFiles(dir: string, guard: TaskGuard): RunFile[] {
   const command = `${quote(process.execPath)} ${quote(guardScript("agy"))} ${quote(join("..", RULES))}`;
   return [
-    { path: RULES, text: JSON.stringify(denyRules(guard)) },
+    { path: RULES, text: JSON.stringify(denyRules(guard, dir)) },
     {
       path: ".agents/hooks.json",
       text: JSON.stringify({
@@ -39,7 +39,7 @@ export const agy: AgentAdapter = {
     pinned: false,
     host: deps.hostVersion("agy"),
   }),
-  runFiles: (_dir, guard) => (guard ? guardFiles(guard) : []),
+  runFiles: (dir, guard) => (guard ? guardFiles(dir, guard) : []),
   keepEnv: ["ANTIGRAVITY_APP_DATA_DIR"],
   detect: {
     env: (env) => Boolean(env.ANTIGRAVITY_SOURCE_METADATA),

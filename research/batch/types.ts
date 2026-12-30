@@ -32,10 +32,12 @@ export interface TaskGuard {
   files: string[];
   /** Folders whose contents the path tools must not read. */
   folders: string[];
+  /** Folders inside the run's working directory whose contents neither path tools nor shell commands may read. */
+  runFolders?: string[];
   /** Folders bash may name even though the path tools may not read them, such as the run's own out. */
   commandFolders: string[];
-  /** The same command-line patterns in the forms the hosts match. */
-  commands: { regex: string; glob: string }[];
+  /** The same command-line patterns in the forms the hosts match (`commandOnly` skips non-shell path checks). */
+  commands: { regex: string; glob: string; commandOnly?: boolean }[];
 }
 
 /** One task session of a run: its log, and what its run_end says (null without one). */

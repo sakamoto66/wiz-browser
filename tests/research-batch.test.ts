@@ -626,8 +626,9 @@ describe("research/batch.ts", () => {
     expect(env.CLAUDE_CODE_DISABLE_AUTO_MEMORY).toBe("1");
     // The guard's deny rules land in permissions.deny; the workspace deny is merged into the written settings.
     expect(permissions.deny).toContain(`Read(/${resolve("tasks")}/**)`);
-    expect(permissions.deny).toContain("Bash(*tasks/fixtures/*.html*)");
-    expect(permissions.deny).toContain("Bash(*tasks/*.ts*)");
+    expect(permissions.deny).toContain(`Read(/${resolve("research")}/**)`);
+    expect(permissions.deny).toContain("Bash(*tasks/*)");
+    expect(permissions.deny).toContain("Bash(*research/*)");
     const shared = {
       claudeMdExcludes: [join(homedir(), ".claude", "**")],
       skillOverrides: { "auto-mode-setup": "off" },
@@ -1295,19 +1296,26 @@ describe("research/batch.ts", () => {
           const { call, row } = await started(agent);
           expect(Object.keys(call.files)).toContain(".wiz-browser-guard/rules.json");
           expect(Object.keys(call.files)).toContain(".wiz-browser-mcp.json");
-          expect(
-            JSON.parse(call.files[".wiz-browser-guard/rules.json"]).patterns.some((p: string) =>
-              p.includes("tasks/fixtures"),
-            ),
-          ).toBe(true);
+          const rules = JSON.parse(call.files[".wiz-browser-guard/rules.json"]);
+          expect(rules.paths).toContain(resolve("tasks"));
+          expect(rules.paths).toContain(resolve("research"));
+          expect(rules.paths).toContain(resolve(call.cwd, "tasks"));
+          expect(rules.paths).toContain(resolve(call.cwd, "research"));
+          expect(rules.patterns).toEqual([]);
+          expect(rules.commandPatterns.some((p: string) => p.includes("tasks"))).toBe(true);
+          expect(rules.commandPatterns.some((p: string) => p.includes("research"))).toBe(true);
           expect(row.isolation.applied.guard).toBeDefined();
           expect(row.isolation.not_applied).not.toHaveProperty("guard");
           if (agent === "pi") expect(call.env.PI_ACP_PI_COMMAND).toBeDefined();
         }
         const oc = await started("opencode");
         const ocConfig = JSON.parse(oc.call.files["opencode.json"]);
-        expect(ocConfig.permission.read["*tasks/*.ts"]).toBe("deny");
-        expect(ocConfig.permission.bash["*tasks/fixtures/*.html*"]).toBe("deny");
+        expect(ocConfig.permission.read["tasks/**"]).toBe("deny");
+        expect(ocConfig.permission.read["research/**"]).toBe("deny");
+        expect(ocConfig.permission.read[`${resolve(oc.call.cwd, "tasks")}/**`]).toBe("deny");
+        expect(ocConfig.permission.read[`${resolve(oc.call.cwd, "research")}/**`]).toBe("deny");
+        expect(ocConfig.permission.bash["*tasks/*"]).toBe("deny");
+        expect(ocConfig.permission.bash["*research/*"]).toBe("deny");
         expect(ocConfig.mcp.servers["wiz-browser"]).toEqual({
           type: "local",
           command: [join(oc.call.cwd, "bin", "wiz-browser"), "mcp"],

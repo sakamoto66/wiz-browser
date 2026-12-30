@@ -1,9 +1,10 @@
 /** Per-task training runner: Attempt 1, oracle retries, Stage 2 facts extraction, and Playbook distillation. */
 
 import { randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { writeFileAtomic } from "../../src/core/fs.ts";
 import { serializePlaybook } from "../../src/storage/playbook/serialize.ts";
 import { totalUsage } from "../batch/acpx.ts";
 import { cleanCommit } from "../batch/commit.ts";
@@ -13,7 +14,7 @@ import { trySessions } from "../batch/sessions.ts";
 import { sourceFor } from "../batch/tasks/index.ts";
 import type { AgentAdapter, Deps, Job, Json, TaskSource, UsageCounts } from "../batch/types.ts";
 import {
-  distillAndSavePlaybook,
+  distillPlaybook,
   type ManifestEntry,
   peekDistilledSteps,
   playbookIdFor,
@@ -242,9 +243,7 @@ export async function trainOneTask(
   if (winner) {
     const successLog = selectSuccessLog(winner.row, winner.sessions, source.logs(job, winner.home, winner.outDir));
     const taskEnv = source.env(job, { model: options.model, full: options.full, out: winner.outDir });
-    const target = join(options.playbooksOut, `${targetId}.toml`);
-    const previous = existsSync(target) ? readFileSync(target, "utf8") : null;
-    const distilled = distillAndSavePlaybook({
+    const distilled = distillPlaybook({
       job,
       sites,
       logPath: successLog,
@@ -255,6 +254,7 @@ export async function trainOneTask(
     let validationError: string | undefined;
     if (distilled.saved) {
       // Learnt only if a run that is given the playbook and the candidate facts, but no answer, passes verify().
+      // Do not write to options.playbooksOut until validation passes so interrupts can never leave unvalidated files.
       const trial = mkdtempSync(join(tmpdir(), "wiz-browser-validate-"));
       try {
         const file = join(trial, distilled.relPath);
@@ -278,16 +278,17 @@ export async function trainOneTask(
         lastAttempt = check;
         validated = check.verdict === "ok";
       } catch (error) {
-        // A validation run that fails to start must not leave the unvalidated playbook behind or stop the batch.
+        // A validation run that fails to start must not leave an unvalidated playbook behind or stop the batch.
         validated = false;
         validationError = error instanceof Error ? error.message : String(error);
       } finally {
         rmSync(trial, { recursive: true, force: true });
       }
-      if (!validated) {
+      if (validated) {
+        mkdirSync(dirname(distilled.fullPath), { recursive: true });
+        writeFileAtomic(distilled.fullPath, distilled.toml);
+      } else {
         outcome = "failed";
-        if (previous === null) rmSync(distilled.fullPath, { force: true });
-        else writeFileSync(distilled.fullPath, previous);
       }
     }
     if (distilled.saved && validated) {

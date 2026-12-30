@@ -183,7 +183,8 @@ export type DistillSaveResult =
       relPath: string;
       fullPath: string;
       sha256: string;
-      /** The facts in the saved Playbook: only those a person had already put there. */
+      toml: string;
+      /** The facts in the Playbook: only those a person had already put there. */
       facts: string[];
       summary: DistillSummary;
       spec: PlaybookSpec;
@@ -196,12 +197,7 @@ export type DistillSaveResult =
       summary?: DistillSummary;
     };
 
-/**
- * Distills a verified run log into an approved portable Playbook and writes it under `playbooksOut`. Training never
- * adds facts: a run passing `verify()` says nothing about a sentence written about it, so a person approves each one.
- * The facts already in the Playbook (approved that way) are kept.
- */
-export function distillAndSavePlaybook(options: {
+export interface DistillPlaybookOptions {
   job: Job;
   sites?: string[];
   logPath: string | null;
@@ -211,7 +207,14 @@ export function distillAndSavePlaybook(options: {
   webarenaConfig?: WebArenaConfig | null;
   webarenaConfigPath?: string | null;
   root?: string;
-}): DistillSaveResult {
+}
+
+/**
+ * Distills a verified run log into an approved portable Playbook spec and TOML without writing to disk. Training never
+ * adds facts: a run passing `verify()` says nothing about a sentence written about it, so a person approves each one.
+ * The facts already in the Playbook at `playbooksOut` (approved that way) are kept.
+ */
+export function distillPlaybook(options: DistillPlaybookOptions): DistillSaveResult {
   const id = playbookIdFor(options.job, options.sites);
   if (!options.logPath || !existsSync(options.logPath)) {
     return { saved: false, id, skippedReason: "no_log" };
@@ -271,18 +274,27 @@ export function distillAndSavePlaybook(options: {
     };
   }
   const toml = serializePlaybook(spec);
-  mkdirSync(dirname(fullPath), { recursive: true });
-  writeFileAtomic(fullPath, toml);
   return {
     saved: true,
     id,
     relPath,
     fullPath,
     sha256: sha256Hex(toml),
+    toml,
     facts,
     summary: distilled.summary,
     spec,
   };
+}
+
+/** Distills a verified run log into an approved portable Playbook and writes it atomically under `playbooksOut`. */
+export function distillAndSavePlaybook(options: DistillPlaybookOptions): DistillSaveResult {
+  const result = distillPlaybook(options);
+  if (result.saved) {
+    mkdirSync(dirname(result.fullPath), { recursive: true });
+    writeFileAtomic(result.fullPath, result.toml);
+  }
+  return result;
 }
 
 /** Merges new training outcomes into `playbooksOut/manifest.json` while keeping `counts` consistent with `playbooks`. */

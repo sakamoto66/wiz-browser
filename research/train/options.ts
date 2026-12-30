@@ -53,6 +53,10 @@ export function readTrainOptions(argv: string[], deps: Deps) {
   const askedMax =
     values["max-parallel"] === undefined ? Math.max(MAX_RUNNING, physicalCores()) : parsePosInt(values["max-parallel"]);
   if (!Number.isInteger(asked) || asked < 1 || !Number.isInteger(askedMax) || askedMax < 1) throw new Error(USAGE);
+  const sharedBrowser = values["shared-browser"];
+  if (sharedBrowser && process.env.WIZ_BROWSER_ENGINE) {
+    throw new Error(`--shared-browser cannot be combined with WIZ_BROWSER_ENGINE=${process.env.WIZ_BROWSER_ENGINE}`);
+  }
   const autoParallel = !explicitParallel;
   const parallel = autoParallel ? Math.min(asked, askedMax) : asked;
   const maxParallel = autoParallel ? Math.max(parallel, askedMax) : parallel;
@@ -66,7 +70,7 @@ export function readTrainOptions(argv: string[], deps: Deps) {
     playbooksOut: resolve(values["playbooks-out"] ?? DEFAULT_PLAYBOOKS_DIR),
     maxOracleRetries,
     factsEnabled: values.facts === "on",
-    sharedBrowser: values["shared-browser"],
+    sharedBrowser,
     parallel,
     maxParallel,
     autoParallel,

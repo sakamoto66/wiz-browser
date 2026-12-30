@@ -81,7 +81,7 @@ function piSessionRecord(sessionId: string | null, env: Record<string, string | 
  * Pi loads an extension named with `-e`, and pi-acp starts the pi that PI_ACP_PI_COMMAND names with its own arguments.
  * That command is a script of the run that adds `-e` and the rules' path.
  */
-function guardFiles(guard: TaskGuard): RunFile[] {
+function guardFiles(dir: string, guard: TaskGuard): RunFile[] {
   const script = [
     "#!/bin/sh",
     'here=$(dirname "$0")',
@@ -89,7 +89,7 @@ function guardFiles(guard: TaskGuard): RunFile[] {
     "",
   ].join("\n");
   return [
-    { path: RULES, text: JSON.stringify(denyRules(guard)) },
+    { path: RULES, text: JSON.stringify(denyRules(guard, dir)) },
     { path: PI_COMMAND, text: script, executable: true },
   ];
 }
@@ -105,7 +105,7 @@ export const pi: AgentAdapter = {
   mcp: "acpx",
   profile: () => "full",
   launch: () => ({ args: ["pi"], adapter: "pi-acp@^0.0.33 (acpx's, unpinned)", pinned: false, host: null }),
-  runFiles: (_dir, guard) => (guard ? guardFiles(guard) : []),
+  runFiles: (dir, guard) => (guard ? guardFiles(dir, guard) : []),
   guardEnv: (dir) => ({ PI_ACP_PI_COMMAND: join(dir, PI_COMMAND) }),
   keepEnv: ["PI_CODING_AGENT_DIR"],
   detect: {

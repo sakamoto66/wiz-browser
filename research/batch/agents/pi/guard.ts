@@ -26,7 +26,7 @@ export default function (pi: PiApi) {
   }
   pi.on("tool_call", (event) => {
     try {
-      if (rules && !blocked(rules, event.input, process.cwd())) return undefined;
+      if (rules && !blocked(rules, event.input, process.cwd(), event.toolName)) return undefined;
       return { block: true, reason: rules ? REASON : failure };
     } catch (error) {
       return { block: true, reason: `The guard could not run: ${error instanceof Error ? error.message : error}` };

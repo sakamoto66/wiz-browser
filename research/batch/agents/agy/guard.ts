@@ -12,7 +12,7 @@ function decide(): Record<string, string> {
     const rules = JSON.parse(readFileSync(process.argv[2], "utf8")) as DenyRules;
     const call = JSON.parse(readFileSync(0, "utf8"));
     // An empty answer would deny the call. "ask" leaves a call that is not denied to agy's own permissions.
-    return blocked(rules, call.toolCall?.args, call.cwd ?? process.cwd())
+    return blocked(rules, call.toolCall?.args, call.cwd ?? process.cwd(), call.toolCall?.name)
       ? { decision: "deny", reason: REASON }
       : { decision: "ask" };
   } catch (error) {

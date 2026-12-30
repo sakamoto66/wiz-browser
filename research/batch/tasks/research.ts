@@ -59,19 +59,17 @@ export const researchSource: TaskSource = {
   env: (job) => ({ WIZ_BROWSER_TASK: job.task, WIZ_BROWSER_MEMORY_SITE: "research-fixtures" }),
   // verify() must stay independent: the host is not to read the tasks or the pages' sources. The workspace deny
   // below is read only by hosts with settings (Claude), so the same names are given again as a guard that every
-  // host enforces its own way. The patterns name task and research sources by path; a fixture page reached over
-  // HTTP as a browser start URL is a browser input, not a file read, and stays allowed.
+  // host enforces its own way. `folders` and `runFolders` block path tools on both the checkout and the run's copy,
+  // while `commandOnly` patterns block any shell command naming tasks/ or research/ without rejecting HTTP start URLs
+  // passed to `browser_do` or playbook IDs passed to `browser_playbook`.
   guard: () => ({
     files: [],
     folders: [resolve("tasks"), resolve("research")],
-    commandFolders: [],
+    runFolders: ["tasks", "research"],
+    commandFolders: [resolve("tasks"), resolve("research")],
     commands: [
-      { regex: "(^|[\\s/'\"])tasks/[^/]+\\.ts", glob: "tasks/*.ts" },
-      { regex: "(^|[\\s/'\"])research/[^\\s'\"]+\\.ts", glob: "research/*.ts" },
-      {
-        regex: "(curl|wget|cat|head|tail|less|more)[^\\n]*tasks/fixtures/[^\\s'\"]+\\.html",
-        glob: "tasks/fixtures/*.html",
-      },
+      { regex: "(^|[\\s/'\"=<>])tasks(/|$|[\\s'\"&;|<>])", glob: "tasks/", commandOnly: true },
+      { regex: "(^|[\\s/'\"=<>])research(/|$|[\\s'\"&;|<>])", glob: "research/", commandOnly: true },
     ],
   }),
   workspace: () => ({

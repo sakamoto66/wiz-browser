@@ -27,8 +27,8 @@ test("list shows the facts of approved playbooks only", async () => {
   };
   savePlaybook({ ...base, id: "a/approved", title: "A", status: "approved", steps: ["x"] }, "user");
   savePlaybook({ ...base, id: "a/draft", title: "D", status: "draft", steps: ["x"] }, "user");
-  const out = (await executePlaybook({ action: "list" })) as { playbooks: { id: string; facts?: string[] }[] };
-  const facts = Object.fromEntries(out.playbooks.map((p) => [p.id, p.facts]));
+  const out = await executePlaybook({ action: "list" });
+  const facts = Object.fromEntries((out.playbooks ?? []).map((p) => [p.id, p.facts]));
   expect(facts["a/approved"]).toEqual(["Weights are in grams."]);
   expect(facts["a/draft"]).toBeUndefined();
 });
