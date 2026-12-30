@@ -2,6 +2,7 @@
 
 import type { Recorder } from "../core/metrics.ts";
 import { type Action, type Page, type Plan, type Policy, StalePage } from "../core/types.ts";
+import { verifyCommitWithJev } from "./action-risk.ts";
 import { decideWithArbiter } from "./arbiter.ts";
 import { Attempt, needsValue, pauseForHumanGate, routeZonesIfLarge, throwIfAborted } from "./attempt.ts";
 import { detectVisualIntent } from "./auto-visual.ts";
@@ -318,6 +319,10 @@ export async function runAgent(
       const guarded = valueGuard.checkClick(run, attemptedChoice.action);
       if (guarded === "refused") continue;
       if (guarded) return guarded;
+      if (decision.needsCommitCheck && chosenCandidate) {
+        const chk = await verifyCommitWithJev(run, chosenCandidate, step, decision.score, decision.competingCommits);
+        if (!chk.approved && chk.escalate) return chk.escalate;
+      }
       const sig = chosenCandidate ? chosenCandidate.sig : actionSig(attemptedChoice.action);
       const res = await pressAsAsked(run, state, budget, attemptedChoice, sig, execStep);
       if (res.refusedResult) return res.refusedResult;

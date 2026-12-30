@@ -174,6 +174,9 @@ export interface ArbiterDecision {
   text?: string | null;
   reason: string;
   rankedPreview?: { key: string; score: number }[];
+  riskTier?: 0 | 1 | 2;
+  needsCommitCheck?: boolean;
+  competingCommits?: string[];
 }
 
 export interface FastPathResult {

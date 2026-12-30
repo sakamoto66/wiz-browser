@@ -5,6 +5,13 @@
  */
 
 import type { ActionCandidate, ArbiterDecision, Page, PerceptionResult, Plan, StepFacts } from "../core/types.ts";
+import {
+  COMMIT_AUTO_SCORE,
+  COMMIT_MARGIN_MIN,
+  classifyActionRisk,
+  type RiskTier,
+  tierScoreFloor,
+} from "./action-risk.ts";
 import { allPlanValuesConsumedElsewhere, lookupCachedValue, resolveFillText } from "./fill-resolve.ts";
 import { otherItem, unrequestedChange } from "./goal-intent.ts";
 import { REPEATED_CLICK } from "./outcomes.ts";
@@ -185,30 +192,35 @@ export function decideWithArbiter(
   const actionPool = options.allActions ?? candidates.map((c) => c.raw);
   const hasEmptyFill = actionPool.some((a) => a.kind === "fill" && !String(a.value ?? "").trim());
   const ranked = candidates
-    .map((candidate) => ({
-      candidate,
-      score: adjustedScore(
+    .map((candidate) => {
+      const tier: RiskTier = classifyActionRisk(candidate.raw);
+      return {
         candidate,
-        perception,
-        facts,
-        state,
-        options,
-        searchPending,
-        hasEmptyFill,
-        plan,
-        actionPool,
-        hasNumericMismatch,
-      ),
-    }))
+        tier,
+        score: adjustedScore(
+          candidate,
+          perception,
+          facts,
+          state,
+          options,
+          searchPending,
+          hasEmptyFill,
+          plan,
+          actionPool,
+          hasNumericMismatch,
+        ),
+      };
+    })
     .sort((a, b) => b.score - a.score);
 
-  const best = ranked[0];
-  const second = ranked[1];
+  const viable = ranked.filter((r) => r.score >= tierScoreFloor(r.tier));
+  const best = viable[0] ?? ranked[0];
+  const second = viable[0] ? viable[1] : ranked[1];
   const margin = best ? Number((best.score - (second?.score ?? 0)).toFixed(3)) : 0;
   const rankedPreview = ranked.slice(0, 5).map((r) => ({ key: r.candidate.key, score: Number(r.score.toFixed(2)) }));
 
   const repeatVetoed =
-    (!best || best.score < 0.5) &&
+    !viable.length &&
     candidates.some(
       (c) =>
         String(c.raw.kind ?? "") === "click" &&
@@ -220,8 +232,8 @@ export function decideWithArbiter(
   }
 
   if (
-    (facts.unseenCanvases > 0 && (!best || best.score < 2.2)) ||
-    (options.needsVisual && (!best || best.score < 1.8))
+    (facts.unseenCanvases > 0 && (!viable[0] || viable[0].score < 2.2)) ||
+    (options.needsVisual && (!viable[0] || viable[0].score < 1.8))
   ) {
     return {
       kind: "vision_fallback",
@@ -232,33 +244,41 @@ export function decideWithArbiter(
       rankedPreview,
     };
   }
-  if (!best || best.score < 0.5) {
+  const chosen = viable[0];
+  if (!chosen) {
     const kind = facts.activeDialog || perception.hasBlocker >= 0.6 ? "decline" : "stuck";
-    const reason = kind === "decline" ? "blocking dialog with no viable action" : "no viable action above score floor";
+    const reason =
+      kind === "decline"
+        ? "blocking dialog with no viable action"
+        : best && best.tier === 2 && best.score >= 0.5
+          ? `mutating action "${String(best.candidate.raw.label ?? best.candidate.key)}" below commit floor (${best.score.toFixed(2)} < ${tierScoreFloor(2)})`
+          : "no viable action above score floor";
     return { kind, score: best?.score ?? 0, margin, reason, rankedPreview };
   }
 
-  const bestKind = String(best.candidate.raw.kind ?? "");
+  const bestKind = String(chosen.candidate.raw.kind ?? "");
   if (bestKind === "fill") {
-    const text = resolveFillText(perception, best.candidate, state.valueCache, plan, pageUrl, actionPool);
+    const text = resolveFillText(perception, chosen.candidate, state.valueCache, plan, pageUrl, actionPool);
     return text === null
       ? {
           kind: "needs_value",
-          candidate: best.candidate,
-          score: best.score,
+          candidate: chosen.candidate,
+          score: chosen.score,
           margin,
           text: null,
           reason: "fill candidate lacks resolved value",
           rankedPreview,
+          riskTier: chosen.tier,
         }
       : {
           kind: "act",
-          candidate: best.candidate,
-          score: best.score,
+          candidate: chosen.candidate,
+          score: chosen.score,
           margin,
           text,
           reason: "top scored fill candidate",
           rankedPreview,
+          riskTier: chosen.tier,
         };
   }
   if (bestKind === "upload") {
@@ -266,30 +286,49 @@ export function decideWithArbiter(
     return !file
       ? {
           kind: "needs_value",
-          candidate: best.candidate,
-          score: best.score,
+          candidate: chosen.candidate,
+          score: chosen.score,
           margin,
           text: null,
           reason: "upload candidate lacks resolved file",
           rankedPreview,
+          riskTier: chosen.tier,
         }
       : {
           kind: "act",
-          candidate: best.candidate,
-          score: best.score,
+          candidate: chosen.candidate,
+          score: chosen.score,
           margin,
           text: file,
           reason: "top scored upload candidate",
           rankedPreview,
+          riskTier: chosen.tier,
         };
   }
+
+  const competingCommits =
+    chosen.tier === 2
+      ? ranked
+          .filter(
+            (r) =>
+              r.tier === 2 &&
+              r.candidate.sig !== chosen.candidate.sig &&
+              r.score >= tierScoreFloor(2) &&
+              chosen.score - r.score < COMMIT_MARGIN_MIN,
+          )
+          .map((r) => String(r.candidate.raw.label ?? r.candidate.key))
+      : [];
+  const needsCommitCheck = chosen.tier === 2 && (chosen.score < COMMIT_AUTO_SCORE || competingCommits.length > 0);
   return {
     kind: "act",
-    candidate: best.candidate,
-    score: best.score,
+    candidate: chosen.candidate,
+    score: chosen.score,
     margin,
     text: null,
     reason: "top scored candidate",
     rankedPreview,
+    riskTier: chosen.tier,
+    ...(needsCommitCheck ? { needsCommitCheck: true } : {}),
+    ...(competingCommits.length ? { competingCommits } : {}),
   };
 }
