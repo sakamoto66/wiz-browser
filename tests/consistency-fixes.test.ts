@@ -299,6 +299,9 @@ test("doctor sees an unset variable in every field that is expanded", () => {
   });
   const browsers = {
     localurl: { type: "local", command: "sh", url: `http://127.0.0.1:9/${UNSET}` },
+    headless: { type: "local", command: "sh", headless: { args: [UNSET] } },
+    stop: { type: "local", command: "sh", stop: { command: "sh", args: [UNSET] } },
+    based: { type: "local", ref: "chrome", profile: { args: [UNSET] } },
     tmpdir: { type: "remote", url: "http://127.0.0.1:9/", remote_tmp_dir: UNSET },
     created: session({ headers: { "X-Key": UNSET } }, {}),
     deleted: session({}, { headers: { "X-Key": UNSET } }),
