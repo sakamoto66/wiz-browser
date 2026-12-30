@@ -151,7 +151,7 @@ CLI のコマンドは2つです。ブラウザの操作はすべて MCP ツー�
 | `type` | 内容 |
 | --- | --- |
 | `run_start` | ゴール、マスク済み開始 URL、タスク名、Playbook、安全モード |
-| `host_input` / `host_reply` | `browser_do` の呼び出しごとにホストが渡した指示（`playbook`、値・引数・ファイルのラベル、`checkpoints`、`note`、`human_done`、`restart`）と、呼び出しの終わり方（`outcome`、`detail`、`actions`）。2文字以上の値が文中にあれば `{ラベル}` に置き換える |
+| `host_input` / `host_reply` | `browser_do` の呼び出しごとにホストが渡した指示（ページを開いたときの `url`、`playbook`、値・引数・ファイルのラベル、`checkpoints`、`allow_controls`、`note`、`human_done`、`restart`）と、呼び出しの終わり方（`outcome`、`detail`、`actions`）。2文字以上の値が文中にあれば `{ラベル}` に置き換える |
 | `page` | 開始時および画面変化後の領域サマリ（件数のみ、本文なし） |
 | `call` | Jev 呼び出しごとのトークン数とレイテンシ（`provider`: `"typesafe"`） |
 | `step` / `step_result` | 実行操作、領域、入力値のラベルと `text_chars`（入力本文なし）、`decided_by`、確信度、`page_changed` |

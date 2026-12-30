@@ -44,6 +44,18 @@ describe("host instructions in the run log", () => {
     expect(events[0]).toMatchObject({ note: "done in 2016: {size}GB, {box}" });
   });
 
+  it("logs the page the call opened, without its query values, and the buttons it allowed", () => {
+    const { events, recorder } = fakeRecorder();
+
+    recordHostInput(recorder, 1, { allow_controls: ["Show more"] }, [], "https://app.test/list?token=abc");
+    recordHostInput(recorder, 1, {}, []);
+
+    expect(events[0]).toMatchObject({ allow_controls: ["Show more"] });
+    expect(String(events[0].url)).toMatch(/^https:\/\/app\.test\/list\?token=/);
+    expect(String(events[0].url)).not.toContain("abc");
+    expect(events[1].url).toBeUndefined();
+  });
+
   it("logs why the call stopped", () => {
     const { events, recorder } = fakeRecorder();
     const result = { outcome: "stuck", detail: 'item "x" was chosen 3 times', actions: 2 } as unknown as AgentResult;
