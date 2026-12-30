@@ -213,7 +213,9 @@ describe("research/train-playbooks.ts", () => {
     expect(pb?.status).toBe("approved");
     expect(pb?.facts).toEqual([]);
     // The title is the task's goal, not the goal the host wrote after it was told the answer.
-    expect(pb?.title).toBe("forma/hotel_filter"); // the GOAL is over the title limit
+    expect(pb?.title).toBe(
+      "Search for Lisbon, set the category to Design and turn on Free cancellation, then open Casa Flora from the filtered results. Stop on that page.",
+    );
     const [row] = readEvents(join(out, "train-results.jsonl"));
     expect(row.outcome).toBe("oracle_ok");
     expect(row.facts_count).toBe(0);
@@ -827,6 +829,25 @@ describe("train helpers", () => {
     expect(endedOnUnmetCheckpoint([{ log: unmet }])).toBe(false);
     write(unmet, { ...reply, detail: "checkpoint failed: text:Casa Flora" });
     expect(endedOnUnmetCheckpoint([{ log: unmet }])).toBe(true);
+  });
+
+  it("keeps a long goal as the title, since a run given no goal uses it", () => {
+    const dir = tmpPath();
+    const log = join(dir, "long.jsonl");
+    write(
+      log,
+      { type: "run_start", goal: "host goal", url: "http://127.0.0.1:54321/tasks/fixtures/hotel.html" },
+      { type: "step", step: 1, attempt: 1, kind: "click", action: "Find stays", page_changed: true },
+    );
+    const goal = `On the Catalog page, add one item with its button. ${"Add nothing else. ".repeat(10)}`.trim();
+    const saved = distillPlaybook({
+      job: { spec: "hotel_filter", task: "hotel_filter", kind: "research", data: {} },
+      sites: ["forma"],
+      logPath: log,
+      playbooksOut: dir,
+      goal,
+    });
+    expect(saved.saved && saved.spec.title).toBe(goal);
   });
 
   it("normalizes local fixture URLs, preserves external URLs, and replaces WebArena origins (including #hash and localhost/127.0.0.1)", () => {
