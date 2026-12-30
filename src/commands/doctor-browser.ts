@@ -51,8 +51,8 @@ function problem(def: BrowserDef): string | null {
       filled([def.url, def.remote_tmp_dir, create?.url, end?.url]);
       return null;
     }
-    const asked = def.ref ? [] : [...(def.profile?.args ?? []), ...(def.headed?.args ?? [])];
-    filled([def.command, def.url, ...(def.args ?? []), ...asked]);
+    filled([def.command, def.url, def.stop?.command]);
+    for (const part of [def, def.profile, def.headed, def.headless, def.stop]) filled(part?.args ?? []);
     if (!def.command) return null;
     if (def.command === "{headless-shell}") return shellProbe.binary() ? null : "chrome-headless-shell was not found";
     if (def.command === "{windows-chrome}") return chromeProbes.windowsChrome() ? null : "chrome.exe was not found";
