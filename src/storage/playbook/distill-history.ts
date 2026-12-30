@@ -130,6 +130,8 @@ export function distillFromHistory(options: {
   let paramCounter = 1;
   let lastFillLabel: string | null = null;
   let pressed: string | null = null;
+  // The page the steps so far lead to when it was opened by URL. A restart opens the start page, which needs no step.
+  let opened: string | null = stripUrlSecrets(options.startUrl).cleanUrl;
 
   for (const entry of options.history) {
     if (maxAttempt !== null && typeof entry.attempt === "number" && entry.attempt !== maxAttempt) continue;
@@ -140,6 +142,19 @@ export function distillFromHistory(options: {
       continue;
     }
     if (kind === "stop_if" || !kind || SKIP_KINDS.has(kind)) continue;
+    if (kind === "goto") {
+      const { cleanUrl } = stripUrlSecrets(String(entry.url ?? ""));
+      if (cleanUrl && cleanUrl !== opened) {
+        const line = `Navigate to ${cleanUrl}`;
+        steps.push(line);
+        stepSpecs.push({ what: line, actor: "agent", action: "goto", value: cleanUrl });
+      }
+      opened = cleanUrl;
+      lastFillLabel = null;
+      pressed = null;
+      continue;
+    }
+    opened = null;
     const label = cleanLabel(entry.action);
     const press = `${kind}|${label}`;
     if (entry.page_changed === false && NOOP_CHECK_KINDS.has(kind) && press !== pressed) continue;

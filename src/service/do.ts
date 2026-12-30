@@ -125,7 +125,7 @@ async function runAttempt(
 ): Promise<AttemptOutput> {
   const { driver, recorder, signal, captureShots } = attemptDeps;
   try {
-    recordHostInput(recorder, state.plan.attempt ?? 1, input, state.plan.values ?? []);
+    recordHostInput(recorder, state.plan.attempt ?? 1, input, state.plan.values ?? [], targetUrl);
     if (targetUrl) {
       state.page = await driver.observe();
       throwIfOpAborted(signal);

@@ -19,6 +19,8 @@ export interface DistillSummary {
   pages_visited: string[];
   run_status?: string;
   verified?: boolean | null;
+  /** Buttons pressed only because the host allowed them in a read-only run. A read-only playbook refuses them. */
+  allowed_controls_pressed?: string[];
   warnings: string[];
 }
 
@@ -152,6 +154,13 @@ function distillRecordEvents(
   };
 }
 
+/** Button names compared as the read-only rule compares them. */
+const controlKey = (name: unknown): string =>
+  String(name ?? "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+
 function distillRunEvents(
   id: string,
   events: LogEvent[],
@@ -177,6 +186,8 @@ function distillRunEvents(
   const derivedStopIf: StopRule[] = [];
   // The last call's final checkpoints that held. Their conditions are also in its `verify` event.
   let checkpoints: Checkpoint[] = [];
+  const allowedControls = new Set<string>();
+  const allowedPressed: string[] = [];
 
   for (const ev of events) {
     if ((ev.type === "page" || ev.type === "step") && typeof ev.url === "string") {
@@ -185,7 +196,14 @@ function distillRunEvents(
     if (ev.type === "checkpoints" && Array.isArray(ev.passed)) {
       checkpoints = ev.passed as Checkpoint[];
     }
+    if (ev.type === "host_input") {
+      if (typeof ev.url === "string") history.push({ attempt: ev.attempt, kind: "goto", url: ev.url });
+      if (Array.isArray(ev.allow_controls)) for (const name of ev.allow_controls) allowedControls.add(controlKey(name));
+    }
     if (ev.type === "step") {
+      if (runStart?.mode === "read_only" && allowedControls.has(controlKey(ev.action))) {
+        pushUnique(allowedPressed, ev.action);
+      }
       pushUnique(regionsUsed, ev.region, (r) => r.includes("<redacted>"));
       if (typeof ev.value === "string" && ev.value.trim()) valueLabels.push(ev.value.trim());
       history.push({
@@ -225,6 +243,12 @@ function distillRunEvents(
     warnings.push("Run ended with verified=false; review carefully before saving or approving.");
   }
 
+  if (allowedPressed.length) {
+    warnings.push(
+      `A read-only playbook refuses these buttons, which the run was allowed: ${allowedPressed.join(", ")}.`,
+    );
+  }
+
   const mode: PlaybookMode = options.mode ?? (runStart?.mode === "read_only" ? "read_only" : "normal");
   const title = options.title?.trim() || (typeof runStart?.goal === "string" ? runStart.goal.trim() : "") || id;
   const spec = distillFromHistory({
@@ -244,13 +268,14 @@ function distillRunEvents(
     summary: {
       source: "run",
       events_count: events.length,
-      actions_count: history.length,
+      actions_count: history.filter((h) => h.kind !== "goto").length,
       unsupported_count: 0,
       redacted_count: 0,
       regions_used: regionsUsed,
       pages_visited: pagesVisited,
       ...(runStatus ? { run_status: runStatus } : {}),
       ...(verified !== undefined ? { verified } : {}),
+      ...(allowedPressed.length ? { allowed_controls_pressed: allowedPressed } : {}),
       warnings,
     },
   };

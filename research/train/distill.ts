@@ -205,17 +205,27 @@ export function distillPlaybook(options: DistillPlaybookOptions): DistillSaveRes
       error: error instanceof Error ? error.message : String(error),
     };
   }
-  const cleanSteps = portableCheckpoints(distilled.spec.step_specs ?? []);
+  const urlOptions = {
+    webarenaConfig: options.webarenaConfig,
+    webarenaConfigPath: options.webarenaConfigPath,
+    root: options.root,
+  };
+  const cleanSteps = portableCheckpoints(distilled.spec.step_specs ?? []).map((step) => {
+    if (step.action !== "goto" || !step.value) return step;
+    const value = normalizeTrainedStartUrl(options.job.kind, step.value, [], urlOptions).startUrl;
+    return { ...step, what: `Navigate to ${value}`, value };
+  });
   // A scan-only run (no actions, e.g. a collect task) still teaches its passed final checkpoints: they guard
   // completion reporting when the playbook is used. Only a run with nothing to keep is skipped.
   if (cleanSteps.length === 0) {
     return { saved: false, id, skippedReason: "no_steps", summary: distilled.summary };
   }
-  const normalized = normalizeTrainedStartUrl(options.job.kind, distilled.spec.start_url, distilled.spec.domains, {
-    webarenaConfig: options.webarenaConfig,
-    webarenaConfigPath: options.webarenaConfigPath,
-    root: options.root,
-  });
+  const normalized = normalizeTrainedStartUrl(
+    options.job.kind,
+    distilled.spec.start_url,
+    distilled.spec.domains,
+    urlOptions,
+  );
   const relPath = `${id}.toml`;
   const fullPath = join(options.playbooksOut, relPath);
   const facts = existsSync(fullPath)
@@ -225,6 +235,8 @@ export function distillPlaybook(options: DistillPlaybookOptions): DistillSaveRes
     ...distilled.spec,
     title: safePlaybookTitle(id, options.goal),
     status: "approved",
+    // The host chose read_only for its first look, then allowed a button the task needs. Kept, the mode would refuse it.
+    ...(distilled.summary.allowed_controls_pressed?.length ? { mode: "normal" as const } : {}),
     start_url: normalized.startUrl,
     domains: normalized.domains,
     facts,

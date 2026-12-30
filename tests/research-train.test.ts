@@ -992,6 +992,60 @@ describe("train helpers", () => {
     expect(endedOnUnmetCheckpoint([{ log: unmet }])).toBe(true);
   });
 
+  it("keeps a page the host opened by URL as a portable goto step, but not the restart's return to the start page", () => {
+    const dir = tmpPath();
+    const start = "http://127.0.0.1:54321/tasks/fixtures/hotel.html";
+    const next = "http://127.0.0.1:54321/research/sites/rooms.html?token=abc";
+    const press = (attempt: number, action: string) => ({ type: "step", attempt, kind: "click", action });
+    const distill = (name: string, ...events: Record<string, unknown>[]) => {
+      const log = join(dir, name);
+      write(log, { type: "run_start", goal: "g", url: start }, ...events);
+      const saved = distillPlaybook({
+        job: { spec: "hotel_filter", task: "hotel_filter", kind: "research", data: {} },
+        sites: ["forma"],
+        logPath: log,
+        playbooksOut: dir,
+      });
+      return saved.saved ? (saved.spec.step_specs ?? []).map((step) => step.value ?? step.target) : saved.skippedReason;
+    };
+    expect(
+      distill(
+        "opened.jsonl",
+        { type: "host_input", attempt: 1 },
+        { type: "host_input", attempt: 1, url: next },
+        press(1, "Book"),
+      ),
+    ).toEqual(["research/sites/rooms.html", "Book"]);
+    expect(
+      distill("restart.jsonl", press(1, "Wrong"), { type: "host_input", attempt: 2, url: start }, press(2, "Book")),
+    ).toEqual(["Book"]);
+    expect(
+      distill("back.jsonl", press(1, "Open"), { type: "host_input", attempt: 1, url: start }, press(1, "Book")),
+    ).toEqual(["Open", "tasks/fixtures/hotel.html", "Book"]);
+  });
+
+  it("does not keep read_only when the run pressed a button the host had to allow", () => {
+    const dir = tmpPath();
+    const modeOf = (name: string, allow_controls?: string[]) => {
+      const log = join(dir, name);
+      write(
+        log,
+        { type: "run_start", goal: "g", url: "http://127.0.0.1:54321/tasks/fixtures/hotel.html", mode: "read_only" },
+        { type: "host_input", attempt: 1, allow_controls },
+        { type: "step", step: 1, attempt: 1, kind: "click", action: "Choose  Basic", page_changed: true },
+      );
+      const saved = distillPlaybook({
+        job: { spec: "hotel_filter", task: "hotel_filter", kind: "research", data: {} },
+        sites: ["forma"],
+        logPath: log,
+        playbooksOut: dir,
+      });
+      return saved.saved && saved.spec.mode;
+    };
+    expect(modeOf("allowed.jsonl", ["choose basic"])).toBe("normal");
+    expect(modeOf("link.jsonl")).toBe("read_only");
+  });
+
   it("keeps a long goal as the title, since a run given no goal uses it", () => {
     const dir = tmpPath();
     const log = join(dir, "long.jsonl");

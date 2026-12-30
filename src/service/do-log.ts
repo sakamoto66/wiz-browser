@@ -5,7 +5,7 @@
 
 import type { AgentResult } from "../agent/index.ts";
 import { type Mask, masked, masker } from "../core/mask.ts";
-import type { Recorder } from "../core/metrics.ts";
+import { type Recorder, safeUrl } from "../core/metrics.ts";
 import type { Value } from "../core/types.ts";
 import type { DoInput } from "./types.ts";
 
@@ -15,11 +15,19 @@ export function maskFor(input: DoInput, planValues: Value[]): Mask {
   return masker([...given(input.params), ...given(input.values), ...planValues]);
 }
 
-export function recordHostInput(recorder: Recorder, attempt: number, input: DoInput, planValues: Value[]): void {
+/** `openedUrl` is the page this call opened before the loop ran; distilling turns it into a `goto` step. */
+export function recordHostInput(
+  recorder: Recorder,
+  attempt: number,
+  input: DoInput,
+  planValues: Value[],
+  openedUrl: string | null = null,
+): void {
   const mask = maskFor(input, planValues);
   const labels = (record?: Record<string, string>) => (record ? Object.keys(record) : undefined);
   recorder.event("host_input", {
     attempt,
+    url: safeUrl(openedUrl) ?? undefined,
     playbook: input.playbook,
     value_labels: labels(input.values),
     param_names: labels(input.params),
@@ -29,6 +37,7 @@ export function recordHostInput(recorder: Recorder, attempt: number, input: DoIn
       on_fail: c.on_fail,
       reason: masked(c.reason, mask),
     })),
+    allow_controls: input.allow_controls?.length ? input.allow_controls : undefined,
     note: masked(input.note, mask),
     human_done: input.human_done,
     restart: input.restart,
