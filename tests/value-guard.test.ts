@@ -7,9 +7,23 @@ import { Attempt } from "../src/agent/attempt.ts";
 import { buildAllUsableCandidates } from "../src/agent/facts/candidates.ts";
 import { extractDomFacts } from "../src/agent/facts/dom-facts.ts";
 import { stopReason } from "../src/agent/guards.ts";
-import { type Actor, ESCALATE, NEEDS_HUMAN, REPEATED_CLICK, runAgent, STUCK } from "../src/agent/index.ts";
+import {
+  type Actor,
+  ESCALATE,
+  GOAL_REPORTED,
+  NEEDS_HUMAN,
+  NEEDS_VALUE,
+  REPEATED_CLICK,
+  runAgent,
+  STUCK,
+} from "../src/agent/index.ts";
 import { AgentState } from "../src/agent/state.ts";
-import { emptyBodyField, findNumericMismatch, isFinalizingClick } from "../src/agent/value-guard.ts";
+import {
+  emptyBodyField,
+  findNumericMismatch,
+  findUnfilledFormField,
+  isFinalizingClick,
+} from "../src/agent/value-guard.ts";
 import { VisionFallback } from "../src/agent/vision-fallback.ts";
 import { Recorder } from "../src/core/metrics.ts";
 import type { Action, Page, PerceptionResult, Plan, Policy } from "../src/core/types.ts";
@@ -338,6 +352,137 @@ describe("emptyBodyField", () => {
     expect(emptyBodyField(page(""), 'Create a post titled "Meet up", then comment "good"', post as never)).toBeNull();
     expect(emptyBodyField(page(""), goal, { ...post, region: "header/form" } as never)).toBeNull();
     expect(emptyBodyField(page(""), goal, { ...post, label: "Upvote" } as never)).toBeNull();
+  });
+});
+
+describe("Pillar 2: Form-Readiness Contract (direct pivot instead of empty submit)", () => {
+  test("findUnfilledFormField prioritizes unused plan values, quoted body, and required fields", () => {
+    const submit: Action = { kind: "click", node: 10, label: "Create submission", region: "main/form", change: "form" };
+    const title: Action = { kind: "fill", node: 1, label: "Title", region: "main/form", value: "", required: true };
+    const body: Action = { kind: "fill", node: 2, label: "Body", region: "main/form", value: "" };
+    const page: Page = { url: "https://forum.test/submit", actions: [title, body, submit] };
+
+    const fromPlan = findUnfilledFormField(page, "Submit post", [{ label: "Body", value: "Hello" }], submit);
+    expect(fromPlan).toMatchObject({ field: body, suggestedValue: "Hello" });
+
+    const fromQuote = findUnfilledFormField(
+      { url: page.url, actions: [{ ...title, value: "Meet" }, body, submit] },
+      'Create a post with body "See you soon"',
+      [],
+      submit,
+    );
+    expect(fromQuote).toMatchObject({ field: body, suggestedValue: "See you soon" });
+
+    const fromReq = findUnfilledFormField(page, "Submit post", [], submit);
+    expect(fromReq).toMatchObject({ field: title });
+  });
+
+  test("pivots directly to filling empty quoted body instead of submitting empty after retries", async () => {
+    let bodyVal = "";
+    let postedWith: string | null = null;
+    const browser: Actor = {
+      observe: async () => ({
+        url: "https://forum.test/submit",
+        title: "Submit",
+        text: postedWith !== null ? `Posted: ${postedWith}` : "Create submission",
+        marker: [bodyVal, postedWith],
+        actions: [
+          { id: "title", kind: "fill", node: 1, label: "Title", region: "main/form", value: "Meet up" },
+          { id: "body", kind: "fill", node: 2, label: "Body", region: "main/form", value: bodyVal },
+          {
+            id: "post",
+            kind: "click",
+            node: 3,
+            role: "button",
+            label: "Create submission",
+            region: "main/form",
+            change: "form",
+          },
+        ],
+      }),
+      fresh: async () => true,
+      act: async (a, _p, text) => {
+        if (a.kind === "fill" && a.label === "Body") bodyVal = String(text ?? "");
+        if (a.kind === "click" && a.label === "Create submission") postedWith = bodyVal;
+      },
+    };
+    const policy: Policy = {
+      name: "stub",
+      calls: [],
+      config: () => ({}),
+      perceive: async (req): Promise<PerceptionResult> => {
+        const scores = new Map<string, number>();
+        const postCand = req.candidates.find((c) => c.raw.label === "Create submission");
+        if (postCand) scores.set(postCand.key, 3.5);
+        return {
+          goalDone: postedWith !== null ? 0.96 : 0,
+          hasBlocker: 0,
+          scores,
+          destructive: new Map(),
+          fillValue: null,
+          confidence: 0.9,
+        };
+      },
+    };
+
+    const recorder = new Recorder(join(tmpPath(), "form-pivot.jsonl"));
+    const res = await runAgent(
+      browser,
+      policy,
+      { goal: 'Create a post titled "Meet up" with body "see you Friday" and submit', values: [] },
+      recorder,
+    );
+    recorder.close();
+
+    expect(res.outcome).toBe(GOAL_REPORTED);
+    expect(postedWith).toBe("see you Friday");
+  });
+
+  test("returns NEEDS_VALUE when a required empty field has no resolvable value", async () => {
+    let submitted = false;
+    const browser: Actor = {
+      observe: async () => ({
+        url: "https://forum.test/submit",
+        title: "Submit",
+        text: "New post",
+        actions: [
+          { id: "title", kind: "fill", node: 1, label: "Title", region: "main/form", value: "", required: true },
+          {
+            id: "post",
+            kind: "click",
+            node: 2,
+            role: "button",
+            label: "Create submission",
+            region: "main/form",
+            change: "form",
+          },
+        ],
+      }),
+      fresh: async () => true,
+      act: async (a) => {
+        if (a.label === "Create submission") submitted = true;
+      },
+    };
+    const policy: Policy = {
+      name: "stub",
+      calls: [],
+      config: () => ({}),
+      perceive: async (req): Promise<PerceptionResult> => ({
+        goalDone: 0,
+        hasBlocker: 0,
+        scores: new Map(req.candidates.map((c) => [c.key, c.raw.label === "Create submission" ? 3.5 : 0.5])),
+        destructive: new Map(),
+        fillValue: null,
+        confidence: 0.9,
+      }),
+    };
+
+    const recorder = new Recorder(join(tmpPath(), "form-req.jsonl"));
+    const res = await runAgent(browser, policy, { goal: "Create a post", values: [] }, recorder);
+    recorder.close();
+
+    expect(res.outcome).toBe(NEEDS_VALUE);
+    expect(submitted).toBe(false);
   });
 });
 

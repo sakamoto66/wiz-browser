@@ -2,9 +2,8 @@
 
 import type { Recorder } from "../core/metrics.ts";
 import { type Action, type Page, type Plan, type Policy, StalePage } from "../core/types.ts";
-import { verifyCommitWithJev } from "./action-risk.ts";
 import { decideWithArbiter } from "./arbiter.ts";
-import { Attempt, needsValue, pauseForHumanGate, routeZonesIfLarge, throwIfAborted } from "./attempt.ts";
+import { Attempt, needsValue, routeZonesIfLarge, throwIfAborted } from "./attempt.ts";
 import { detectVisualIntent } from "./auto-visual.ts";
 import { tryAuxNeedsValue } from "./aux-luna.ts";
 import { type AuxVisualOutcome, runAuxReplanStep } from "./aux-visual.ts";
@@ -18,7 +17,6 @@ import { extractDomFacts } from "./facts/dom-facts.ts";
 import { runFastPathIfReady } from "./fast-path.ts";
 import { asksSeparateJobs, DO_NOT_SUBMIT_RE, notePressCounts } from "./goal-intent.ts";
 import { executed, stopReason } from "./guards.ts";
-import { crossesHumanBoundary, pendingHumanStep } from "./human-gate.ts";
 import {
   type Actor,
   type AgentOptions,
@@ -58,21 +56,16 @@ export async function runAgent(
 
   if (plan.attempt_started_ts === undefined) plan.attempt_started_ts = (options.now ?? Date.now)();
   const run = new Attempt({
+    ...options,
     browser,
     policy,
     plan,
     recorder,
-    history: options.history ?? [],
-    onChange: options.onChange ?? (() => {}),
-    onDecision: options.onDecision,
     started,
     page: initialPage,
+    history: options.history ?? [],
+    onChange: options.onChange ?? (() => {}),
     decisions: options.decisions ?? 0,
-    signal: options.signal,
-    aux: options.aux,
-    stepTraces: options.stepTraces,
-    checkItems: options.checkItems,
-    downloads: options.downloads,
   });
   const [state, runDecline, runDeadEnd] = [new AgentState(), new Decline(run), new DeadEnd(run)];
   const auxTriedFields = new Set<string>();
@@ -128,22 +121,23 @@ export async function runAgent(
       state.cycles.observe(run.page);
 
       const [diff, allActions] = [computeLastActionDiff(prevPage, run.page), (run.page.actions ?? []) as Action[]];
-      const { newlyAppearedSigs, noEffectCount, revertedFillLabels } = state;
       const usable = buildAllUsableCandidates(
         allActions,
         plan.goal,
-        newlyAppearedSigs,
-        noEffectCount,
-        revertedFillLabels,
+        state.newlyAppearedSigs,
+        state.noEffectCount,
+        state.revertedFillLabels,
       );
       let candidates = selectBalancedCandidates(usable, plan.goal, 34);
-      const ctx = {
+      const facts = await extractDomFacts({
+        page: run.page,
+        goal: plan.goal,
+        candidates,
         state,
         actor: browser,
         lastActionDiff: prevPage ? diff : undefined,
         serviceFacts: plan.service?.facts,
-      };
-      const facts = await extractDomFacts({ page: run.page, goal: plan.goal, candidates, ...ctx });
+      });
       run.throwIfAborted();
 
       const noOps =
@@ -204,7 +198,9 @@ export async function runAgent(
       run.flushCalls();
 
       const hintsBefore = run.tacticalHints.length;
-      const rep = handleVis(await runAuxReplanStep(run, state, replanState, visCtx, pageUrl, step, noEffectCount));
+      const rep = handleVis(
+        await runAuxReplanStep(run, state, replanState, visCtx, pageUrl, step, state.noEffectCount),
+      );
       if (run.tacticalHints.length > hintsBefore) auxTriedFields.clear();
       if (rep.done) return rep.done;
       if (rep.retry) continue;
@@ -251,9 +247,7 @@ export async function runAgent(
         margin: decision.margin,
       });
 
-      const chosenCandidate = decision.candidate ?? null;
-      const fillText = decision.text ?? null;
-
+      const [chosenCandidate, fillText] = [decision.candidate ?? null, decision.text ?? null];
       if (decision.kind === "done") {
         const doneOut = await runDoneGate({
           run,
@@ -311,19 +305,25 @@ export async function runAgent(
         };
       }
 
-      const pendingHuman = pendingHumanStep(run.plan);
-      const destScore = chosenCandidate ? (perception.destructive.get(chosenCandidate.key) ?? 0) : 0;
-      if (pendingHuman && crossesHumanBoundary(run.plan, pendingHuman, attemptedChoice.action, destScore)) {
-        return pauseForHumanGate(run, pendingHuman, "playbook_human_boundary");
-      }
-      const guarded = valueGuard.checkClick(run, attemptedChoice.action);
-      if (guarded === "refused") continue;
-      if (guarded) return guarded;
-      if (decision.needsCommitCheck && chosenCandidate) {
-        const chk = await verifyCommitWithJev(run, chosenCandidate, step, decision.score, decision.competingCommits);
-        if (!chk.approved && chk.escalate) return chk.escalate;
-      }
-      const sig = chosenCandidate ? chosenCandidate.sig : actionSig(attemptedChoice.action);
+      const dest = chosenCandidate ? (perception.destructive.get(chosenCandidate.key) ?? 0) : 0;
+      const pre = await valueGuard.guardBeforeExecute(
+        run,
+        attemptedChoice,
+        decision,
+        step,
+        pageUrl,
+        allActions,
+        auxTriedFields,
+        dest,
+        refuse,
+      );
+      if (pre.kind === "refused") continue;
+      if (pre.kind === "done") return pre.result;
+      attemptedChoice = pre.choice;
+      const sig =
+        chosenCandidate && pre.choice.action === chosenCandidate.raw
+          ? chosenCandidate.sig
+          : actionSig(pre.choice.action);
       const res = await pressAsAsked(run, state, budget, attemptedChoice, sig, execStep);
       if (res.refusedResult) return res.refusedResult;
       run.page = res.page;

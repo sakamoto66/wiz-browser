@@ -121,6 +121,7 @@
       if (value !== null) base[key] = value;
     }
     if (["checkbox", "radio"].includes(element.type)) base.checked = String(element.checked);
+    if (element.hasAttribute?.("required") || element.getAttribute?.("aria-required") === "true") base.required = true;
     const change = changeOf(element, role);
     if (change) base.change = change;
     // A submit control in a form that also holds an empty password field: pressing it attempts a sign-in

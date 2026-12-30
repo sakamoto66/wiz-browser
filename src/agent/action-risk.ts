@@ -9,9 +9,18 @@ import { quote } from "../core/format.ts";
 import type { Action, ActionCandidate } from "../core/types.ts";
 import type { Attempt } from "./attempt.ts";
 import { type AgentResult, ESCALATE } from "./outcomes.ts";
-import { isFinalizingClick } from "./value-guard.ts";
 
 export type RiskTier = 0 | 1 | 2;
+
+const FINALIZING_CLICK_RE =
+  /\b(submit|place\s+order|confirm|save|buy|book|checkout|check\s+out|pay|purchase|complete\s+(?:order|booking|reservation|purchase|payment)|order\s+now|reserve|finish|send|apply)\b|注文|購入|確定|予約|支払|送信|保存/i;
+
+/** True when `action` is a DOM or Vision click whose label looks like a finalizing / mutating confirmation control. */
+export function isFinalizingClick(action: Action | Record<string, unknown>): boolean {
+  const kind = String(action.kind ?? "");
+  if (kind !== "click" && kind !== "click_box") return false;
+  return FINALIZING_CLICK_RE.test(String(action.label ?? ""));
+}
 
 const PASSIVE_KINDS = new Set(["scroll", "scroll_element", "tab", "wait", "reveal", "hover"]);
 const LOCAL_INPUT_KINDS = new Set(["fill", "select", "upload"]);

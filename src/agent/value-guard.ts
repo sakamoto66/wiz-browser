@@ -1,28 +1,47 @@
 /**
- * Deterministic numeric-value mismatch guard across all numeric `plan.values` (form fields + labeled page text).
- * Hard-blocks finalizing DOM clicks, Vision `click_box`, and `DONE` while any numeric plan value disagrees
- * with what the page currently shows.
+ * Layer 3 Form-Readiness Contract (Pillar 2):
+ * Unifies numeric-value mismatch checks, unused plan.values matching empty form fields,
+ * DOM `required` empty fields, and goal-quoted empty body fields before any form submit.
+ * Never gives up and submits an incomplete form: pivots directly to filling the missing field
+ * (via plan value -> aux_value -> NEEDS_VALUE) or escalates on mismatch.
  */
 
 import { quote } from "../core/format.ts";
-import type { Action, Page, Value } from "../core/types.ts";
-import type { Attempt } from "./attempt.ts";
+import type { Action, ArbiterDecision, Page, Value } from "../core/types.ts";
+import { isFinalizingClick, verifyCommitWithJev } from "./action-risk.ts";
+import { type Attempt, needsValue, pauseForHumanGate } from "./attempt.ts";
+import { tryAuxNeedsValue } from "./aux-luna.ts";
+import type { ExecuteChoice } from "./execute.ts";
+import { valueLabelMatchesField } from "./fill-resolve.ts";
+import { crossesHumanBoundary, pendingHumanStep } from "./human-gate.ts";
 import { type AgentResult, ESCALATE } from "./outcomes.ts";
 
-/** Refused finalizing clicks per attempt before handing the mismatch back to the host. */
+export { isFinalizingClick };
+
+/** Refused finalizing clicks per attempt before handing a numeric mismatch back to the host. */
 const MAX_REFUSALS = 2;
 
 /** A number with an optional short unit or currency sign, and nothing else: "3", "22 °C", "$1,200", "3個". */
 const NUMBER_RE = /^[¥$€£]?\s*(-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*(?:[%°℃℉]\s*[CF]?|[^\d\s.,:/-]{1,4})?$/;
 
-const FINALIZING_CLICK_RE =
-  /\b(submit|place\s+order|confirm|save|buy|book|checkout|check\s+out|pay|purchase|complete\s+(?:order|booking|reservation|purchase|payment)|order\s+now|reserve|finish|send|apply)\b|注文|購入|確定|予約|支払|送信|保存/i;
-
 const POSTING_BUTTON_RE = /^(create\b.*|submit\b.*|post|publish)$/i;
+const NON_SUBMIT_FILTER_RE = /^(?:search|find|filter|apply\s+filters?|reset\s+filters?|cancel|close)\b/i;
+const PASSWORD_FIELD_RE = /password|passwd|パスワード/i;
+const SEARCH_FIELD_RE = /\bsearch\b|検索/i;
 const BODY_WORD = "(?:body|details?|description|content)";
 const BODY_FIELD_RE = new RegExp(`\\b${BODY_WORD}\\b`, "i");
 // The goal quotes what the body says: `body "..."`, `post details ask "..."`.
 const BODY_QUOTE_RE = new RegExp(`\\b${BODY_WORD}\\b[^"“”]{0,30}["“]([^"”]+)["”]`, "i");
+
+function isEligibleEmptyField(a: Action, submitRegion: unknown): boolean {
+  if (a.kind !== "fill") return false;
+  if (typeof submitRegion !== "string" || !submitRegion || a.region !== submitRegion) return false;
+  if (String(a.value ?? "").trim()) return false;
+  if (a.role === "searchbox") return false;
+  const desc = [a.role, a.type, a.label, a.placeholder].filter(Boolean).join(" ");
+  if (PASSWORD_FIELD_RE.test(desc) || SEARCH_FIELD_RE.test(String(a.label ?? ""))) return false;
+  return true;
+}
 
 /** The empty body field of the form `action` posts, when the goal quotes what that body says. */
 export function emptyBodyField(page: Page, goal: string, action: Action): Action | null {
@@ -30,13 +49,76 @@ export function emptyBodyField(page: Page, goal: string, action: Action): Action
   if (!BODY_QUOTE_RE.test(goal)) return null;
   return (
     ((page.actions ?? []) as Action[]).find(
-      (a) =>
-        a.kind === "fill" &&
-        a.region === action.region &&
-        BODY_FIELD_RE.test(String(a.label ?? "")) &&
-        !String(a.value ?? "").trim(),
+      (a) => isEligibleEmptyField(a, action.region) && BODY_FIELD_RE.test(String(a.label ?? "")),
     ) ?? null
   );
+}
+
+export interface UnfilledFormField {
+  field: Action;
+  reason: string;
+  suggestedValue?: string;
+}
+
+function isFormSubmitClick(action: Action): boolean {
+  if (action.kind !== "click") return false;
+  const label = String(action.label ?? "").trim();
+  if (NON_SUBMIT_FILTER_RE.test(label)) return false;
+  return action.change === "form" || POSTING_BUTTON_RE.test(label) || isFinalizingClick(action);
+}
+
+/**
+ * Checks whether a form submission click has an unfilled prerequisite field in the same form/region:
+ * 1) an unused `plan.values` entry matching an empty field,
+ * 2) an empty body/description field whose content is quoted in the goal, or
+ * 3) an explicitly `required` empty field.
+ */
+export function findUnfilledFormField(
+  page: Page,
+  goal: string,
+  values: Value[],
+  action: Action,
+): UnfilledFormField | null {
+  if (!isFormSubmitClick(action)) return null;
+  const actions = (page.actions ?? []) as Action[];
+  const emptyFields = actions.filter((a) => isEligibleEmptyField(a, action.region));
+  if (!emptyFields.length) return null;
+
+  // 1. Unused plan value whose label matches an empty field in this form/region.
+  const enteredValues = new Set(actions.filter((a) => a.kind === "fill").map((a) => String(a.value ?? "").trim()));
+  for (const v of values) {
+    const val = v.value.trim();
+    if (!val || enteredValues.has(val)) continue;
+    const match = emptyFields.find((f) => valueLabelMatchesField(v.label, f));
+    if (match) {
+      return {
+        field: match,
+        reason: `matches unused plan value ${quote(v.label)}`,
+        suggestedValue: v.value,
+      };
+    }
+  }
+
+  // 2. Empty body field when the goal quotes body text.
+  const body = emptyBodyField(page, goal, action);
+  if (body) {
+    const quoted = BODY_QUOTE_RE.exec(goal)?.[1]?.trim();
+    return {
+      field: body,
+      reason: "body text requested by the goal is still empty",
+      ...(quoted ? { suggestedValue: quoted } : {}),
+    };
+  }
+
+  // 3. Explicitly required empty field on a form submit button.
+  if (action.change === "form" || POSTING_BUTTON_RE.test(String(action.label ?? "").trim())) {
+    const req = emptyFields.find((f) => f.required === true && !f.offscreen);
+    if (req) {
+      return { field: req, reason: "required field is still empty" };
+    }
+  }
+
+  return null;
 }
 
 export interface NumericMismatch {
@@ -57,13 +139,6 @@ const labelKey = (label: string): string =>
     .replace(/[\s*:：]+$/u, "")
     .trim()
     .toLowerCase();
-
-/** True when `action` is a DOM or Vision click whose label looks like a finalizing / mutating confirmation control. */
-export function isFinalizingClick(action: Action | Record<string, unknown>): boolean {
-  const kind = String(action.kind ?? "");
-  if (kind !== "click" && kind !== "click_box") return false;
-  return FINALIZING_CLICK_RE.test(String(action.label ?? ""));
-}
 
 /** What the page shows under a label: fill/select fields first, else labeled lines of page text. */
 function shownUnder(page: Page, key: string): { source: "field" | "text"; values: string[] } {
@@ -122,55 +197,116 @@ export function formatMismatchDetail(control: string, found: NumericMismatch): s
   return `${quote(control)} was not pressed: ${quote(found.label)} shows ${found.shown}, but the plan's value is ${found.wanted}`;
 }
 
-/** Stateful per-attempt guard enforcing numeric consistency on finalizing clicks before execution. */
+export type PreExecutionOutcome =
+  { kind: "proceed"; choice: ExecuteChoice } | { kind: "refused" } | { kind: "done"; result: AgentResult };
+
+/** Stateful per-attempt guard enforcing numeric consistency and form-readiness on submit clicks. */
 export class ValueGuard {
   private refusals = 0;
-  private bodyAsked = 0;
+  private pivotedFields = new Set<string>();
 
   currentMismatch(page: Page, values: Value[]): NumericMismatch | null {
     return findNumericMismatch(page, values);
   }
 
-  /** Returns null if allowed, `"refused"` to skip execution and nudge Jev, or an `AgentResult` to escalate. */
-  checkClick(run: Attempt, action: Action): AgentResult | "refused" | null {
-    // Never a hard block: the third press goes through, so a form that needs no body is only two decisions late.
-    const body = this.bodyAsked >= MAX_REFUSALS ? null : emptyBodyField(run.page, run.plan.goal, action);
-    if (body) {
-      this.bodyAsked += 1;
-      const detail = `${quote(String(action.label ?? ""))} was not pressed: ${quote(String(body.label))} is still empty`;
+  /**
+   * Enforces Form-Readiness (pivoting directly to empty required/planned/body fields instead of submitting),
+   * numeric mismatch hard-blocks, and Commit Gate verification for borderline Tier 2 commits.
+   */
+  async guardBeforeExecute(
+    run: Attempt,
+    choice: ExecuteChoice,
+    decision: ArbiterDecision,
+    step: number,
+    pageUrl: string,
+    allActions: Action[],
+    auxTriedFields: Set<string>,
+    destScore = 0,
+    refuse: ((a: Action) => string | null) | null = null,
+  ): Promise<PreExecutionOutcome> {
+    const action = choice.action;
+    const roRefused = refuse?.(action);
+    if (roRefused) {
+      return { kind: "done", result: run.refuseReadOnly(action.kind, action.label, `read-only: ${roRefused}`) };
+    }
+    const pendingHuman = pendingHumanStep(run.plan);
+    if (pendingHuman && crossesHumanBoundary(run.plan, pendingHuman, action, destScore)) {
+      return { kind: "done", result: pauseForHumanGate(run, pendingHuman, "playbook_human_boundary") };
+    }
+
+    const unfilled = findUnfilledFormField(run.page, run.plan.goal, run.plan.values ?? [], action);
+    if (unfilled) {
+      const { field, reason, suggestedValue } = unfilled;
+      const fieldKey = `${pageUrl}|${String(field.node ?? "")}|${String(field.label ?? "")}`;
+      const detail = `${quote(String(action.label ?? ""))} was not pressed: ${quote(String(field.label ?? ""))} (${reason})`;
       run.recorder.event("value_guard", {
         attempt: run.number,
-        label: body.label,
+        label: field.label,
         target: action.label,
+        reason,
         refused: true,
+        pivot: !this.pivotedFields.has(fieldKey),
       });
-      run.tacticalHints.push(`${detail}. Fill it with the goal's text before posting.`);
       run.pushNote("verify", "VALUE_GUARD", detail);
-      run.onChange(run.page);
-      return "refused";
+
+      // Already pivoted once to this exact field and it is still empty: hand back to the host, never submit empty.
+      if (this.pivotedFields.has(fieldKey)) {
+        return { kind: "done", result: needsValue(run, field, allActions) };
+      }
+      this.pivotedFields.add(fieldKey);
+
+      const resolved = suggestedValue ?? (await tryAuxNeedsValue(run, pageUrl, field, auxTriedFields));
+      if (!resolved) {
+        return { kind: "done", result: needsValue(run, field, allActions) };
+      }
+      return {
+        kind: "proceed",
+        choice: {
+          operation: "FILL",
+          action: field,
+          text: resolved,
+          confidence: choice.confidence ?? null,
+        },
+      };
     }
-    if (!isFinalizingClick(action)) return null;
-    const found = this.currentMismatch(run.page, run.plan.values ?? []);
-    if (!found) return null;
-    const control = String(action.label ?? "");
-    run.recorder.event("value_guard", {
-      attempt: run.number,
-      label: found.label,
-      target: control,
-      shown: found.shown,
-      wanted: found.wanted,
-      refused: true,
-    });
-    const detail = formatMismatchDetail(control, found);
-    if (this.refusals >= MAX_REFUSALS) return run.finish(ESCALATE, detail);
-    this.refusals += 1;
-    run.tacticalHints.push(`${detail}. Change it on the page first before confirming.`);
-    run.pushNote(
-      "verify",
-      "VALUE_GUARD",
-      `Not pressed ${quote(control)}: ${found.label} is ${found.shown} (want ${found.wanted})`,
-    );
-    run.onChange(run.page);
-    return "refused";
+
+    if (isFinalizingClick(action)) {
+      const found = this.currentMismatch(run.page, run.plan.values ?? []);
+      if (found) {
+        const control = String(action.label ?? "");
+        run.recorder.event("value_guard", {
+          attempt: run.number,
+          label: found.label,
+          target: control,
+          shown: found.shown,
+          wanted: found.wanted,
+          refused: true,
+        });
+        const detail = formatMismatchDetail(control, found);
+        if (this.refusals >= MAX_REFUSALS) return { kind: "done", result: run.finish(ESCALATE, detail) };
+        this.refusals += 1;
+        run.tacticalHints.push(`${detail}. Change it on the page first before confirming.`);
+        run.pushNote(
+          "verify",
+          "VALUE_GUARD",
+          `Not pressed ${quote(control)}: ${found.label} is ${found.shown} (want ${found.wanted})`,
+        );
+        run.onChange(run.page);
+        return { kind: "refused" };
+      }
+    }
+
+    if (decision.needsCommitCheck && decision.candidate) {
+      const chk = await verifyCommitWithJev(
+        run,
+        decision.candidate,
+        step,
+        decision.score,
+        decision.competingCommits ?? [],
+      );
+      if (!chk.approved && chk.escalate) return { kind: "done", result: chk.escalate };
+    }
+
+    return { kind: "proceed", choice };
   }
 }
