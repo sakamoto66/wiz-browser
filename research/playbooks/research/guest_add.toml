@@ -1,0 +1,24 @@
+id = "research/guest_add"
+title = "On the Fieldnote Events RSVP page, add 3 guests to the party and press Confirm RSVP. Stop when RSVP confirmed is shown."
+status = "approved"
+start_url = "tasks/fixtures/guest_add.html"
+
+[[steps]]
+what = "Click \"Add guest\""
+action = "click"
+target = "Add guest"
+
+[[steps]]
+what = "Click \"Add guest\""
+action = "click"
+target = "Add guest"
+
+[[steps]]
+what = "Click \"Add guest\""
+action = "click"
+target = "Add guest"
+
+[[steps]]
+what = "Click \"Confirm RSVP\""
+action = "click"
+target = "Confirm RSVP"

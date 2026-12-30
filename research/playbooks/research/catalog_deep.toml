@@ -1,0 +1,9 @@
+id = "research/catalog_deep"
+title = "research/catalog_deep"
+status = "approved"
+start_url = "tasks/fixtures/catalog_deep.html"
+
+[[steps]]
+what = "Click \"Add Sage Cushion 420 to cart\""
+action = "click"
+target = "Add Sage Cushion 420 to cart"
