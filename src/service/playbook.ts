@@ -58,6 +58,8 @@ function handleList(): PlaybookResult {
       ...(pb.allowed_domains.length ? { allowed_domains: pb.allowed_domains } : {}),
       params: Object.keys(pb.params),
       checks: pb.checks.length,
+      // A run that ends `done` never returns facts, so the host has to see them while choosing the params.
+      ...(pb.status === "approved" && pb.facts.length ? { facts: pb.facts } : {}),
       ...(pb.stop_if.length ? { stop_if: pb.stop_if } : {}),
       scope: pb.scope,
     })),
