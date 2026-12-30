@@ -14,7 +14,7 @@ const MIN_ROWS = 200;
 const MEDIUM_MIN_ROWS = 30;
 const MEDIUM_MIN_IDF_SCORE = 2.5;
 const TOP_ORDINAL_GOAL_RE =
-  /\b(first|1st|top\s*(?:1|one|post|submission|item|comment|result)|latest|newest|most\s+recent)\b|最初の|先頭|一番上/i;
+  /\b(first|1st|top\s*(?:1|one|post|submission|item|comment|result)|(?:number|no\.?)\s*1|latest|newest|most\s+recent)\b|#1\b|最初の|先頭|一番上/i;
 const MAX_ROWS = 5000;
 // Jev is asked about this many rows a request, and at most this many requests run at once.
 const BATCH = 40;
@@ -28,6 +28,7 @@ const FIND_ROWS = String.raw`(() => {
   const seen = new Set();
   const rows = [];
   window.__wizFind = [];
+  const STOP_TAGS = new Set(["HTML", "BODY", "MAIN", "ASIDE", "NAV", "HEADER", "FOOTER", "DIALOG", "TABLE", "TBODY", "THEAD"]);
   const controls =
     "button, input:not([type=hidden]), select, textarea, a[href], [role=button], " +
     "[role=link], [role=tab], [aria-expanded], summary, [contenteditable]:not([contenteditable=false]), tr[data-href]";
@@ -56,7 +57,11 @@ const FIND_ROWS = String.raw`(() => {
     let box = element;
     for (
       let depth = 0;
-      depth < 4 && box.parentElement && box.parentElement !== document.body && textOf(box).length < 20;
+      depth < 4 &&
+      box.parentElement &&
+      !STOP_TAGS.has(box.parentElement.tagName) &&
+      box.parentElement.getAttribute("role") !== "main" &&
+      textOf(box).length < 20;
       depth++
     ) {
       box = box.parentElement;

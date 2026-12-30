@@ -59,4 +59,18 @@ test("findOnLongPage skips medium-page word jumps when goal targets the top/firs
   });
   expect(await findOnLongPage(run, new Set())).toBe(false);
   expect(scrolled).toBe(false);
+
+  const runNum1 = new Attempt({
+    browser: run.browser,
+    policy,
+    plan: { goal: "Downvote the number 1 post in gadgets", values: [] },
+    recorder: new Recorder("/dev/null", () => false),
+    history: [],
+    onChange: () => {},
+    page: { url: "https://forum.test/f/gadgets/top", actions: [] },
+    decisions: 0,
+    started: performance.now(),
+  });
+  expect(await findOnLongPage(runNum1, new Set())).toBe(false);
+  expect(scrolled).toBe(false);
 });
