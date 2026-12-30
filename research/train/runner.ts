@@ -1,8 +1,10 @@
 /** Per-task training runner: Attempt 1, oracle retries, Stage 2 facts extraction, and Playbook distillation. */
 
 import { randomUUID } from "node:crypto";
-import { appendFileSync, mkdirSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { serializePlaybook } from "../../src/storage/playbook/serialize.ts";
 import { totalUsage } from "../batch/acpx.ts";
 import { cleanCommit } from "../batch/commit.ts";
 import { cleanLeftSessions } from "../batch/local/run-one.ts";
@@ -41,6 +43,7 @@ async function runAttempt(
   adapter: AgentAdapter,
   onStart?: (home: string) => void,
   sharedBrowserUrl: string | null = null,
+  playbooksDir: string | null = null,
 ): Promise<AttemptResult> {
   const outDir = job.kind === "webarena" ? join(options.out, `attempt${attempt}`) : options.out;
   const home = join(options.out, "homes", `attempt${attempt}-${job.task}-${randomUUID().slice(0, 8)}`);
@@ -52,7 +55,12 @@ async function runAttempt(
   mkdirSync(outDir, { recursive: true });
   onStart?.(home);
   const web = await leaseWeb(job, source, deps);
-  const runOpts = { model: options.model, full: options.full, out: outDir, playbooks: { arm: "off" as const } };
+  const runOpts = {
+    model: options.model,
+    full: options.full,
+    out: outDir,
+    playbooks: playbooksDir ? { arm: "dir" as const, dir: playbooksDir, tracked: false } : { arm: "off" as const },
+  };
   const row = await runTask(job, source, home, acpxLog, runOpts, adapter, deps, web, sharedBrowserUrl);
   const readSessions = source.sessions;
   const sessions = readSessions ? trySessions(() => readSessions(job, home), home, deps.out) : null;
@@ -158,6 +166,7 @@ export async function trainOneTask(
   let factsError: string | undefined;
   let factsLogPath: string | undefined;
   let factsUsage: UsageCounts | null | undefined;
+  let validated: boolean | null = null;
 
   for (let attempt = 2; !winner && lastAttempt.verdict === "ng" && attempt <= 1 + options.maxOracleRetries; attempt++) {
     if (!source.oracle) break;
@@ -212,6 +221,7 @@ export async function trainOneTask(
           failureSummary: hint.failureSummary,
           attempt1Steps: peekDistilledSteps(targetId, failedLog),
           attempt2Steps: peekDistilledSteps(targetId, successLog),
+          expectedAnswer: hint.expectedAnswer,
           logPath: factsLogPath,
         });
         facts = extracted.facts;
@@ -232,6 +242,8 @@ export async function trainOneTask(
   if (winner) {
     const successLog = selectSuccessLog(winner.row, winner.sessions, source.logs(job, winner.home, winner.outDir));
     const taskEnv = source.env(job, { model: options.model, full: options.full, out: winner.outDir });
+    const target = join(options.playbooksOut, `${targetId}.toml`);
+    const previous = existsSync(target) ? readFileSync(target, "utf8") : null;
     const distilled = distillAndSavePlaybook({
       job,
       sites,
@@ -241,6 +253,39 @@ export async function trainOneTask(
       webarenaConfigPath: taskEnv.WEBARENA_CONFIG ?? null,
     });
     if (distilled.saved) {
+      // Learnt only if a run that is given the playbook and the candidate facts, but no answer, passes verify().
+      const trial = mkdtempSync(join(tmpdir(), "wiz-browser-validate-"));
+      try {
+        const file = join(trial, distilled.relPath);
+        mkdirSync(dirname(file), { recursive: true });
+        writeFileSync(file, serializePlaybook({ ...distilled.spec, facts: [...distilled.facts, ...facts] }));
+        source.beforeRun?.(
+          job,
+          {
+            parallel: options.parallel,
+            serial: isSerial,
+            exclusive: isExclusive,
+            firstOfKind: false,
+            resetSerial: options.resetSerial,
+          },
+          deps,
+        );
+        deps.out(`TRAIN ${job.task} (validation)`);
+        const n = attempts.length + 1;
+        const check = await runAttempt(job, source, n, options, deps, adapter, onStart, sharedBrowserUrl, trial);
+        attempts.push(check);
+        lastAttempt = check;
+        validated = check.verdict === "ok";
+      } finally {
+        rmSync(trial, { recursive: true, force: true });
+      }
+      if (!validated) {
+        outcome = "failed";
+        if (previous === null) rmSync(distilled.fullPath, { force: true });
+        else writeFileSync(distilled.fullPath, previous);
+      }
+    }
+    if (distilled.saved && validated) {
       savedInfo = {
         playbook_id: distilled.id,
         playbook_path: distilled.fullPath,
@@ -256,8 +301,8 @@ export async function trainOneTask(
       savedInfo = {
         playbook_id: null,
         playbook_path: null,
-        skipped_playbook: distilled.skippedReason,
-        ...(distilled.error ? { distill_error: distilled.error } : {}),
+        skipped_playbook: distilled.saved ? "validation_failed" : distilled.skippedReason,
+        ...(!distilled.saved && distilled.error ? { distill_error: distilled.error } : {}),
         ...(distilled.summary ? { distill_summary: distilled.summary } : {}),
       };
     }
@@ -278,6 +323,7 @@ export async function trainOneTask(
     ...savedInfo,
     facts_count: factsCount,
     fact_candidates: facts,
+    validated,
     ...(factsLogPath ? { facts_log: factsLogPath } : {}),
     ...(factsError ? { facts_error: factsError } : {}),
     usage: sumUsages([...attempts.map((a) => a.row.usage as UsageCounts | null | undefined), factsUsage]),

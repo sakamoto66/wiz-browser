@@ -18,8 +18,16 @@ function loadWebArenaEval(datasetPath: string, taskId: number): unknown {
   return found?.eval ?? null;
 }
 
+/** The task file's opening comment: what a person wrote about the site, such as a value's form or unit. */
+export function taskDescription(name: string, root = process.cwd()): string {
+  const file = join(root, "tasks", `${name}.ts`);
+  if (!existsSync(file)) return "";
+  const comment = /^\/\*\*([\s\S]*?)\*\//.exec(readFileSync(file, "utf8"))?.[1] ?? "";
+  return comment.replace(/^\s*\* ?/gm, "").trim();
+}
+
 /** Builds an OracleHint for a `tasks/` task from its Attempt 1 log and loaded task definition. */
-export function oracleForResearch(task: Task, attemptRow: Json): OracleHint {
+export function oracleForResearch(task: Task, attemptRow: Json, description = ""): OracleHint {
   let failureSummary = `status=${attemptRow.status ?? "none"}, verified=${attemptRow.verified ?? "null"}, end_reason=${attemptRow.end_reason ?? "unknown"}`;
   if (typeof attemptRow.log === "string" && existsSync(attemptRow.log)) {
     const runEnd = jsonLines(attemptRow.log).findLast((line) => line?.type === "run_end");
@@ -33,7 +41,10 @@ export function oracleForResearch(task: Task, attemptRow: Json): OracleHint {
       failureSummary = parts.join(", ");
     }
   }
-  const expectedParts: string[] = [`verify():\n${task.verify.toString()}`];
+  const expectedParts: string[] = [
+    ...(description ? [`About this task:\n${description}`] : []),
+    `verify():\n${task.verify.toString()}`,
+  ];
   if (Array.isArray(task.SCRIPT) && task.SCRIPT.length > 0) {
     expectedParts.push(`SCRIPT (reference steps):\n${JSON.stringify(task.SCRIPT, null, 2)}`);
   }
