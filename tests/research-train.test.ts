@@ -1045,7 +1045,10 @@ describe("train helpers", () => {
       return saved.saved && saved.spec.mode;
     };
     expect(modeOf("allowed.jsonl", ["choose basic"])).toBe("normal");
-    expect(modeOf("masked.jsonl", ["Choose {plan}"])).toBe("normal");
+    expect(modeOf("masked.jsonl", ["Choose {plan}"])).toBe("read_only");
+    expect(distillFromLog({ id: "forma/x", logPath: join(dir, "masked.jsonl") }).summary.warnings).toEqual([
+      expect.stringContaining("Check the mode"),
+    ]);
     expect(modeOf("other.jsonl", ["Show {plan}"])).toBe("read_only");
     expect(modeOf("link.jsonl")).toBe("read_only");
   });
@@ -1074,6 +1077,14 @@ describe("train helpers", () => {
       "Book",
     ]);
     expect(distill("research/sites/rooms.html")).toEqual(["research/sites/rooms.html", "Book"]);
+
+    write(
+      log,
+      { type: "run_start", goal: "g", url: "http://127.0.0.1:54321/research/sites/rooms.html?room=%3Credacted%3E" },
+      { type: "step", step: 1, attempt: 1, kind: "click", action: "Book", page_changed: true },
+    );
+    expect(distill("tasks/fixtures/hotel.html")).toBe(false);
+    expect(distill("research/sites/rooms.html")).toEqual(["research/sites/rooms.html", "Book"]);
   });
 
   it("warns instead of saving a goto whose query values were not logged", () => {
@@ -1091,6 +1102,13 @@ describe("train helpers", () => {
     const { spec, summary } = distillFromLog({ id: "app/item", logPath: log });
     expect(spec.step_specs?.map((step) => step.action)).toEqual(["click"]);
     expect(summary.warnings).toEqual([expect.stringContaining("https://app.test/item with query values")]);
+    const trained = distillPlaybook({
+      job: { spec: "hotel_filter", task: "hotel_filter", kind: "research", data: {} },
+      sites: ["forma"],
+      logPath: log,
+      playbooksOut: dir,
+    });
+    expect(trained).toMatchObject({ saved: false, skippedReason: "distill_error" });
   });
 
   it("keeps a long goal as the title, since a run given no goal uses it", () => {

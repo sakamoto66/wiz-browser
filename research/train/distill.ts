@@ -214,6 +214,15 @@ export function distillPlaybook(options: DistillPlaybookOptions): DistillSaveRes
     webarenaConfigPath: options.webarenaConfigPath,
     root: options.root,
   };
+  // Without that page the later steps have nothing to run on, and a host that recovers would hide it from validation.
+  const lostQuery = (url: string): DistillSaveResult => ({
+    saved: false,
+    id,
+    skippedReason: "distill_error",
+    error: `The host opened ${url} with query values, which the log does not keep, so no goto step can open it`,
+    summary: distilled.summary,
+  });
+  if (distilled.summary.opened_query_lost?.length) return lostQuery(distilled.summary.opened_query_lost[0]);
   const gotoStep = (url: string): PlaybookStep => ({
     what: `Navigate to ${url}`,
     actor: "agent",
@@ -240,6 +249,7 @@ export function distillPlaybook(options: DistillPlaybookOptions): DistillSaveRes
     const { cleanUrl, domains } = stripUrlSecrets(options.taskStartUrl);
     const start = normalizeTrainedStartUrl(options.job.kind, cleanUrl, domains, urlOptions);
     if (start.startUrl !== normalized.startUrl) {
+      if (distilled.summary.start_query_lost) return lostQuery(normalized.startUrl);
       cleanSteps.unshift(gotoStep(normalized.startUrl));
       normalized.startUrl = start.startUrl;
       normalized.domains = [...new Set([...start.domains, ...normalized.domains])];
