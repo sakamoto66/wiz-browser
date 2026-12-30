@@ -45,6 +45,8 @@ import type { Json, RunFile } from "../research/batch/types.ts";
 import { batch, type Deps, detectCallerAgent } from "../research/batch.ts";
 import { batchSessions } from "../research/batch-sessions.ts";
 import { acquireResearchWeb, downResearchWeb } from "../research/web.ts";
+import { createResearchMcpHooks, RESEARCH_DISABLED_TOOLS } from "../research/wiz-browser-mcp.ts";
+import { parsePlaybookFile, parseSiteFile } from "../src/storage/playbook/format.ts";
 import { matchPlaybooks } from "../src/storage/playbook.ts";
 import { idleProcess, inDirectory, processAlive, processGone, readEvents, tmpPath } from "./helpers.ts";
 
@@ -257,11 +259,47 @@ describe("research/batch.ts", () => {
     expect(row.memory).toBeUndefined();
   });
 
-  it("--playbooks DIR copies only matching task/fixture playbooks into home/playbooks and records playbooks_hash", async () => {
+  it("allows read-only browser_playbook (list/get) in restricted research MCP runs and blocks mutating actions", async () => {
+    expect(RESEARCH_DISABLED_TOOLS.has("browser_verify")).toBe(true);
+    expect(RESEARCH_DISABLED_TOOLS.has("browser_playbook")).toBe(false);
+    const hooks = createResearchMcpHooks("hotel_filter", { restricted: true });
+    await expect(hooks.beforeTool?.("browser_playbook", { action: "list" })).resolves.toEqual({
+      args: { action: "list" },
+    });
+    await expect(
+      hooks.beforeTool?.("browser_playbook", { action: "get", id: "research/hotel_filter" }),
+    ).resolves.toEqual({
+      args: { action: "get", id: "research/hotel_filter" },
+    });
+    for (const action of ["save", "approve", "delete", "run_batch", "record_start"]) {
+      await expect(hooks.beforeTool?.("browser_playbook", { action })).rejects.toThrow(/not available in this run/);
+    }
+  });
+
+  it("--playbooks DIR copies only research/<task>.toml (even for shared fixtures) and preserves stop_if/fallback/wait_ms", async () => {
     const pbDir = tmpPath();
     write(
       join(pbDir, "research", "hotel_filter.toml"),
-      'id = "research/hotel_filter"\ntitle = "Hotel filter"\nstatus = "approved"\nstart_url = "tasks/fixtures/hotel.html"\nfacts = ["Press Find stays"]\nsteps = ["Click \\"Find stays\\""]\n',
+      [
+        'id = "research/hotel_filter"',
+        'title = "Hotel filter"',
+        'status = "approved"',
+        'start_url = "tasks/fixtures/hotel.html"',
+        'fallback = "none"',
+        "wait_ms = 1500",
+        'facts = ["Press Find stays"]',
+        'steps = ["Click \\"Find stays\\""]',
+        "",
+        "[[stop_if]]",
+        'id = "sold_out"',
+        'when = ["text:Sold out"]',
+        'reason = "Sold out"',
+        "",
+      ].join("\n"),
+    );
+    write(
+      join(pbDir, "research", "hotel_other.toml"),
+      'id = "research/hotel_other"\ntitle = "Same fixture, other task"\nstatus = "approved"\nstart_url = "tasks/fixtures/hotel.html"\nfacts = ["Must not leak"]\nsteps = ["Click \\"Other\\""]\n',
     );
     write(
       join(pbDir, "research", "date_format.toml"),
@@ -269,10 +307,19 @@ describe("research/batch.ts", () => {
     );
     vi.stubEnv("WIZ_BROWSER_RESEARCH_WEB", "1");
     let copiedFiles: string[] = [];
-    const observed: { match: ReturnType<typeof matchPlaybooks> | null } = { match: null };
+    const observed: {
+      match: ReturnType<typeof matchPlaybooks> | null;
+      pb: ReturnType<typeof parsePlaybookFile>;
+    } = { match: null, pb: null };
     const host = fake({ hotel_filter: true }, (call) => {
       const target = join(call.home, "playbooks", "research");
       copiedFiles = existsSync(target) ? readdirSync(target).sort() : [];
+      observed.pb = parsePlaybookFile(
+        join(target, "hotel_filter.toml"),
+        join(call.home, "playbooks"),
+        "user",
+        call.home,
+      );
       const prevHome = process.env.WIZ_BROWSER_HOME;
       process.env.WIZ_BROWSER_HOME = call.home;
       try {
@@ -286,6 +333,9 @@ describe("research/batch.ts", () => {
     const out = tmpPath();
     await batch(args(out, "--playbooks", pbDir), host.deps);
     expect(copiedFiles).toEqual(["hotel_filter.toml"]);
+    expect(observed.pb?.fallback).toBe("none");
+    expect(observed.pb?.wait_ms).toBe(1500);
+    expect(observed.pb?.stop_if).toEqual([{ id: "sold_out", when: ["text:Sold out"], reason: "Sold out" }]);
     expect(observed.match?.matched?.id).toBe("research/hotel_filter");
     expect(observed.match?.domainFacts).toEqual(["Press Find stays"]);
     const [row] = readEvents(join(out, "results.jsonl"));
@@ -315,8 +365,12 @@ describe("research/batch.ts", () => {
     );
   });
 
-  it("preparePlaybooks expands WebArena placeholders and matches via matchPlaybooks()", () => {
+  it("preparePlaybooks expands WebArena placeholders in Playbooks and _site.toml and matches via matchPlaybooks()", () => {
     const pbDir = tmpPath();
+    write(
+      join(pbDir, "shopping_admin", "_site.toml"),
+      'site = "shopping_admin"\ntitle = "Admin"\nstatus = "approved"\nbase_url = "__SHOPPING_ADMIN__"\nfacts = ["Site fact"]\n\n[[pages]]\nurl = "__SHOPPING_ADMIN__/sales/order"\npurpose = "Orders"\n',
+    );
     write(
       join(pbDir, "shopping_admin", "webarena_108.toml"),
       'id = "shopping_admin/webarena_108"\ntitle = "Admin task"\nstatus = "approved"\nstart_url = "__SHOPPING_ADMIN__/sales/order"\nfacts = ["Wait for grid"]\nsteps = ["Click \\"Search\\""]\n',
@@ -333,13 +387,22 @@ describe("research/batch.ts", () => {
         eval_result_file_name: "eval_result.json",
       },
     });
-    expect(copied).toBe(1);
+    expect(copied).toBe(2);
+    const expandedSite = parseSiteFile(
+      join(home, "playbooks", "shopping_admin", "_site.toml"),
+      "shopping_admin",
+      "user",
+      home,
+    );
+    expect(expandedSite?.base_url).toBe("http://admin.test:8880/admin");
+    expect(expandedSite?.pages[0]?.url).toBe("http://admin.test:8880/admin/sales/order");
+    expect(expandedSite?.domains).toEqual(["admin.test:8880"]);
     const prevHome = process.env.WIZ_BROWSER_HOME;
     process.env.WIZ_BROWSER_HOME = home;
     try {
       const res = matchPlaybooks("http://admin.test:8880/admin/dashboard");
       expect(res.matched?.id).toBe("shopping_admin/webarena_108");
-      expect(res.domainFacts).toEqual(["Wait for grid"]);
+      expect(res.domainFacts).toEqual(["Site fact", "Wait for grid"]);
     } finally {
       if (prevHome === undefined) delete process.env.WIZ_BROWSER_HOME;
       else process.env.WIZ_BROWSER_HOME = prevHome;
@@ -1133,12 +1196,7 @@ describe("research/batch.ts", () => {
           args: ["mcp"],
           env_vars: CODEX_MCP_ENV_VARS,
         });
-        for (const key of [
-          "WIZ_BROWSER_PLAN_KNOWLEDGE",
-          "WIZ_BROWSER_MEMORY_SITE",
-          "WIZ_BROWSER_MEMORY_USE",
-          "WIZ_BROWSER_REVIEW",
-        ]) {
+        for (const key of ["WIZ_BROWSER_PLAN_KNOWLEDGE", "WIZ_BROWSER_MEMORY_SITE", "WIZ_BROWSER_REVIEW"]) {
           expect(CODEX_MCP_ENV_VARS).toContain(key);
         }
         expect(JSON.parse(call.files[".wiz-browser-guard/rules.json"]).patterns).toContain("eval_result\\.json");

@@ -16,19 +16,16 @@ function sessionIdArg(args: Record<string, unknown>): string {
 }
 
 /**
- * Tools withheld from a research MCP run: the host must not re-verify outside `browser_do` (`browser_verify`),
- * drive tabs/diagnostics (`browser_inspect`), or use playbooks (`browser_playbook`). Jev acts through `browser_do`;
- * the host sets the goal, supplies values/checks, reads only for evidence or final judgment, and closes the session.
+ * Tools withheld from a research MCP run: the host must not re-verify outside `browser_do` (`browser_verify`).
+ * `browser_playbook` is restricted to read-only `list`/`get` in `createResearchMcpHooks`, and `browser_session` to
+ * `close`/`list`. Jev acts through `browser_do`; the host sets the goal, supplies values/checks, reads only for
+ * evidence or final judgment, and closes the session.
  */
-export const RESEARCH_DISABLED_TOOLS: ReadonlySet<string> = new Set([
-  "browser_verify",
-  "browser_inspect",
-  "browser_playbook",
-]);
+export const RESEARCH_DISABLED_TOOLS: ReadonlySet<string> = new Set(["browser_verify"]);
 
 export const RESEARCH_RESTRICTED_INSTRUCTIONS = [
   "wiz-browser delegates browser actions to Jev (DOM + Vision fallback); you set the goal, supply values/checks, and judge the results, saving tokens. Jev is the only actor that operates the page.",
-  "Workflow: browser_do runs immediately in 1 call (pass `url`, `goal`, optional `values` for every field the goal sets, optional `checks` such as `text:`, `field:`, `checked:`, `count:`, `url:`, `title:`, `visual:...`, and `close: true` for one-shot; automatic list-to-detail drilldown, page/table extract, and Jev Vision are built into `browser_do`); `browser_session` only to `close` or `list`.",
+  "Workflow: browser_do runs immediately in 1 call (pass `url`, `goal`, optional `playbook`/`params`, optional `values` for every field the goal sets, optional `checks` such as `text:`, `field:`, `checked:`, `count:`, `url:`, `title:`, `visual:...`, and `close: true` for one-shot; automatic list-to-detail drilldown, page/table extract, and Jev Vision are built into `browser_do`); `browser_playbook` only to `list` or `get` approved playbooks; `browser_session` only to `close` or `list`.",
   'Recovery & close: when browser_do stops (`needs_value`, `stuck`, `needs_human`, `blocked`, `budget`), do not operate the page yourself: supply `values`, `checks`, `note`, `human_done`, or `restart` and call `browser_do` again. Before closing `done`, confirm the goal\'s stopping state appears in the last `browser_do` result (including `drilldown`/`page_extract` files if returned; if a later step moved away from it, call `browser_do` with `note` to return to that state first). Finish independent parts before closing `blocked`. Without `close: true`, always call `browser_session(action: "close", status: "done"|"blocked"|"abandoned")` before ending.',
   "Safety:",
   "1. Confirm real-service mutations (booking, buying, sending, deleting) with the user.",
@@ -42,8 +39,8 @@ export const RESEARCH_RESTRICTED_INSTRUCTIONS = [
  * (recording `run_end.verified` in the log while omitting `verified` from host tool responses),
  * without altering the host's `goal` or `url`.
  *
- * With `restricted`, `browser_session` is limited to `close`/`list`: a research run uses a new
- * temporary session, never a saved profile or login.
+ * With `restricted`, `browser_playbook` is limited to read-only `list`/`get` and `browser_session` to
+ * `close`/`list`: a research run uses a new temporary session, never mutates saved playbooks or profiles.
  */
 export function createResearchMcpHooks(taskName: string | null, options?: { restricted?: boolean }): McpToolHooks {
   const releasedLeases = new Set<string>();
@@ -78,6 +75,11 @@ export function createResearchMcpHooks(taskName: string | null, options?: { rest
 
   return {
     async beforeTool(name, args) {
+      if (options?.restricted && name === "browser_playbook" && args.action !== "list" && args.action !== "get") {
+        throw new CliExit(
+          `browser_playbook action "${String(args.action ?? "")}" is not available in this run; use "list" or "get"`,
+        );
+      }
       if (
         options?.restricted &&
         name === "browser_session" &&

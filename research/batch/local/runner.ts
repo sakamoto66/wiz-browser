@@ -218,7 +218,6 @@ export async function runTask(
         playbooks: options.playbooks,
         job,
         base,
-        taskStartUrl: task.startUrl?.(job),
       });
     }
     const launch = adapter.launch(deps);

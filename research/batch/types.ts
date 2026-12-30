@@ -79,8 +79,8 @@ export interface TaskSource {
   /** Null or absent when the run needs no extra guard. */
   guard?(job: Job, env: Record<string, string>, out: string): TaskGuard | null;
 
-  /** Optional start URL (matches fixture-scoped playbooks during isolated deployment). */
-  startUrl?(job: Job): string | undefined;
+  /** Plain task goal/intent without answer-format boilerplate (used by Phase 1 Stage 2 facts extraction). */
+  goal?(job: Job): string;
   /** Phase 1 training only (never called by batch.ts): extracts oracle hint for retry. */
   oracle?(job: Job, attemptOut: string, attemptRow: Json, deps: Deps): OracleHint;
   /** True when runs of this job must run one at a time even without --serial. */

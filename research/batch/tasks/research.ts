@@ -45,8 +45,10 @@ export const researchSource: TaskSource = {
       "If approved playbooks are available for this site, check and use them via browser_playbook / browser_do."
     );
   },
-  startUrl(job) {
-    return loaded.get(job.task)?.startUrl(process.cwd());
+  goal(job) {
+    const task = loaded.get(job.task);
+    if (!task) throw new Error(`Task not loaded: ${job.task}`);
+    return task.GOAL;
   },
   oracle(job, _attemptOut, attemptRow) {
     const task = loaded.get(job.task);

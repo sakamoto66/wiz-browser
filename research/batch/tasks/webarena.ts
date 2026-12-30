@@ -115,6 +115,9 @@ export const webarenaSource: TaskSource = {
       ANSWER_FORMAT
     );
   },
+  goal(job) {
+    return taskOf(job).intent;
+  },
   oracle(job, attemptOut, attemptRow) {
     const id = idOf(job);
     const { dataset } = taskOf(job);

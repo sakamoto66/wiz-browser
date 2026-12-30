@@ -2,12 +2,18 @@
 
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parse as parseToml } from "smol-toml";
 import { writeFileAtomic } from "../../src/core/fs.ts";
-import { type PlaybookSpec, parsePlaybookFile } from "../../src/storage/playbook/format.ts";
-import { serializePlaybook } from "../../src/storage/playbook/serialize.ts";
+import {
+  inferHostsFromUrls,
+  type PlaybookSpec,
+  parsePlaybookFile,
+  parseSiteFile,
+  type SiteSpec,
+} from "../../src/storage/playbook/format.ts";
+import { serializePlaybook, serializeSite } from "../../src/storage/playbook/serialize.ts";
 import { loadConfig, renderTaskUrl } from "../webarena/config.ts";
 import { SITES } from "../webarena/sites.ts";
 import type { Job, PlaybooksArm } from "./types.ts";
@@ -146,25 +152,11 @@ function rewriteStartUrlForRun(
   return { startUrl: trimmed, domains: existingDomains };
 }
 
-function shouldIncludeForResearch(
-  pbId: string,
-  rawStartUrl: string,
-  taskName: string,
-  fixtureRel: string | null,
-): boolean {
-  if (pbId === `research/${taskName}`) return true;
-  if (!fixtureRel) return false;
-  const pbRel = normalizeLocalRelativePath(rawStartUrl);
-  return pbRel !== null && pbRel === fixtureRel;
-}
-
 export interface PreparePlaybooksContext {
   home: string;
   playbooks: PlaybooksArm;
   job: Job;
   base?: string;
-  /** Normalized relative fixture path for `tasks/` jobs (e.g. `tasks/fixtures/hotel.html`). */
-  taskStartUrl?: string;
   /** Override for WebArena config (mainly for tests). */
   webarenaConfig?: ReturnType<typeof loadConfig>["config"];
   root?: string;
@@ -172,25 +164,48 @@ export interface PreparePlaybooksContext {
 
 /**
  * Copies playbooks from `playbooks.dir` into `join(home, "playbooks")` for one run.
- * - For `research` (`tasks/`) runs, copies only `research/<task>.toml` and playbooks targeting the same fixture,
+ * - For `research` (`tasks/`) runs, copies only `research/<task>.toml`,
  *   rewriting relative `start_url` values to the run's dynamic `base` URL (or `file://` if none).
- * - For `webarena` runs, expands site placeholders (`__SHOPPING_ADMIN__`, etc.) using the active WebArena config.
+ * - For `webarena` runs, expands site placeholders (`__SHOPPING_ADMIN__`, etc.) in Playbooks and `_site.toml`
+ *   using the active WebArena config.
  */
 export function preparePlaybooks(ctx: PreparePlaybooksContext): number {
   if (ctx.playbooks.arm === "off") return 0;
   const root = ctx.root ?? process.cwd();
   const destRoot = join(ctx.home, "playbooks");
-  const fixtureRel = ctx.taskStartUrl ? normalizeLocalRelativePath(ctx.taskStartUrl, root) : null;
   let webarenaConfig = ctx.webarenaConfig ?? null;
   let copied = 0;
 
   for (const file of collectTomlFiles(ctx.playbooks.dir)) {
     if (file.rel.endsWith("_site.toml")) {
-      // Preserve site profiles as-is for non-research runs (WebArena placeholder expansion if needed).
       if (ctx.job.kind === "research") continue;
       const target = join(destRoot, file.rel);
       mkdirSync(dirname(target), { recursive: true });
-      writeFileAtomic(target, readFileSync(file.full, "utf8"));
+      const siteName = basename(dirname(file.full));
+      const site = parseSiteFile(file.full, siteName, "user", ctx.playbooks.dir);
+      const needsExpand =
+        ctx.job.kind === "webarena" &&
+        site &&
+        (hasPlaceholder(site.base_url) || site.pages.some((p) => hasPlaceholder(p.url)));
+      if (needsExpand && site) {
+        if (!webarenaConfig) webarenaConfig = loadConfig(null).config;
+        const baseUrl = renderTaskUrl(site.base_url, webarenaConfig);
+        const pages = site.pages.map((p) => ({
+          ...p,
+          url: renderTaskUrl(p.url, webarenaConfig as NonNullable<typeof webarenaConfig>),
+        }));
+        const { scope: _scope, path: _path, baseDir: _baseDir, digest: _digest, ...siteRest } = site;
+        const inferred = inferHostsFromUrls([baseUrl, ...pages.map((p) => p.url)]);
+        const siteSpec: SiteSpec = {
+          ...siteRest,
+          base_url: baseUrl,
+          pages,
+          domains: inferred.length ? inferred : site.domains,
+        };
+        writeFileAtomic(target, serializeSite(siteSpec));
+      } else {
+        writeFileAtomic(target, readFileSync(file.full, "utf8"));
+      }
       copied += 1;
       continue;
     }
@@ -207,7 +222,7 @@ export function preparePlaybooks(ctx: PreparePlaybooksContext): number {
       rawDomains = pb.domains;
     }
 
-    if (ctx.job.kind === "research" && !shouldIncludeForResearch(pb.id, pb.start_url, ctx.job.task, fixtureRel)) {
+    if (ctx.job.kind === "research" && pb.id !== `research/${ctx.job.task}`) {
       continue;
     }
 
@@ -224,24 +239,11 @@ export function preparePlaybooks(ctx: PreparePlaybooksContext): number {
       root,
     );
 
+    const { scope: _scope, path: _path, baseDir: _baseDir, digest: _digest, ...rest } = pb;
     const spec: PlaybookSpec = {
-      id: pb.id,
-      title: pb.title,
-      kind: pb.kind,
-      status: pb.status,
+      ...rest,
       domains,
-      allowed_domains: pb.allowed_domains,
       start_url: startUrl,
-      mode: pb.mode,
-      facts: pb.facts,
-      params: pb.params,
-      steps: pb.steps,
-      step_specs: pb.step_specs,
-      checks: pb.checks,
-      ...(pb.output ? { output: pb.output } : {}),
-      ...(pb.viewport ? { viewport: pb.viewport } : {}),
-      ...(pb.focus ? { focus: pb.focus } : {}),
-      ...(pb.skip ? { skip: pb.skip } : {}),
     };
 
     const target = join(destRoot, file.rel);

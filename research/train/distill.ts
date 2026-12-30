@@ -5,7 +5,13 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { writeFileAtomic } from "../../src/core/fs.ts";
 import { type DistillSummary, distillFromLog } from "../../src/storage/playbook/distill.ts";
-import { type PlaybookSpec, validatePlaybookId } from "../../src/storage/playbook/format.ts";
+import {
+  type PlaybookSpec,
+  type PlaybookStep,
+  stepToSummary,
+  validatePlaybookId,
+  validatePlaybookRules,
+} from "../../src/storage/playbook/format.ts";
 import { serializePlaybook } from "../../src/storage/playbook/serialize.ts";
 import { normalizeLocalRelativePath } from "../batch/playbooks.ts";
 import type { Job, Json, Session } from "../batch/types.ts";
@@ -47,6 +53,17 @@ export function selectSuccessLog(row: Json, sessions?: Session[] | null): string
     if (passed.length > 0) return passed[passed.length - 1].log;
   }
   return typeof row?.log === "string" && row.log ? row.log : null;
+}
+
+/** Selects the best available log for any attempt (including failed attempts without `run_end`). */
+export function selectAttemptLog(row: Json, sessions?: Session[] | null): string | null {
+  const fromRow = selectSuccessLog(row, sessions);
+  if (fromRow) return fromRow;
+  if (Array.isArray(sessions) && sessions.length > 0) {
+    const withLog = sessions.filter((one) => Boolean(one.log));
+    if (withLog.length > 0) return withLog[withLog.length - 1].log;
+  }
+  return null;
 }
 
 function normalizeWebArenaStartUrl(
@@ -96,11 +113,23 @@ function sha256Hex(content: string | Buffer): string {
   return createHash("sha256").update(content).digest("hex");
 }
 
+/** Drops `assert` steps and per-step `checks` so trained Playbooks carry only reusable browser operations. */
+function stripTrainedStepChecks(stepSpecs: PlaybookStep[]): PlaybookStep[] {
+  const cleaned: PlaybookStep[] = [];
+  for (const step of stepSpecs) {
+    if (step.action === "assert") continue;
+    const { checks: _checks, ...rest } = step;
+    cleaned.push(rest);
+  }
+  return cleaned;
+}
+
 /** Extracts step summaries from a log without failing when the log is absent or empty. */
 export function peekDistilledSteps(id: string, logPath: string | null): string[] {
   if (!logPath || !existsSync(logPath)) return [];
   try {
-    return distillFromLog({ id, logPath }).spec.steps;
+    const spec = distillFromLog({ id, logPath }).spec;
+    return stripTrainedStepChecks(spec.step_specs ?? []).map(stepToSummary);
   } catch {
     return [];
   }
@@ -149,7 +178,8 @@ export function distillAndSavePlaybook(options: {
       error: error instanceof Error ? error.message : String(error),
     };
   }
-  if (distilled.summary.actions_count === 0 || distilled.spec.steps.length === 0) {
+  const cleanSteps = stripTrainedStepChecks(distilled.spec.step_specs ?? []);
+  if (distilled.summary.actions_count === 0 || cleanSteps.length === 0) {
     return { saved: false, id, skippedReason: "no_steps", summary: distilled.summary };
   }
   const normalized = normalizeTrainedStartUrl(options.job.kind, distilled.spec.start_url, distilled.spec.domains, {
@@ -162,7 +192,28 @@ export function distillAndSavePlaybook(options: {
     start_url: normalized.startUrl,
     domains: normalized.domains,
     facts: options.facts ?? [],
+    step_specs: cleanSteps,
+    steps: cleanSteps.map(stepToSummary),
+    checks: [],
+    stop_if: [],
   };
+  try {
+    validatePlaybookRules({
+      checks: spec.checks,
+      stop_if: spec.stop_if,
+      steps: spec.step_specs,
+      wait_ms: spec.wait_ms,
+      fallback: spec.fallback,
+    });
+  } catch (error) {
+    return {
+      saved: false,
+      id,
+      skippedReason: "distill_error",
+      error: error instanceof Error ? error.message : String(error),
+      summary: distilled.summary,
+    };
+  }
   const relPath = `${id}.toml`;
   const fullPath = join(options.playbooksOut, relPath);
   const toml = serializePlaybook(spec);
