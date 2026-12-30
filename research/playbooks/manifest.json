@@ -95,21 +95,21 @@
     },
     "research/kn_account": {
       "path": "research/kn_account.toml",
-      "sha256": "d1cca803e05509514f6713a222de000322d0d621f75a7f6134f4f1dc69e59182",
+      "sha256": "e180949d364623ff07bc4f12c8b99cf0ab1f97dd2763f0fda78b53ece28320d6",
       "outcome": "oracle_ok",
-      "facts_count": 0
+      "facts_count": 2
     },
     "research/kn_orders": {
       "path": "research/kn_orders.toml",
-      "sha256": "fbf9f725c80dc16c67dcce4e90cf413f4dfd6da7adb3062af1b7efe3f24c4198",
+      "sha256": "76b74840ad58257521ac9c7798b696bd2530d1d6ef352a56684eea638400c4fe",
       "outcome": "oracle_ok",
-      "facts_count": 0
+      "facts_count": 1
     },
     "research/kn_parcel": {
       "path": "research/kn_parcel.toml",
-      "sha256": "b41489111a0a545b21c9fd97a4c90cbf98f255e381a5f4cb702a4b9ac43dca18",
+      "sha256": "6bd12bfb13843141d4950fff630d30badc7209df38757cf22da6e884d19d738b",
       "outcome": "oracle_ok",
-      "facts_count": 0
+      "facts_count": 1
     },
     "research/long_doc_answer": {
       "path": "research/long_doc_answer.toml",

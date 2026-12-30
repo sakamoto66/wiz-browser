@@ -1,6 +1,9 @@
 id = "research/kn_orders"
 title = "On the Kinari order status page, look up order number 17. Stop when its status is shown."
 status = "approved"
+facts = [
+  "Kinari order references use the form ORD- followed by the number zero-padded to six digits.",
+]
 start_url = "tasks/fixtures/kn_orders.html"
 
 [params]
