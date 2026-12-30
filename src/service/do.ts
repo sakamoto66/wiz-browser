@@ -161,6 +161,8 @@ async function runAttempt(
         verified: computeVerified(checkItems),
       });
     }
+    // Met final checkpoints are evidence of success, as met `checks` are.
+    if (state.plan.checkpoints && res.outcome === agent.GOAL_REPORTED) state.checks_passed = true;
     await noteLoopResult(state, res, attemptDeps);
     const drilldown = res.drilldown ? saveDoDrilldown(sid, state, res.drilldown, false) : undefined;
     const EXTRACT_OUTCOMES = new Set<string>([

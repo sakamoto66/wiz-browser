@@ -107,7 +107,7 @@ nights = "Number of nights"
 | `status`・`domains`・`allowed_domains`・`viewport`・`facts` | サイトプロファイルと同じ（サイトプロファイルにも `focus`・`skip` を設定可） |
 | `start_url` | 開始ページ。相対パスは、`.wiz-browser/` があるフォルダから解決する |
 | `mode` | `normal` または `read_only` |
-| `steps` / `[[steps]]` | 順番に並べた手順。文字列配列（`[person] ` で始まる手順は必ず `needs_human` 停止）または構造化テーブル（`id`・`what`・`actor`・`action`・`target`・`role`・`within`・`value`・`checks`）。`action`＋`target` が一意に一致するステップは Layer 3 Fast-Path が 0-Jev で実行し、UI 変化時は Layer 2 Jev へ自動フォールバックする |
+| `steps` / `[[steps]]` | 順番に並べた手順。文字列配列（`[person] ` で始まる手順は必ず `needs_human` 停止）または構造化テーブル（`id`・`what`・`actor`・`action`・`target`・`role`・`within`・`value`・`checks`）。確認のステップは `action = "checkpoint"` で、条件を `expect`、NG の時の対応を `on_fail`（`stop`（既定）・`continue_work`・`human`・`warn`）、返す文を `reason` に書く。`continue_work` は確定ボタンを押した後は `stop` になり、`e2e` では指定できない。`action`＋`target` が一意に一致するステップは Layer 3 Fast-Path が 0-Jev で実行し、UI 変化時は Layer 2 Jev へ自動フォールバックする |
 | `checks` | [期待の書式](tools.ja.md#期待の書式) または `visual:...`。`browser_do(playbook)` 実行時に自動評価され、回帰状態も記録される |
 | `[output]` | 任意。成功時の Compact Receipt に含める抽出項目（`fields`・`table`） |
 | `focus`・`skip` | 先に読む領域と、本文から外す領域（その領域の操作も選べなくなる） |

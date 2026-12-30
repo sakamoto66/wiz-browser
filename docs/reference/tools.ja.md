@@ -51,6 +51,7 @@ browser_do(
 | `checks` | 完了ゲートとしての[期待の書式](#期待の書式)（最大2回まで Jev 再試行） |
 | `assert` | 完了時の厳格な[期待の書式](#期待の書式)（Jev 再試行なし。`FAIL` → `check_failed`、`INCONCLUSIVE` → `check_inconclusive`） |
 | `stop_if` | 毎観測で評価する決定論停止ガード（要素間 OR、`when` 内 AND。`visual:`/`aux:`/`aux-visual:` 不可） |
+| `checkpoints` | 最後に確かめる条件と、NG の時の対応（`[{ expect, on_fail?, reason? }]`）。`on_fail` は `continue_work`（既定。Jev が作業を続け、最大2回確かめ直す。確定ボタンを押した後は停止する）、`stop`（`check_failed`）、`human`（`needs_human`）、`warn`（続けて最後に `check_failed`）。`reason` は NG の時に返す文 |
 | `phases` | 1コール内の多段階チェックポイント（`[{ id?, goal, checks?, assert?, stop_if?, wait_ms? }]`） |
 | `wait_ms` | 非同期描画向けの読み取り専用ポーリング上限（`0`〜`10000` ms。操作は再実行しない） |
 | `resume_stop` | `action = "stop"` で停止した後に次ステップへ進む再開指定 |

@@ -3,7 +3,7 @@
  * Both the MCP server (`src/mcp/`) and the 9-command CLI (`src/commands/`) call directly into `src/service/`.
  */
 
-import type { Downloaded, PlaybookStepTrace, ScannedListSummary, StoppedByInfo } from "../core/types.ts";
+import type { Downloaded, OnFail, PlaybookStepTrace, ScannedListSummary, StoppedByInfo } from "../core/types.ts";
 import type { Format as ExtractFormat, Kind as ExtractKind, Rows as ExtractRows } from "../extract/index.ts";
 import type { PlaybookKind, StopRuleInput } from "../storage/playbook.ts";
 
@@ -50,6 +50,8 @@ export interface DoInput {
   checks?: string[];
   /** Optional strict assertions evaluated immediately on completion (no Jev retry). */
   assert?: string[];
+  /** Final checkpoints; `on_fail` defaults to `continue_work`. */
+  checkpoints?: { expect: string[]; on_fail?: OnFail; reason?: string }[];
   /** Optional global deterministic stop rules (OR across rules, AND inside `when`). */
   stop_if?: StopRuleInput[];
   /** Optional multi-phase ad-hoc checkpoints executed sequentially within 1 call. */

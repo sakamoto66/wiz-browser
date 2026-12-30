@@ -51,6 +51,7 @@ browser_do(
 | `checks` | Optional completion-gate [predicates](#expectations) verified before reporting `done` (up to 2 Jev retries) |
 | `assert` | Optional strict [predicates](#expectations) evaluated on completion (no Jev retry; `FAIL` → `check_failed`, `INCONCLUSIVE` → `check_inconclusive`) |
 | `stop_if` | Optional global deterministic stop guards (OR across rules, AND inside `when`; no `visual:`/`aux:`/`aux-visual:`) |
+| `checkpoints` | Final conditions and what to do when unmet (`[{ expect, on_fail?, reason? }]`). `on_fail`: `continue_work` (default: Jev works on, re-checked up to twice; stops once a commit button was pressed), `stop` (`check_failed`), `human` (`needs_human`), `warn` (go on, end `check_failed`). `reason` is returned when unmet |
 | `phases` | Optional multi-stage checkpoints (`[{ id?, goal, checks?, assert?, stop_if?, wait_ms? }]`) run sequentially in 1 call |
 | `wait_ms` | Read-only observe polling timeout (`0`–`10000` ms) for async assertions (never re-executes mutations) |
 | `resume_stop` | Advance past an `action = "stop"` pause step to continue with the next step |

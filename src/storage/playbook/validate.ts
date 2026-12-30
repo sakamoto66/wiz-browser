@@ -5,6 +5,7 @@ import { ExpectationError, PlaybookError } from "../../core/errors.ts";
 import type { StopRule } from "../../core/types-v3.ts";
 
 type PlaybookFallback = "jev" | "none";
+const ON_FAIL = new Set(["stop", "continue_work", "human", "warn"]);
 interface ValidatableStep {
   id?: string;
   what?: string;
@@ -17,6 +18,7 @@ interface ValidatableStep {
   else_goto?: string;
   next?: string;
   wait_ms?: number;
+  on_fail?: string;
 }
 
 const RESERVED_TARGETS = new Set<string>(["$done", "$stop"]);
@@ -44,6 +46,7 @@ export function validatePlaybookRules(input: {
   steps?: ValidatableStep[];
   wait_ms?: number;
   fallback?: PlaybookFallback;
+  kind?: string;
 }): void {
   const wrap = (fn: () => void) => {
     try {
@@ -105,6 +108,17 @@ export function validatePlaybookRules(input: {
     }
     if (step.action === "assert" && !step.checks?.length) {
       throw new PlaybookError(`Step #${i + 1} (action="assert") requires non-empty \`checks\`.`);
+    }
+    if (step.action === "checkpoint") {
+      if (!step.checks?.length) {
+        throw new PlaybookError(`Step #${i + 1} (action="checkpoint") requires non-empty \`expect\`.`);
+      }
+      if (step.on_fail && !ON_FAIL.has(step.on_fail)) {
+        throw new PlaybookError(`Step #${i + 1} on_fail must be one of ${[...ON_FAIL].join(", ")}.`);
+      }
+      if (step.on_fail === "continue_work" && input.kind === "e2e") {
+        throw new PlaybookError(`Step #${i + 1}: an e2e playbook cannot use on_fail="continue_work".`);
+      }
     }
     if (step.action === "branch") {
       if (!step.when?.length) {

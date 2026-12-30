@@ -364,6 +364,7 @@ export function savePlaybook(spec: PlaybookSpec, scope: PlaybookScope = "project
     checks: spec.checks,
     stop_if: spec.stop_if,
     steps: stepSpecs,
+    kind: spec.kind,
     wait_ms: spec.wait_ms,
     fallback: spec.fallback,
   });

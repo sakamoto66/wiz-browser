@@ -14,7 +14,7 @@ import {
   type StopRule,
 } from "../storage/playbook.ts";
 import type * as session from "../storage/session.ts";
-import { expandPlaybookSteps, validateChecks } from "./do-receipt.ts";
+import { expandPlaybookSteps, validateCheckpoints, validateChecks } from "./do-receipt.ts";
 import { evaluateUnifiedChecks, type UnifiedEvalOptions } from "./eval-checks.ts";
 import type { DoInput, DoPhaseInput, SessionMode } from "./types.ts";
 
@@ -133,7 +133,9 @@ export function resolveSessionSpec(input: DoInput, matchedPb: Playbook | null, d
   const checks = rawChecks.length ? validateChecks([...new Set(rawChecks)]) : undefined;
   const assertChecks = input.assert?.length ? validateChecks([...new Set(input.assert)]) : undefined;
   for (const r of rawStopIf) validateChecks(r.when, { forbidModel: true });
+  const checkpoints = input.checkpoints?.length ? validateCheckpoints(input.checkpoints) : undefined;
   return {
+    checkpoints,
     startUrl,
     goal,
     values,
@@ -148,6 +150,24 @@ export function resolveSessionSpec(input: DoInput, matchedPb: Playbook | null, d
     assertChecks,
     stopIf: rawStopIf,
   };
+}
+
+/** Replaces the completion conditions a later call gives anew. */
+export function applyConditionUpdates(state: session.State, input: DoInput): void {
+  const { plan } = state;
+  if (input.checks !== undefined) {
+    plan.checks = input.checks.length ? validateChecks(input.checks) : undefined;
+    state.checks_passed = false;
+  }
+  if (input.assert !== undefined) {
+    plan.assert = input.assert.length ? validateChecks(input.assert) : undefined;
+    state.checks_passed = false;
+  }
+  if (input.checkpoints !== undefined) {
+    plan.checkpoints = input.checkpoints.length ? validateCheckpoints(input.checkpoints) : undefined;
+    delete plan.checkpoint_warnings;
+    state.checks_passed = false;
+  }
 }
 
 /** Creates loop `evalChecks` and optional `verifyChecks` callbacks bound to session state and driver. */

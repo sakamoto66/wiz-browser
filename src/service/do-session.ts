@@ -15,7 +15,7 @@ import { type Playbook, parseStopIf, parseWaitMs, type SiteProfile } from "../st
 import { autoPrune } from "../storage/runs.ts";
 import * as session from "../storage/session.ts";
 import { assertEngineCapabilities, NO_FILES, validateChecks } from "./do-receipt.ts";
-import { compilePhases, mergeValues, resolveSessionSpec, valuesFromRecord } from "./do-spec.ts";
+import { applyConditionUpdates, compilePhases, mergeValues, resolveSessionSpec, valuesFromRecord } from "./do-spec.ts";
 import {
   attachDriver,
   defaultLog,
@@ -64,6 +64,7 @@ export async function openNewSession(
     mode,
     checks,
     assertChecks,
+    checkpoints,
     stopIf,
   } = resolveSessionSpec(input, matchedPb, domainFacts);
   const engine = resolveEngine({
@@ -144,6 +145,7 @@ export async function openNewSession(
       ...(facts.length ? { service: { description: serviceDesc, facts } } : {}),
       ...(checks?.length ? { checks } : {}),
       ...(assertChecks?.length ? { assert: assertChecks } : {}),
+      ...(checkpoints ? { checkpoints } : {}),
       ...(stopIf.length ? { stop_if: stopIf } : {}),
       ...(fallback ? { fallback } : {}),
       ...(waitMs !== undefined ? { wait_ms: waitMs } : {}),
@@ -261,14 +263,7 @@ export function applySessionUpdates(state: session.State, input: DoInput): void 
     state.checks_passed = false;
     delete plan.scanned;
   }
-  if (input.checks !== undefined) {
-    plan.checks = input.checks.length ? validateChecks(input.checks) : undefined;
-    state.checks_passed = false;
-  }
-  if (input.assert !== undefined) {
-    plan.assert = input.assert.length ? validateChecks(input.assert) : undefined;
-    state.checks_passed = false;
-  }
+  applyConditionUpdates(state, input);
   if (input.stop_if !== undefined) {
     const rules = parseStopIf(input.stop_if);
     for (const r of rules) validateChecks(r.when, { forbidModel: true });
@@ -311,6 +306,7 @@ export function applySessionUpdates(state: session.State, input: DoInput): void 
     if (nextAttempt > state.max_attempts)
       throw new CliExit(`Attempt limit (${state.max_attempts}) reached. Close session as blocked.`);
     plan.attempt = nextAttempt;
+    delete plan.checkpoint_warnings;
     const preserved = plan.scanned?.filter((k) => /^(reviews|orders|drilldown)\n/.test(k));
     if (preserved?.length) plan.scanned = preserved;
     else delete plan.scanned;

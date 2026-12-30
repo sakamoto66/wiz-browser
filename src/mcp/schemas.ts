@@ -44,6 +44,25 @@ export const MCP_TOOLS: Tool[] = [
           description:
             "Strict assertions (no Jev retry; FAIL -> `check_failed`, INCONCLUSIVE -> `check_inconclusive`).",
         },
+        checkpoints: {
+          type: "array",
+          description:
+            "Final conditions with what to do when unmet. `expect` takes the `checks` predicates; all must hold.",
+          items: {
+            type: "object",
+            required: ["expect"],
+            properties: {
+              expect: { type: "array", items: { type: "string" } },
+              on_fail: {
+                type: "string",
+                enum: ["stop", "continue_work", "human", "warn"],
+                description:
+                  "`continue_work` (default): Jev works on, up to 2 times; stops instead once a commit button was pressed. `stop`: `check_failed`. `human`: `needs_human`. `warn`: go on, end `check_failed`.",
+              },
+              reason: { type: "string", description: "Returned when unmet (and given to Jev on `continue_work`)." },
+            },
+          },
+        },
         stop_if: {
           type: "array",
           items: STOP_RULE_SCHEMA,
@@ -196,7 +215,7 @@ export const MCP_TOOLS: Tool[] = [
                       actor: { type: "string", enum: ["agent", "human"] },
                       action: {
                         type: "string",
-                        enum: ["click", "fill", "select", "upload", "goto", "assert", "stop", "branch"],
+                        enum: ["click", "fill", "select", "upload", "goto", "assert", "stop", "branch", "checkpoint"],
                       },
                       target: { type: "string" },
                       role: { type: "string" },
@@ -210,6 +229,8 @@ export const MCP_TOOLS: Tool[] = [
                       reason: { type: "string" },
                       wait_ms: { type: "integer", minimum: 0, maximum: 10000 },
                       checks: { type: "array", items: { type: "string" } },
+                      expect: { type: "array", items: { type: "string" }, description: "`checkpoint` conditions." },
+                      on_fail: { type: "string", enum: ["stop", "continue_work", "human", "warn"] },
                     },
                   },
                 ],

@@ -79,11 +79,21 @@ export class Decision {
   }
 }
 
+/** What an unmet `checkpoint` does. */
+export type OnFail = "stop" | "continue_work" | "human" | "warn";
+
+export interface Checkpoint {
+  expect: string[];
+  on_fail: OnFail;
+  reason?: string;
+}
+
 export interface PlanStep {
   id?: string;
   what: string;
   actor: "agent" | "human";
-  action?: "click" | "fill" | "select" | "upload" | "goto" | "assert" | "stop" | "branch";
+  action?: "click" | "fill" | "select" | "upload" | "goto" | "assert" | "stop" | "branch" | "checkpoint";
+  on_fail?: OnFail;
   target?: string;
   role?: string;
   within?: string;
@@ -123,6 +133,10 @@ export interface Plan {
   checks?: string[];
   /** Optional strict assertions evaluated immediately on completion or phase boundary (no Jev retry). */
   assert?: string[];
+  /** Final checkpoints of `browser_do(checkpoints)`, judged when the run claims completion. */
+  checkpoints?: Checkpoint[];
+  /** Unmet `warn` checkpoints of this attempt, by place. */
+  checkpoint_warnings?: Record<string, { verdict: "FAIL" | "INCONCLUSIVE"; message: string }>;
   /** Optional global stop conditions evaluated on every observation (deterministic only, OR across rules). */
   stop_if?: StopRule[];
   /** Default fallback mode when a structured Playbook target is missing/ambiguous. */

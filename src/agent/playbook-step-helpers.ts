@@ -61,6 +61,7 @@ export function findStepTargets(actions: Action[], step: PlanStep): Action[] {
     !step.action ||
     step.action === "goto" ||
     step.action === "assert" ||
+    step.action === "checkpoint" ||
     step.action === "stop" ||
     step.action === "branch" ||
     !step.target
@@ -260,6 +261,7 @@ export function advanceCompletedSteps(
     if (
       candidate.when?.length ||
       candidate.action === "assert" ||
+      candidate.action === "checkpoint" ||
       candidate.action === "stop" ||
       candidate.action === "branch"
     ) {

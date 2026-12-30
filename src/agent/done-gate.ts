@@ -9,6 +9,7 @@ import { type Attempt, finalizeDone, pauseForHumanGate } from "./attempt.ts";
 import { answerVisualQuestion, verifyVisualGoalDone } from "./auto-visual.ts";
 import type { AuxReplanState } from "./aux-luna.ts";
 import { type AuxVisualCtx, runAuxReplanStep, runAuxVisualDoneCheck, runAuxVisualStuck } from "./aux-visual.ts";
+import { runFinalCheckpoints } from "./checkpoint.ts";
 import { pendingHumanStep } from "./human-gate.ts";
 import { type AgentOptions, type AgentResult, CHECK_FAILED, CHECK_INCONCLUSIVE, STUCK } from "./outcomes.ts";
 import { applyJump, stopForStep, traceBase } from "./playbook-control.ts";
@@ -117,11 +118,20 @@ export async function verifyBeforeFinalize(params: {
       };
     }
   }
+  if (run.plan.checkpoints?.length) {
+    const final = await runFinalCheckpoints(run, options, verifyRejections);
+    if (final.done) return { done: final.done, verifyRejections };
+    if (final.retry) {
+      run.tacticalHints.push(`Verification rejected premature completion: ${final.retry}`);
+      run.pushNote("verify", "CHECKPOINT", final.retry);
+      return { retry: true, verifyRejections: final.rejections };
+    }
+  }
   return { done: finalizeDone(run, state, reason, extra), verifyRejections };
 }
 
 function isControlStep(step: PlanStep): boolean {
-  return step.action === "assert" || step.action === "stop" || step.action === "branch";
+  return step.action === "assert" || step.action === "checkpoint" || step.action === "stop" || step.action === "branch";
 }
 
 function findBlockingStep(steps: PlanStep[], cursor: number): { index: number; step: PlanStep } | null {

@@ -19,13 +19,13 @@ import {
 } from "./outcomes.ts";
 import {
   applyJump,
-  finishAllPlaybookSteps,
   handleHumanResumeChecks,
   runControlStep,
   runPostActionChecks,
   stopForStep,
   traceBase,
 } from "./playbook-control.ts";
+import { finishAllPlaybookSteps } from "./playbook-finish.ts";
 import {
   advanceCompletedSteps,
   effectiveFallback,
@@ -162,8 +162,10 @@ export async function runPlaybookStepIfReady(params: {
   }
 
   if (step.action === "stop") return { done: stopForStep(run, cursor, step, whenItems) };
-  if (step.action === "branch" || step.action === "assert") {
-    return await runControlStep(run, steps, cursor, step, options);
+  if (step.action === "branch" || step.action === "assert" || step.action === "checkpoint") {
+    const control = await runControlStep(run, steps, cursor, step, options);
+    // An unmet `continue_work` checkpoint leaves the step current and lets Jev act.
+    return control.handled ? control : {};
   }
   if (step.actor === "human") {
     run.plan.awaiting_human_cursor = cursor;
