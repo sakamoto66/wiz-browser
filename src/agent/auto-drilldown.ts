@@ -6,9 +6,10 @@
 import type { Driver } from "../browser/driver.ts";
 import { hostAllowed } from "../core/hosts.ts";
 import type { Action, Page, Policy } from "../core/types.ts";
+import { drilldownJudges } from "../scans/drilldown/judges.ts";
 import { listLinksExpression } from "../scans/drilldown/list-links.ts";
-import type { FieldJudge, LinkChooser, ListRow } from "../scans/drilldown/types.ts";
-import { type DrilldownResult, drilldownScan } from "../scans/drilldown.ts";
+import type { ListRow } from "../scans/drilldown/types.ts";
+import { type DrilldownOptions, type DrilldownResult, drilldownScan } from "../scans/drilldown.ts";
 import type { Attempt } from "./attempt.ts";
 import { finishIfMet } from "./checkpoint.ts";
 import type { AgentOptions, AgentResult } from "./outcomes.ts";
@@ -44,21 +45,21 @@ const DRILLDOWN_READ_CUE_RE =
   /\b(find|search|cheapest|lowest|highest|most|least|latest|newest|oldest|compare|which|how\s+many|count|total|sum|average|list\s+all|all\s+|every|each|between|matching|capacity|specs?|reviews?|rating|orders?)\b/i;
 
 /** True when the goal is a direct UI mutation with no list-to-detail lookup or aggregation cues. */
-export function isPureMutateGoal(goal: string): boolean {
+function isPureMutateGoal(goal: string): boolean {
   return PURE_MUTATE_GOAL_RE.test(goal) && !DRILLDOWN_READ_CUE_RE.test(goal);
 }
 
 /** Session-scoped `plan.scanned` marker so drilldown planning runs at most once per (goal, normalized URL). */
-export function drilldownCheckedMarker(goal: string, checkKey: string): string {
+function drilldownCheckedMarker(goal: string, checkKey: string): string {
   return `drilldown_checked\n${goal}\n${checkKey}`;
 }
 
-export function drilldownCheckedCount(scanned: string[] | undefined, goal: string): number {
+function drilldownCheckedCount(scanned: string[] | undefined, goal: string): number {
   const prefix = `drilldown_checked\n${goal}\n`;
   return (scanned ?? []).filter((entry) => entry.startsWith(prefix)).length;
 }
 
-export function drilldownExecutedCount(scanned: string[] | undefined): number {
+function drilldownExecutedCount(scanned: string[] | undefined): number {
   return (scanned ?? []).filter((entry) => entry.startsWith("drilldown\n")).length;
 }
 
@@ -158,7 +159,7 @@ export function shouldDeferForSort(goal: string, pageUrl: string, page: Page, st
 }
 
 /** Collects main-column non-bare list rows that have at least one safe detail link. */
-export async function detectLinkListRows(
+async function detectLinkListRows(
   browser: Attempt["browser"],
   pageUrl: string,
   allowedDomains?: string[] | null,
@@ -201,16 +202,13 @@ async function shouldAutoDrilldown(
   );
 }
 
-/** Runs Jev-gated read-only list-to-detail drilldown if the current page is a link-list needing detail inspection. */
-export async function runJevAutoDrilldown(
+/** A list page worth asking about: the checks both drilldown planners make before spending a model call. */
+export async function findDrilldownList(
   run: Attempt,
   state: AgentState,
-  step: number,
   allowedDomains?: string[] | null,
-  _refuse?: ((a: Action) => string | null) | null,
-  options: AgentOptions = {},
-): Promise<{ done: AgentResult } | { reobserve: true } | null> {
-  const { browser, policy, plan, recorder } = run;
+): Promise<{ pageUrl: string; scanKey: string; rows: ListRow[] } | null> {
+  const { browser, plan } = run;
   const pageUrl = String(run.page.url ?? "");
   const checkKey = drilldownCheckKey(pageUrl);
   const checkedMarker = drilldownCheckedMarker(plan.goal, checkKey);
@@ -239,46 +237,36 @@ export async function runJevAutoDrilldown(
 
   state.drilldownCheckedUrls.add(checkKey);
   plan.scanned = [...(plan.scanned ?? []), checkedMarker];
-  const ok = await shouldAutoDrilldown(policy, plan.goal, pageUrl, String(run.page.title ?? ""), rows);
-  run.throwIfAborted();
-  run.flushCalls();
-  if (!ok) return null;
+  return { pageUrl, scanKey, rows };
+}
 
+type ScanChoices = Pick<DrilldownOptions, "match" | "fields" | "maxItems" | "minMatchScore">;
+
+/** Visits the detail pages, records it, and looks at the list page again. */
+export async function visitDetailPages(
+  run: Attempt,
+  state: AgentState,
+  step: number,
+  scanKey: string,
+  choices: ScanChoices,
+  allowedDomains: string[] | null | undefined,
+  by?: "aux",
+): Promise<DrilldownResult> {
+  const { browser, policy, plan, recorder } = run;
   state.drilldownDone = true;
   plan.scanned = [...(plan.scanned ?? []), scanKey];
-
-  const linkChooser: LinkChooser | null = policy.detailLink
-    ? { calls: policy.calls, detailLink: policy.detailLink.bind(policy) }
-    : null;
-  const fieldJudge: FieldJudge | null =
-    policy.matchFields && policy.selectBlocks
-      ? {
-          calls: policy.calls,
-          matchFields: policy.matchFields.bind(policy),
-          selectBlocks: policy.selectBlocks.bind(policy),
-        }
-      : null;
-
-  const match =
-    rows.length > AUTO_MAX_ITEMS
-      ? `Plausible candidate for goal (not obviously disqualified by info already visible in this row): ${plan.goal}`
-      : null;
 
   const res: DrilldownResult = await drilldownScan(
     browser as unknown as Driver,
     policy,
     plan,
     {
-      match,
       linkText: null,
-      linkChooser,
-      fields: null,
-      fieldJudge,
+      ...drilldownJudges(policy),
       tables: { within: null, columns: null, index: null, rows: "raw" },
-      maxItems: AUTO_MAX_ITEMS,
       allowedDomains: allowedDomains ?? null,
       attempt: run.number,
-      ...(match ? { minMatchScore: 0.35 } : {}),
+      ...choices,
     },
     recorder,
   );
@@ -287,6 +275,7 @@ export async function runJevAutoDrilldown(
   recorder.event("auto_drilldown", {
     attempt: run.number,
     step,
+    ...(by ? { by } : {}),
     seen: res.seen,
     matched: res.matched,
     visited: res.visited,
@@ -296,9 +285,38 @@ export async function runJevAutoDrilldown(
   run.page = await browser.observe();
   run.throwIfAborted();
   run.onChange(run.page);
+  return res;
+}
+
+export const drilledSummary = (res: DrilldownResult): string =>
+  `drilled down ${res.visited} of ${res.seen} detail page(s)`;
+
+/** Runs Jev-gated read-only list-to-detail drilldown if the current page is a link-list needing detail inspection. */
+export async function runJevAutoDrilldown(
+  run: Attempt,
+  state: AgentState,
+  step: number,
+  allowedDomains?: string[] | null,
+  options: AgentOptions = {},
+): Promise<{ done: AgentResult } | { reobserve: true } | null> {
+  const { policy, plan } = run;
+  const list = await findDrilldownList(run, state, allowedDomains);
+  if (!list) return null;
+  const { pageUrl, scanKey, rows } = list;
+  const ok = await shouldAutoDrilldown(policy, plan.goal, pageUrl, String(run.page.title ?? ""), rows);
+  run.throwIfAborted();
+  run.flushCalls();
+  if (!ok) return null;
+
+  const match =
+    rows.length > AUTO_MAX_ITEMS
+      ? `Plausible candidate for goal (not obviously disqualified by info already visible in this row): ${plan.goal}`
+      : null;
+  const choices = { match, fields: null, maxItems: AUTO_MAX_ITEMS, ...(match ? { minMatchScore: 0.35 } : {}) };
+  const res = await visitDetailPages(run, state, step, scanKey, choices, allowedDomains);
 
   if (res.visited === 0) return null;
-  const summary = `drilled down ${res.visited} of ${res.seen} detail page(s)`;
+  const summary = drilledSummary(res);
   run.pushNote("recovery", "AUTO_DRILLDOWN", summary);
   const done = await finishIfMet(run, state, options, summary, { drilldown: res });
   return done ? { done } : { reobserve: true };

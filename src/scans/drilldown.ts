@@ -44,7 +44,7 @@ const MAX_COLLECT_ROWS = 500;
 export const DEFAULT_MAX_ITEMS = 20;
 export const HARD_MAX_ITEMS = 100;
 
-interface DrilldownOptions {
+export interface DrilldownOptions {
   match?: string | null;
   linkText?: string | null;
   linkChooser?: LinkChooser | null;

@@ -173,7 +173,7 @@ describe("auto-drilldown guards (Fix #1 & Fix #3)", () => {
     } as unknown as Policy;
 
     const run = makeAttempt(listPage, { goal: "Compare rack capacities", values: [] }, browser, policy);
-    const out = await runJevAutoDrilldown(run, new AgentState(), 1, null, null);
+    const out = await runJevAutoDrilldown(run, new AgentState(), 1, null);
     expect(out && "done" in out).toBe(true);
     if (out && "done" in out) {
       expect(out.done.outcome).toBe(GOAL_REPORTED);
@@ -193,7 +193,7 @@ describe("auto-drilldown guards (Fix #1 & Fix #3)", () => {
       policy,
     );
     const unmetState = new AgentState();
-    const retryOut = await runJevAutoDrilldown(unmetRun, unmetState, 1, null, null);
+    const retryOut = await runJevAutoDrilldown(unmetRun, unmetState, 1, null);
     expect(retryOut).toEqual({ reobserve: true });
     expect(unmetState.verifyRejections).toBe(1);
   });
@@ -412,7 +412,7 @@ describe("aux-drilldown, aux-visual, and do-extract (opt-in Aux LLM)", () => {
       browser,
       policy,
     );
-    const out = await runAuxAutoDrilldown(run, new AgentState(), 1, null, null, { fetchFn });
+    const out = await runAuxAutoDrilldown(run, new AgentState(), 1, null, { fetchFn });
     expect(out && "done" in out).toBe(true);
     expect(currentUrl).toBe("http://shop.test/p/b");
     if (out && "done" in out) expect(out.done.extracted).toContain("Fits 40 cards");
@@ -872,7 +872,7 @@ describe("aux-drilldown, aux-visual, and do-extract (opt-in Aux LLM)", () => {
       browser,
       policy,
     );
-    const out = await runAuxAutoDrilldown(run, new AgentState(), 1, null, null, { fetchFn: stubFetch });
+    const out = await runAuxAutoDrilldown(run, new AgentState(), 1, null, { fetchFn: stubFetch });
     expect(out).toEqual({ reobserve: true });
   });
 
@@ -910,7 +910,7 @@ describe("aux-drilldown, aux-visual, and do-extract (opt-in Aux LLM)", () => {
       browser,
       policy,
     );
-    expect(await runAuxAutoDrilldown(dialogRun, new AgentState(), 1, null, null, { fetchFn: stubFetch })).toBeNull();
+    expect(await runAuxAutoDrilldown(dialogRun, new AgentState(), 1, null, { fetchFn: stubFetch })).toBeNull();
     expect(auxCalls).toBe(0);
 
     // 2. Pure mutate goal -> skipped without calling aux LLM
@@ -920,7 +920,7 @@ describe("aux-drilldown, aux-visual, and do-extract (opt-in Aux LLM)", () => {
       browser,
       policy,
     );
-    expect(await runAuxAutoDrilldown(mutateRun, new AgentState(), 1, null, null, { fetchFn: stubFetch })).toBeNull();
+    expect(await runAuxAutoDrilldown(mutateRun, new AgentState(), 1, null, { fetchFn: stubFetch })).toBeNull();
     expect(auxCalls).toBe(0);
 
     // 3. Same goal+URL across fresh AgentState instances -> checked only once via plan.scanned
@@ -937,8 +937,8 @@ describe("aux-drilldown, aux-visual, and do-extract (opt-in Aux LLM)", () => {
       browser,
       policy,
     );
-    expect(await runAuxAutoDrilldown(r1, new AgentState(), 1, null, null, { fetchFn: stubFetch })).toBeNull();
-    expect(await runAuxAutoDrilldown(r2, new AgentState(), 1, null, null, { fetchFn: stubFetch })).toBeNull();
+    expect(await runAuxAutoDrilldown(r1, new AgentState(), 1, null, { fetchFn: stubFetch })).toBeNull();
+    expect(await runAuxAutoDrilldown(r2, new AgentState(), 1, null, { fetchFn: stubFetch })).toBeNull();
     expect(auxCalls).toBe(1);
 
     // 4. Single-item checkout/edit sub-goals and product_list_limit param are skipped/normalized; 2 executed drilldowns cap session
@@ -951,7 +951,7 @@ describe("aux-drilldown, aux-visual, and do-extract (opt-in Aux LLM)", () => {
       browser,
       policy,
     );
-    expect(await runAuxAutoDrilldown(checkoutRun, new AgentState(), 1, null, null, { fetchFn: stubFetch })).toBeNull();
+    expect(await runAuxAutoDrilldown(checkoutRun, new AgentState(), 1, null, { fetchFn: stubFetch })).toBeNull();
     const cappedRun = makeAttempt(
       { url: "http://shop.test/cat3", title: "Cat 3", actions: [] },
       {
@@ -962,7 +962,7 @@ describe("aux-drilldown, aux-visual, and do-extract (opt-in Aux LLM)", () => {
       browser,
       policy,
     );
-    expect(await runAuxAutoDrilldown(cappedRun, new AgentState(), 1, null, null, { fetchFn: stubFetch })).toBeNull();
+    expect(await runAuxAutoDrilldown(cappedRun, new AgentState(), 1, null, { fetchFn: stubFetch })).toBeNull();
     expect(auxCalls).toBe(1);
   });
 });

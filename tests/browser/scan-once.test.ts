@@ -8,7 +8,7 @@ import { Browser } from "../../src/browser/index.ts";
 import { Recorder } from "../../src/core/metrics.ts";
 import type { Plan } from "../../src/core/types.ts";
 import { ScriptedPolicy } from "../../src/policies/scripted.ts";
-import { applySessionUpdates } from "../../src/service/do-session.ts";
+import { applySessionUpdates } from "../../src/service/do-updates.ts";
 import type { State } from "../../src/storage/state.ts";
 import { ROOT, tmpPath } from "../helpers.ts";
 

@@ -9,7 +9,7 @@ import { stopHar } from "../src/browser/har.ts";
 import { Browser } from "../src/browser/index.ts";
 import { openAttachedBrowser } from "../src/browser/open.ts";
 import { PageCloseMonitor } from "../src/browser/page-close.ts";
-import { applySessionUpdates } from "../src/service/do-session.ts";
+import { applySessionUpdates } from "../src/service/do-updates.ts";
 import { tmpPath } from "./helpers.ts";
 
 /** A page-close monitor with no page watched and nothing deferred, as a Browser that never opened pages has. */

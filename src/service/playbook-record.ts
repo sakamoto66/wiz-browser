@@ -10,6 +10,7 @@ import { browserUrl } from "../engines/chrome.ts";
 import { engineFor } from "../engines/index.ts";
 import { resolvePlaybookUrl, validatePlaybookId } from "../storage/playbook.ts";
 import * as session from "../storage/session.ts";
+import { closeOnce } from "./once.ts";
 import { distillRecordedOutput } from "./playbook-distill.ts";
 import { defaultLog, isPersistentMode, registerInteractiveAbort, resolveEngine } from "./runtime.ts";
 import type { PlaybookInput, PlaybookResult } from "./types.ts";
@@ -67,6 +68,24 @@ function prepareRecordingTarget(input: PlaybookInput): {
   return { id, chromeHost, engine, resolvedUrl, targetUrl, log };
 }
 
+function recordStart(
+  recorder: Recorder,
+  input: PlaybookInput,
+  target: { id: string; resolvedUrl: string; chromeHost: string },
+  browser: Browser,
+): void {
+  recorder.event("record_start", {
+    name: target.id,
+    url: safeUrl(target.resolvedUrl) ?? target.resolvedUrl,
+    scope: input.scope ?? "project",
+    chrome: browser.version,
+    chrome_host: target.chromeHost,
+    session: input.profile ? "profile" : "new",
+    git: gitState(),
+    started_at: new Date().toISOString(),
+  });
+}
+
 export async function handleRecord(input: PlaybookInput): Promise<PlaybookResult> {
   const { id, chromeHost, engine, resolvedUrl, targetUrl, log } = prepareRecordingTarget(input);
   const { startRecording } = await import("../record.ts");
@@ -96,16 +115,7 @@ export async function handleRecord(input: PlaybookInput): Promise<PlaybookResult
     if (stopSignal) throw new CliExit("Recording aborted by MCP shutdown");
     const browser = await attachRecorder(chromeState);
     try {
-      recorder.event("record_start", {
-        name: id,
-        url: safeUrl(resolvedUrl) ?? resolvedUrl,
-        scope: input.scope ?? "project",
-        chrome: browser.version,
-        chrome_host: chromeHost,
-        session: input.profile ? "profile" : "new",
-        git: gitState(),
-        started_at: new Date().toISOString(),
-      });
+      recordStart(recorder, input, { id, resolvedUrl, chromeHost }, browser);
       const rec = await startRecording(browser, targetUrl, recorder);
       counts = await rec.wait(() => stopSignal || performance.now() >= deadline);
       recorder.event("record_end", { counts });
@@ -151,21 +161,12 @@ export async function handleRecordStart(input: PlaybookInput): Promise<PlaybookR
   let aborted = false;
   const controller = new AbortController();
   let chromeState: session.State | null = null;
-  let chromeStopPromise: Promise<void> | null = null;
-  const stopChromeOnce = () => {
-    if (!chromeState) return Promise.resolve();
-    const target = chromeState;
-    chromeStopPromise ??= session.stopChrome(target).catch(() => {});
-    return chromeStopPromise;
-  };
+  const stopChromeOnce = closeOnce(() => chromeState, session.stopChrome);
   let browser: Browser | null = null;
-  let browserClosePromise: Promise<void> | null = null;
-  const closeBrowserOnce = () => {
-    if (!browser) return Promise.resolve();
-    const target = browser;
-    browserClosePromise ??= target.close().catch(() => {});
-    return browserClosePromise;
-  };
+  const closeBrowserOnce = closeOnce(
+    () => browser,
+    (target) => target.close(),
+  );
   let recorder: Recorder | null = null;
   let resolveDone!: () => void;
   const done = new Promise<void>((resolve) => {
@@ -193,16 +194,7 @@ export async function handleRecordStart(input: PlaybookInput): Promise<PlaybookR
     if (aborted) throw new CliExit("Recording startup aborted by MCP shutdown");
     browser = await attachRecorder(chromeState);
     if (aborted) throw new CliExit("Recording startup aborted by MCP shutdown");
-    recorder.event("record_start", {
-      name: id,
-      url: safeUrl(resolvedUrl) ?? resolvedUrl,
-      scope: input.scope ?? "project",
-      chrome: browser.version,
-      chrome_host: chromeHost,
-      session: input.profile ? "profile" : "new",
-      git: gitState(),
-      started_at: new Date().toISOString(),
-    });
+    recordStart(recorder, input, { id, resolvedUrl, chromeHost }, browser);
     const rec = await startRecording(browser, targetUrl, recorder);
     if (aborted) throw new CliExit("Recording startup aborted by MCP shutdown");
     const activeRecorder = recorder;

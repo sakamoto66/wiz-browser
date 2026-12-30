@@ -14,7 +14,8 @@ import {
   validatePlaybookId,
 } from "../storage/playbook.ts";
 import type * as session from "../storage/session.ts";
-import { applySessionUpdates, openNewSession, recordHostLesson } from "./do-session.ts";
+import { openNewSession } from "./do-session.ts";
+import { applySessionUpdates, recordHostLesson } from "./do-updates.ts";
 import { loadCheckedPlaybook } from "./runtime.ts";
 import type { DoInput } from "./types.ts";
 

@@ -140,7 +140,7 @@ export async function runPrePerceptionScans(
     return { reobserve: true };
   }
 
-  const ddOut = await runAuxAutoDrilldown(run, state, step, options.allowedDomains, refuse, {}, options);
+  const ddOut = await runAuxAutoDrilldown(run, state, step, options.allowedDomains, {}, options);
   if (ddOut) return ddOut;
 
   const listCheckKey = drilldownCheckKey(pageUrl);
