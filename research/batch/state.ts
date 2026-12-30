@@ -1,7 +1,7 @@
 /** The state of one batch, shared by the modules that plan, run, score and report its runs. */
 
 import type { ArmName } from "./browser-arms.ts";
-import type { AgentAdapter, Deps, Job, Json, MemoryArm } from "./types.ts";
+import type { AgentAdapter, Deps, Job, Json, PlaybooksArm } from "./types.ts";
 
 export type Queued = { job: Job; key: Json };
 
@@ -21,10 +21,10 @@ export interface Batch {
   deps: Deps;
   /** Score the finished runs every this many runs (--eval-every); 0 scores them only at the end. */
   evalEvery: number;
-  /** How the runs treat site memory; absent when each starts empty. */
-  memory: MemoryArm | undefined;
-  /** Whether the checkout's approved playbooks reach the runs; off unless --playbooks on. */
-  playbooks: "on" | "off";
+  /** Approved playbooks arm; `{ arm: "off" }` by default. */
+  playbooks: PlaybooksArm;
+  /** Deterministic content hash of `playbooks.dir` when `playbooks.arm === "dir"`. */
+  playbooksHash: string | undefined;
   /** Whether runs share one headless Chrome over CDP (`--shared-browser`). */
   sharedBrowser: boolean;
   /** CDP endpoint URL of the active shared Chrome while the batch owns the turn. */

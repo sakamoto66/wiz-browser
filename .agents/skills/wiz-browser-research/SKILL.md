@@ -1,8 +1,8 @@
 ---
 name: wiz-browser-research
-description: Run a research task from tasks/ through wiz-browser, with independent verification by the task's verify(). Research repository only; not part of the plugin. Use when asked to run a wiz-browser research task, such as /wiz-browser-research hotel_filter.
+description: Run a research task from tasks/ through wiz-browser with independent verify(), train approved Playbooks, or run Playbook-enabled verification. Research repository only; not part of the plugin. Use when asked to run a wiz-browser research task (e.g. /wiz-browser-research hotel_filter), train Playbooks, or compare with/without Playbooks.
 argument-hint: "TASK_NAME..."
-allowed-tools: Bash(node research/wiz-browser.ts:*), Bash(node research/batch.ts:*), Bash(node research/batches.ts:*), AskUserQuestion
+allowed-tools: Bash(node research/wiz-browser.ts:*), Bash(node research/batch.ts:*), Bash(node research/train-playbooks.ts:*), Bash(node research/batches.ts:*), AskUserQuestion
 metadata:
   internal: true
 ---
@@ -13,4 +13,11 @@ Do not run tasks in this session, even one task named once: this session may hol
 
 **Comparing browser tools.** Only when the user asks to compare with, or run on, Claude in Chrome, add `--arms wiz,chrome` (or `--arms chrome`) and `--model`; tasks are `tasks/` names, the host is Claude, and runs go one at a time. It needs the dedicated Chrome of `docs/research/tools.md` running with its CDP port and every other Chrome quit; if the batch says otherwise, tell the user and do not stop their Chrome yourself. Report the `ARM` lines.
 
-**What a batch measures.** For a `tasks/` name, the session `batch.ts` starts gets a plain MCP-only request (`Use wiz-browser. ...` with the task's GOAL and start URL), not this skill, and places no skills in the run's directory. The `wiz-browser` MCP server is pinned per host to `research/wiz-browser.ts mcp` (`WIZ_BROWSER_TASK` names the task), preserving the host's `goal` and `url`, recording `<task>.jsonl`, and hiding `verified` from host tool responses; the request names no task and does not say it is a test. The result is the task's `verify()`.
+**What a batch measures.** For a `tasks/` name, the session `batch.ts` starts gets a plain MCP-only request (`Use wiz-browser. ...` with the task's GOAL and start URL, plus a neutral instruction to check and use approved playbooks if available), not this skill, and places no skills in the run's directory. The `wiz-browser` MCP server is pinned per host to `research/wiz-browser.ts mcp` (`WIZ_BROWSER_TASK` names the task), preserving the host's `goal` and `url`, recording `<task>.jsonl`, and hiding `verified` from host tool responses; the request names no task and does not say it is a test. The result is the task's `verify()`.
+
+**Playbook training and Playbook-enabled verification.**
+- Run `train-playbooks.ts` and `batch.ts` from the repository root as background commands and wait for them; omit `--model` unless the user names one.
+- When asked to train Playbooks (e.g. `all tasks 学習させて`), get task names with `node research/wiz-browser.ts tasks` if needed, then run `node research/train-playbooks.ts --tasks A,B --out runs/train/NAME` (writes approved Playbooks to `research/playbooks/` by default; pass `--playbooks-out DIR` only if the user names another directory) and report `first_ok` / `oracle_ok` / `failed` counts and the output path.
+- When asked to verify with trained Playbooks (e.g. `Playbookありで検証して`), run `node research/batch.ts --tasks A,B --playbooks on --out runs/batch/NAME` (or `--playbooks DIR` when a custom directory is given) and report `VERIFY`.
+- Normal runs omit `--playbooks` (defaults to `off`: neither `research/playbooks/` nor `.wiz-browser/playbooks/` reaches the run).
+- When asked to train and compare with/without Playbooks in one request on the same commit, write to a git-ignored directory (`--playbooks-out runs/train/NAME/playbooks`) so `cleanCommit` stays clean, then run `batch.ts` (`off`) and `batch.ts --playbooks runs/train/NAME/playbooks` on the same commit and model, and report the comparison (to evaluate with `--playbooks on`, the user must commit `research/playbooks/` first).

@@ -5,7 +5,6 @@ import { EventEmitter } from "node:events";
 import {
   chmodSync,
   existsSync,
-  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -39,12 +38,17 @@ import { defaults } from "../research/batch/deps.ts";
 import { AutoParallelController, parseMemAvailable, parsePsiSomeAvg10 } from "../research/batch/local/auto-parallel.ts";
 import { isLiveMcpLine, usageAndModel, waitForOpenMcpShutdown } from "../research/batch/local/runner.ts";
 import { SHARED_BROWSER_NAME, sharedBrowserConfig } from "../research/batch/local/shared-browser.ts";
+import { computePlaybooksHash, preparePlaybooks } from "../research/batch/playbooks.ts";
 import { MAX_RUNNING, readBatches, register } from "../research/batch/registry.ts";
 import { runCleanOf, taskVerifiedOf } from "../research/batch/sessions.ts";
 import type { Json, RunFile } from "../research/batch/types.ts";
 import { batch, type Deps, detectCallerAgent } from "../research/batch.ts";
 import { batchSessions } from "../research/batch-sessions.ts";
 import { acquireResearchWeb, downResearchWeb } from "../research/web.ts";
+import { createWebArenaMcpHooks } from "../research/webarena-wiz-browser.ts";
+import { createResearchMcpHooks, RESEARCH_DISABLED_TOOLS } from "../research/wiz-browser-mcp.ts";
+import { parsePlaybookFile, parseSiteFile } from "../src/storage/playbook/format.ts";
+import { matchPlaybooks } from "../src/storage/playbook.ts";
 import { idleProcess, inDirectory, processAlive, processGone, readEvents, tmpPath } from "./helpers.ts";
 
 const write = (file: string, ...lines: unknown[]) => {
@@ -241,46 +245,228 @@ describe("research/batch.ts", () => {
     expect(existsSync(join(hostWithoutAux.calls[0].home, "aux.json"))).toBe(false);
   });
 
-  it("--memory cold records but does not offer site memory, and marks its lines", async () => {
+  it("defaults to --playbooks off with no playbooks or site memory carried, and includes the neutral playbook prompt", async () => {
     const host = fake({ hotel_filter: true });
     const out = tmpPath();
-    await batch(args(out, "--memory", "cold"), host.deps);
-    expect(host.calls[0].env.WIZ_BROWSER_MEMORY_USE).toBe("0");
-    const [row] = readFileSync(join(out, "results.jsonl"), "utf8")
-      .trim()
-      .split("\n")
-      .map((l) => JSON.parse(l));
-    expect(row.memory).toBe("cold");
+    await batch(args(out), host.deps);
+    expect(host.calls[0].prompt).toContain(
+      "If approved playbooks are available for this site, check and use them via browser_playbook / browser_do.",
+    );
+    expect(existsSync(join(host.calls[0].home, "playbooks"))).toBe(false);
+    expect(existsSync(join(host.calls[0].home, "memory"))).toBe(false);
+    const [row] = readEvents(join(out, "results.jsonl"));
+    expect(row.playbooks).toBe("off");
+    expect(row.playbooks_hash).toBeUndefined();
+    expect(row.memory).toBeUndefined();
   });
 
-  it("--memory warmup shares OUT/memory between runs, one at a time; --memory-from copies it for each run", async () => {
-    const warm = fake({ hotel_filter: true }, (call) => {
-      writeFileSync(join(call.home, "memory", `${call.home.split("/").at(-1)}.json`), "{}");
+  it("allows read-only browser_playbook (list/get) in restricted research and WebArena MCP runs and blocks mutating actions", async () => {
+    expect(RESEARCH_DISABLED_TOOLS.has("browser_verify")).toBe(true);
+    expect(RESEARCH_DISABLED_TOOLS.has("browser_playbook")).toBe(false);
+    for (const hooks of [
+      createResearchMcpHooks("hotel_filter", { restricted: true }),
+      createWebArenaMcpHooks("108", tmpPath(), { restricted: true }),
+    ]) {
+      await expect(hooks.beforeTool?.("browser_playbook", { action: "list" })).resolves.toEqual({
+        args: { action: "list" },
+      });
+      await expect(
+        hooks.beforeTool?.("browser_playbook", { action: "get", id: "research/hotel_filter" }),
+      ).resolves.toEqual({
+        args: { action: "get", id: "research/hotel_filter" },
+      });
+      for (const action of ["save", "approve", "delete", "run_batch", "record_start"]) {
+        await expect(hooks.beforeTool?.("browser_playbook", { action })).rejects.toThrow(/not available in this run/);
+      }
+      await expect(hooks.beforeTool?.("browser_session", { action: "profile_login" })).rejects.toThrow(
+        /not available in this run/,
+      );
+    }
+  });
+
+  it("--playbooks DIR copies only research/<task>.toml (even for shared fixtures) and preserves stop_if/fallback/wait_ms", async () => {
+    const pbDir = tmpPath();
+    write(
+      join(pbDir, "research", "hotel_filter.toml"),
+      [
+        'id = "research/hotel_filter"',
+        'title = "Hotel filter"',
+        'status = "approved"',
+        'start_url = "tasks/fixtures/hotel.html"',
+        'fallback = "none"',
+        "wait_ms = 1500",
+        'facts = ["Press Find stays"]',
+        'steps = ["Click \\"Find stays\\""]',
+        "",
+        "[[stop_if]]",
+        'id = "sold_out"',
+        'when = ["text:Sold out"]',
+        'reason = "Sold out"',
+        "",
+      ].join("\n"),
+    );
+    write(
+      join(pbDir, "research", "hotel_other.toml"),
+      'id = "research/hotel_other"\ntitle = "Same fixture, other task"\nstatus = "approved"\nstart_url = "tasks/fixtures/hotel.html"\nfacts = ["Must not leak"]\nsteps = ["Click \\"Other\\""]\n',
+    );
+    write(
+      join(pbDir, "research", "date_format.toml"),
+      'id = "research/date_format"\ntitle = "Date format"\nstatus = "approved"\nstart_url = "tasks/fixtures/date_format.html"\nfacts = ["Unrelated fact"]\nsteps = ["Click \\"Submit\\""]\n',
+    );
+    vi.stubEnv("WIZ_BROWSER_RESEARCH_WEB", "1");
+    let copiedFiles: string[] = [];
+    const observed: {
+      match: ReturnType<typeof matchPlaybooks> | null;
+      pb: ReturnType<typeof parsePlaybookFile>;
+    } = { match: null, pb: null };
+    const host = fake({ hotel_filter: true }, (call) => {
+      const target = join(call.home, "playbooks", "research");
+      copiedFiles = existsSync(target) ? readdirSync(target).sort() : [];
+      observed.pb = parsePlaybookFile(
+        join(target, "hotel_filter.toml"),
+        join(call.home, "playbooks"),
+        "user",
+        call.home,
+      );
+      const prevHome = process.env.WIZ_BROWSER_HOME;
+      process.env.WIZ_BROWSER_HOME = call.home;
+      try {
+        observed.match = matchPlaybooks("http://127.0.0.1:9/tasks/fixtures/hotel.html?scenario=travel");
+      } finally {
+        if (prevHome === undefined) delete process.env.WIZ_BROWSER_HOME;
+        else process.env.WIZ_BROWSER_HOME = prevHome;
+      }
       return {};
     });
     const out = tmpPath();
-    await batch(args(out, "--memory", "warmup", "--repeat", "2", "--parallel", "3"), warm.deps);
-    expect(readdirSync(join(out, "memory"))).toHaveLength(2);
-    expect(warm.output.join("\n")).toContain("NOTE: --memory warmup runs one at a time");
-
-    const measured = fake({ hotel_filter: true });
-    const out2 = tmpPath();
-    await batch(args(out2, "--memory-from", join(out, "memory")), measured.deps);
-    const copy = join(measured.calls[0].home, "memory");
-    expect(readdirSync(copy)).toHaveLength(2);
-    expect(lstatSync(copy).isSymbolicLink()).toBe(false);
-    writeFileSync(join(copy, "new.json"), "{}");
-    expect(readdirSync(join(out, "memory"))).toHaveLength(2);
+    await batch(args(out, "--playbooks", pbDir), host.deps);
+    expect(copiedFiles).toEqual(["hotel_filter.toml"]);
+    expect(observed.pb?.fallback).toBe("none");
+    expect(observed.pb?.wait_ms).toBe(1500);
+    expect(observed.pb?.stop_if).toEqual([{ id: "sold_out", when: ["text:Sold out"], reason: "Sold out" }]);
+    expect(observed.match?.matched?.id).toBe("research/hotel_filter");
+    expect(observed.match?.domainFacts).toEqual(["Press Find stays"]);
+    const [row] = readEvents(join(out, "results.jsonl"));
+    expect(row.playbooks).toBe(pbDir);
+    expect(row.playbooks_hash).toBe(computePlaybooksHash(pbDir));
   });
 
-  it("refuses a results file of another memory arm, and a missing --memory-from folder", async () => {
-    const out = tmpPath();
-    await batch(args(out, "--memory", "cold"), fake({ hotel_filter: true }).deps);
-    await expect(batch(args(out), fake({ hotel_filter: true }).deps)).rejects.toThrow(/memory arm cold, not none/);
-    await expect(batch(args(tmpPath(), "--memory-from", join(out, "nope")), fake({}).deps)).rejects.toThrow(
-      /not a folder/,
+  it("refuses deprecated --memory/--memory-from, empty/invalid --playbooks, and mixed playbooks arm (including legacy rows) or hash", async () => {
+    await expect(batch(args(tmpPath(), "--memory", "cold"), fake({ hotel_filter: true }).deps)).rejects.toThrow();
+    await expect(
+      batch(args(tmpPath(), "--memory-from", tmpPath()), fake({ hotel_filter: true }).deps),
+    ).rejects.toThrow();
+    await expect(batch(args(tmpPath(), "--playbooks", ""), fake({}).deps)).rejects.toThrow(/--playbooks requires/);
+    await expect(batch(args(tmpPath(), "--playbooks", join(tmpPath(), "yes")), fake({}).deps)).rejects.toThrow(
+      /is not a directory/,
     );
-    await expect(batch(args(tmpPath(), "--memory", "hot"), fake({}).deps)).rejects.toThrow(/usage/);
+    const pbDir = tmpPath();
+    write(join(pbDir, "research", "hotel_filter.toml"), 'id = "research/hotel_filter"\nstatus = "approved"\n');
+    const legacyOut = tmpPath();
+    write(join(legacyOut, "results.jsonl"), {
+      agent: "claude",
+      task: "hotel_filter",
+      n: 1,
+      profile: "lean",
+      model: "m",
+      commit: HEAD,
+    });
+    await expect(batch(args(legacyOut, "--playbooks", pbDir), fake({ hotel_filter: true }).deps)).rejects.toThrow(
+      /playbooks arm/,
+    );
+    const out = tmpPath();
+    await batch(args(out, "--playbooks", pbDir), fake({ hotel_filter: true }).deps);
+    await expect(batch(args(out), fake({ hotel_filter: true }).deps)).rejects.toThrow(/playbooks arm/);
+    write(
+      join(pbDir, "research", "hotel_filter.toml"),
+      'id = "research/hotel_filter"\nstatus = "approved"\nfacts = ["Changed"]\n',
+    );
+    await expect(batch(args(out, "--playbooks", pbDir), fake({ hotel_filter: true }).deps)).rejects.toThrow(
+      /playbooks hash/,
+    );
+  });
+
+  it("preparePlaybooks isolates research/* from WebArena, expands _site.toml/goto/multi-site domains, and rewrites old fixture ports", () => {
+    const pbDir = tmpPath();
+    write(
+      join(pbDir, "research", "hotel_filter.toml"),
+      'id = "research/hotel_filter"\ntitle = "Hotel"\nstatus = "approved"\nstart_url = "http://127.0.0.1:43210/tasks/fixtures/hotel.html"\nsteps = ["Click \\"Find stays\\""]\n',
+    );
+    write(
+      join(pbDir, "shopping_admin", "_site.toml"),
+      'site = "shopping_admin"\ntitle = "Admin"\nstatus = "approved"\nbase_url = "__SHOPPING_ADMIN__"\nfacts = ["Site fact"]\n\n[login]\nrequired = true\nurl = "__SHOPPING_ADMIN__/login"\n\n[[pages]]\nurl = "__SHOPPING_ADMIN__/sales/order"\npurpose = "Orders"\n',
+    );
+    write(
+      join(pbDir, "shopping_admin", "webarena_108.toml"),
+      'id = "shopping_admin/webarena_108"\ntitle = "Admin task"\nstatus = "approved"\ndomains = ["extra.test:9000"]\nstart_url = "__SHOPPING_ADMIN__/sales/order"\nfacts = ["Wait for grid"]\n\n[[steps]]\nwhat = "Open orders"\naction = "goto"\nvalue = "__SHOPPING_ADMIN__/sales/order"\n',
+    );
+    write(
+      join(pbDir, "shopping_admin", "foo_site.toml"),
+      'id = "shopping_admin/foo_site"\ntitle = "Not a site profile"\nstatus = "approved"\nstart_url = "__SHOPPING_ADMIN__/foo"\nsteps = ["Click \\"Go\\""]\n',
+    );
+    const home = tmpPath();
+    const copied = preparePlaybooks({
+      home,
+      playbooks: { arm: "dir", dir: pbDir, tracked: false },
+      job: { spec: "webarena/108", task: "webarena_108", kind: "webarena", data: { id: 108 } },
+      webarenaConfig: {
+        environments: { shopping_admin: { urls: ["http://admin.test:8880/admin"], active_url_idx: 0 } },
+        agent_response_file_name: "agent_response.json",
+        trace_file_name: "network.har",
+        eval_result_file_name: "eval_result.json",
+      },
+    });
+    // Excludes research/hotel_filter.toml; includes _site.toml, webarena_108.toml, and foo_site.toml.
+    expect(copied).toBe(3);
+    expect(existsSync(join(home, "playbooks", "research", "hotel_filter.toml"))).toBe(false);
+    const expandedSite = parseSiteFile(
+      join(home, "playbooks", "shopping_admin", "_site.toml"),
+      "shopping_admin",
+      "user",
+      home,
+    );
+    expect(expandedSite?.base_url).toBe("http://admin.test:8880/admin");
+    expect(expandedSite?.login?.url).toBe("http://admin.test:8880/admin/login");
+    expect(expandedSite?.pages[0]?.url).toBe("http://admin.test:8880/admin/sales/order");
+    expect(expandedSite?.domains).toEqual(["admin.test:8880"]);
+    const expandedPb = parsePlaybookFile(
+      join(home, "playbooks", "shopping_admin", "webarena_108.toml"),
+      join(home, "playbooks"),
+      "user",
+      home,
+    );
+    expect(expandedPb?.domains).toEqual(["admin.test:8880", "extra.test:9000"]);
+    expect(expandedPb?.step_specs[0]?.value).toBe("http://admin.test:8880/admin/sales/order");
+    expect(existsSync(join(home, "playbooks", "shopping_admin", "foo_site.toml"))).toBe(true);
+
+    // Research run rewrites old localhost fixture ports to the new dynamic base.
+    const researchHome = tmpPath();
+    expect(
+      preparePlaybooks({
+        home: researchHome,
+        playbooks: { arm: "dir", dir: pbDir, tracked: false },
+        job: { spec: "hotel_filter", task: "hotel_filter", kind: "research", data: {} },
+        base: "http://127.0.0.1:59999",
+      }),
+    ).toBe(1);
+    const rewrittenResearch = parsePlaybookFile(
+      join(researchHome, "playbooks", "research", "hotel_filter.toml"),
+      join(researchHome, "playbooks"),
+      "user",
+      researchHome,
+    );
+    expect(rewrittenResearch?.start_url).toBe("http://127.0.0.1:59999/tasks/fixtures/hotel.html");
+    expect(rewrittenResearch?.domains).toEqual(["127.0.0.1:59999"]);
+
+    const prevHome = process.env.WIZ_BROWSER_HOME;
+    process.env.WIZ_BROWSER_HOME = home;
+    try {
+      const res = matchPlaybooks("http://admin.test:8880/admin/dashboard");
+      expect(res.domainFacts).toEqual(["Site fact", "Wait for grid"]);
+    } finally {
+      if (prevHome === undefined) delete process.env.WIZ_BROWSER_HOME;
+      else process.env.WIZ_BROWSER_HOME = prevHome;
+    }
   });
 
   it("names a start URL on the research web server, which it releases when the run is over", async () => {
@@ -1070,12 +1256,7 @@ describe("research/batch.ts", () => {
           args: ["mcp"],
           env_vars: CODEX_MCP_ENV_VARS,
         });
-        for (const key of [
-          "WIZ_BROWSER_PLAN_KNOWLEDGE",
-          "WIZ_BROWSER_MEMORY_SITE",
-          "WIZ_BROWSER_MEMORY_USE",
-          "WIZ_BROWSER_REVIEW",
-        ]) {
+        for (const key of ["WIZ_BROWSER_PLAN_KNOWLEDGE", "WIZ_BROWSER_MEMORY_SITE", "WIZ_BROWSER_REVIEW"]) {
           expect(CODEX_MCP_ENV_VARS).toContain(key);
         }
         expect(JSON.parse(call.files[".wiz-browser-guard/rules.json"]).patterns).toContain("eval_result\\.json");
@@ -2809,9 +2990,11 @@ describe("the clean check and the run copy", () => {
       ".wiz-browser/memory/site.json",
       ".wiz-browser/playbooks-state/x.json",
       ".wiz-browser/playbooks/p.toml",
+      "research/playbooks/research/p.toml",
     ])
       expect(carried(gone, false), gone).toBe(false);
-    expect(carried(".wiz-browser/playbooks/p.toml", true)).toBe(true);
+    expect(carried(".wiz-browser/playbooks/p.toml", true)).toBe(false);
+    expect(carried("research/playbooks/research/p.toml", true)).toBe(true);
     expect(carried(".claude/settings.json", false)).toBe(true);
   });
 
@@ -2827,8 +3010,8 @@ describe("the clean check and the run copy", () => {
     const head = git("rev-parse", "HEAD");
     const deps = { git } as unknown as Deps;
 
-    // Edits no run carries: docs, tests, site memory, settings.local, env files, worktrees, and a
-    // not-yet-approved playbook when playbooks are off.
+    // Edits no run carries: docs, tests, site memory, settings.local, env files, worktrees, .wiz-browser/playbooks,
+    // and research/playbooks when playbooks are off.
     write(join(repo, "docs", "d.md"), "changed");
     write(join(repo, "tests", "new.ts"), "t");
     write(join(repo, ".wiz-browser", "memory", "site.json"), "{}");
@@ -2836,9 +3019,11 @@ describe("the clean check and the run copy", () => {
     write(join(repo, ".env.local"), "S=1");
     write(join(repo, ".claude", "worktrees", "w", "x"), "x");
     write(join(repo, ".wiz-browser", "playbooks", "p.toml"), "x");
+    write(join(repo, "research", "playbooks", "research", "p.toml"), "x");
     expect(cleanCommit(deps, false)).toBe(head);
     expect(() => cleanCommit(deps, true)).toThrow("Commit, stash or ignore these files first");
-    rmSync(join(repo, ".wiz-browser", "playbooks"), { recursive: true, force: true });
+    rmSync(join(repo, "research", "playbooks"), { recursive: true, force: true });
+    expect(cleanCommit(deps, true)).toBe(head);
 
     // A change a run carries stops the batch, and only that file is named.
     write(join(repo, "src", "b.ts"), "b");
@@ -2853,12 +3038,12 @@ describe("the clean check and the run copy", () => {
     rmSync(join(repo, "src", "b.ts"));
 
     // The copy holds what the check does not refuse, and nothing else.
-    write(join(repo, ".wiz-browser", "playbooks", "p.toml"), "x");
+    write(join(repo, "research", "playbooks", "research", "p.toml"), "x");
     const run = makeRunDir(repo, null, [], undefined, true);
     try {
       const has = (name: string) => existsSync(join(run.dir, name));
       expect(has("src/a.ts")).toBe(true);
-      expect(has(".wiz-browser/playbooks/p.toml")).toBe(true);
+      expect(has("research/playbooks/research/p.toml")).toBe(true);
       for (const gone of [
         "docs",
         "tests",
@@ -2866,6 +3051,7 @@ describe("the clean check and the run copy", () => {
         ".claude/settings.local.json",
         ".claude/worktrees",
         ".wiz-browser/memory",
+        ".wiz-browser/playbooks",
       ])
         expect(has(gone), gone).toBe(false);
     } finally {

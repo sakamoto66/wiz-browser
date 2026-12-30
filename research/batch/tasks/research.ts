@@ -2,6 +2,7 @@
 
 import { join } from "node:path";
 import { listTasks, loadTask, type Task } from "../../tasks.ts";
+import { oracleForResearch } from "../../train/oracle.ts";
 import { researchStartUrl } from "../../wiz-browser.ts";
 import { multiSessionLines, readSessions, runCleanLines, runCleanOf, taskVerifiedOf } from "../sessions.ts";
 import { list } from "../shared.ts";
@@ -40,8 +41,19 @@ export const researchSource: TaskSource = {
     const url = researchStartUrl(task.startUrl(process.cwd()), process.cwd(), env.WIZ_BROWSER_RESEARCH_BASE_URL);
     return (
       `Use wiz-browser. ${task.GOAL} Start page: ${url} ` +
-      "Use a new temporary session. I cannot answer questions or sign in while you work."
+      "Use a new temporary session. I cannot answer questions or sign in while you work. " +
+      "If approved playbooks are available for this site, check and use them via browser_playbook / browser_do."
     );
+  },
+  goal(job) {
+    const task = loaded.get(job.task);
+    if (!task) throw new Error(`Task not loaded: ${job.task}`);
+    return task.GOAL;
+  },
+  oracle(job, _attemptOut, attemptRow) {
+    const task = loaded.get(job.task);
+    if (!task) throw new Error(`Task not loaded: ${job.task}`);
+    return oracleForResearch(task, attemptRow);
   },
   // The fixtures' server takes a new port at each start, so their site memory is keyed by name instead of by address.
   env: (job) => ({ WIZ_BROWSER_TASK: job.task, WIZ_BROWSER_MEMORY_SITE: "research-fixtures" }),

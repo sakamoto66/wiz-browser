@@ -6,10 +6,7 @@ export type AgentName = "claude" | "codex" | "agy" | "opencode" | "pi";
 // biome-ignore lint/suspicious/noExplicitAny: log, transcript and result lines are untyped JSON.
 export type Json = any;
 
-/**
- * The verdict every verifier returns, whatever it judges from: `ok` passed, `ng` failed, `pending` not judged yet.
- * Which verifier judged a run is provenance for the record, never a separate result.
- */
+/** Verifier verdict: `ok` passed, `ng` failed, `pending` not judged yet. */
 export type Verdict = "ok" | "ng" | "pending";
 
 /** A verifier's verdict on one run, with its own note (a WebArena score, say) that never changes the vocabulary. */
@@ -82,6 +79,10 @@ export interface TaskSource {
   /** Null or absent when the run needs no extra guard. */
   guard?(job: Job, env: Record<string, string>, out: string): TaskGuard | null;
 
+  /** Plain task goal/intent without answer-format boilerplate (used by Phase 1 Stage 2 facts extraction). */
+  goal?(job: Job): string;
+  /** Phase 1 training only (never called by batch.ts): extracts oracle hint for retry. */
+  oracle?(job: Job, attemptOut: string, attemptRow: Json, deps: Deps): OracleHint;
   /** True when runs of this job must run one at a time even without --serial. */
   mustRunExclusively?(job: Job, deps: Deps): boolean;
   /** Optional NOTE lines explaining why runs were moved to the exclusive sequential queue. */
@@ -105,20 +106,20 @@ export interface TaskSource {
   serialAlias?(name: string, selected: ReadonlySet<string>): string | null;
 }
 
-/**
- * How a batch treats the site memory (what wiz-browser records about a site), so that two batches differ in one thing:
- * cold records but never offers it; warmup lets every run share one folder (OUT/memory), one run at a time; from gives
- * each run its own copy of a finished warmup batch's folder. Absent: each run has a home of its own and starts empty.
- */
-export type MemoryArm = { arm: "cold" } | { arm: "warmup" } | { arm: "from"; dir: string };
+/** Phase 1 oracle hint (failure summary + expected answer) used during retry after Attempt 1 fails. */
+export interface OracleHint {
+  failureSummary: string;
+  expectedAnswer: string;
+}
+
+/** Playbooks arm: `off` passes none; `dir` copies into `home/playbooks/` (`tracked`: `--playbooks on`). */
+export type PlaybooksArm = { arm: "off" } | { arm: "dir"; dir: string; tracked: boolean };
 
 export interface Options {
   model: string | null;
   full: boolean;
   out: string;
-  memory?: MemoryArm;
-  /** Whether the checkout's approved playbooks reach the run; absent or "off": they do not. */
-  playbooks?: "on" | "off";
+  playbooks?: PlaybooksArm;
 }
 
 export interface ProcessInfo {
@@ -254,9 +255,9 @@ export interface Deps {
   }) => Promise<{ url: string; fixtureBaseUrl?: string; stop(): Promise<void> }>;
   /** Starts one shared headless browser for the whole batch (`--shared-browser`). */
   startSharedBrowser?: () => Promise<{ url: string; pid?: number; engine?: string; stop(): Promise<void> }>;
-  /** Reads current OS memory headroom for auto-parallel scaling. */
+  /** Returns current OS memory headroom for auto-parallel scaling. */
   memorySnapshot?: () => { availableBytes: number | null; psiSomeAvg10: number | null };
-  /** Checks whether a detached MCP server process referencing `runDir` is still alive during run teardown. */
+  /** True when a detached MCP server referencing `runDir` is still alive during teardown. */
   hasLiveMcpForRunDir?: (runDir: string) => boolean;
   git(...args: string[]): string;
   out(text: string): void;

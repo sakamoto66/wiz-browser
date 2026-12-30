@@ -11,7 +11,7 @@
 - 失敗実行もログから除外しない。
 - ホスト側の計画・介入は作業中のコーディングエージェント（Claude Code・Antigravity・Codex など）が MCP 経由で担う。`src/` のコードは重量プロバイダ SDK（`openai`、`@anthropic-ai/sdk`、`@google/genai` 等）やホスト CLI（`claude -p`・`codex exec`・`agy -p`・`acpx`）を直接呼ばない。
 - 補助 LLM（`src/agent/aux-config.ts`・`aux-protocols.ts`・`aux-client.ts`・`aux-luna.ts`・`aux-drilldown.ts`・`aux-visual.ts`・`aux-check.ts`）は既定オフのオプトイン機能とし、ユーザー側の `aux.json`（`~/.wiz-browser/aux.json`、プロジェクトの `.wiz-browser/aux.json` は読まない。`default` / `default_vision` と `models`）、環境変数（`WIZ_BROWSER_AUX` / `WIZ_BROWSER_AUX_VISION`）、または実行時引数（`browser_do` / `browser_verify` / `browser_playbook(run_batch)` の `aux` / `aux_vision`）で有効化する。用途は `aux_value`（不足入力値の生成）、`aux_extract`（走査・抽出済みテキストの抽出および `aux:` 読み取り専用3値判定）、`aux_replan`（停滞時の1行リプラン診断・Jev Vision `vision_locate` 指示）、`aux_drilldown_plan` / `aux_drilldown_resolve`（一覧→詳細巡回の計画・集約/訪問済み URL 選択）、および Vision 対応モデル指定時の `aux_visual_read`（viewport JPEG からの視覚読取および `aux-visual:` 読み取り専用3値判定）に限定する。計画・ナビゲーションのループや生の座標出力は持たせず、`fetch` で 4 プロトコル（`openai-responses`・`openai-chat`・`anthropic`・`google`）を直接呼ぶ。`aux.json` の `${VAR}` 展開値は状態・ログ・IPC 引数に書かない。
-- 例外は研究検証に限る。`research/batch.ts` がホストエージェントを `acpx`（`npx acpx@X.Y.Z` で exact 固定）経由で起動すること（`--arms` では、acpx のアダプタが `CLAUDE_CODE_EXECUTABLE` のラッパーから `claude` を起動する）と、`--remote claude-cloud` で `claude --cloud` を起動することだけを許可する。クラウドのセッションは `research/batch/remote/worker.sh` を実行するだけで、ホストは中の batch が `acpx` で起動する。ホストの認証方式（ログインか API キーか）は AI ツール側に一任し、wiz-browser は制御・検査・記録しない。配布するサーバーと、研究以外では許可しない。保存する acpx のログからはアカウントのメールアドレスと組織名を除いてからコミット対象外の場所に置く。テストから acpx・`claude --cloud`・cloudflared を実起動しない（deps をスタブ化する）。
+- 例外は研究検証に限る。`research/batch.ts` および `research/train-playbooks.ts` がホストエージェントを `acpx`（`npx acpx@X.Y.Z` で exact 固定）経由で起動すること（`--arms` では、acpx のアダプタが `CLAUDE_CODE_EXECUTABLE` のラッパーから `claude` を起動する）と、`--remote claude-cloud` で `claude --cloud` を起動することだけを許可する。クラウドのセッションは `research/batch/remote/worker.sh` を実行するだけで、ホストは中の batch が `acpx` で起動する。ホストの認証方式（ログインか API キーか）は AI ツール側に一任し、wiz-browser は制御・検査・記録しない。配布するサーバーと、研究以外では許可しない。保存する acpx のログからはアカウントのメールアドレスと組織名を除いてからコミット対象外の場所に置く。テストから acpx・`claude --cloud`・cloudflared を実起動しない（deps をスタブ化する）。
 - 検証に失敗した方式に合わせてタスクや検証を緩めない。
 - ブラウザツールの比較（`research/batch.ts --arms`）は研究検証に限る。変えるのはブラウザツールだけにし、指示文、ホスト、モデル、専用 Chrome、`verify()` を揃える。比較用の Chrome は専用プロファイルで、普段使いのプロファイルは終了させてから実行する。
 
@@ -25,7 +25,7 @@
 - 保存プロファイルでログインしたページ（および視覚フォールバック・視覚検証時の viewport JPEG）は Jev（TypeSafe）に送られる（`aux.json` / `WIZ_BROWSER_AUX` / `aux` 有効時は設定した補助 LLM にもテキスト、さらに `default_vision` / `WIZ_BROWSER_AUX_VISION` / `aux_vision` 有効時は viewport JPEG が送られる）。実行前にユーザーへ伝える。`auth`（`auth_save` で保存したログイン）も同じ。
 - 保存したログイン（`~/.wiz-browser/state/auth/`）はログインそのものとして扱う。`auth` は新しいセッション専用で、`profile` と同時に指定しない。中身を表示、コミット、エージェントの出力に出さない。
 - Playbook に秘密情報、個人情報を書かない。値は `params` にする。
-- `draft` の Playbook を通常実行に使わない。`approved` にするのはユーザーの承認後のみ。
+- `draft` の Playbook を通常実行に使わない。`approved` にするのはユーザーの承認後のみ（例外: 研究検証専用の隔離先 `research/playbooks/` に `research/train-playbooks.ts` が `verify()` 通過後に保存する学習データは npm 非配布で通常実行には自動読込されず、`research/batch.ts --playbooks on|DIR` 指定時のみ隔離環境に持ち込む）。
 - 資格情報は人が Chrome に直接入力する。ホストエージェントは受け取らず、MCP にも渡さない。
 - `.env`、`runs/`、`state/`（保存プロファイルを含む）はコミットしない。テストから有料 API を呼ばない。
 - ブラウザは Chrome 系だけを内蔵し、ほかは `browsers.json`（`~/.wiz-browser/` とプロジェクトの `.wiz-browser/`）で定義する。特定のブラウザ専用のコードを `src/` に足さない。ブラウザへの接続は MCP サーバーの子プロセス（`src/mcp/worker.ts`）が持つ。サーバー側で持たない（ライブラリの内部エラーがサーバーごと落とすため）。定義の `${VAR}` の展開値は state、ログ、子プロセスの引数に書かない。配布スキル `skills/wiz-browser-setup` の定義テンプレートは形式の変更に合わせて直す。

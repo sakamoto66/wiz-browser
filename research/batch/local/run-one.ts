@@ -9,6 +9,7 @@ import { releaseResearchWeb } from "../../web.ts";
 import { ACPX_VERSION } from "../acpx.ts";
 import { type ArmName, armMetrics, armRun } from "../browser-arms.ts";
 import { cleanCommit } from "../commit.ts";
+import { playbooksLabel, playbooksTracked } from "../playbooks.ts";
 import { trySessions } from "../sessions.ts";
 import { list } from "../shared.ts";
 import type { Batch, Queued } from "../state.ts";
@@ -63,7 +64,7 @@ export async function runQueued(
   const base = web?.base ?? process.env.WIZ_BROWSER_RESEARCH_BASE_URL;
   let arm: ArmRun | null = null;
   try {
-    if (cleanCommit(deps, batch.playbooks === "on") !== commit)
+    if (cleanCommit(deps, playbooksTracked(batch.playbooks)) !== commit)
       throw new Error(`HEAD moved from ${commit} during the batch. Stopped.`);
     if (batch.arms) {
       if (!base) throw new Error("--arms needs the research web server");
@@ -76,7 +77,7 @@ export async function runQueued(
   }
   deps.out(`RUN ${job.task} #${key.n} (${profile})`);
   started(home);
-  const options = { model, full, out, playbooks: batch.playbooks, ...(batch.memory ? { memory: batch.memory } : {}) };
+  const options = { model, full, out, playbooks: batch.playbooks };
   const guarded = Boolean(source.guard?.(job, source.env(job, options), out));
   const launch = describeLaunch(adapter, deps, guarded, full);
   const run = await runTask(
@@ -103,8 +104,8 @@ export async function runQueued(
     commit,
     ...launch,
     serial,
-    ...(batch.memory ? { memory: batch.memory.arm } : {}),
-    playbooks: batch.playbooks,
+    playbooks: playbooksLabel(batch.playbooks),
+    ...(batch.playbooksHash !== undefined ? { playbooks_hash: batch.playbooksHash } : {}),
     shared_browser: batch.sharedBrowser,
     ...run,
     ...judged,

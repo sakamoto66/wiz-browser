@@ -1,18 +1,17 @@
-/** The batch command line's option reading: the usage line, the options, the arms, the memory, the jobs and --serial. */
+/** The batch command line's option reading: the usage line, the options, the arms, the playbooks, the jobs and --serial. */
 
-import { existsSync } from "node:fs";
-import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { AGENT_CHOICES, agentFor } from "./agents/index.ts";
 import { ARMS, type ArmName, DEFAULT_CDP } from "./browser-arms.ts";
+import { parsePlaybooksArg } from "./playbooks.ts";
 import { MAX_RUNNING, physicalCores } from "./registry.ts";
 import { parseJobs, resolveSerial, sourceFor } from "./tasks/index.ts";
-import type { Deps, Job, MemoryArm } from "./types.ts";
+import type { Deps, Job } from "./types.ts";
 
 const USAGE =
   `usage: node research/batch.ts [--tasks A,B,webarena/0] [--webarena 0,11] (give one or both) [--model MODEL] --out DIR ` +
   `[--agent ${AGENT_CHOICES.join("|")}] [--repeat N] [--parallel N | --max-parallel N] [--serial A,B,webarena/0] [--reset-serial] [--full] ` +
-  "[--eval-every N] [--max-ng N] [--memory cold|warmup | --memory-from DIR] [--playbooks on|off] [--shared-browser] " +
+  "[--eval-every N] [--max-ng N] [--playbooks off|on|DIR] [--shared-browser] " +
   `[--arms ${ARMS.join(",")} [--cdp URL]] [--remote claude-cloud [--workers N]]`;
 
 const split = (text: string | undefined) => (text ?? "").split(",").filter(Boolean);
@@ -35,8 +34,6 @@ export function readOptions(argv: string[], deps: Deps) {
       full: { type: "boolean", default: false },
       "eval-every": { type: "string" },
       "max-ng": { type: "string" },
-      memory: { type: "string" },
-      "memory-from": { type: "string" },
       playbooks: { type: "string" },
       "shared-browser": { type: "boolean", default: false },
       arms: { type: "string" },
@@ -71,10 +68,7 @@ export function readOptions(argv: string[], deps: Deps) {
     throw new Error(USAGE);
   const specs = [...split(values.tasks), ...split(values.webarena).map((id) => `webarena/${id}`)];
   if (specs.length === 0) throw new Error(USAGE);
-  const memory = readMemory(values.memory, values["memory-from"]);
-  const playbooksArg = values.playbooks ?? "off";
-  if (playbooksArg !== "on" && playbooksArg !== "off") throw new Error(USAGE);
-  const playbooks: "on" | "off" = playbooksArg;
+  const playbooks = parsePlaybooksArg(values.playbooks);
   const sharedBrowser = values["shared-browser"];
   if (sharedBrowser && process.env.WIZ_BROWSER_ENGINE) {
     throw new Error(`--shared-browser cannot be combined with WIZ_BROWSER_ENGINE=${process.env.WIZ_BROWSER_ENGINE}`);
@@ -86,8 +80,7 @@ export function readOptions(argv: string[], deps: Deps) {
       asked > 1 && explicitParallel && "--parallel",
       values["max-parallel"] !== undefined && "--max-parallel",
       specs.some((spec) => spec.startsWith("webarena/")) && "WebArena tasks",
-      memory && "--memory",
-      playbooks === "on" && "--playbooks on",
+      playbooks.arm !== "off" && "--playbooks",
       sharedBrowser && "--shared-browser",
       process.env.WIZ_BROWSER_ENGINE && "WIZ_BROWSER_ENGINE",
     ].filter(Boolean);
@@ -100,8 +93,7 @@ export function readOptions(argv: string[], deps: Deps) {
       explicitParallel && "--parallel (use --workers)",
       values["max-parallel"] !== undefined && "--max-parallel (use --workers)",
       specs.some((spec) => !spec.startsWith("webarena/")) && "tasks/ tasks",
-      memory && "--memory",
-      playbooks === "on" && "--playbooks on",
+      playbooks.arm !== "off" && "--playbooks",
       sharedBrowser && "--shared-browser",
       arms && "--arms",
       explicitEvalEvery && "--eval-every",
@@ -110,12 +102,10 @@ export function readOptions(argv: string[], deps: Deps) {
     ].filter(Boolean);
     if (not.length > 0) throw new Error(`--remote cannot be combined with ${not.join(", ")}`);
   }
-  // Runs that share one memory folder take turns, so that no run's record is lost to another's.
-  const oneAtATime = memory?.arm === "warmup" || Boolean(arms);
+  const oneAtATime = Boolean(arms);
   const autoParallel = !explicitParallel && !oneAtATime;
   const parallel = oneAtATime ? 1 : autoParallel ? Math.min(asked, askedMax) : asked;
   const maxParallel = autoParallel ? Math.max(parallel, askedMax) : parallel;
-  if (memory?.arm === "warmup" && asked > 1) deps.out("NOTE: --memory warmup runs one at a time");
   return {
     adapter,
     agent,
@@ -130,7 +120,6 @@ export function readOptions(argv: string[], deps: Deps) {
     resetSerial: values["reset-serial"],
     evalEvery,
     maxNg,
-    memory,
     playbooks,
     sharedBrowser,
     arms,
@@ -163,18 +152,6 @@ function readArms(text: string | undefined, cdp: string | undefined): { names: A
     throw new Error(USAGE);
   }
   return { names, cdp: cdp ?? DEFAULT_CDP };
-}
-
-/** The memory arm asked for: cold, warmup, or a copy of a finished warmup batch's folder; undefined for none. */
-function readMemory(arm: string | undefined, from: string | undefined): MemoryArm | undefined {
-  if (arm !== undefined && arm !== "cold" && arm !== "warmup") throw new Error(USAGE);
-  if (arm !== undefined && from !== undefined) throw new Error(USAGE);
-  if (from !== undefined) {
-    const dir = resolve(from);
-    if (!existsSync(dir)) throw new Error(`--memory-from ${from} is not a folder (a warmup batch's OUT/memory)`);
-    return { arm: "from", dir };
-  }
-  return arm === undefined ? undefined : { arm };
 }
 
 /** The runs to make, refusing a repeat of a source that holds one run per output folder. */

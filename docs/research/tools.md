@@ -14,6 +14,7 @@
 | --- | --- |
 | `npm run smoke -- --task NAME` | モデルなしの SCRIPT スモーク実行（`research/smoke.ts`） |
 | `npm run batch -- ...` | タスクの一括実行（`research/batch.ts`。[タスクの一括実行](#タスクの一括実行)） |
+| `node research/train-playbooks.ts ...` | 承認済み Playbook の学習・蒸留（`research/train-playbooks.ts`。[Playbook 学習モード](#playbook-学習モード)） |
 | `npm run progress` | マシン全体のダッシュボード、または実行の進捗の一覧（`research/progress.ts`。[進捗と結果を見る](#進捗と結果を見る)） |
 | `npm run batches` | 直近の batch の OK/NG（`research/batches.ts`） |
 | `npm run batch-sessions -- DIR [DIR...]` | バッチ終了後のセッションの読み直し（`research/batch-sessions.ts`） |
@@ -46,7 +47,7 @@
 リポジトリのルートから実行します（`node research/batch.ts …` でも同じです）。
 
 ```bash
-npm run batch -- [--tasks A,B,webarena/0] [--webarena 0,11] [--model MODEL] --out DIR [--agent claude|codex|agy|opencode|pi] [--repeat N] [--parallel N | --max-parallel N] [--serial A,B,webarena/0] [--full]
+npm run batch -- [--tasks A,B,webarena/0] [--webarena 0,11] [--model MODEL] --out DIR [--agent claude|codex|agy|opencode|pi] [--repeat N] [--parallel N | --max-parallel N] [--serial A,B,webarena/0] [--full] [--playbooks off|on|DIR]
 ```
 
 - `--tasks` と `--webarena` は、どちらか一方または両方を指定します。スラッシュのない `--tasks` の項目は `tasks/` のタスク（`verify()` で検証）、`webarena/ID` は WebArena-Verified のタスクです。`--webarena ID` は `--tasks webarena/ID` と同じで、両方を 1 回のバッチで実行できます。
@@ -54,7 +55,7 @@ npm run batch -- [--tasks A,B,webarena/0] [--webarena 0,11] [--model MODEL] --ou
 - `--serial` のタスクは他がすべて終わってから 1 件ずつ実行します（サイトのデータを変えるタスク）。
 - バッチの途中で `--eval-every N`（既定 10 件ごと、`0` で最後だけ）に採点します。
 - `--max-ng N` を指定すると NG が N 件に達した時点でそれ以上の実行を始めません。
-- `--memory cold` はサイト記憶を記録しますが Jev には見せません。`--memory warmup` は全実行で `OUT/memory` を共有し、1件ずつ実行します。`--memory-from DIR` は、終わった warmup の `DIR`（`OUT/memory`）のコピーを実行ごとに渡します。アームごとに別の `--out` を使い、`results.jsonl` の行に `memory` が付きます。比べるときはモデル、タスク、コミットを揃え、判定は `verify()` だけにします。warmup の結果は得点に数えません。
+- `--playbooks off|on|DIR`（既定 `off`）で学習済み Playbook の持ち込みを制御します。`off` は `research/playbooks/`・`.wiz-browser/playbooks/` のいずれも持ち込みません。`on` はリポジトリ管理の `research/playbooks/` を各実行の隔離 `home/playbooks/` へコピーし（`cleanCommit()` の検査対象）、`DIR` は指定ディレクトリをコピーします。`results.jsonl` の行には `playbooks`（`"off"` / `"research/playbooks"` / パス）と参照時は `playbooks_hash` が付き、異なる条件の混在は拒否されます（従来の `--memory` / `--memory-from` は廃止しました）。
 - 20 分で `run_end` がない実行は記録して次へ進み、再試行しません。
 - 実行に持ち込まれるファイル（docs・tests・指示ファイル・サイト記憶などを除く）に未コミット変更・未追跡ファイルがある場合と、DIR の行や次の実行の commit が違う場合は停止します。DIR はリポジトリ外か git の無視対象にします。
 
@@ -101,7 +102,7 @@ npm run batch -- --tasks A,B --arms wiz,chrome --model MODEL --out DIR [--repeat
 - 指示は `Use the browser tools.` + GOAL + 開始 URL + タブを開いたままにする指定です。ツール名は伝えません。
 - 組み込みツールは ToolSearch だけです。ホストは acpx のアダプタ経由で、PATH の `claude` を `CLAUDE_CODE_EXECUTABLE` のラッパーから起動します。claude.ai のコネクタは無効にします。
 - 1件ずつ実行し、タスクごとに構成を続けて回します。`--repeat` の回ごとに順番を入れ替えます。
-- claude 以外のホスト、WebArena、`--parallel`、`--memory`、`--playbooks on`、`--shared-browser`、`WIZ_BROWSER_ENGINE` とは併用できません。
+- claude 以外のホスト、WebArena、`--parallel`、`--playbooks on|DIR`、`--shared-browser`、`WIZ_BROWSER_ENGINE` とは併用できません。
 
 判定は両方ともタスクの `verify()` です。`wiz` は終了時にタブが消えるので `run_end` の判定を使い、`chrome` はホストの終了後に専用 Chrome に残ったタブで判定します。タブがなければ `ng` です。
 
@@ -119,7 +120,7 @@ npm run batch -- --tasks A,B --arms wiz,chrome --model MODEL --out DIR [--repeat
 
 - バージョンは `research/batch/acpx.ts` の定数 `ACPX_VERSION` で、`npx -y acpx@0.24.0` として実行します。何かを書く前に `npx -y acpx@0.24.0 --version` を実行して `ACPX 0.24.0` を出し、不一致や起動失敗なら停止します。
 - 起動コマンドは `acpx --approve-all --format json --timeout <秒> [--mcp-config <file>] --cwd <dir> <agent> exec "<起動文>"` です（`exec` は保存セッションを作らない1ターンの実行）。
-- 実行は **MCP のみ**（README 標準導入に合わせ、実行用ディレクトリの `.claude/skills` や `.agents/skills` にスキルを置かない）で行います。`tasks/` の実行の起動文は `Use wiz-browser. <GOAL> Start page: <url> Use a new temporary session. I cannot answer questions or sign in while you work.` です。`wiz-browser` MCP サーバはホストごとに `research/wiz-browser.ts mcp`（`WIZ_BROWSER_TASK` でタスク指定）へ固定し、ホストが渡した `goal` と `url` を保持したまま `<task>.jsonl` の記録と終了時 `verify()` を実行し、ホストへのツール応答には `verified` を返しません。`tasks/` と `research/` の読み取りは拒否します（`claude` のみ）。
+- 実行は **MCP のみ**（README 標準導入に合わせ、実行用ディレクトリの `.claude/skills` や `.agents/skills` にスキルを置かない）で行います。`tasks/` の実行の起動文は `Use wiz-browser. <GOAL> Start page: <url> Use a new temporary session. I cannot answer questions or sign in while you work. If approved playbooks are available for this site, check and use them via browser_playbook / browser_do.` です。`wiz-browser` MCP サーバはホストごとに `research/wiz-browser.ts mcp`（`WIZ_BROWSER_TASK` でタスク指定）へ固定し、ホストが渡した `goal` と `url` を保持したまま `<task>.jsonl` の記録と終了時 `verify()` を実行し、ホストへのツール応答には `verified` を返しません。`tasks/` と `research/` の読み取りは拒否します（`claude` のみ）。
 - WebArena の実行の起動文も MCP のみの依頼です（`Use wiz-browser. <intent> Start page: <url> ...` と回答の形。回答は `task_type`・`status`・`retrieved_data` を持つ JSON オブジェクト1つ）。バッチはその JSON を `agent_response.json` に書きます。有効な JSON がない実行には回答ファイルがなく、失敗として採点されます（行の `answered`）。`wiz-browser` MCP サーバは `research/webarena-wiz-browser.ts mcp` に固定し、`WIZ_BROWSER_WEBARENA_TASK` で `browser_do` にサインイン・HAR 出力先・`wiz-browser.jsonl` を取り付けつつ、ホストの `goal` と `url` はそのまま通します。どの実行も `WIZ_BROWSER_HOME` は DIR 下の実行専用です。
 - ホスト別の MCP サーバ固定方法:
   - `claude`・`agy`・`pi`: `acpx --mcp-config <runDir>/.wiz-browser-mcp.json`（`env: []` として秘密鍵を `acpx` ログに出さず、子プロセス環境変数を継承）。
@@ -152,7 +153,7 @@ npm run batch -- --tasks A,B --arms wiz,chrome --model MODEL --out DIR [--repeat
 並列と出力:
 
 - 並列実行は子プロセスで、各実行の `acpx exec` の出力は `--out` 配下の実行ごとのログファイルに保存します。
-- 並列数は既定では `AutoParallelController`（`research/batch/local/auto-parallel.ts`）が決めます。`MAX_RUNNING`（`min(物理コア数, 総メモリ / 2GB)`、`research/batch/registry.ts`）から始め、Linux の `MemAvailable` と memory PSI に応じて1件ずつ増減します（実行中の実行は止めません）。増やす上限は `max(MAX_RUNNING, 物理コア数)` で、`--max-parallel N` で変えられます。`--parallel N` を指定すると N に固定し、上限はありません。`--memory warmup` は1件ずつです。
+- 並列数は既定では `AutoParallelController`（`research/batch/local/auto-parallel.ts`）が決めます。`MAX_RUNNING`（`min(物理コア数, 総メモリ / 2GB)`、`research/batch/registry.ts`）から始め、Linux の `MemAvailable` と memory PSI に応じて1件ずつ増減します（実行中の実行は止めません）。増やす上限は `max(MAX_RUNNING, 物理コア数)` で、`--max-parallel N` で変えられます。`--parallel N` を指定すると N に固定し、上限はありません。
 - 実行が終わるたびに、batch は自分の端末にダッシュボードの表（`research/progress.ts`、[進捗と結果を見る](#進捗と結果を見る)）を出します。ダッシュボードは自動で開かないので、常時表示したい場合は別の端末で `npm run progress` を実行します。
 
 作業コピー:
@@ -265,6 +266,18 @@ guard の実装:
 - `WEBARENA_DATASET` と、解決した設定ファイルのパス（既定は同梱の `research/webarena/config.json`、`WEBARENA_CONFIG` で上書き）を各セッションに渡します。
 - データセット・設定・他の実行記録の読み取りを拒否します。
 - 最後に `eval` と `report` を実行します。
+
+### Playbook 学習モード
+
+```bash
+node research/train-playbooks.ts --tasks hotel_filter,date_format --out runs/train-exp1 \
+  [--playbooks-out research/playbooks] [--agent claude|codex|agy|opencode|pi] [--model MODEL] [--full] \
+  [--max-oracle-retries 1] [--facts on|off] [--parallel N | --max-parallel N] [--serial ...] [--reset-serial]
+```
+
+- 1回目は答えなし・Playbook なしで実行し、`verify()` が `ok` ならログを蒸留して承認済み Playbook として保存します（`first_ok`）。
+- `ng` の場合は正解条件・失敗根拠（`TaskSource.oracle()`）を埋め込んで再実行し、`ok` になれば蒸留に加えてブラウザなしの振り返りターン（Stage 2、既定 `--facts on`）で再利用可能な `facts` を抽出・サニタイズして付与します（`oracle_ok`）。再実行後も `ng` の場合は Playbook を作成せず `failed` として記録します（既存 Playbook は削除・上書きしません）。
+- 設計と詳細は [Playbook 学習モードと Playbook 参照検証の設計](playbook-training-design.md) を参照してください。
 
 ## 進捗と結果を見る
 
