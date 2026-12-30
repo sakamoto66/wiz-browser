@@ -11,7 +11,7 @@ import type { AuxReplanState } from "./aux-luna.ts";
 import { type AuxVisualCtx, runAuxReplanStep, runAuxVisualDoneCheck, runAuxVisualStuck } from "./aux-visual.ts";
 import { runFinalCheckpoints } from "./checkpoint.ts";
 import { pendingHumanStep } from "./human-gate.ts";
-import { type AgentOptions, type AgentResult, CHECK_FAILED, CHECK_INCONCLUSIVE, STUCK } from "./outcomes.ts";
+import { type AgentOptions, type AgentResult, CHECK_FAILED, STUCK } from "./outcomes.ts";
 import { applyJump, stopForStep, traceBase } from "./playbook-control.ts";
 import type { AgentState } from "./state.ts";
 
@@ -24,7 +24,7 @@ export interface DoneGateOutcome {
 
 /**
  * Shared completion gate for non-Jev done claims (`aux_replan`, `aux_visual_read`, `auto_scan`):
- * enforces pending human gates, incomplete playbook steps, `verifyChecks`, and strict `assert` before finalizing.
+ * enforces pending human gates, incomplete playbook steps, and the final checkpoints before finalizing.
  */
 export async function verifyBeforeFinalize(params: {
   run: Attempt;
@@ -77,45 +77,6 @@ export async function verifyBeforeFinalize(params: {
         run.pushNote("verify", "STEPS_INCOMPLETE", msg);
         return { retry: true, verifyRejections };
       }
-    }
-  }
-  if (options.verifyChecks) {
-    const checkRes = await options.verifyChecks(run.page, {
-      sinceTs: run.plan.attempt_started_ts,
-    });
-    run.throwIfAborted();
-    if (checkRes.page) run.page = checkRes.page;
-    if (!checkRes.ok) {
-      if (verifyRejections >= 2) {
-        if (checkRes.items?.length) run.checkItems.push(...checkRes.items);
-        const outcome = checkRes.inconclusive ? CHECK_INCONCLUSIVE : CHECK_FAILED;
-        return {
-          done: run.finish(outcome, `verification checks failed: ${checkRes.failed.join("; ")}`),
-          verifyRejections,
-        };
-      }
-      verifyRejections += 1;
-      const msg = `Checks failed (${checkRes.failed.join("; ")})`;
-      run.tacticalHints.push(`Verification rejected premature completion: ${msg}`);
-      run.pushNote("verify", "VERIFY_CHECKS", msg);
-      return { retry: true, verifyRejections };
-    }
-    if (checkRes.items?.length) run.checkItems.push(...checkRes.items);
-  }
-  if (run.plan.assert?.length && options.evalChecks) {
-    const assertRes = await options.evalChecks(run.page, run.plan.assert, {
-      sinceTs: run.plan.attempt_started_ts,
-      waitMs: run.plan.wait_ms,
-    });
-    run.throwIfAborted();
-    run.page = assertRes.page;
-    run.checkItems.push(...assertRes.items);
-    if (assertRes.verdict !== "PASS") {
-      const outcome = assertRes.verdict === "INCONCLUSIVE" ? CHECK_INCONCLUSIVE : CHECK_FAILED;
-      return {
-        done: run.finish(outcome, `assertion failed: ${assertRes.failed.join("; ")}`),
-        verifyRejections,
-      };
     }
   }
   if (run.plan.checkpoints?.length) {

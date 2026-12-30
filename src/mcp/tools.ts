@@ -43,7 +43,15 @@ const MCP_DISPATCH: Record<string, (args: Record<string, unknown>, hooks?: Hooks
   browser_session: (args, hooks) => executeSession(args as unknown as SessionInput, hooks),
 };
 
-const DEPRECATED_DO_KEYS = ["checklist", "checklist_edits", "completed_items", "items", "item_edits"] as const;
+const DEPRECATED_DO_KEYS = [
+  "checklist",
+  "checklist_edits",
+  "completed_items",
+  "items",
+  "item_edits",
+  "checks",
+  "assert",
+] as const;
 
 export async function dispatchMcpTool(
   name: string,
@@ -75,7 +83,7 @@ export async function dispatchMcpTool(
     const deprecated = DEPRECATED_DO_KEYS.filter((key) => key in args);
     if (deprecated.length) {
       throw new CliExit(
-        `\`${deprecated.join("`, `")}\` ${deprecated.length > 1 ? "were" : "was"} removed in 2.4: pass \`goal\`, \`values\`, \`checks\`, \`note\`, or \`human_done\` instead.`,
+        `\`${deprecated.join("`, `")}\` ${deprecated.length > 1 ? "were" : "was"} removed in 2.4: pass \`goal\`, \`values\`, \`checkpoints\`, \`note\`, or \`human_done\` instead.`,
       );
     }
     if (args.har !== undefined && typeof args.har !== "boolean") {

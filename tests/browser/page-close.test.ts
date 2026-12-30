@@ -64,7 +64,7 @@ test("sole tab closing itself in a persistent session logs page_closed (remainin
   ScriptedJev.moves = [["DONE", null, null]];
   const res = await executeDo({
     session: "sole-close",
-    checks: GOAL_CHECKS,
+    checkpoints: [{ expect: GOAL_CHECKS }],
     url: "data:text/html,<title>Sole</title><p>Ready</p>",
     goal: "Check page",
   });
@@ -182,7 +182,7 @@ test("sole tab self-close followed by host opening a new tab still runs verify()
   ScriptedJev.moves = [["DONE", null, null]];
   const res = await executeDo({
     session: "reopen-tab",
-    checks: GOAL_CHECKS,
+    checkpoints: [{ expect: GOAL_CHECKS }],
     url: "data:text/html,<title>Sole</title><p>Ready</p>",
     goal: "Check page",
   });
@@ -309,7 +309,7 @@ test("closeOpenSessionsForShutdown flushes pending sole-tab self-close even whil
   ScriptedJev.moves = [["DONE", null, null]];
   const res = await executeDo({
     session: "op-sole-close",
-    checks: GOAL_CHECKS,
+    checkpoints: [{ expect: GOAL_CHECKS }],
     url: "data:text/html,<title>ActiveOp</title><p>Ready</p>",
     goal: "Open",
   });

@@ -45,7 +45,7 @@ test("a session is held by a child of the server, which survives that child bein
     expect(opened.error).toBe(false);
     expect(JSON.parse(opened.text).status).toBe("jev_failed");
     const sid = JSON.parse(opened.text).session as string;
-    expect((await call("browser_verify", { session: sid, checks: ["text:Go"] })).text).toContain("ACCEPT");
+    expect((await call("browser_verify", { session: sid, expect: ["text:Go"] })).text).toContain("ACCEPT");
 
     const [worker] = childrenOf(transport.pid as number);
     const browsers = childrenOf(worker);
@@ -53,7 +53,7 @@ test("a session is held by a child of the server, which survives that child bein
     process.kill(worker, "SIGKILL");
     await processGone(browsers[0]); // The server stops what the dead process could not.
 
-    const after = await call("browser_verify", { session: sid, checks: ["text:Go"] });
+    const after = await call("browser_verify", { session: sid, expect: ["text:Go"] });
     expect(after).toMatchObject({ error: true });
     expect(after.text).toContain("No active session");
     expect((await client.listTools()).tools.length).toBeGreaterThan(0);
@@ -105,7 +105,7 @@ test("two MCP server processes allocate isolated sessions per url call and block
     expect(new Set([s1, s1b, s2, "default"]).size).toBe(4);
 
     // Omitting session on verify returns an error listing only this server's active sessions.
-    const omittedVerify = await c1.call("browser_verify", { checks: ["text:PageOne"] });
+    const omittedVerify = await c1.call("browser_verify", { expect: ["text:PageOne"] });
     expect(omittedVerify.error).toBe(true);
     expect(omittedVerify.text).toContain("`session` is required");
     expect(omittedVerify.text).toContain(s1);
@@ -113,15 +113,15 @@ test("two MCP server processes allocate isolated sessions per url call and block
     expect(omittedVerify.text).not.toContain(s2);
 
     // Each client verifies only its own session handle.
-    expect((await c1.call("browser_verify", { session: s1, checks: ["text:PageOne"] })).text).toContain("ACCEPT");
-    expect((await c1.call("browser_verify", { session: s1b, checks: ["text:PageThree"] })).text).toContain("ACCEPT");
-    expect((await c2.call("browser_verify", { session: s2, checks: ["text:PageTwo"] })).text).toContain("ACCEPT");
+    expect((await c1.call("browser_verify", { session: s1, expect: ["text:PageOne"] })).text).toContain("ACCEPT");
+    expect((await c1.call("browser_verify", { session: s1b, expect: ["text:PageThree"] })).text).toContain("ACCEPT");
+    expect((await c2.call("browser_verify", { session: s2, expect: ["text:PageTwo"] })).text).toContain("ACCEPT");
 
     // Client 2 cannot hijack, verify, or close Client 1's locked session by explicit name.
     const hijackDo = await c2.call("browser_do", { session: s1, goal: "hijack", url: `${baseUrl}/two` });
     expect(hijackDo.error).toBe(true);
     expect(hijackDo.text).toContain("is busy");
-    const hijackVerify = await c2.call("browser_verify", { session: s1, checks: ["text:PageOne"] });
+    const hijackVerify = await c2.call("browser_verify", { session: s1, expect: ["text:PageOne"] });
     expect(hijackVerify.error).toBe(true);
     expect(hijackVerify.text).toContain("is busy");
     const hijackClose = await c2.call("browser_session", { action: "close", session: s1, status: "abandoned" });
@@ -132,7 +132,7 @@ test("two MCP server processes allocate isolated sessions per url call and block
     const [worker2] = childrenOf(c2.transport.pid as number);
     process.kill(worker2, "SIGKILL");
     await processGone(worker2);
-    expect((await c1.call("browser_verify", { session: s1, checks: ["text:PageOne"] })).text).toContain("ACCEPT");
+    expect((await c1.call("browser_verify", { session: s1, expect: ["text:PageOne"] })).text).toContain("ACCEPT");
 
     // Closing Client 1's sessions succeeds and releases the locks.
     const close1 = await c1.call("browser_session", { action: "close", session: s1, status: "abandoned" });

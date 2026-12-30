@@ -64,7 +64,6 @@ export function recordHostInput(recorder: Recorder, attempt: number, input: DoIn
     value_labels: labels(input.values),
     param_names: labels(input.params),
     file_labels: labels(input.files),
-    checks: masked(input.checks, mask),
     checkpoints: input.checkpoints?.map((c) => ({
       expect: masked(c.expect, mask),
       on_fail: c.on_fail,

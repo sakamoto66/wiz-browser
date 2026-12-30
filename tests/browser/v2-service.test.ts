@@ -198,7 +198,7 @@ test("read (summary, elements --query, extract) and verify (DOM + Playbook regre
   expect(searched.text).toContain("Results for Sapporo");
 
   // verify deterministic DOM assertions
-  const verified = await call(executeVerify, { checks: ["text:Results for Sapporo", "field:City=Sapporo"] });
+  const verified = await call(executeVerify, { expect: ["text:Results for Sapporo", "field:City=Sapporo"] });
   expect(verified.code).toBe(OK);
   expect(JSON.parse(verified.out).overall).toBe("ACCEPT");
 

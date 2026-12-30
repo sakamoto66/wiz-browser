@@ -28,9 +28,10 @@ export function effectiveOnFail(run: Attempt, onFail: OnFail): OnFail {
   return run.plan.playbook_kind === "e2e" || committed(run) ? "stop" : "continue_work";
 }
 
-export function checkpointMessage(reason: string | undefined, failed: string[]): string {
+export function checkpointMessage(reason: string | undefined, failed: string[], what?: string): string {
   const detail = failed.join("; ");
-  return reason ? `${reason} (${detail})` : `checkpoint failed: ${detail}`;
+  if (reason) return `${reason} (${detail})`;
+  return `checkpoint ${what ? `"${what}" ` : ""}failed: ${detail}`;
 }
 
 /** Ends the run for an unmet checkpoint whose action is `stop` or `human`. */

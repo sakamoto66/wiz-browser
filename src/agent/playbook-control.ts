@@ -25,7 +25,7 @@ export function traceBase(index: number, step: PlanStep) {
   return { index, ...(step.id ? { id: step.id } : {}), what: step.what };
 }
 
-export function failOutcome(verdict: "FAIL" | "INCONCLUSIVE") {
+function failOutcome(verdict: "FAIL" | "INCONCLUSIVE") {
   return verdict === "INCONCLUSIVE" ? CHECK_INCONCLUSIVE : CHECK_FAILED;
 }
 
@@ -203,7 +203,7 @@ export async function runControlStep(
         handled: true,
       };
     }
-    const message = checkpointMessage(step.reason, chk.failed);
+    const message = checkpointMessage(step.reason, chk.failed, step.what);
     const onFail = effectiveOnFail(run, step.on_fail ?? "stop");
     if (onFail === "continue_work") {
       if (!run.tacticalHints.includes(message)) run.tacticalHints.push(message);

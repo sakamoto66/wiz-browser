@@ -1,10 +1,10 @@
-/** Session spec compilation (Playbooks, `phases`, `assert`, `stop_if`, `wait_ms`) for `executeDo`. */
+/** Session spec compilation (Playbooks, `phases`, checkpoints, `stop_if`, `wait_ms`) for `executeDo`. */
 
 import type { AuxSelection } from "../agent/aux-config.ts";
 import type { Driver } from "../browser/driver.ts";
 import { CliExit } from "../commands/context.ts";
 import type { Recorder } from "../core/metrics.ts";
-import type { CheckItemRecord, Page, PlanStep, Policy, Value } from "../core/types.ts";
+import type { Page, PlanStep, Policy, Value } from "../core/types.ts";
 import {
   fillParams,
   type Playbook,
@@ -33,29 +33,24 @@ export function compilePhases(phases: DoPhaseInput[]): { steps: PlanStep[]; stop
     const goal = phase.goal?.trim();
     if (!goal) throw new CliExit(`Phase #${i + 1} requires a non-empty \`goal\`.`);
     const waitMs = phase.wait_ms !== undefined ? parseWaitMs(phase.wait_ms) : undefined;
-    const checks = phase.checks?.length ? validateChecks(phase.checks) : undefined;
+    const points = phase.checkpoints?.length ? validateCheckpoints(phase.checkpoints, "stop") : [];
     if (phase.stop_if?.length) {
       const rules = parseStopIf(phase.stop_if);
       for (const r of rules) validateChecks(r.when, { forbidModel: true });
       stopIf.push(...rules);
     }
-    steps.push({
-      ...(phase.id ? { id: phase.id } : {}),
-      what: goal,
-      actor: "agent",
-      ...(checks ? { checks } : {}),
-      ...(waitMs !== undefined ? { wait_ms: waitMs } : {}),
-      phase_index: i,
-    });
-    if (phase.assert?.length) {
-      const assertChecks = validateChecks(phase.assert);
+    const wait = waitMs !== undefined ? { wait_ms: waitMs } : {};
+    steps.push({ ...(phase.id ? { id: phase.id } : {}), what: goal, actor: "agent", ...wait, phase_index: i });
+    for (const [n, point] of points.entries()) {
       steps.push({
-        ...(phase.id ? { id: `${phase.id}_assert` } : {}),
-        what: `Phase ${i + 1} assert`,
+        ...(phase.id ? { id: `${phase.id}_checkpoint${n ? n + 1 : ""}` } : {}),
+        what: `Phase ${i + 1} checkpoint`,
         actor: "agent",
-        action: "assert",
-        checks: assertChecks,
-        ...(waitMs !== undefined ? { wait_ms: waitMs } : {}),
+        action: "checkpoint",
+        checks: point.expect,
+        on_fail: point.on_fail,
+        ...(point.reason ? { reason: point.reason } : {}),
+        ...wait,
         phase_index: i,
       });
     }
@@ -115,7 +110,6 @@ export function resolveSessionSpec(input: DoInput, matchedPb: Playbook | null, d
     rawStopIf.push(...compiled.stopIf);
     if (!goal) goal = input.phases.map((p) => p.goal.trim()).join(" -> ");
   }
-  if (input.checks?.length) rawChecks.push(...input.checks);
   if (input.stop_if?.length) {
     const rules = parseStopIf(input.stop_if);
     for (const r of rules) validateChecks(r.when, { forbidModel: true });
@@ -130,10 +124,19 @@ export function resolveSessionSpec(input: DoInput, matchedPb: Playbook | null, d
     throw new CliExit("`url` is required when starting a new session (or specify a playbook with `start_url`).");
   }
   if (!goal) throw new CliExit("`goal` is required (or specify a playbook or `phases`).");
-  const checks = rawChecks.length ? validateChecks([...new Set(rawChecks)]) : undefined;
-  const assertChecks = input.assert?.length ? validateChecks([...new Set(input.assert)]) : undefined;
   for (const r of rawStopIf) validateChecks(r.when, { forbidModel: true });
-  const checkpoints = input.checkpoints?.length ? validateCheckpoints(input.checkpoints) : undefined;
+  // A playbook's own conditions are strict once its steps run by themselves; prose steps leave Jev to get there.
+  const structured = Boolean(steps?.length && steps.every((s) => s.action || s.actor === "human"));
+  const points = [
+    ...(rawChecks.length
+      ? validateCheckpoints(
+          [{ expect: [...new Set(rawChecks)] }],
+          structured || playbookKind === "e2e" ? "stop" : "continue_work",
+        )
+      : []),
+    ...validateCheckpoints(input.checkpoints ?? []),
+  ];
+  const checkpoints = points.length ? points : undefined;
   return {
     checkpoints,
     startUrl,
@@ -146,8 +149,6 @@ export function resolveSessionSpec(input: DoInput, matchedPb: Playbook | null, d
     fallback,
     waitMs,
     mode,
-    checks,
-    assertChecks,
     stopIf: rawStopIf,
   };
 }
@@ -155,14 +156,6 @@ export function resolveSessionSpec(input: DoInput, matchedPb: Playbook | null, d
 /** Replaces the completion conditions a later call gives anew. */
 export function applyConditionUpdates(state: session.State, input: DoInput): void {
   const { plan } = state;
-  if (input.checks !== undefined) {
-    plan.checks = input.checks.length ? validateChecks(input.checks) : undefined;
-    state.checks_passed = false;
-  }
-  if (input.assert !== undefined) {
-    plan.assert = input.assert.length ? validateChecks(input.assert) : undefined;
-    state.checks_passed = false;
-  }
   if (input.checkpoints !== undefined) {
     plan.checkpoints = input.checkpoints.length ? validateCheckpoints(input.checkpoints) : undefined;
     delete plan.checkpoint_warnings;
@@ -170,7 +163,7 @@ export function applyConditionUpdates(state: session.State, input: DoInput): voi
   }
 }
 
-/** Creates loop `evalChecks` and optional `verifyChecks` callbacks bound to session state and driver. */
+/** Creates the loop's `evalChecks` callback, bound to session state and driver. */
 export function buildLoopEvalCallbacks(params: {
   state: session.State;
   driver: Driver;
@@ -178,40 +171,17 @@ export function buildLoopEvalCallbacks(params: {
   recorder: Recorder;
   aux?: AuxSelection;
   signal: AbortSignal;
-  onCheckItems?: (items: CheckItemRecord[]) => void;
 }) {
-  const { state, driver, policy, recorder, aux, signal, onCheckItems } = params;
-  const checks = state.plan.checks;
-  const autoReadMarkers = new Set<string>();
+  const { state, driver, policy, recorder, aux, signal } = params;
   const baseEval = {
     allowedDomains: state.allowed_domains ?? null,
     downloads: state.downloads ?? [],
     downloadDirSet: Boolean(state.download_dir),
     aux,
     signal,
-    autoReadMarkers,
+    autoReadMarkers: new Set<string>(),
   };
   const evalChecks = (page: Page, rawChecks: string[], evalOpts: UnifiedEvalOptions = {}) =>
     evaluateUnifiedChecks(page, rawChecks, driver, policy, recorder, { ...evalOpts, ...baseEval });
-  const verifyChecks = checks?.length
-    ? async (page: Page, vOpts: UnifiedEvalOptions & { checks?: string[] } = {}) => {
-        const res = await evaluateUnifiedChecks(page, vOpts.checks ?? checks, driver, policy, recorder, {
-          ...vOpts,
-          ...baseEval,
-          sinceTs: vOpts.sinceTs ?? state.plan.attempt_started_ts,
-          waitMs: state.plan.wait_ms,
-        });
-        const ok = res.verdict === "PASS";
-        state.checks_passed = ok;
-        onCheckItems?.(res.items);
-        return {
-          ok,
-          inconclusive: res.verdict === "INCONCLUSIVE",
-          failed: res.failed,
-          items: res.items,
-          page: res.page,
-        };
-      }
-    : undefined;
-  return { evalChecks, verifyChecks };
+  return { evalChecks };
 }

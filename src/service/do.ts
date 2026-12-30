@@ -3,7 +3,7 @@
  *
  * - Auto-opens an isolated session if none is active
  * - Auto-matches approved Playbooks & Site Profiles directly into Jev (no `needs_plan` round-trip)
- * - Runs the 3-layer agent loop with inline `checks` verification (calls Jev only, no LLM)
+ * - Runs the 3-layer agent loop with inline checkpoint evaluation (calls Jev only, no LLM)
  * - Supports `close: true` for 1-turn one-shot completion
  */
 
@@ -50,24 +50,19 @@ interface AttemptDeps {
 }
 
 /** Runs Jev's loop on the plan. */
-async function runJevLoop(
-  state: session.State,
-  attemptDeps: AttemptDeps,
-  onCheckItems?: (items: CheckItemResult[]) => void,
-): Promise<agent.AgentResult> {
+async function runJevLoop(state: session.State, attemptDeps: AttemptDeps): Promise<agent.AgentResult> {
   const { driver, policy, recorder, signal, memory, captureShots, aux } = attemptDeps;
   if (!Array.isArray(state.step_traces)) state.step_traces = [];
   if (!Array.isArray(state.check_items)) state.check_items = [];
   if (!Array.isArray(state.downloads)) state.downloads = [];
   const { step_traces: stepTraces, check_items: checkItems, downloads } = state;
-  const { evalChecks, verifyChecks } = buildLoopEvalCallbacks({
+  const { evalChecks } = buildLoopEvalCallbacks({
     state,
     driver,
     policy,
     recorder,
     aux,
     signal,
-    onCheckItems,
   });
   return await agent.runAgent(
     driver,
@@ -95,7 +90,6 @@ async function runJevLoop(
       checkItems,
       downloads,
       evalChecks,
-      ...(verifyChecks ? { verifyChecks } : {}),
     },
   );
 }
@@ -148,11 +142,8 @@ async function runAttempt(
       );
       throwIfOpAborted(signal);
     }
-    let checkItems: CheckItemResult[] | undefined;
-    const res = await runJevLoop(state, attemptDeps, (items) => {
-      checkItems = items;
-    });
-    if (res.check_items?.length) checkItems = res.check_items;
+    const res = await runJevLoop(state, attemptDeps);
+    const checkItems: CheckItemResult[] | undefined = res.check_items?.length ? res.check_items : undefined;
     if (checkItems?.length) {
       recorder.event("verify", {
         attempt: state.plan.attempt ?? 1,
@@ -161,7 +152,7 @@ async function runAttempt(
         verified: computeVerified(checkItems),
       });
     }
-    // Met final checkpoints are evidence of success, as met `checks` are.
+    // Met final checkpoints are evidence of success.
     if (state.plan.checkpoints) {
       // Distilling a playbook keeps only the checkpoints that held.
       const passed = passedCheckpoints(state.plan.checkpoints, checkItems);

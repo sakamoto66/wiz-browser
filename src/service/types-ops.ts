@@ -21,7 +21,7 @@ export type CheckItemResult = CheckItemRecord;
 
 export interface VerifyInput {
   session?: string;
-  checks?: string[];
+  expect?: string[];
   playbook?: string;
   params?: Record<string, string>;
   allow_draft?: boolean;

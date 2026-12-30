@@ -51,22 +51,8 @@ export async function openNewSession(
   signal?: AbortSignal,
 ): Promise<session.State> {
   if (input.auth && input.profile) throw new CliExit("Cannot use both `auth` and `profile` on the same session.");
-  const {
-    startUrl,
-    goal,
-    values,
-    facts,
-    notes,
-    steps,
-    playbookKind,
-    fallback,
-    waitMs,
-    mode,
-    checks,
-    assertChecks,
-    checkpoints,
-    stopIf,
-  } = resolveSessionSpec(input, matchedPb, domainFacts);
+  const { startUrl, goal, values, facts, notes, steps, playbookKind, fallback, waitMs, mode, checkpoints, stopIf } =
+    resolveSessionSpec(input, matchedPb, domainFacts);
   const engine = resolveEngine({
     browser: input.browser,
     headed: Boolean(input.headed),
@@ -143,8 +129,6 @@ export async function openNewSession(
       attempt: 1,
       attempt_started_ts: Date.now(),
       ...(facts.length ? { service: { description: serviceDesc, facts } } : {}),
-      ...(checks?.length ? { checks } : {}),
-      ...(assertChecks?.length ? { assert: assertChecks } : {}),
       ...(checkpoints ? { checkpoints } : {}),
       ...(stopIf.length ? { stop_if: stopIf } : {}),
       ...(fallback ? { fallback } : {}),

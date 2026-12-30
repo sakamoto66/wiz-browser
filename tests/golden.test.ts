@@ -54,7 +54,7 @@ const plan: Plan = {
     { label: "Name's", value: "O'Neil" },
   ],
   notes: ["Attempt 1 ended with STUCK. Host: x"],
-  checks: ["text:Lisbon"],
+  checkpoints: [{ expect: ["text:Lisbon"], on_fail: "continue_work" }],
   attempt: 2,
   service: { description: "A demo", facts: ["Fact one"] },
 };

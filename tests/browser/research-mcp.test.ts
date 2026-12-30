@@ -618,7 +618,7 @@ test("real StdioClientTransport subprocess (research/wiz-browser.ts mcp) closes 
     // browser_verify attaches the live driver in the subprocess without invoking Jev.
     const verifyRes = await client.callTool({
       name: "browser_verify",
-      arguments: { session: "stdio-subproc", checks: ["text:Casa Flora"] },
+      arguments: { session: "stdio-subproc", expect: ["text:Casa Flora"] },
     });
     expect(verifyRes.isError).not.toBe(true);
   } finally {

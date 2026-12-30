@@ -283,9 +283,8 @@ describe("Layer 3 Playbook Fast-Path + [person] human gate + Jev fallback", () =
       // Call 2: after `human_done: true`, advances past step 1, executes step 2 via Fast-Path, completes at 0 Jev calls!
       plan.human_step_done_cursor = plan.awaiting_human_cursor;
       plan.awaiting_human_cursor = undefined;
-      const second = await agent.runAgent(browser, policy, plan, recorder, undefined, {
-        verifyChecks: async (p) => ({ ok: String(p.text).includes("Saved successfully"), failed: [] }),
-      });
+      plan.checkpoints = [{ expect: ["text:Saved successfully"], on_fail: "stop" }];
+      const second = await agent.runAgent(browser, policy, plan, recorder);
       expect(second.outcome).toBe(agent.GOAL_REPORTED);
       expect(second.decisions).toBe(0);
       expect(acts).toEqual([

@@ -201,7 +201,7 @@ export function describePlan(plan: Plan, view: ViewChoice | null = null): string
   const lines = [`GOAL: ${plan.goal}`];
   if (plan.values.length) lines.push(`VALUES: ${plan.values.map((value) => value.label).join(", ")}`);
   if (plan.files?.length) lines.push(`FILES: ${plan.files.map((file) => file.label).join(", ")}`);
-  if (plan.checks?.length) lines.push(`CHECKS: ${plan.checks.join(", ")}`);
+  if (plan.checkpoints?.length) lines.push(`CHECKPOINTS: ${plan.checkpoints.flatMap((c) => c.expect).join(", ")}`);
   if (plan.service?.facts?.length) lines.push(`FACTS: ${plan.service.facts.join(" | ")}`);
   for (const key of ["focus", "skip", "read"] as const) {
     if (view?.[key]?.length) lines.push(`${key.toUpperCase()}: ${view[key].join(", ")}`);

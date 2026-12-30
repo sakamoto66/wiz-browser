@@ -136,7 +136,6 @@ export function handleSave(input: PlaybookInput): PlaybookResult {
     ? (() => {
         const state = requireActiveSession(input.session);
         const sessionStopIf = Array.isArray(state.plan?.stop_if) ? state.plan.stop_if : [];
-        const sessionChecks = Array.isArray(state.plan?.checks) ? state.plan.checks : [];
         return distillFromHistory({
           id,
           title: f.title || state.plan?.goal || id,
@@ -144,7 +143,7 @@ export function handleSave(input: PlaybookInput): PlaybookResult {
           history: state.history ?? [],
           valueLabels: (state.plan?.values ?? []).map((v: { label: string }) => v.label),
           facts: f.facts ?? state.plan?.service?.facts ?? [],
-          checks: [...new Set([...sessionChecks, ...(f.checks ?? [])])],
+          checks: f.checks ?? [],
           checkpoints: passedCheckpoints(state.plan?.checkpoints ?? [], state.check_items ?? []),
           stop_if: f.stopIf !== undefined ? parseStopIf(f.stopIf) : sessionStopIf,
           mode: f.mode ?? (state.read_only ? "read_only" : "normal"),

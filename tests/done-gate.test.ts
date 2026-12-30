@@ -139,10 +139,11 @@ describe("Pillar 3: asksChange & mutation-execution invariant", () => {
     });
     expect(second.candidateDone?.reason).toBe("upvoted");
 
+    run.plan.checkpoints = [{ expect: ["text:Upvoted"], on_fail: "continue_work" }];
     const gatedFail = await verifyBeforeFinalize({
       run,
       state,
-      options: { verifyChecks: async () => ({ ok: false, failed: ["text:Upvoted"] }) },
+      options: {},
       reason: second.candidateDone?.reason ?? "",
       verifyRejections: 2,
     });

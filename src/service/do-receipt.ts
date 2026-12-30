@@ -7,12 +7,19 @@ import type * as agent from "../agent/index.ts";
 import { resolveGotoUrl } from "../agent/playbook-step-helpers.ts";
 import * as check from "../check/index.ts";
 import { CliExit } from "../commands/context.ts";
-import type { Action, Checkpoint, Page, PlanStep } from "../core/types.ts";
+import type { Action, Checkpoint, OnFail, Page, PlanStep } from "../core/types.ts";
 import { engineFor } from "../engines/index.ts";
 import * as extract from "../extract/index.ts";
 import { fillParams, type Playbook, type PlaybookOutput } from "../storage/playbook.ts";
 import type * as session from "../storage/session.ts";
-import type { CheckItemResult, DoInput, DoPlaybookStats, DoResult, DoTrialDiagnostics } from "./types.ts";
+import type {
+  CheckItemResult,
+  CheckpointInput,
+  DoInput,
+  DoPlaybookStats,
+  DoResult,
+  DoTrialDiagnostics,
+} from "./types.ts";
 import { validateUploadPath } from "./upload-path.ts";
 import { applyRegression } from "./verify.ts";
 
@@ -53,11 +60,11 @@ export function validateChecks(checks: string[], options?: { forbidModel?: boole
   });
 }
 
-/** Validates `browser_do(checkpoints)`; Jev may work on towards an unmet one unless told otherwise. */
-export function validateCheckpoints(raw: NonNullable<DoInput["checkpoints"]>): Checkpoint[] {
+/** Validates checkpoints. Unless told otherwise, Jev may work on towards an unmet final one of `browser_do`. */
+export function validateCheckpoints(raw: CheckpointInput[], fallback: OnFail = "continue_work"): Checkpoint[] {
   return raw.map((checkpoint, i) => {
     if (!checkpoint.expect?.length) throw new CliExit(`Checkpoint #${i + 1} requires a non-empty \`expect\`.`);
-    const on_fail = checkpoint.on_fail ?? "continue_work";
+    const on_fail = checkpoint.on_fail ?? fallback;
     if (!["stop", "continue_work", "human", "warn"].includes(on_fail)) {
       throw new CliExit(`Checkpoint #${i + 1}: on_fail must be stop, continue_work, human, or warn.`);
     }

@@ -53,7 +53,7 @@ export const doCommand: CommandDef = {
       session: args.id,
       goal: args.goal,
       url: args.url,
-      checks: args.check?.length ? args.check : undefined,
+      checkpoints: args.check?.length ? [{ expect: args.check }] : undefined,
       values: parseKv(args.value, "value"),
       files: parseKv(args.file, "file"),
       playbook: args.playbook,

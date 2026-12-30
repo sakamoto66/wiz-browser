@@ -129,10 +129,6 @@ export interface Plan {
   instructions?: string[];
   attempt?: number;
   service?: { description: string; facts: string[] } | null;
-  /** Optional deterministic / visual / aux checks to verify before reporting GOAL_REPORTED (completion gate). */
-  checks?: string[];
-  /** Optional strict assertions evaluated immediately on completion or phase boundary (no Jev retry). */
-  assert?: string[];
   /** Final checkpoints of `browser_do(checkpoints)`, judged when the run claims completion. */
   checkpoints?: Checkpoint[];
   /** Unmet `warn` checkpoints of this attempt, by place. */

@@ -34,11 +34,17 @@ export interface SiteKnowledge {
 
 export type SessionMode = "normal" | "read_only";
 
+export interface CheckpointInput {
+  expect: string[];
+  on_fail?: OnFail;
+  reason?: string;
+}
+
 export interface DoPhaseInput {
   id?: string;
   goal: string;
-  checks?: string[];
-  assert?: string[];
+  /** Strict unless `on_fail` says otherwise. */
+  checkpoints?: CheckpointInput[];
   stop_if?: StopRuleInput[];
   wait_ms?: number;
 }
@@ -46,12 +52,8 @@ export interface DoPhaseInput {
 export interface DoInput {
   goal?: string;
   url?: string;
-  /** Optional deterministic DOM, telemetry, download, `visual:`, or `aux:` completion-gate checks (up to 2 retries). */
-  checks?: string[];
-  /** Optional strict assertions evaluated immediately on completion (no Jev retry). */
-  assert?: string[];
   /** Final checkpoints; `on_fail` defaults to `continue_work`. */
-  checkpoints?: { expect: string[]; on_fail?: OnFail; reason?: string }[];
+  checkpoints?: CheckpointInput[];
   /** Optional global deterministic stop rules (OR across rules, AND inside `when`). */
   stop_if?: StopRuleInput[];
   /** Optional multi-phase ad-hoc checkpoints executed sequentially within 1 call. */

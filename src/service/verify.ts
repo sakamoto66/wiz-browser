@@ -75,7 +75,7 @@ export async function executeVerify(input: VerifyInput): Promise<VerifyResult> {
   validateAuxSelection({ aux: input.aux, auxVision: input.aux_vision });
   const state = requireActiveSession(input.session);
   const sid = session.id();
-  const rawChecks: string[] = [...(input.checks ?? [])];
+  const rawChecks: string[] = [...(input.expect ?? [])];
   const pb = input.playbook
     ? loadCheckedPlaybook(input.playbook, {
         allowDraft: input.allow_draft,
@@ -87,7 +87,7 @@ export async function executeVerify(input: VerifyInput): Promise<VerifyResult> {
     const params = input.params ?? {};
     for (const c of pb.checks) rawChecks.push(fillParams(c, params));
   }
-  if (!rawChecks.length) throw new CliExit("No checks provided. Pass `checks` or a `playbook` with `checks`.");
+  if (!rawChecks.length) throw new CliExit("No conditions provided. Pass `expect` or a `playbook` with `checks`.");
   const parsedChecks: check.Expectation[] = [];
   for (const raw of rawChecks) {
     try {
