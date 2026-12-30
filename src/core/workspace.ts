@@ -7,7 +7,7 @@
  *   memory/          site memory from earlier runs (per host, no typed values)
  *   runs/            run logs, which hold page text; old ones are removed (src/storage/runs.ts)
  *   state/           open sessions, saved profiles, and saved sign-ins (auth/)
- * project  the nearest .wiz-browser/ from the current directory up
+ * project  the nearest .wiz-browser/ from the current directory up (see projectRoot for where the search ends)
  *   playbooks/       the same for this project; a project file wins over the user's
  *   playbooks-state/ check verdicts of this project's playbooks (kept out of git)
  *   memory/          site memory of local pages (kept out of git)
@@ -17,8 +17,9 @@
  */
 
 import { execFileSync } from "node:child_process";
+import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { isDir } from "./fs.ts";
 
 export type Scope = "project" | "user";
@@ -42,17 +43,33 @@ export function stateHome(): string {
   return join(home(), "state");
 }
 
-/** The nearest existing .wiz-browser/ from cwd up, stopping at the home directory. null when there is none. */
+function realPath(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
+}
+
+function isInside(path: string, folder: string): boolean {
+  const rel = relative(folder, path);
+  return rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+}
+
+/**
+ * The nearest existing .wiz-browser/ from cwd up; null when there is none. Below the home directory the search ends
+ * before it. Elsewhere it ends at the git root, or at cwd outside git: a folder further up may be anyone's (/tmp), and
+ * its browsers.json can run commands.
+ */
 export function projectRoot(cwd = process.cwd()): string | null {
-  const stop = homedir();
   const user = home();
-  let dir = resolve(cwd);
-  while (dir !== stop) {
+  const start = resolve(cwd);
+  const homeDir = realPath(homedir());
+  const last = isInside(realPath(start), homeDir) ? null : realPath(gitRoot(start) ?? start);
+  for (let dir = start; realPath(dir) !== homeDir; dir = dirname(dir)) {
     const candidate = join(dir, FOLDER);
     if (candidate !== user && isDir(candidate)) return candidate;
-    const parent = dirname(dir);
-    if (parent === dir) break;
-    dir = parent;
+    if (realPath(dir) === last || dirname(dir) === dir) break;
   }
   return null;
 }

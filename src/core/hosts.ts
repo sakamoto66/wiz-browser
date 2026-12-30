@@ -52,10 +52,12 @@ export function hostAllowed(url: string, allow: string[]): boolean {
   }
   if (!["http:", "https:"].includes(parsed.protocol)) return ["about:", "data:", "blob:"].includes(parsed.protocol);
   const hostname = normalizeHostname(parsed.hostname);
+  // URL leaves the default port out.
+  const requested = parsed.port || (parsed.protocol === "https:" ? "443" : "80");
   return allow.some((rule) => {
     const [rawName = "", port] = rule.split(":");
     const name = normalizeHostname(rawName);
-    if (!name || (port && parsed.port !== port)) return false;
+    if (!name || (port && requested !== port)) return false;
     return hostname === name || hostname.endsWith(`.${name}`);
   });
 }

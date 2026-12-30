@@ -12,7 +12,7 @@
   </p>
 </div>
 
-**wiz-browser** は、コーディングエージェント（**Claude Code**・**Antigravity**・**OpenAI Codex CLI**・**OpenCode**・**Pi** などの MCP クライアント）に、普段のブラウザから分離したブラウザを **5つの MCP ツール**で提供します。
+**wiz-browser** は、コーディングエージェント（**Claude Code**・**Antigravity**・**OpenAI Codex CLI**・**OpenCode**・**Pi** などの MCP クライアント）に、普段のブラウザから分離したブラウザを **4つの MCP ツール**で提供します。
 
 エージェントは `goal`、開始 `url`（または `playbook`）、必要に応じた `values` と `checkpoints` を渡すだけです。`browser_do` は **1 回の呼び出し**で即座に **3 層エンジン**を動かします。決定論の事前事実抽出と `blur` 検証（Layer 1）、2 段階ゾーンルーティングと必要時 Vision を備えた Jev 並列知覚（Layer 2）、0-Jev の Fast-Path・一覧/レビュー/注文走査・Arbiter（Layer 3）です。wiz-browser は LLM を呼ばず、入力や判断が必要なときにホストエージェントへ制御を返します。
 
@@ -37,15 +37,14 @@
 - **ブラウザを選べる。** Chrome はそのまま使えます。ほかの手元のブラウザやクラウドのブラウザは `browsers.json` で足します。
 - **安全な既定。** 使い捨てのプロファイルを使い、変更操作を勝手に再試行しません。`read_only` と `allow_domains` はコードで守ります。
 
-## 5つの MCP ツール
+## 4つの MCP ツール
 
 | ツール | 用途 |
 | --- | --- |
 | `browser_do` | 1 回の呼び出しで目的に向けて即座に実行する（自動一覧→詳細巡回・表/長文抽出・Jev Vision・`values`・`checkpoints`・`close: true` 対応） |
 | `browser_verify` | 画面（`text:`・`no-text:`・`field:`・`count:`・`visual:` など）や Playbook の回帰を検査する |
-| `browser_inspect` | タブ、コンソール、通信、ダウンロード |
 | `browser_playbook` | Playbook の保存・承認・録画、サイト記憶の一覧 |
-| `browser_session` | セッションを閉じる、保存プロファイルと保存ログインを管理する |
+| `browser_session` | セッションを閉じる、コンソールと通信のログを読む、保存プロファイルと保存ログインを管理する |
 
 CLI は2つだけです。`wiz-browser mcp` がサーバーを起動し、`wiz-browser doctor` が環境を確かめます。
 
@@ -125,7 +124,7 @@ npx -y wiz-browser@latest doctor --vision # 任意: 320x320 テスト画像で J
 
 ## 安全性とプライバシー
 
-- **外部送信されるデータ:** 操作対象ページのテキスト・対話要素、および視覚フォールバック・視覚質問/完了確認・`visual:` 検証時の圧縮 viewport JPEG スクリーンショットは **Jev（TypeSafe API）** に送信されます（オプトインの `WIZ_BROWSER_AUX_LLM=1` / `WIZ_BROWSER_AUX_VISION=1` 有効時は OpenAI Responses API にも送信されます）。
+- **外部送信されるデータ:** 操作対象ページのテキスト・対話要素、および視覚フォールバック・視覚質問/完了確認・`visual:` 検証時の圧縮 viewport JPEG スクリーンショットは **Jev（TypeSafe API）** に送信されます（`aux.json`、`WIZ_BROWSER_AUX` / `WIZ_BROWSER_AUX_VISION`、または `aux` / `aux_vision` で有効にしたときだけ、設定した[補助モデル](docs/reference/configuration.ja.md#補助モデルauxjson)にも送信されます）。
 - **分離されたプロファイル:** 既定は使い捨ての一時プロファイル（終了時に削除）です。保存プロファイル（`profile`）と保存ログイン（`auth`）は実行ごとの任意指定で、普段使いの Chrome プロファイルには一切接続しません。
 - **資格情報は手元に保持:** パスワード、2FA コード、CAPTCHA は `headed: true` の Chrome ウィンドウへ人が直接入力します（`needs_human`）。password 欄の値は決して読み取らず Jev にも送信しません。Cookie と `StorageState` もローカルにとどまります。
 - **盲目的な変更リトライなし:** 変更操作は実行直前に鮮度を確認し、中断された場合は `uncertain` で停止します。

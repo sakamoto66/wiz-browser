@@ -11,7 +11,7 @@ wiz-browser is two things at once: an MCP server distributed through npm for cod
 Everyone needs the following. Requirements: Node.js 24 (the package supports 22 and later; CI runs 24), Google Chrome, and git.
 
 ```bash
-npm ci                         # also installs the husky pre-commit hook
+npm ci                         # also points Git at the pre-commit hook in .githooks/
 npm run build && npm link      # point the wiz-browser command at this working tree's build
 wiz-browser doctor                 # verify Node, Chrome/WSL, TYPESAFE_API_KEY, and workspace
 ```
@@ -53,7 +53,7 @@ src/                 the MCP server (shipped as dist/ after `npm run build`)
   args.ts            declarative CLI option/positional parser and help generator
   output.ts          formatting for what the agent reads (pages, plans, actions)
   record.ts          recording a person's demonstration
-  agent/             Jev loop: observe, choose, execute, vision fallback (`vision-fallback.ts`); one function per flow-chart box in `flow/`; returns an outcome, never claims success
+  agent/             Jev loop: observe, choose, execute, vision fallback (`vision-fallback.ts`); returns an outcome, never claims success
   browser/           Playwright + CDP session: observation, actions, freshness, downloads, tabs (`tabs.ts`), telemetry (`telemetry.ts`), point inspection (`point.ts`), settle (`settle.ts`), launch/attach (`open.ts`), page self-close reports (`page-close.ts`)
   check/             deterministic acceptance checks (`browser_verify`)
   commands/          the CLI's two commands (`mcp`, `doctor`), registered in `commands/index.ts`
@@ -61,10 +61,10 @@ src/                 the MCP server (shipped as dist/ after `npm run build`)
   engines/           the built-in Chrome family and the `local` / `remote` browsers of `browsers.json` (`config.ts`)
   extract/           deterministic DOM extractors (`table`, `list`, `link`, `fields`, `text`) and formatters (`table`, `json`, `csv`, `markdown`)
   ipc/               CDP relay for `dedupe_targets` (`cdp-relay.ts`) and WebSocket framing (`ws-frame.ts`)
-  mcp/               stdio MCP server (`server.ts`), 7 tool schemas (`schemas.ts`), on-demand prompts (`prompts.ts`), dispatch & instructions (`tools.ts`), the child process that holds browser connections (`worker.ts`), compact formatting (`format.ts`)
+  mcp/               stdio MCP server (`server.ts`), 4 tool schemas (`schemas.ts`), on-demand prompts (`prompts.ts`), dispatch & instructions (`tools.ts`), the child process that holds browser connections (`worker.ts`), compact formatting (`format.ts`)
   policies/          action space, model state (`base.ts`), Jev client (`jev*.ts`), questions and answer parsing per task (`tasks/`, including `vision.ts`), scripted test double
   scans/             whole-list scans (`compare`, `collect`, `more`) and drill-down (`drilldown.ts`, parts in `drilldown/`)
-  service/           shared core verbs (`do.ts`, `do-entry.ts`, `do-next-action.ts`, `do-session.ts`, `do-plan-request.ts`, `do-result.ts`, `do-scan.ts`, `read.ts`, `act.ts`, `verify.ts`, `inspect.ts`, `playbook.ts`, `session.ts`, `runtime.ts`, `types.ts`, `types-ops.ts`) called by the MCP tools (and by the research runners); `runtime.ts` re-exports the session state modules `session-registry.ts`, `session-locks.ts`, `session-drivers.ts`, `session-ops.ts`, `session-artifacts.ts`, `session-use.ts`
+  service/           shared core verbs (`do.ts`, `do-entry.ts`, `do-session.ts`, `do-result.ts`, `read.ts`, `verify.ts`, `inspect.ts`, `playbook.ts`, `session.ts`, `runtime.ts`, `types.ts`, `types-ops.ts`) called by the MCP tools (and by the research runners); `runtime.ts` re-exports the session state modules `session-registry.ts`, `session-locks.ts`, `session-drivers.ts`, `session-ops.ts`, `session-artifacts.ts`, `session-use.ts`
   storage/           TOML playbooks & site profiles (`playbook.ts`, helpers in `playbook/`: `format.ts`, `distill.ts`), saved logins (`auth.ts`), site memory (`memory.ts`, sanitizers in `memory-shape.ts`), session state (`session.ts`, paths in `session-paths.ts`, type in `state.ts`)
 assets/              page scripts injected into Chrome (`snapshot/`, `extract.js`, `recorder.js`) and the built-in browser definitions (`browsers.json`)
 examples/playbooks/  copy-and-adapt starter `draft` playbooks
@@ -93,7 +93,7 @@ State that must survive between calls (the Chrome debugging endpoint, the plan, 
 
 The loop is drawn in [planning.md](docs/design/planning.md), and closing in [session-lifecycle.md](docs/design/session-lifecycle.md).
 
-Exit codes (defined in `src/commands/context.ts`): `0` OK, `1` failed / `CliExit`, `2` usage error, `3` stale page, `4` mutation uncertain, `5` budget, `6` check fail / count mismatch, `7` check or extract inconclusive, `8` extract partial.
+Exit codes (constants in `src/commands/context.ts`): the CLI exits with `0` OK, `1` failed / `CliExit`, or `2` usage error. Used only inside the server and by the research runners: `4` mutation uncertain, `5` budget, `6` check fail / count mismatch, `7` check or extract inconclusive, `8` extract partial.
 
 ## Rules that must not be broken
 
@@ -153,7 +153,7 @@ npm run smoke -- --task hotel_filter     # model-free run of a task's SCRIPT
 npm run verify:tasks                     # the same for every task (`research/smoke.ts --all`)
 ```
 
-- The husky pre-commit hook runs `npm run check` and `npm run test:unit`; GitHub Actions (`check.yml`) and `release.yml` run both `unit` and `browser` projects (`npm test` / `npm run test:coverage`). Never bypass them with `--no-verify`.
+- The pre-commit hook (`.githooks/pre-commit`) runs `npm run check` and `npm run test:unit`; GitHub Actions (`check.yml`) and `release.yml` run both `unit` and `browser` projects (`npm test` / `npm run test:coverage`). Never bypass them with `--no-verify`.
 - Coverage thresholds are 70% combined across `unit` and `browser` for lines, statements, functions, and branches (`vitest.config.ts`). Below that, CI fails.
 - `research/` coverage is a supplementary report only: `npm run test:coverage:research` runs the tests again, and CI puts its table in the job summary without a threshold. It does not count toward the 70% above.
 

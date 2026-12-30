@@ -67,3 +67,9 @@ export function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> 
     signal.addEventListener("abort", onAbort, { once: true });
   });
 }
+
+/** A JSON.parse message without the piece of the text it quotes: a settings file may hold a key. */
+export function jsonErrorWithoutText(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  return message.replace(/, (?:\.\.\.)?".*$/s, "");
+}

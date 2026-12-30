@@ -1,5 +1,5 @@
 /**
- * `wiz-browser extract`: the data of the page as it is now, read by a script and printed as it is. Nothing here touches
+ * The data of the page as it is now, read by a script and printed as it is. Nothing here touches
  * a model, and nothing is clicked, typed or scrolled. Values are the page's own text (whitespace squashed); a column
  * the page does not have is reported missing, never filled in. COMPLETE only when nothing could be left out.
  */

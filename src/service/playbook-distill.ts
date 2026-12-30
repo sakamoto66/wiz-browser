@@ -193,23 +193,29 @@ export function distillRecordedOutput(
   counts: Record<string, number>,
   input: PlaybookInput,
   autoSave: boolean,
-): { summary?: DistillSummary; saved?: Playbook } {
+): { summary?: DistillSummary; saved?: Playbook; save_error?: string } {
   const hasEvents = Object.values(counts).some((n) => n > 0);
   if (!hasEvents) return {};
   const f = resolveSaveFields(input);
+  let distilled: ReturnType<typeof distillFromLog>;
   try {
-    const { spec, summary } = distillFromLog({
+    distilled = distillFromLog({
       id,
       title: f.title,
       logPath: log,
       facts: f.facts,
       mode: f.mode,
     });
-    const hasActivity = (counts.action ?? 0) + (counts.unsupported ?? 0) + (counts.tab ?? 0) > 0;
-    const saved =
-      autoSave && hasActivity ? savePlaybook(applyPlaybookOverrides(spec, f), input.scope ?? "project") : undefined;
-    return { summary, saved };
   } catch {
     return {};
+  }
+  const { spec, summary } = distilled;
+  const hasActivity = (counts.action ?? 0) + (counts.unsupported ?? 0) + (counts.tab ?? 0) > 0;
+  if (!autoSave || !hasActivity) return { summary };
+  try {
+    return { summary, saved: savePlaybook(applyPlaybookOverrides(spec, f), input.scope ?? "project") };
+  } catch (error) {
+    // The recording itself is kept in the log, so the person need not demonstrate again.
+    return { summary, save_error: error instanceof Error ? error.message : String(error) };
   }
 }

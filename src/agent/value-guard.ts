@@ -130,7 +130,8 @@ export interface NumericMismatch {
 }
 
 function numberIn(text: string): number | null {
-  const found = NUMBER_RE.exec(text.trim());
+  // Full-width digits, commas and yen signs count as their plain forms, as in the checks.
+  const found = NUMBER_RE.exec(text.normalize("NFKC").trim());
   return found ? Number(found[1].replaceAll(",", "")) : null;
 }
 

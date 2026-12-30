@@ -291,6 +291,7 @@ function replyFor(
   const { agentResult, drilldown, page_extract, checkItems } = output;
   const stopped = !NOT_REPLANNED.has(agentResult.outcome);
   if (stopped) refreshFacts(state);
+  if (agentResult.outcome === agent.UNCERTAIN) state.plan.uncertain_attempt = state.plan.attempt ?? 1;
   saveActiveSession(sid, state);
   const result = buildDoResult(state, sid, before.actions, agentResult, { drilldown, page_extract });
   addDelta(result, before, state);

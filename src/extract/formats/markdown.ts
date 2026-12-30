@@ -1,4 +1,4 @@
-/** GitHub-Flavored Markdown formatter for `wiz-browser extract --format markdown`. */
+/** GitHub-Flavored Markdown formatter for extracted data. */
 
 import type { Extraction } from "../types.ts";
 

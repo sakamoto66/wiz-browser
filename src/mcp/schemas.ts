@@ -172,6 +172,7 @@ export const MCP_TOOLS: Tool[] = [
         },
         id: { type: "string", description: "Playbook (`<site>/<task>`) or site id." },
         target_type: { type: "string", enum: ["playbook", "site"] },
+        site: { type: "string", description: "Site id whose approved playbooks `run_batch` runs." },
         kind: { type: "string", enum: ["workflow", "e2e"], description: "Filter for `run_batch` with `site`." },
         session: { type: "string" },
         scope: { type: "string", enum: ["project", "user"] },

@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
@@ -15,6 +16,7 @@ test("everything of the user lives under the workspace", () => {
 
 test("the project folder is the nearest .wiz-browser from the current directory up", () => {
   const project = realpathSync(tmpPath());
+  execFileSync("git", ["init", "-q", project]);
   mkdirSync(join(project, ".wiz-browser"));
   mkdirSync(join(project, "a", "b"), { recursive: true });
   expect(workspace.projectRoot(join(project, "a", "b"))).toBe(join(project, ".wiz-browser"));

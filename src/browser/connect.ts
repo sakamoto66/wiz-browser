@@ -57,11 +57,6 @@ async function closeUnloadedTabs(endpoint: Endpoint): Promise<number> {
 }
 
 /**
- * Playwright's connection waits until every tab has its first document, so a tab that gets none (no answer, a 204)
- * times it out. With onClosed, such tabs are then closed and the connection is made once more. Only the connection is
- * made again: no command has done anything in the browser yet. No message here carries the address: it may hold a key.
- */
-/**
  * Asks the browser to close over plain CDP. Unlike a Playwright connection this answers even while a tab
  * never loads, so a stuck tab cannot keep the browser alive past the session's end. False when unanswered.
  */
@@ -95,13 +90,31 @@ export async function closeBrowserViaCdp(endpoint: Endpoint): Promise<boolean> {
   }
 }
 
+/** Playwright's error names the address it tried. Edited in place, so the error keeps its class. */
+function withoutAddress(error: unknown): unknown {
+  if (!(error instanceof Error)) return error;
+  const hide = (text: string) => text.replace(/\b(?:https?|wss?):\/\/[^\s"']+/g, "<cdp address>");
+  const stack = error.stack;
+  error.message = hide(error.message);
+  if (stack) error.stack = hide(stack);
+  return error;
+}
+
+/**
+ * Playwright's connection waits until every tab has its first document, so a tab that gets none (no answer, a 204)
+ * times it out. With onClosed, such tabs are then closed and the connection is made once more. Only the connection is
+ * made again: no command has done anything in the browser yet. No message here carries the address: it may hold a key.
+ */
 export async function connectCdp(
   endpoint: Endpoint,
   onClosed?: (count: number) => void,
   isLocal = false,
 ): Promise<Browser> {
   const timeout = endpoint.timeout ?? CONNECT_MS;
-  const connect = () => chromium.connectOverCDP(endpoint.url, { headers: endpoint.headers, isLocal, timeout });
+  const connect = () =>
+    chromium
+      .connectOverCDP(endpoint.url, { headers: endpoint.headers, isLocal, timeout })
+      .catch((error) => Promise.reject(withoutAddress(error)));
   try {
     return await connect();
   } catch (error) {

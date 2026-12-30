@@ -46,17 +46,18 @@ function problem(def: BrowserDef): string | null {
       for (const value of values) if (value) expand(value, env);
     };
     if (def.type === "remote") {
-      expandAll(def.headers, env);
-      filled([def.url, def.session?.create.url, def.session?.delete?.url]);
+      const { create, delete: end } = def.session ?? {};
+      for (const headers of [def.headers, create?.headers, end?.headers]) expandAll(headers, env);
+      filled([def.url, def.remote_tmp_dir, create?.url, end?.url]);
       return null;
     }
     const asked = def.ref ? [] : [...(def.profile?.args ?? []), ...(def.headed?.args ?? [])];
-    filled([def.command, ...(def.args ?? []), ...asked]);
+    filled([def.command, def.url, ...(def.args ?? []), ...asked]);
     if (!def.command) return null;
     if (def.command === "{headless-shell}") return shellProbe.binary() ? null : "chrome-headless-shell was not found";
     if (def.command === "{windows-chrome}") return chromeProbes.windowsChrome() ? null : "chrome.exe was not found";
     const command = expand(def.command, env);
-    return isFile(command) || which(command) ? null : `${command} was not found`;
+    return isFile(command) || which(command) ? null : `${def.command} was not found`;
   } catch (error) {
     return message(error);
   }

@@ -111,6 +111,10 @@
           if (type === 'password') notes.push('password');
           return;
         }
+        if (/(^|\s)(current|new)-password(\s|$)/i.test(field.getAttribute('autocomplete') || '')) {
+          notes.push('password');
+          return;
+        }
         const checkable = type === 'checkbox' || type === 'radio';
         const value = field.tagName === 'SELECT' ? [...field.selectedOptions].map(o => squash(o.textContent)).join(', ')
           : checkable ? String(field.checked) : String(field.value);

@@ -11,7 +11,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { SessionError } from "../core/errors.ts";
-import { quote } from "../core/format.ts";
+import { jsonErrorWithoutText, quote } from "../core/format.ts";
 import { isFile } from "../core/fs.ts";
 import { home } from "../core/workspace.ts";
 
@@ -154,7 +154,7 @@ function readConfigFile(path: string, into: AuxConfig): void {
   try {
     parsed = JSON.parse(readFileSync(path, "utf8"));
   } catch (error) {
-    throw new SessionError(`${path} is not valid JSON: ${error instanceof Error ? error.message : String(error)}`);
+    throw new SessionError(`${path} is not valid JSON: ${jsonErrorWithoutText(error)}`);
   }
   FILE_SHAPE(parsed, path);
   const {

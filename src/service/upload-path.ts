@@ -1,7 +1,7 @@
 /** Upload paths the host agent may name: inside the workspace and not a common secret file. */
 
 import { existsSync, realpathSync, statSync } from "node:fs";
-import { basename, relative, resolve } from "node:path";
+import { basename, isAbsolute, relative, resolve, sep } from "node:path";
 import { CliExit } from "../commands/context.ts";
 
 const SECRET_FILE = /(^\.env(\.|$)|id_rsa|id_ed25519|\.pem$|\.key$|credentials|secrets?\.json$)/i;
@@ -15,7 +15,7 @@ export function validateUploadPath(rawPath: string, cwd = process.cwd()): string
   const root = realpathSync(cwd);
   const real = realpathSync(abs);
   const rel = relative(root, real);
-  if (rel.startsWith("..") || rel.startsWith("/") || /^[A-Za-z]:/.test(rel)) {
+  if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
     throw new CliExit(`Upload file must be inside the current working directory: ${rawPath}`);
   }
   if (!statSync(real).isFile()) {

@@ -81,7 +81,7 @@ browser_do(
 | `stuck` | 進んでいない。[止まる条件](#止まる条件)を参照 | `note` や `values` を足す、または `restart: true` |
 | `blocked` | 先に進む操作が画面にない（解消できないダイアログなど） | 別の `url` や `restart` でやり直す。または `blocked` で閉じる |
 | `read_only` | `read_only` が操作を拒否した | 報告する。またはユーザーの承認を得て `allow_controls` に入れる |
-| `uncertain` | 変更が起きたかどうか分からない（`MutationUncertain`） | **繰り返さない。** 画面を確かめ、`abandoned` で閉じて報告する |
+| `uncertain` | 変更が起きたかどうか分からない（`MutationUncertain`） | **繰り返さない。** 画面を確かめ、`abandoned` で閉じて報告する。`restart: true` なしでは続けられない。`restart: true` は、変更が起きていないか、繰り返しても安全なときだけ使う |
 | `budget` | この試行で30操作、60回の判断、または180秒に達した | `restart: true`、または `budget` で閉じる |
 | `jev_failed` | Jev から使える答えがなかった。何も実行していない | 呼び直す |
 | `error` | 対応するステータスがない結果 | `needs.why` を読んで閉じる |

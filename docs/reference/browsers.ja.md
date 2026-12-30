@@ -34,7 +34,7 @@ npx skills add sakamoto66/wiz-browser
 | --- | --- |
 | 1 | 内蔵の定義（`chrome`・`chrome:windows`・`headless-shell`） |
 | 2 | ユーザー: `~/.wiz-browser/browsers.json`（`WIZ_BROWSER_HOME` を設定した場合はその下） |
-| 3 | プロジェクト: 作業ディレクトリから上にたどって最初に見つかる `.wiz-browser/` の `browsers.json`（ホームディレクトリより下だけを探す） |
+| 3 | プロジェクト: 作業ディレクトリから上にたどって最初に見つかる `.wiz-browser/` の `browsers.json`（ホームディレクトリの下では、その手前まで。それ以外では Git のルートまで、Git の外なら作業ディレクトリだけを探す） |
 
 - 後のものが優先します。同名のエントリは丸ごと置き換わり、キー単位では混ざりません。
 - ファイルは呼び出しのたびに読みます。編集に再起動は要りません。起動済みのセッションは、起動時の定義を使い続けます。
