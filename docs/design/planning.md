@@ -38,7 +38,7 @@ flowchart TD
 
 ### 3 層エージェントループの全体像
 
-1 ステップの実行順は `runAgent`（`src/agent/loop.ts`）に固定されている。
+1 ステップの実行順は `runStep`（`src/agent/loop.ts`）に固定されている。観測と近道は `loop-observe.ts`、Jev への問い合わせと調停は `loop-judge.ts`、選択の確定と実行は `loop-act.ts` が持つ。
 
 ```mermaid
 flowchart TD
