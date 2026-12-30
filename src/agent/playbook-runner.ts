@@ -3,64 +3,18 @@
  * enforces `when` guards, `checkpoint`/`stop`/`branch` control steps, `fallback="none"`, and double-execution prevention.
  */
 
-import type { Action, CheckItemRecord, Page } from "../core/types.ts";
-import { validateUploadPath } from "../service/upload-path.ts";
 import type { Attempt } from "./attempt.ts";
-import type { ExecuteChoice } from "./execute.ts";
-import { actionSig } from "./facts/diff.ts";
-import { pendingHumanStep } from "./human-gate.ts";
-import {
-  type AgentOptions,
-  type AgentResult,
-  CHECK_FAILED,
-  CHECK_INCONCLUSIVE,
-  NEEDS_HUMAN,
-  READ_ONLY,
-} from "./outcomes.ts";
-import { runControlStep, runPostActionChecks, stopForStep, traceBase } from "./playbook-control.ts";
+import { NEEDS_HUMAN } from "./outcomes.ts";
+import { runGotoStep, runTargetStep } from "./playbook-actions.ts";
+import { runControlStep, stopForStep } from "./playbook-control.ts";
 import { finishAllPlaybookSteps } from "./playbook-finish.ts";
-import {
-  advanceCompletedSteps,
-  effectiveFallback,
-  evaluateStepPredicates,
-  findStepTargets,
-  resolveGotoUrl,
-} from "./playbook-step-helpers.ts";
-import type { AgentState } from "./state.ts";
-
-const OPERATION_FOR: Record<"click" | "fill" | "select" | "upload" | "goto", string> = {
-  click: "CLICK",
-  fill: "FILL",
-  select: "SELECT",
-  upload: "UPLOAD",
-  goto: "GOTO",
-};
-
-function addHint(run: Attempt, text: string): void {
-  if (!run.tacticalHints.includes(text)) run.tacticalHints.push(text);
-}
-
-function stepHint(run: Attempt, what: string): string {
-  const upcomingHuman = pendingHumanStep(run.plan);
-  const humanNote = upcomingHuman ? ` Stop before manual human step: ${upcomingHuman.step.what}` : "";
-  return `Current playbook step: ${what}.${humanNote}`;
-}
+import { addHint, type PlaybookRunParams, type PlaybookStepResult, stepHint } from "./playbook-runner-types.ts";
+import { advanceCompletedSteps } from "./playbook-step-helpers.ts";
+import { runWhenGuard } from "./playbook-when.ts";
 
 /** High-level loop integration: runs one structured Playbook / phase step if active. */
-export async function runPlaybookStepIfReady(params: {
-  run: Attempt;
-  state: AgentState;
-  options: AgentOptions;
-  refuse: ((action: Action) => string | null) | null;
-  reobserve: () => Promise<void>;
-  execStep: (
-    choice: ExecuteChoice,
-    sig: string,
-    by: string,
-  ) => Promise<{ refusedResult?: AgentResult; page: Page; before: Page; progressed: boolean }>;
-  onAttemptedChoice: (choice: ExecuteChoice) => void;
-}): Promise<{ done?: AgentResult; handled?: boolean; page?: Page; before?: Page }> {
-  const { run, state, options, refuse, reobserve, execStep, onAttemptedChoice } = params;
+export async function runPlaybookStepIfReady(params: PlaybookRunParams): Promise<PlaybookStepResult> {
+  const { run, state, options } = params;
   const steps = run.plan.steps;
   if (!steps?.length) return {};
 
@@ -79,155 +33,27 @@ export async function runPlaybookStepIfReady(params: {
   // A checkpoint judges what the acting step before it did, so it keeps that step's start.
   if (step.action !== "checkpoint") run.plan.step_started_ts = Date.now();
 
-  let whenItems: CheckItemRecord[] = [];
-  if (step.when?.length && step.action !== "branch") {
-    const whenRes = await evaluateStepPredicates({
-      page: run.page,
-      checks: step.when,
-      options,
-      step,
-      stepIndex: cursor,
-      sinceTs: run.plan.attempt_started_ts,
-      shortCircuitOnFail: true,
-    });
-    run.throwIfAborted();
-    run.page = whenRes.page;
-    whenItems = whenRes.items;
-    if (whenRes.verdict === "INCONCLUSIVE") {
-      if (step.on_inconclusive === "skip") {
-        run.stepTraces.push({
-          ...traceBase(cursor, step),
-          mode: "skipped",
-          reason: "when inconclusive (skip)",
-          checks: whenItems,
-        });
-        run.plan.step_cursor = cursor + 1;
-        return { handled: true };
-      }
-      run.checkItems.push(...whenItems);
-      run.stepTraces.push({
-        ...traceBase(cursor, step),
-        mode: "failed",
-        reason: "when inconclusive",
-        checks: whenItems,
-      });
-      return {
-        done: run.finish(
-          CHECK_INCONCLUSIVE,
-          `Step "${step.what}" when condition inconclusive: ${whenRes.failed.join("; ")}`,
-        ),
-      };
-    }
-    if (whenRes.verdict === "FAIL") {
-      run.stepTraces.push({
-        ...traceBase(cursor, step),
-        mode: "skipped",
-        reason: "when condition false",
-        checks: whenItems,
-      });
-      run.plan.step_cursor = cursor + 1;
-      return { handled: true };
-    }
-  }
+  const when = await runWhenGuard(run, cursor, step, options);
+  if (when.result) return when.result;
 
-  if (step.action === "stop") return { done: stopForStep(run, cursor, step, whenItems) };
+  if (step.action === "stop") return { done: stopForStep(run, cursor, step, when.items) };
   if (step.action === "branch" || step.action === "checkpoint") {
     const control = await runControlStep(run, steps, cursor, step, options);
     // An unmet `continue_work` checkpoint leaves the step current and lets Jev act.
     return control.handled ? control : {};
   }
-  if (step.actor === "human") {
-    run.plan.awaiting_human_cursor = cursor;
-    run.recorder.event("fast_path", { attempt: run.number, rule: "playbook_human", step: cursor, target: step.what });
-    return { done: run.finish(NEEDS_HUMAN, `Manual step required: ${step.what}`) };
-  }
+  if (step.actor === "human") return awaitPerson(run, cursor, step.what);
 
-  const post = (beforePage: Page, afterPage: Page, mode: "fast_path" | "jev_fallback") =>
-    runPostActionChecks({ run, steps, cursor, step, beforePage, afterPage, mode, options, execStep });
-
-  if (step.action === "goto" && step.value && run.browser.goto) {
-    if (run.stepTraces.some((t) => t.index === cursor && t.mode === "jev_fallback")) {
-      addHint(run, stepHint(run, step.what));
-      return {};
-    }
-    const beforeGoto = run.page;
-    await run.browser.goto(resolveGotoUrl(step.value));
-    run.recorder.event("fast_path", { attempt: run.number, rule: "playbook_goto", step: cursor });
-    await reobserve();
-    return await post(beforeGoto, run.page, "fast_path");
-  }
-
-  if (step.action && step.action !== "goto" && step.target) {
-    const matches = findStepTargets((run.page.actions ?? []) as Action[], step);
-    if (matches.length === 1) {
-      const matched = matches[0];
-      if (step.action === "fill" && state.revertedFillLabels?.has(String(matched.label ?? "").trim())) {
-        addHint(
-          run,
-          `Current playbook step (${step.what}) reverted on blur; use controls like +/- buttons instead of typing.`,
-        );
-        return {};
-      }
-      const refused = refuse?.(matched) ?? null;
-      if (refused) {
-        run.recorder.event("read_only_refused", { attempt: run.number, kind: matched.kind, target: matched.label });
-        return { done: run.finish(READ_ONLY, `read-only: ${refused}`) };
-      }
-      const needsText = step.action === "fill" || step.action === "select" || step.action === "upload";
-      if (!needsText || step.value !== undefined) {
-        const safeText =
-          step.action === "upload" && step.value !== undefined
-            ? validateUploadPath(step.value)
-            : needsText
-              ? (step.value ?? null)
-              : null;
-        run.recorder.event("fast_path", {
-          attempt: run.number,
-          rule: "playbook_step",
-          step: cursor,
-          action: step.action,
-          target: matched.label,
-        });
-        const choice: ExecuteChoice = {
-          operation: OPERATION_FOR[step.action],
-          action: matched,
-          text: safeText,
-          confidence: 1,
-        };
-        onAttemptedChoice(choice);
-        const res = await execStep(choice, actionSig(choice.action), "playbook_fast_path");
-        if (res.refusedResult) return { done: res.refusedResult };
-        const fillLabel = String(choice.action.label ?? "").trim();
-        const blurReverted =
-          choice.action.kind === "fill" &&
-          !res.progressed &&
-          (fillLabel ? state.revertedFillLabels.has(fillLabel) : state.revertedFillLabels.size > 0);
-        if (blurReverted) {
-          run.stepTraces.push({ ...traceBase(cursor, step), mode: "jev_fallback", reason: "blur revert" });
-          addHint(
-            run,
-            `Current playbook step (${step.what}) reverted on blur; use controls like +/- buttons instead of typing.`,
-          );
-          return { handled: true, page: res.page, before: res.before };
-        }
-        return await post(res.before, res.page, "fast_path");
-      }
-    }
-    const reason =
-      matches.length === 0
-        ? `target "${step.target}" not found`
-        : `target "${step.target}" ambiguous (${matches.length} matches)`;
-    if (effectiveFallback(run.plan) === "none") {
-      run.stepTraces.push({ ...traceBase(cursor, step), mode: "failed", reason: `${reason} (fallback="none")` });
-      return { done: run.finish(CHECK_FAILED, `Step "${step.what}" ${reason} (fallback="none")`) };
-    }
-    if (!run.stepTraces.some((t) => t.index === cursor && t.mode === "jev_fallback")) {
-      run.stepTraces.push({ ...traceBase(cursor, step), mode: "jev_fallback", reason });
-    }
-    addHint(run, stepHint(run, step.what));
-    return {};
-  }
+  const at = { params, steps, cursor, step };
+  if (step.action === "goto" && step.value && run.browser.goto) return runGotoStep(at, step.value);
+  if (step.action && step.action !== "goto" && step.target) return runTargetStep(at);
 
   addHint(run, stepHint(run, step.what));
   return {};
+}
+
+function awaitPerson(run: Attempt, cursor: number, what: string): PlaybookStepResult {
+  run.plan.awaiting_human_cursor = cursor;
+  run.recorder.event("fast_path", { attempt: run.number, rule: "playbook_human", step: cursor, target: what });
+  return { done: run.finish(NEEDS_HUMAN, `Manual step required: ${what}`) };
 }
