@@ -293,6 +293,8 @@ export async function runPostActionChecks(params: {
   ) => Promise<{ refusedResult?: AgentResult; page: Page; before: Page; progressed: boolean }>;
 }): Promise<{ done?: AgentResult; handled: boolean; page: Page; before: Page }> {
   const { run, steps, cursor, step, stepStartedTs, beforePage, afterPage, mode, options, execStep } = params;
+  // The next press is judged against run.page: left on the pre-click page, a tab switch finds no tabs there.
+  run.page = afterPage;
   const activePage = await switchToNewTabIfOpened(beforePage, afterPage, execStep);
   run.page = activePage;
   run.onChange(activePage);

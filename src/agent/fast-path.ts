@@ -108,7 +108,8 @@ export async function evaluateFastPath(input: FastPathInput): Promise<FastPathRe
   // 3. New-tab auto-switch
   const prevTabs = prevPage?.tabs?.count ?? 1;
   const currTabs = page.tabs?.count ?? 1;
-  if (prevPage && currTabs > prevTabs) {
+  // Already on the newest tab (a playbook step switched to it): there is only a way back to offer.
+  if (prevPage && currTabs > prevTabs && page.tabs?.current !== currTabs) {
     const tabActions = actions.filter((a) => a.kind === "tab");
     const newest = tabActions.find((a) => a.tab === currTabs) ?? tabActions[0];
     if (newest) {
