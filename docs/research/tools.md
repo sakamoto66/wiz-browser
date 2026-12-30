@@ -272,7 +272,7 @@ guard の実装:
 ```bash
 node research/train-playbooks.ts --tasks hotel_filter,date_format --out runs/train-exp1 \
   [--playbooks-out research/playbooks] [--agent claude|codex|agy|opencode|pi] [--model MODEL] [--full] \
-  [--max-oracle-retries 1] [--facts on|off] [--shared-browser] [--parallel N | --max-parallel N] [--serial ...] [--reset-serial]
+  [--max-oracle-retries 3] [--facts on|off] [--shared-browser] [--parallel N | --max-parallel N] [--serial ...] [--reset-serial]
 ```
 
 - 1回目は答えなし・Playbook なしで実行し、`verify()` が `ok` ならログを蒸留します。保存する Playbook と、出力先にあるそのサイトの `_site.toml`（承認済みの `facts`）だけを渡して答えなしでもう一度実行し、 `verify()` が通ったときだけ保存します（`first_ok`）。確認が `ng`・例外の場合は保存せず、既存の Playbook を戻して `failed`（`validation_failed`／`validation_error`）として記録します。

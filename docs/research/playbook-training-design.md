@@ -115,7 +115,7 @@ node research/train-playbooks.ts \
   --out runs/train-2026-12-30 \        # 生ログ・train-results.jsonl（.gitignore 対象）
   [--playbooks-out research/playbooks] \ # 学習済み Playbook の出力先（既定: research/playbooks）
   [--agent claude|codex|agy|opencode|pi] [--model MODEL] [--full] \
-  [--max-oracle-retries 1] \           # NG 後の答え確認リトライ上限（既定 1）
+  [--max-oracle-retries 3] \           # NG 後の答え確認リトライ上限（既定 3）
   [--facts on|off] \                   # Stage 2: facts 抽出の有効/無効（既定 on）
   [--shared-browser] \                 # 全 run で headless Chrome を1つ共有（batch.ts と同じ）
   [--parallel N | --max-parallel N] [--serial ...] [--reset-serial]
@@ -223,6 +223,7 @@ export interface OracleHint {
   - 「UI の仕様・操作順序の罠・サイト固有の注意点」に限定し、特定タスクの答えそのもの（例: 特定 ID や集計結果の数値）が混入しないようプロンプトとフィルタの両面で抑止する。
   - 抽出した `facts` は**候補**である。承認済み Playbook には書かず、`train-results.jsonl` の `fact_candidates` と標準出力に出す。`verify()` の `ok` は操作の結果を示すだけで、後から書いた文が正しいことは示さないためである（実測で、単位が逆の文が抽出された）。
   - **答えなしの確認:** 保存する Playbook と、出力先にあるそのサイトの `_site.toml` を一時フォルダに置き、答えを渡さずにもう一度実行する。`verify()` が `ok` の場合だけ保存し、`ng` なら `failed`（`validation_failed`）として既存の Playbook を戻す。候補の `facts` は渡さない。候補のおかげで通っても、保存した Playbook が通る証拠にならないためである。知識が要るタスクは、人が候補を承認してから作り直す。
+  - **確認に落ちた場合:** 同じ Playbook は試し直さず、学習（1回目の実行と答え付きの再実行）から1回だけやり直して作り直す。確認の実行が始まらなかった場合（例外）はやり直さない。`train-results.jsonl` の `learn_rounds` に何周したか、`oracle_retries` に保存した周の答え付き再実行の回数を残し、1回目で通った学習と区別して数える。
   - 2回目の実行と候補の抽出には、タスクの `verify()` に加えてタスク定義の冒頭コメント（値の形式や単位、ページの場所）も渡す。
   - `title` はタスクの GOAL から作る。ログに残るホストの目的の文には、2回目に渡した答えが書かれることがあるためである（実測で `title` に入った）。
   - 使うには、人が内容を確認して `<site>/_site.toml` の `facts = [...]` に書き写す。学習はこのファイルを書き換えない。

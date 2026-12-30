@@ -271,6 +271,31 @@ describe("research/train-playbooks.ts", () => {
     expect(row.fact_candidates).toEqual(["Weights are in grams."]);
   });
 
+  it("learns again from the start, once, when the validation run fails", async () => {
+    const out = tmpPath();
+    const pbOut = tmpPath();
+    let attempt = 0;
+    const host = fakeDeps(() => {
+      attempt += 1;
+      return { verified: attempt !== 2, steps: 2 };
+    });
+
+    await trainPlaybooks(
+      ["--tasks", "hotel_filter", "--out", out, "--playbooks-out", pbOut, "--model", "m"],
+      host.deps,
+    );
+
+    const row = JSON.parse(readFileSync(join(out, "train-results.jsonl"), "utf8").trim());
+    expect(row).toMatchObject({ outcome: "first_ok", validated: true, learn_rounds: 2, oracle_retries: 0 });
+    expect(row.attempts.map((a: { attempt: number; verdict: string }) => [a.attempt, a.verdict])).toEqual([
+      [1, "ok"],
+      [2, "ng"],
+      [3, "ok"],
+      [4, "ok"],
+    ]);
+    expect(existsSync(join(pbOut, "forma", "hotel_filter.toml"))).toBe(true);
+  });
+
   it("gives the validation run the site's approved facts", async () => {
     const pbOut = tmpPath();
     write(

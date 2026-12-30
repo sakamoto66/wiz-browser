@@ -1,98 +1,13 @@
-/** Per-task training runner: Attempt 1, oracle retries, Stage 2 facts extraction, and Playbook distillation. */
-
-import { randomUUID } from "node:crypto";
-import { appendFileSync, mkdirSync, rmSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { appendFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { totalUsage } from "../batch/acpx.ts";
 import { cleanCommit } from "../batch/commit.ts";
-import { cleanLeftSessions } from "../batch/local/run-one.ts";
-import { leaseWeb, runTask } from "../batch/local/runner.ts";
-import { trySessions } from "../batch/sessions.ts";
 import { sourceFor } from "../batch/tasks/index.ts";
-import type { AgentAdapter, Deps, Job, Json, TaskSource, UsageCounts } from "../batch/types.ts";
-import { endedOnUnmetCheckpoint } from "./checkpoints.ts";
-import {
-  distillPlaybook,
-  type ManifestEntry,
-  peekDistilledSteps,
-  playbookIdFor,
-  selectAttemptLog,
-  selectSuccessLog,
-  type TrainOutcome,
-  writeTrained,
-} from "./distill.ts";
-import { extractFacts } from "./facts.ts";
+import type { AgentAdapter, Deps, Job, UsageCounts } from "../batch/types.ts";
+import { type AttemptResult, attemptSummary } from "./attempt.ts";
+import { type ManifestEntry, playbookIdFor } from "./distill.ts";
 import type { TrainOptions } from "./options.ts";
-import { buildOraclePrompt } from "./oracle.ts";
-import { makeTrialDir } from "./trial.ts";
-
-interface AttemptResult {
-  attempt: number;
-  outDir: string;
-  home: string;
-  row: Json;
-  verdict: "ok" | "ng" | "pending";
-  sessions: ReturnType<typeof trySessions>;
-}
-
-async function runAttempt(
-  job: Job,
-  source: TaskSource,
-  attempt: number,
-  options: TrainOptions,
-  deps: Deps,
-  adapter: AgentAdapter,
-  onStart?: (home: string) => void,
-  sharedBrowserUrl: string | null = null,
-  playbooksDir: string | null = null,
-): Promise<AttemptResult> {
-  const outDir = job.kind === "webarena" ? join(options.out, `attempt${attempt}`) : options.out;
-  const home = join(options.out, "homes", `attempt${attempt}-${job.task}-${randomUUID().slice(0, 8)}`);
-  const acpxLog = join(options.out, "acpx", `attempt${attempt}-${job.task}.ndjson`);
-  if (job.kind === "webarena") {
-    // Clear any partial files left by an earlier interrupted run before writing a fresh attempt.
-    rmSync(join(outDir, String((job.data as { id: number }).id)), { recursive: true, force: true });
-  }
-  mkdirSync(outDir, { recursive: true });
-  onStart?.(home);
-  const web = await leaseWeb(job, source, deps);
-  const runOpts = {
-    model: options.model,
-    full: options.full,
-    out: outDir,
-    playbooks: playbooksDir ? { arm: "dir" as const, dir: playbooksDir, tracked: false } : { arm: "off" as const },
-  };
-  const row = await runTask(job, source, home, acpxLog, runOpts, adapter, deps, web, sharedBrowserUrl);
-  const readSessions = source.sessions;
-  const sessions = readSessions ? trySessions(() => readSessions(job, home), home, deps.out) : null;
-  if (job.kind === "webarena") {
-    try {
-      const id = String((job.data as { id: number }).id);
-      deps.webarena(["eval", "--output-dir", outDir, "--task-ids", id]);
-    } catch (error) {
-      deps.out(
-        `WARNING: eval failed for ${job.task} attempt ${attempt}: ${error instanceof Error ? error.message : String(error)}`,
-      );
-    }
-  }
-  const verifiedRow = { task: job.task, ...row, ...(sessions ? { sessions } : {}) };
-  const verdict = source.verify?.(verifiedRow, outDir)?.verdict ?? "pending";
-  await cleanLeftSessions(home, deps);
-  return { attempt, outDir, home, row: verifiedRow, verdict, sessions };
-}
-
-function attemptSummary(attempt: AttemptResult) {
-  return {
-    attempt: attempt.attempt,
-    verified: attempt.row.verified ?? null,
-    status: attempt.row.status ?? null,
-    end_reason: attempt.row.end_reason ?? null,
-    verdict: attempt.verdict,
-    log: attempt.row.log ?? null,
-    acpx_log: attempt.row.acpx_log ?? null,
-    usage: attempt.row.usage ?? null,
-  };
-}
+import { learnRound, type RoundContext } from "./round.ts";
 
 function sumUsages(items: Array<UsageCounts | null | undefined>): UsageCounts | null {
   const valid = items.filter((u): u is UsageCounts => Boolean(u && Object.keys(u).length > 0));
@@ -122,20 +37,7 @@ export async function trainOneTask(
   isExclusive: boolean,
   ctx: TrainOneContext,
 ): Promise<void> {
-  const {
-    options,
-    adapter,
-    deps,
-    commit,
-    resultsFile,
-    firstOfKind,
-    manifestEntries,
-    counts,
-    onStart,
-    onFinish,
-    onSaved,
-    sharedBrowserUrl,
-  } = ctx;
+  const { options, deps, commit, resultsFile, firstOfKind, manifestEntries, counts, onFinish, onSaved } = ctx;
   if (cleanCommit(deps, false) !== commit) {
     throw new Error(`HEAD moved from ${commit} during training. Stopped.`);
   }
@@ -158,157 +60,18 @@ export async function trainOneTask(
   const sites = taskSite ? [taskSite] : (deps.webarenaTaskSites?.((job.data as { id: number }).id) ?? []);
   const targetId = playbookIdFor(job, sites);
 
-  deps.out(`TRAIN ${job.task} (attempt 1)`);
-  const attempt1 = await runAttempt(job, source, 1, options, deps, adapter, onStart, sharedBrowserUrl);
-  const attempts: AttemptResult[] = [attempt1];
-  let outcome: TrainOutcome = attempt1.verdict === "ok" ? "first_ok" : "failed";
-  let winner: AttemptResult | null = attempt1.verdict === "ok" ? attempt1 : null;
-  let lastAttempt = attempt1;
-  let facts: string[] = [];
-  let factsError: string | undefined;
-  let factsLogPath: string | undefined;
-  let factsUsage: UsageCounts | null | undefined;
-  let validated: boolean | null = null;
-
-  for (let attempt = 2; !winner && lastAttempt.verdict === "ng" && attempt <= 1 + options.maxOracleRetries; attempt++) {
-    if (!source.oracle) break;
-    const prevFailed = lastAttempt;
-    const hint = source.oracle(job, prevFailed.outDir, prevFailed.row, deps);
-    source.beforeRun?.(
-      job,
-      {
-        parallel: options.parallel,
-        serial: isSerial,
-        exclusive: isExclusive,
-        firstOfKind: false,
-        resetSerial: options.resetSerial,
-      },
-      deps,
-    );
-    const oracleSource: TaskSource = {
-      ...source,
-      prompt: (j, o, e) => buildOraclePrompt(source.prompt(j, o, e), hint),
-    };
-    deps.out(`TRAIN ${job.task} (attempt ${attempt}, oracle)`);
-    const retried = await runAttempt(job, oracleSource, attempt, options, deps, adapter, onStart, sharedBrowserUrl);
-    attempts.push(retried);
-    lastAttempt = retried;
-    if (retried.verdict === "ok") {
-      winner = retried;
-      outcome = "oracle_ok";
-      if (options.factsEnabled) {
-        const failedLog = selectAttemptLog(
-          prevFailed.row,
-          prevFailed.sessions,
-          source.logs(job, prevFailed.home, prevFailed.outDir),
-        );
-        const successLog = selectSuccessLog(
-          retried.row,
-          retried.sessions,
-          source.logs(job, retried.home, retried.outDir),
-        );
-        const goal =
-          source.goal?.(job) ??
-          source.prompt(
-            job,
-            retried.outDir,
-            source.env(job, { model: options.model, full: options.full, out: retried.outDir }),
-          );
-        factsLogPath = join(options.out, "acpx", `facts-${job.task}.ndjson`);
-        const extracted = await extractFacts({
-          adapter,
-          model: options.model,
-          deps,
-          goal,
-          failureSummary: hint.failureSummary,
-          attempt1Steps: peekDistilledSteps(targetId, failedLog),
-          attempt2Steps: peekDistilledSteps(targetId, successLog),
-          expectedAnswer: hint.expectedAnswer,
-          logPath: factsLogPath,
-        });
-        facts = extracted.facts;
-        factsError = extracted.error;
-        factsUsage = extracted.usage;
-      }
-    }
-  }
-
-  let savedInfo: {
-    playbook_id: string | null;
-    playbook_path: string | null;
-    skipped_playbook?: string;
-    distill_error?: string;
-    distill_summary?: unknown;
-  } = { playbook_id: null, playbook_path: null };
-
-  if (winner) {
-    const successLog = selectSuccessLog(winner.row, winner.sessions, source.logs(job, winner.home, winner.outDir));
-    const taskEnv = source.env(job, { model: options.model, full: options.full, out: winner.outDir });
-    const distilled = distillPlaybook({
-      job,
-      sites,
-      logPath: successLog,
-      playbooksOut: options.playbooksOut,
-      goal: source.goal?.(job),
-      webarenaConfigPath: taskEnv.WEBARENA_CONFIG ?? null,
-    });
-    let validationError: string | undefined;
-    if (distilled.saved) {
-      // Do not write to options.playbooksOut until validation passes so interrupts can never leave unvalidated files.
-      const trial = makeTrialDir(distilled, options.playbooksOut);
-      try {
-        source.beforeRun?.(
-          job,
-          {
-            parallel: options.parallel,
-            serial: isSerial,
-            exclusive: isExclusive,
-            firstOfKind: false,
-            resetSerial: options.resetSerial,
-          },
-          deps,
-        );
-        deps.out(`TRAIN ${job.task} (validation)`);
-        const n = attempts.length + 1;
-        const check = await runAttempt(job, source, n, options, deps, adapter, onStart, sharedBrowserUrl, trial);
-        attempts.push(check);
-        lastAttempt = check;
-        // verify() can pass although the Playbook's own checkpoint stops the run: that one is not learnt.
-        if (endedOnUnmetCheckpoint(check.sessions)) validationError = "checkpoint_unmet";
-        validated = check.verdict === "ok" && !validationError;
-      } catch (error) {
-        // A validation run that fails to start must not leave an unvalidated playbook behind or stop the batch.
-        validated = false;
-        validationError = error instanceof Error ? error.message : String(error);
-      } finally {
-        rmSync(trial, { recursive: true, force: true });
-      }
-      if (validated) writeTrained(distilled.fullPath, distilled.toml);
-      else outcome = "failed";
-    }
-    if (distilled.saved && validated) {
-      savedInfo = {
-        playbook_id: distilled.id,
-        playbook_path: distilled.fullPath,
-        distill_summary: distilled.summary,
-      };
-      manifestEntries[distilled.id] = {
-        path: distilled.relPath,
-        sha256: distilled.sha256,
-        outcome: outcome as Exclude<TrainOutcome, "failed">,
-        facts_count: distilled.facts.length,
-      };
-    } else {
-      savedInfo = {
-        playbook_id: null,
-        playbook_path: null,
-        skipped_playbook: distilled.saved ? "validation_failed" : distilled.skippedReason,
-        ...(!distilled.saved && distilled.error ? { distill_error: distilled.error } : {}),
-        ...(validationError ? { validation_error: validationError } : {}),
-        ...(distilled.summary ? { distill_summary: distilled.summary } : {}),
-      };
-    }
-  }
+  const round: RoundContext = { job, source, sites, targetId, isSerial, isExclusive, ...ctx };
+  const attempts: AttemptResult[] = [];
+  const rounds = [await learnRound(round, attempts, 1)];
+  // A Playbook that fails its validation run is learnt again from the start, once: the same one is not retried.
+  if (rounds[0].relearn) rounds.push(await learnRound(round, attempts, 2));
+  const last = rounds[rounds.length - 1];
+  // A second round that never got to a Playbook leaves the first one's reason for saving nothing.
+  const { savedInfo, validated } = last.validated === null && rounds.length > 1 ? rounds[0] : last;
+  const { outcome, factsError, factsLogPath } = last;
+  const facts = [...new Set(rounds.flatMap((one) => one.facts))];
+  if (outcome !== "failed" && savedInfo.playbook_id)
+    manifestEntries[savedInfo.playbook_id] = last.entry as ManifestEntry;
 
   counts[outcome] += 1;
   const factsCount = manifestEntries[savedInfo.playbook_id ?? ""]?.facts_count ?? 0;
@@ -320,15 +83,20 @@ export async function trainOneTask(
     model: options.model,
     facts_enabled: options.factsEnabled,
     outcome,
-    home: lastAttempt.home,
+    home: attempts[attempts.length - 1].home,
     attempts: attempts.map(attemptSummary),
     ...savedInfo,
     facts_count: factsCount,
     fact_candidates: facts,
     validated,
+    learn_rounds: rounds.length,
+    oracle_retries: last.retries,
     ...(factsLogPath ? { facts_log: factsLogPath } : {}),
     ...(factsError ? { facts_error: factsError } : {}),
-    usage: sumUsages([...attempts.map((a) => a.row.usage as UsageCounts | null | undefined), factsUsage]),
+    usage: sumUsages([
+      ...attempts.map((a) => a.row.usage as UsageCounts | null | undefined),
+      ...rounds.map((one) => one.factsUsage),
+    ]),
   };
   appendFileSync(resultsFile, `${JSON.stringify(record)}\n`);
   onSaved();
