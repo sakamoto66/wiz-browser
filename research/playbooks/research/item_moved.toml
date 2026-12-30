@@ -1,0 +1,28 @@
+id = "research/item_moved"
+title = "research/item_moved"
+status = "approved"
+start_url = "tasks/fixtures/kinari_moved.html"
+
+[params]
+search_the_shop = "Value for Search the shop"
+
+[[steps]]
+what = "Click \"research/sites/kinari_shop.html\""
+action = "click"
+target = "research/sites/kinari_shop.html"
+
+[[steps]]
+what = "Fill \"Search the shop\" with {search_the_shop}"
+action = "fill"
+target = "Search the shop"
+value = "{search_the_shop}"
+
+[[steps]]
+what = "Click \"Find\""
+action = "click"
+target = "Find"
+
+[[steps]]
+what = "Click \"Add Moss Towel 23 to cart\""
+action = "click"
+target = "Add Moss Towel 23 to cart"

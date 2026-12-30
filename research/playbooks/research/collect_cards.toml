@@ -1,0 +1,18 @@
+id = "research/collect_cards"
+title = "research/collect_cards"
+status = "approved"
+start_url = "tasks/fixtures/collect_cards.html"
+
+[params]
+plan_names = "Value for Plan names"
+
+[[steps]]
+what = "Fill \"Plan names\" with {plan_names}"
+action = "fill"
+target = "Plan names"
+value = "{plan_names}"
+
+[[steps]]
+what = "Click \"Submit\""
+action = "click"
+target = "Submit"

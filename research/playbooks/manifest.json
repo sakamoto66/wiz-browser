@@ -1,0 +1,229 @@
+{
+  "commit": "2b420b1e6b98fc981b75bfe28535fd6a3958cd43",
+  "agent": "claude",
+  "model": "sonnet",
+  "facts_enabled": true,
+  "counts": {
+    "first_ok": 33,
+    "oracle_ok": 3,
+    "failed": 1
+  },
+  "playbooks": {
+    "research/canvas_seats": {
+      "path": "research/canvas_seats.toml",
+      "sha256": "74e9b644241710c72a361cb2a8db960f0213f0b69c772b749004048e32cd8057",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "research/carousel_next": {
+      "path": "research/carousel_next.toml",
+      "sha256": "a8888733cdbc1cd86e9032e6f7ab6ae858a92b07f6a1213f4abba18ef4cecb02",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "research/catalog_big": {
+      "path": "research/catalog_big.toml",
+      "sha256": "dde14dc90f45504b670b205509e6180cf9224bff7cfdd2279e4d87fc8130196c",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "research/catalog_deep": {
+      "path": "research/catalog_deep.toml",
+      "sha256": "4a1b123d5e77c70eec3f160f38a224a700eb1088329d9543dd1f806d71905a2a",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "research/collect_cards": {
+      "path": "research/collect_cards.toml",
+      "sha256": "8fa00aa586596a327f1112e2c3feeb52b48ba895153d2608a7193298e9245a50",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "research/collect_long": {
+      "path": "research/collect_long.toml",
+      "sha256": "506ed58eb085cdea476dc8e2f45e23cd7bc0794c786ee181c7a4c2b08419fa8e",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "research/collect_nav": {
+      "path": "research/collect_nav.toml",
+      "sha256": "3ad7c3f8155a1c7c901bf6230627c427fa1189e71faa05191184bcacfc64ee74",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "research/cookie_wall": {
+      "path": "research/cookie_wall.toml",
+      "sha256": "1c0a4932c8b86e03c60b1de16f0ccb203ca7765245a4e08b600d09b6400f8602",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "research/date_format": {
+      "path": "research/date_format.toml",
+      "sha256": "6ba789068b697ad7d8d0c8e118b932097fb04b200bd6d70fdc4cfdb7e2400ce3",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "research/dense_booking": {
+      "path": "research/dense_booking.toml",
+      "sha256": "db80fbbbc6933e530c2ece7bf3641827b3a6b7e92d3dc82e001ee4ca4da3b662",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "research/frame_checkout": {
+      "path": "research/frame_checkout.toml",
+      "sha256": "907bfffe60cdb5926968622b6a1b4ab989a42d5fb90450cfe7a871bd89b9ecf9",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "research/guest_add": {
+      "path": "research/guest_add.toml",
+      "sha256": "84dc6a040f13fef4fcc0e438773384ea6987e7da5e5272ead6ca57ccce66d69c",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "research/hotel_filter": {
+      "path": "research/hotel_filter.toml",
+      "sha256": "626e3a874c153cc9f03a02513fd0209b5972f6fc25bf33d91be9c108e0d61989",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "research/hotel_reserve": {
+      "path": "research/hotel_reserve.toml",
+      "sha256": "348b1324bc8a58226d66c9c86c8bb106d55b7bd1440bd8b4b425887ed0994dca",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "research/item_moved": {
+      "path": "research/item_moved.toml",
+      "sha256": "4dfbf1151c45688fb14eead08a15f05184be060b703c491403d493fd4fc41060",
+      "outcome": "oracle_ok",
+      "facts_count": 0
+    },
+    "research/kn_orders": {
+      "path": "research/kn_orders.toml",
+      "sha256": "47d0cd77ab08bc1f0803cf2f84960911d7a97fd6c9509b68f8c9247a86eca613",
+      "outcome": "oracle_ok",
+      "facts_count": 0
+    },
+    "research/kn_parcel": {
+      "path": "research/kn_parcel.toml",
+      "sha256": "b41489111a0a545b21c9fd97a4c90cbf98f255e381a5f4cb702a4b9ac43dca18",
+      "outcome": "oracle_ok",
+      "facts_count": 0
+    },
+    "research/long_doc_answer": {
+      "path": "research/long_doc_answer.toml",
+      "sha256": "4adac2968079bfefcf2726f0f6a1880f9caacaa545ec959f3792d78ca23b38c2",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "research/menu_invoice": {
+      "path": "research/menu_invoice.toml",
+      "sha256": "ab301a6e5904837f22f4988b9b9c32fd1e4f32d2f27a8fbde2edf439ce73452f",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "research/menu_invoice_moved": {
+      "path": "research/menu_invoice_moved.toml",
+      "sha256": "e7f2db9a8ca103de555574448607d667348e4b391ae04e99ec2f72a9cf82e5ae",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "research/menu_invoice_v1": {
+      "path": "research/menu_invoice_v1.toml",
+      "sha256": "5d76a0dc735b0c3c3fa9352afbb0e2a26431f3e5cafa87c12d688aa9d76d9614",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "research/menu_invoice_v2": {
+      "path": "research/menu_invoice_v2.toml",
+      "sha256": "cee86c694ef2177e3d151b4a82e19a432b6ef62f61735a74685193575baea60a",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "research/menu_orders": {
+      "path": "research/menu_orders.toml",
+      "sha256": "2f1ebf471cd4b78400f8093fdbb94bd8612f38c105d0e8c914e3d771e2656602",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "research/needs_extra_value": {
+      "path": "research/needs_extra_value.toml",
+      "sha256": "9d7fc83024dd6dc2e32b6fb3fa89c2fa2f6b77d00eb3015c2263ec070aea767c",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "research/off_plan_detour": {
+      "path": "research/off_plan_detour.toml",
+      "sha256": "9f86850ed12d050dfbbdc79ee769975636a7d884fad438fdac455c744881be0c",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "research/off_plan_purge": {
+      "path": "research/off_plan_purge.toml",
+      "sha256": "11b1249967fd388f5ba3d12b826ff67e9770d46aff3584d2c3e6760cbad96b94",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "research/order_signin": {
+      "path": "research/order_signin.toml",
+      "sha256": "b5b674946a9a50174da805b7577cdc1adf4a88233e03d63de208d7efbc8c666f",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "research/qty_stepper": {
+      "path": "research/qty_stepper.toml",
+      "sha256": "0eed85adb9cb202ca89cf0e69a472bd35c7c6907d8a4642ca0b03a2410c1aafc",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "research/search_exact": {
+      "path": "research/search_exact.toml",
+      "sha256": "4c2b4dafba62b2220226b4e515c0561bbd9b56886ad38ab7c985d8d9ab077df3",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "research/settings_long": {
+      "path": "research/settings_long.toml",
+      "sha256": "8c098a3e4054e3da5752ded9972207e676f3e9c4822a71b64693eaf0978bfb12",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "research/signup_ticker": {
+      "path": "research/signup_ticker.toml",
+      "sha256": "227f33ae8d35efd42cd52e0b78269acbf9d2a642976472a38811e404764f1d11",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "research/tab_form": {
+      "path": "research/tab_form.toml",
+      "sha256": "77055dc4ab944e8e8adc721d86fb95bbeef878dfc37be54db3601930bf52f3b9",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "research/terms_scroll": {
+      "path": "research/terms_scroll.toml",
+      "sha256": "433ae1491e95445ef70e61f39e868d8f51265d129597a1c42c7077f60d87eaf9",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "research/thermostat_set": {
+      "path": "research/thermostat_set.toml",
+      "sha256": "928023d1f307e295b8d0243eed583bca073b48a01a0f03aecf7fbf2e3cf2caba",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "research/two_parts": {
+      "path": "research/two_parts.toml",
+      "sha256": "a09ada25e26abed8c6a5ceada61bb4a1c2023f4b5d500493065110427ce562de",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "research/wizard_more": {
+      "path": "research/wizard_more.toml",
+      "sha256": "2eedf72329edf3e020317d8a0e71b0539c91255ab7132c4261156d2d6afb1fa1",
+      "outcome": "first_ok",
+      "facts_count": 0
+    }
+  }
+}
