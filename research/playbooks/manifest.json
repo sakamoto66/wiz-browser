@@ -1,12 +1,12 @@
 {
-  "commit": "6512987e8e13164b31150fe9210b0cea429c936e",
+  "commit": "e0f8f90601dce5411ab6bca9f05887dedca67846",
   "agent": "claude",
   "model": "sonnet",
   "facts_enabled": true,
   "counts": {
     "first_ok": 31,
     "oracle_ok": 5,
-    "failed": 3
+    "failed": 0
   },
   "playbooks": {
     "dense-shop/dense_booking": {
@@ -59,7 +59,7 @@
     },
     "fieldnote-handbook/long_doc_answer": {
       "path": "fieldnote-handbook/long_doc_answer.toml",
-      "sha256": "550da6898cb0e16a803851166b3d8077d911361664f3d12801dd2946c070abc3",
+      "sha256": "af31b87c6c0cddb47752b0bc2d45fc18c7687db07738bd98a25a1779805af30e",
       "outcome": "first_ok",
       "facts_count": 0
     },

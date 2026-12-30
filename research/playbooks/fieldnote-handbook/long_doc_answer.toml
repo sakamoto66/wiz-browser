@@ -2,6 +2,7 @@ id = "fieldnote-handbook/long_doc_answer"
 title = "fieldnote-handbook/long_doc_answer"
 status = "approved"
 start_url = "tasks/fixtures/long_doc_answer.html"
+no_checkpoint_reason = "No checkpoint passed in the training run; the task's verify() judged it"
 
 [params]
 confirmation_code = "Value for Confirmation code"
