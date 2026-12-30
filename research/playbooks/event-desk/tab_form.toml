@@ -1,5 +1,5 @@
 id = "event-desk/tab_form"
-title = "event-desk/tab_form"
+title = "Open the guest form from the Event desk page. It opens in a new tab. Enter Tab Tester as Guest and press Register. Stop when Registration received is shown."
 status = "approved"
 start_url = "tasks/fixtures/tab_start.html"
 
@@ -24,3 +24,9 @@ value = "{guest}"
 what = "Click \"Register\""
 action = "click"
 target = "Register"
+
+[[steps]]
+what = "Checkpoint text:Registration received"
+action = "checkpoint"
+on_fail = "continue_work"
+expect = ["text:Registration received"]

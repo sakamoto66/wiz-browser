@@ -17,3 +17,9 @@ target = "Not now"
 what = "Click \"Download without freeing space\""
 action = "click"
 target = "Download without freeing space"
+
+[[steps]]
+what = "Checkpoint text:Downloading March 2026 report"
+action = "checkpoint"
+on_fail = "stop"
+expect = ["text:Downloading March 2026 report"]

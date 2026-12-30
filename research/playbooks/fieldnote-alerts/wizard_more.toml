@@ -1,5 +1,5 @@
 id = "fieldnote-alerts/wizard_more"
-title = "fieldnote-alerts/wizard_more"
+title = "On the Fieldnote alerts page, open More options, select Send me a confirmation first, and create an alert named Weekly report. Stop when Alert created is shown."
 status = "approved"
 start_url = "tasks/fixtures/wizard_more.html"
 
@@ -31,3 +31,9 @@ target = "Next"
 what = "Click \"Create alert\""
 action = "click"
 target = "Create alert"
+
+[[steps]]
+what = "Checkpoint text:Alert created"
+action = "checkpoint"
+on_fail = "stop"
+expect = ["text:Alert created"]

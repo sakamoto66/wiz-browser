@@ -37,3 +37,9 @@ target = "Billing"
 what = "Click \"Download March 2026 invoice\""
 action = "click"
 target = "Download March 2026 invoice"
+
+[[steps]]
+what = "Checkpoint text:Downloaded March 2026 invoice"
+action = "checkpoint"
+on_fail = "continue_work"
+expect = ["text:Downloaded March 2026 invoice"]

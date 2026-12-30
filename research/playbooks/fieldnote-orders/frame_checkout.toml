@@ -1,5 +1,5 @@
 id = "fieldnote-orders/frame_checkout"
-title = "fieldnote-orders/frame_checkout"
+title = "On the Fieldnote order page, place the order for the notebook with the name Mika Tanaka. Stop when Order placed for Mika Tanaka is shown."
 status = "approved"
 start_url = "tasks/fixtures/frame_checkout.html"
 
@@ -16,3 +16,9 @@ value = "{name}"
 what = "Click \"Place order\""
 action = "click"
 target = "Place order"
+
+[[steps]]
+what = "Checkpoint text:Order placed for Mika Tanaka"
+action = "checkpoint"
+on_fail = "continue_work"
+expect = ["text:Order placed for Mika Tanaka"]

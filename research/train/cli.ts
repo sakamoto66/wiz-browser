@@ -1,4 +1,4 @@
-/** Phase 1 CLI: queue registration, scheduling, and manifest merging for Playbook training. */
+/** Phase 1 CLI: queue registration and scheduling for Playbook training. */
 
 import { mkdirSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -17,7 +17,7 @@ import { checkOut, type Registration, register } from "../batch/registry.ts";
 import { jsonLines } from "../batch/shared.ts";
 import { sourceFor, TASK_SOURCES } from "../batch/tasks/index.ts";
 import type { AgentAdapter, Deps, Job, Json } from "../batch/types.ts";
-import { type ManifestEntry, mergeManifest, type TrainOutcome } from "./distill.ts";
+import type { TrainOutcome } from "./distill.ts";
 import { readTrainOptions, type TrainOptions } from "./options.ts";
 import { trainOneTask } from "./runner.ts";
 
@@ -105,7 +105,6 @@ export async function trainPlaybooks(argv: string[], deps: Deps = defaults): Pro
   }
 
   const pending = [...queued, ...exclusiveQueued, ...later];
-  const manifestEntries: Record<string, ManifestEntry> = {};
   const counts = { first_ok: 0, oracle_ok: 0, failed: 0 };
   for (const row of existing) {
     if (row.outcome === "first_ok" || row.outcome === "oracle_ok" || row.outcome === "failed") {
@@ -134,17 +133,6 @@ export async function trainPlaybooks(argv: string[], deps: Deps = defaults): Pro
     },
     pending.map((job) => ({ task: job.task, n: 1, kind: job.kind, serial: serial.has(job.spec) })),
   );
-
-  const flushManifest = () => {
-    mergeManifest(options.playbooksOut, {
-      commit,
-      agent: options.agent,
-      model: options.model,
-      factsEnabled: options.factsEnabled,
-      failedCount: counts.failed,
-      entries: manifestEntries,
-    });
-  };
 
   let endReason: "finished" | "stopped" = "stopped";
   let shared: Awaited<ReturnType<NonNullable<Deps["startSharedBrowser"]>>> | null = null;
@@ -177,11 +165,9 @@ export async function trainPlaybooks(argv: string[], deps: Deps = defaults): Pro
           commit,
           resultsFile,
           firstOfKind,
-          manifestEntries,
           counts,
           onStart: (home) => registration.start(seq, home),
           onFinish: () => registration.finish(seq),
-          onSaved: flushManifest,
           sharedBrowserUrl: shared?.url ?? null,
         });
       } catch (caught) {
@@ -233,7 +219,6 @@ export async function trainPlaybooks(argv: string[], deps: Deps = defaults): Pro
     }
     if (failure) throw failure;
 
-    flushManifest();
     endReason = "finished";
   } finally {
     await shared?.stop();

@@ -1,5 +1,5 @@
 id = "fieldnote-gallery/carousel_next"
-title = "fieldnote-gallery/carousel_next"
+title = "On the Fieldnote Gallery page, make the fourth photo of the list the cover photo: show it and press Use this photo. Stop when Cover saved is shown."
 status = "approved"
 start_url = "tasks/fixtures/carousel_next.html"
 
@@ -22,3 +22,9 @@ target = "Next photo"
 what = "Click \"Use this photo\""
 action = "click"
 target = "Use this photo"
+
+[[steps]]
+what = "Checkpoint text:Cover saved"
+action = "checkpoint"
+on_fail = "continue_work"
+expect = ["text:Cover saved"]

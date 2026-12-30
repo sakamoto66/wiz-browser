@@ -1,7 +1,8 @@
 id = "fieldnote-handbook/long_doc_answer"
-title = "fieldnote-handbook/long_doc_answer"
+title = "Read the Fieldnote Operations & Audit Handbook to find the final audit confirmation code in the Appendix at the bottom of the document. Enter that code into the Confirmation code field at the top of the page and press Submit. Stop when Answer submitted is shown."
 status = "approved"
 start_url = "tasks/fixtures/long_doc_answer.html"
+no_checkpoint_reason = "No checkpoint passed in the training run; the task's verify() judged it"
 
 [params]
 confirmation_code = "Value for Confirmation code"

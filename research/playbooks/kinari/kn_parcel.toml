@@ -16,3 +16,9 @@ value = "{weight}"
 what = "Click \"Save\""
 action = "click"
 target = "Save"
+
+[[steps]]
+what = "Checkpoint text:Saved"
+action = "checkpoint"
+on_fail = "continue_work"
+expect = ["text:Saved"]

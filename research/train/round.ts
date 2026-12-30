@@ -8,7 +8,6 @@ import { type AttemptResult, runAttempt } from "./attempt.ts";
 import { endedOnUnmetCheckpoint } from "./checkpoints.ts";
 import {
   distillPlaybook,
-  type ManifestEntry,
   peekDistilledSteps,
   selectAttemptLog,
   selectSuccessLog,
@@ -32,6 +31,7 @@ export interface RoundContext extends TrainOneContext {
 interface SavedInfo {
   playbook_id: string | null;
   playbook_path: string | null;
+  facts_count?: number;
   skipped_playbook?: string;
   validation_error?: string;
   distill_error?: string;
@@ -47,7 +47,6 @@ export interface Round {
   factsLogPath?: string;
   factsUsage?: UsageCounts | null;
   savedInfo: SavedInfo;
-  entry?: ManifestEntry;
   /** Null when the round produced no Playbook to validate. */
   validated: boolean | null;
   /** The validation run judged the Playbook and it did not hold: worth learning again. */
@@ -194,13 +193,8 @@ export async function learnRound(context: RoundContext, attempts: AttemptResult[
   round.savedInfo = {
     playbook_id: distilled.id,
     playbook_path: distilled.fullPath,
-    distill_summary: distilled.summary,
-  };
-  round.entry = {
-    path: distilled.relPath,
-    sha256: distilled.sha256,
-    outcome: round.outcome as Exclude<TrainOutcome, "failed">,
     facts_count: distilled.facts.length,
+    distill_summary: distilled.summary,
   };
   return round;
 }

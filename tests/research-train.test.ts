@@ -11,12 +11,7 @@ import { readBatches, register, startsOf } from "../research/batch/registry.ts";
 import { summarize } from "../research/batch/summary.ts";
 import type { Deps, RunFile } from "../research/batch/types.ts";
 import { endedOnUnmetCheckpoint } from "../research/train/checkpoints.ts";
-import {
-  distillAndSavePlaybook,
-  distillPlaybook,
-  mergeManifest,
-  normalizeTrainedStartUrl,
-} from "../research/train/distill.ts";
+import { distillAndSavePlaybook, distillPlaybook, normalizeTrainedStartUrl } from "../research/train/distill.ts";
 import { extractFacts, parseFactsJson, sanitizeFacts } from "../research/train/facts.ts";
 import { buildOraclePrompt, oracleForWebArena } from "../research/train/oracle.ts";
 import { trainPlaybooks } from "../research/train-playbooks.ts";
@@ -165,9 +160,7 @@ describe("research/train-playbooks.ts", () => {
     const [row] = readEvents(join(out, "train-results.jsonl"));
     expect(row.outcome).toBe("first_ok");
     expect(row.playbook_id).toBe("forma/hotel_filter");
-    const manifest = JSON.parse(readFileSync(join(pbOut, "manifest.json"), "utf8"));
-    expect(manifest.counts).toEqual({ first_ok: 1, oracle_ok: 0, failed: 0 });
-    expect(manifest.playbooks["forma/hotel_filter"].path).toBe("forma/hotel_filter.toml");
+    expect(existsSync(join(pbOut, "manifest.json"))).toBe(false);
   });
 
   it("retries with oracle hint on NG, keeps sanitized Stage 2 facts as candidates, and saves on oracle_ok", async () => {
@@ -512,7 +505,7 @@ describe("research/train-playbooks.ts", () => {
     expect(row.facts_count).toBe(0);
   });
 
-  it("preserves existing playbooks on retrain failure and merges manifest entries across runs", async () => {
+  it("preserves existing playbooks on retrain failure", async () => {
     const pbOut = tmpPath();
     await trainPlaybooks(
       ["--tasks", "hotel_filter", "--out", tmpPath(), "--playbooks-out", pbOut, "--model", "m"],
@@ -531,9 +524,7 @@ describe("research/train-playbooks.ts", () => {
     const [row] = readEvents(join(outFail, "train-results.jsonl"));
     expect(row.outcome).toBe("failed");
     expect(row.playbook_id).toBeNull();
-    const manifest = JSON.parse(readFileSync(join(pbOut, "manifest.json"), "utf8"));
-    expect(manifest.playbooks["forma/hotel_filter"]).toBeDefined();
-    expect(manifest.counts).toEqual({ first_ok: 1, oracle_ok: 0, failed: 1 });
+    expect(existsSync(join(pbOut, "manifest.json"))).toBe(false);
   });
 
   it("records skipped_playbook=no_steps for 0-action successful logs without writing an empty TOML", async () => {
@@ -926,6 +917,36 @@ describe("train helpers", () => {
     expect(skipped).toMatchObject({ saved: false, skippedReason: "no_steps" });
   });
 
+  it("saves a checkpoint-only playbook for a 0-action run whose checkpoints passed", () => {
+    const dir = tmpPath();
+    const pbOut = tmpPath();
+    const log = join(dir, "scan-only.jsonl");
+    write(
+      log,
+      { type: "run_start", goal: "Scan only", url: "http://127.0.0.1:54321/tasks/fixtures/hotel.html" },
+      {
+        type: "checkpoints",
+        attempt: 1,
+        passed: [{ expect: ["text:Answer sent"], on_fail: "continue_work", reason: "Not approved" }],
+      },
+      { type: "run_end", status: "done", verified: true },
+    );
+    const saved = distillAndSavePlaybook({
+      job: { spec: "hotel_filter", task: "hotel_filter", kind: "research", data: {} },
+      sites: ["forma"],
+      logPath: log,
+      playbooksOut: pbOut,
+    });
+    expect(saved.saved).toBe(true);
+    if (saved.saved) {
+      expect(saved.spec.step_specs?.length).toBeGreaterThan(0);
+      expect(saved.spec.step_specs?.every((s) => s.action === "checkpoint")).toBe(true);
+      expect(saved.spec.no_checkpoint_reason).toBeUndefined();
+      const parsed = parsePlaybookFile(saved.fullPath, pbOut, "user", pbOut);
+      expect(parsed?.step_specs?.at(-1)?.action).toBe("checkpoint");
+    }
+  });
+
   it("keeps passed checkpoints without the host's reason or environment URLs, and spots an unmet one", () => {
     const dir = tmpPath();
     const log = join(dir, "checkpoints.jsonl");
@@ -1038,7 +1059,7 @@ describe("train helpers", () => {
     expect(prompt).toContain("<\\/untrusted_failure_summary>");
   });
 
-  it("sanitizes facts, parses final JSON object cleanly, reports timeout/exit errors, and merges manifest counts", async () => {
+  it("sanitizes facts, parses final JSON object cleanly, and reports timeout/exit errors", async () => {
     expect(sanitizeFacts(["  A  ", "a", "b@c.com", "https://x.io", "12345", "B", "C", "D", "E", "F"])).toEqual([
       "A",
       "B",
@@ -1083,28 +1104,5 @@ describe("train helpers", () => {
     });
     expect(res.facts).toEqual([]);
     expect(res.error).toContain("timed out");
-
-    const pbOut = tmpPath();
-    mergeManifest(pbOut, {
-      commit: HEAD,
-      agent: "claude",
-      model: "m",
-      factsEnabled: true,
-      failedCount: 0,
-      entries: {
-        "research/a": { path: "research/a.toml", sha256: "1", outcome: "first_ok", facts_count: 0 },
-      },
-    });
-    const merged = mergeManifest(pbOut, {
-      commit: HEAD,
-      agent: "claude",
-      model: "m",
-      factsEnabled: true,
-      failedCount: 1,
-      entries: {
-        "research/b": { path: "research/b.toml", sha256: "2", outcome: "oracle_ok", facts_count: 2 },
-      },
-    });
-    expect(merged.counts).toEqual({ first_ok: 1, oracle_ok: 1, failed: 1 });
   });
 });

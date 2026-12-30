@@ -17,3 +17,9 @@ target = "Accept and continue"
 what = "Click \"March 2026\""
 action = "click"
 target = "March 2026"
+
+[[steps]]
+what = "Checkpoint text:Invoice March 2026"
+action = "checkpoint"
+on_fail = "continue_work"
+expect = ["text:Invoice March 2026"]

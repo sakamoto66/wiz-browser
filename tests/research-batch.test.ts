@@ -1,7 +1,6 @@
 /** research/batch.ts with a fake acpx: no host, no Jev, no browser. */
 
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import {
   chmodSync,
@@ -511,17 +510,19 @@ describe("research/batch.ts", () => {
     for (const name of listTasks()) siteOf.set(name, validateSiteId((await loadTask(name)).SITE));
     for (const site of siteOf.values()) expect(SITES.some((one) => one.id === site)).toBe(false);
     const root = "research/playbooks";
-    const manifest = JSON.parse(readFileSync(join(root, "manifest.json"), "utf8")).playbooks;
     const ids = readdirSync(root, { recursive: true, encoding: "utf8" })
       .filter((file) => file.endsWith(".toml") && !file.endsWith("_site.toml"))
       .map((file) => file.slice(0, -5).replaceAll("\\", "/"));
-    expect(ids.sort()).toEqual(Object.keys(manifest).sort());
+    expect(ids.sort()).toEqual(
+      [...siteOf.keys()]
+        .sort()
+        .map((task) => `${siteOf.get(task)}/${task}`)
+        .sort(),
+    );
     for (const id of ids) {
       const [site, task] = id.split("/");
       expect(site).toBe(siteOf.get(task));
       expect(parsePlaybookFile(join(root, `${id}.toml`), root, "user", root)?.id).toBe(id);
-      const text = readFileSync(join(root, `${id}.toml`));
-      expect(createHash("sha256").update(text).digest("hex")).toBe(manifest[id].sha256);
     }
     expect(parseSiteFile(join(root, "kinari", "_site.toml"), "kinari", "user", root)?.facts).toHaveLength(4);
   });

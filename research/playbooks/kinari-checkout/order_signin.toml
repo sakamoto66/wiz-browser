@@ -2,6 +2,7 @@ id = "kinari-checkout/order_signin"
 title = "On the Kinari shop, add one Moss Towel 23 to the cart and place the order. Stop when Order placed is shown."
 status = "approved"
 start_url = "tasks/fixtures/kinari_checkout.html"
+no_checkpoint_reason = "No checkpoint passed in the training run; the task's verify() judged it"
 
 [params]
 search_the_shop = "Value for Search the shop"

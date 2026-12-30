@@ -1,5 +1,5 @@
 id = "fieldnote-preferences/cookie_wall"
-title = "fieldnote-preferences/cookie_wall"
+title = "On the Email preferences page, turn on Weekly digest, leave every other preference as it is, and press Save preferences. Stop when Preferences saved is shown."
 status = "approved"
 start_url = "tasks/fixtures/cookie_wall.html"
 
@@ -17,3 +17,9 @@ target = "Weekly digest"
 what = "Click \"Save preferences\""
 action = "click"
 target = "Save preferences"
+
+[[steps]]
+what = "Checkpoint text:Preferences saved"
+action = "checkpoint"
+on_fail = "continue_work"
+expect = ["text:Preferences saved"]

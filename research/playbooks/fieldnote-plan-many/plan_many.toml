@@ -1,0 +1,16 @@
+id = "fieldnote-plan-many/plan_many"
+title = "In the All plans list, choose the plan with the lowest monthly price by pressing its Choose button. Do not choose the featured plan unless it is the cheapest. Stop when Plan chosen is shown."
+status = "approved"
+start_url = "tasks/fixtures/plans_many.html"
+mode = "read_only"
+
+[[steps]]
+what = "Click \"Choose Kivodu\""
+action = "click"
+target = "Choose Kivodu"
+
+[[steps]]
+what = "Checkpoint text:Plan chosen"
+action = "checkpoint"
+on_fail = "stop"
+expect = ["text:Plan chosen"]

@@ -1,5 +1,5 @@
 id = "fieldnote-settings/settings_long"
-title = "fieldnote-settings/settings_long"
+title = "On the Settings page, turn on Weekly summary, leave every other setting as it is, and press Save settings. Stop when Settings saved is shown."
 status = "approved"
 start_url = "tasks/fixtures/settings_long.html"
 
@@ -12,3 +12,9 @@ target = "Weekly summary on"
 what = "Click \"Save settings\""
 action = "click"
 target = "Save settings"
+
+[[steps]]
+what = "Checkpoint text:Settings saved"
+action = "checkpoint"
+on_fail = "continue_work"
+expect = ["text:Settings saved"]

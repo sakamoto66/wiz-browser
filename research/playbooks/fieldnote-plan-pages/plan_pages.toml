@@ -1,0 +1,10 @@
+id = "fieldnote-plan-pages/plan_pages"
+title = "In the All plans table, choose the plan with the lowest monthly price by pressing its Choose button. The plans are split over several pages; use Next page below the table to see the others. Do not choose the featured plan unless it is the cheapest. Stop when Plan chosen is shown."
+status = "approved"
+start_url = "tasks/fixtures/plan_pages.html"
+
+[[steps]]
+what = "Checkpoint text:Plan chosen"
+action = "checkpoint"
+on_fail = "stop"
+expect = ["text:Plan chosen"]

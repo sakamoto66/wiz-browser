@@ -1,5 +1,5 @@
 id = "fieldnote-home/thermostat_set"
-title = "fieldnote-home/thermostat_set"
+title = "On the Fieldnote Home thermostat page, set the target temperature to 22 °C and press Save. Stop when Thermostat saved is shown."
 status = "approved"
 start_url = "tasks/fixtures/thermostat_set.html"
 
@@ -27,3 +27,9 @@ target = "Warmer"
 what = "Click \"Save\""
 action = "click"
 target = "Save"
+
+[[steps]]
+what = "Checkpoint text:Thermostat saved"
+action = "checkpoint"
+on_fail = "stop"
+expect = ["text:Thermostat saved"]
