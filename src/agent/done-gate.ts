@@ -1,6 +1,6 @@
 /**
  * Completion verification gate for `decision.kind === "done"`:
- * enforces pending `[person]` human gates, inline `checks`, optional Aux Vision check,
+ * enforces pending `[person]` human gates, inline checkpoints, optional Aux Vision check,
  * Jev Vision verification, and visual goal answers before calling `finalizeDone`.
  */
 
@@ -9,8 +9,9 @@ import { type Attempt, finalizeDone, pauseForHumanGate } from "./attempt.ts";
 import { answerVisualQuestion, verifyVisualGoalDone } from "./auto-visual.ts";
 import type { AuxReplanState } from "./aux-luna.ts";
 import { type AuxVisualCtx, runAuxReplanStep, runAuxVisualDoneCheck, runAuxVisualStuck } from "./aux-visual.ts";
+import { runFinalCheckpoints } from "./checkpoint.ts";
 import { pendingHumanStep } from "./human-gate.ts";
-import { type AgentOptions, type AgentResult, CHECK_FAILED, CHECK_INCONCLUSIVE, STUCK } from "./outcomes.ts";
+import { type AgentOptions, type AgentResult, CHECK_FAILED, STUCK } from "./outcomes.ts";
 import { applyJump, stopForStep, traceBase } from "./playbook-control.ts";
 import type { AgentState } from "./state.ts";
 
@@ -23,7 +24,7 @@ export interface DoneGateOutcome {
 
 /**
  * Shared completion gate for non-Jev done claims (`aux_replan`, `aux_visual_read`, `auto_scan`):
- * enforces pending human gates, incomplete playbook steps, `verifyChecks`, and strict `assert` before finalizing.
+ * enforces pending human gates, incomplete playbook steps, and the final checkpoints before finalizing.
  */
 export async function verifyBeforeFinalize(params: {
   run: Attempt;
@@ -34,7 +35,7 @@ export async function verifyBeforeFinalize(params: {
   verifyRejections?: number;
 }): Promise<DoneGateOutcome> {
   const { run, state, options, reason, extra } = params;
-  let verifyRejections = params.verifyRejections ?? 0;
+  let verifyRejections = params.verifyRejections ?? state.verifyRejections;
   const pendingHuman = pendingHumanStep(run.plan);
   if (pendingHuman) {
     return { done: pauseForHumanGate(run, pendingHuman, "playbook_human_done_gate"), verifyRejections };
@@ -45,7 +46,7 @@ export async function verifyBeforeFinalize(params: {
     const blocking = findBlockingStep(steps, cursor);
     if (blocking) {
       const current = steps[cursor];
-      if (!current.action && current.actor !== "human" && !current.checks?.length) {
+      if (!current.action && current.actor !== "human") {
         if (!run.stepTraces.some((t) => t.index === cursor)) {
           run.stepTraces.push({ ...traceBase(cursor, current), mode: "jev_fallback" });
         }
@@ -72,62 +73,34 @@ export async function verifyBeforeFinalize(params: {
           };
         }
         verifyRejections += 1;
+        state.verifyRejections = verifyRejections;
         run.tacticalHints.push(`Cannot finish yet: ${msg}`);
         run.pushNote("verify", "STEPS_INCOMPLETE", msg);
         return { retry: true, verifyRejections };
       }
     }
   }
-  if (options.verifyChecks) {
-    const checkRes = await options.verifyChecks(run.page, {
-      sinceTs: run.plan.attempt_started_ts,
-    });
-    run.throwIfAborted();
-    if (checkRes.page) run.page = checkRes.page;
-    if (!checkRes.ok) {
-      if (verifyRejections >= 2) {
-        if (checkRes.items?.length) run.checkItems.push(...checkRes.items);
-        const outcome = checkRes.inconclusive ? CHECK_INCONCLUSIVE : CHECK_FAILED;
-        return {
-          done: run.finish(outcome, `verification checks failed: ${checkRes.failed.join("; ")}`),
-          verifyRejections,
-        };
-      }
-      verifyRejections += 1;
-      const msg = `Checks failed (${checkRes.failed.join("; ")})`;
-      run.tacticalHints.push(`Verification rejected premature completion: ${msg}`);
-      run.pushNote("verify", "VERIFY_CHECKS", msg);
-      return { retry: true, verifyRejections };
-    }
-    if (checkRes.items?.length) run.checkItems.push(...checkRes.items);
-  }
-  if (run.plan.assert?.length && options.evalChecks) {
-    const assertRes = await options.evalChecks(run.page, run.plan.assert, {
-      sinceTs: run.plan.attempt_started_ts,
-      waitMs: run.plan.wait_ms,
-    });
-    run.throwIfAborted();
-    run.page = assertRes.page;
-    run.checkItems.push(...assertRes.items);
-    if (assertRes.verdict !== "PASS") {
-      const outcome = assertRes.verdict === "INCONCLUSIVE" ? CHECK_INCONCLUSIVE : CHECK_FAILED;
-      return {
-        done: run.finish(outcome, `assertion failed: ${assertRes.failed.join("; ")}`),
-        verifyRejections,
-      };
+  if (run.plan.checkpoints?.length) {
+    const final = await runFinalCheckpoints(run, options, verifyRejections);
+    if (final.done) return { done: final.done, verifyRejections };
+    if (final.retry) {
+      state.verifyRejections = final.rejections;
+      run.tacticalHints.push(`Verification rejected premature completion: ${final.retry}`);
+      run.pushNote("verify", "CHECKPOINT", final.retry);
+      return { retry: true, verifyRejections: final.rejections };
     }
   }
   return { done: finalizeDone(run, state, reason, extra), verifyRejections };
 }
 
 function isControlStep(step: PlanStep): boolean {
-  return step.action === "assert" || step.action === "stop" || step.action === "branch";
+  return step.action === "checkpoint" || step.action === "stop" || step.action === "branch";
 }
 
 function findBlockingStep(steps: PlanStep[], cursor: number): { index: number; step: PlanStep } | null {
   const current = steps[cursor];
   if (!current) return null;
-  if (isControlStep(current) || current.checks?.length) {
+  if (isControlStep(current)) {
     return { index: cursor, step: current };
   }
   for (let i = cursor + 1; i < steps.length; i += 1) {
@@ -135,7 +108,6 @@ function findBlockingStep(steps: PlanStep[], cursor: number): { index: number; s
     if (
       isControlStep(step) ||
       step.action ||
-      step.checks?.length ||
       (step.phase_index !== undefined && (current.phase_index === undefined || step.phase_index > current.phase_index))
     ) {
       return { index: i, step };
@@ -153,7 +125,7 @@ export async function runDoneGate(params: {
   needsVisual: boolean;
   unseenCanvases: number;
   reason: string;
-  verifyRejections: number;
+  verifyRejections?: number;
 }): Promise<DoneGateOutcome> {
   const { run, state, options, visCtx, needsVisual, unseenCanvases, reason } = params;
   const base = await verifyBeforeFinalize({
@@ -161,13 +133,13 @@ export async function runDoneGate(params: {
     state,
     options,
     reason,
-    verifyRejections: params.verifyRejections,
+    verifyRejections: params.verifyRejections ?? state.verifyRejections,
   });
   const verifyRejections = base.verifyRejections;
   if (base.retry) return base;
   if (base.done && base.done.outcome !== "GOAL_REPORTED") return base;
 
-  const av = await runAuxVisualDoneCheck(run, state, visCtx, needsVisual, unseenCanvases, { deferDone: true });
+  const av = await runAuxVisualDoneCheck(run, state, visCtx, needsVisual, unseenCanvases);
   if (av.done) return { done: av.done, beforePage: av.beforePage, verifyRejections };
   if (av.candidateDone) {
     return {
@@ -199,13 +171,12 @@ export async function runReplanWithGate(params: {
   visCtx: AuxVisualCtx;
   pageUrl: string;
   step: number;
-  verifyRejections: number;
+  verifyRejections?: number;
 }): Promise<DoneGateOutcome> {
   const { run, state, options, replanState, visCtx, pageUrl, step } = params;
-  const rep = await runAuxReplanStep(run, state, replanState, visCtx, pageUrl, step, state.noEffectCount, {
-    deferDone: true,
-  });
-  if (rep.done) return { done: rep.done, beforePage: rep.beforePage, verifyRejections: params.verifyRejections };
+  const rejections = params.verifyRejections ?? state.verifyRejections;
+  const rep = await runAuxReplanStep(run, state, replanState, visCtx, pageUrl, step, state.noEffectCount);
+  if (rep.done) return { done: rep.done, beforePage: rep.beforePage, verifyRejections: rejections };
   if (rep.candidateDone) {
     const gated = await verifyBeforeFinalize({
       run,
@@ -213,11 +184,11 @@ export async function runReplanWithGate(params: {
       options,
       reason: rep.candidateDone.reason,
       extra: rep.candidateDone.extra,
-      verifyRejections: params.verifyRejections,
+      verifyRejections: rejections,
     });
     return { ...gated, beforePage: rep.beforePage };
   }
-  return { retry: rep.retry, beforePage: rep.beforePage, verifyRejections: params.verifyRejections };
+  return { retry: rep.retry, beforePage: rep.beforePage, verifyRejections: rejections };
 }
 
 /** Attempts Vision/Aux-Vision stuck recovery before returning STUCK, gating any completion claim. */
@@ -231,7 +202,7 @@ export async function recoverFromStuck(
   const v = await visCtx.vision.recover(run, state, visCtx);
   if (v?.result) return { result: v.result };
   if (v?.beforePage) return { beforePage: v.beforePage, retry: true };
-  const av = await runAuxVisualStuck(run, state, visCtx, { deferDone: true });
+  const av = await runAuxVisualStuck(run, state, visCtx);
   if (av.done) return { result: av.done, beforePage: av.beforePage };
   if (av.candidateDone) {
     const gated = await verifyBeforeFinalize({

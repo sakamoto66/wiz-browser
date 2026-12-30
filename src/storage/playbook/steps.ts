@@ -3,6 +3,8 @@
  * Supports both structured `[[steps]]` tables and legacy string `steps = [...]` arrays (including `[person]`).
  */
 
+import { PlaybookError } from "../../core/errors.ts";
+import type { OnFail } from "../../core/types.ts";
 import type { StopRule } from "../../core/types-v3.ts";
 import { parseFallback, parseWaitMs } from "./validate.ts";
 
@@ -12,7 +14,7 @@ export { parseFallback, parseWaitMs };
 export type PlaybookKind = "workflow" | "e2e";
 export type PlaybookFallback = "jev" | "none";
 type PlaybookStepActor = "agent" | "human";
-type PlaybookStepAction = "click" | "fill" | "select" | "upload" | "goto" | "assert" | "stop" | "branch";
+type PlaybookStepAction = "click" | "fill" | "select" | "upload" | "goto" | "stop" | "branch" | "checkpoint";
 export type StopRuleInput = string | StopRule;
 
 export interface PlaybookStep {
@@ -24,7 +26,8 @@ export interface PlaybookStep {
   role?: string;
   within?: string;
   value?: string;
-  checks?: string[];
+  /** `action = "checkpoint"` only: what must hold. */
+  expect?: string[];
   when?: string[];
   on_inconclusive?: "stop" | "skip";
   then_goto?: string;
@@ -32,6 +35,8 @@ export interface PlaybookStep {
   next?: string;
   reason?: string;
   wait_ms?: number;
+  /** `action = "checkpoint"` only. */
+  on_fail?: OnFail;
 }
 
 export type PlaybookStepInput = string | (Partial<PlaybookStep> & { what?: string });
@@ -41,7 +46,7 @@ export interface PlaybookOutput {
   table?: boolean;
 }
 
-const VALID_ACTIONS = new Set<string>(["click", "fill", "select", "upload", "goto", "assert", "stop", "branch"]);
+const VALID_ACTIONS = new Set<string>(["click", "fill", "select", "upload", "goto", "stop", "branch", "checkpoint"]);
 const PERSON_PREFIX = /^\[person\]\s+/i;
 
 function trimOrUndefined(value: unknown): string | undefined {
@@ -104,7 +109,14 @@ function normalizeStep(raw: unknown): PlaybookStep | null {
   const within = trimOrUndefined(rec.within);
   const value = typeof rec.value === "string" ? rec.value : undefined;
   const id = trimOrUndefined(rec.id);
-  const checks = stringList(rec.checks);
+  // Dropping them would run the playbook without the verification its author wrote.
+  if (rec.checks !== undefined || rawAction === "assert") {
+    throw new PlaybookError(
+      '`checks` and `action = "assert"` were removed: use `action = "checkpoint"` with `expect`.',
+    );
+  }
+  const expect = action === "checkpoint" ? stringList(rec.expect) : undefined;
+  const on_fail = action === "checkpoint" ? (trimOrUndefined(rec.on_fail) as OnFail | undefined) : undefined;
   const when = stringList(rec.when);
   const on_inconclusive =
     rec.on_inconclusive === "skip" || rec.on_inconclusive === "stop" ? rec.on_inconclusive : undefined;
@@ -121,7 +133,7 @@ function normalizeStep(raw: unknown): PlaybookStep | null {
     what = what.replace(PERSON_PREFIX, "").trim();
   }
   if (!what) {
-    if (action === "assert") what = `Assert ${checks?.join(", ") ?? ""}`.trim();
+    if (action === "checkpoint") what = `Checkpoint ${expect?.join(", ") ?? ""}`.trim();
     else if (action === "stop") what = reason ? `Stop: ${reason}` : "Stop condition";
     else if (action === "branch") what = `Branch on ${when?.join(", ") ?? ""}`.trim();
     else if (action && target) what = `${action} "${target}"${value ? ` with ${value}` : ""}`;
@@ -138,7 +150,8 @@ function normalizeStep(raw: unknown): PlaybookStep | null {
     ...(role ? { role } : {}),
     ...(within ? { within } : {}),
     ...(value !== undefined ? { value } : {}),
-    ...(checks ? { checks } : {}),
+    ...(expect ? { expect } : {}),
+    ...(on_fail ? { on_fail } : {}),
     ...(when ? { when } : {}),
     ...(on_inconclusive ? { on_inconclusive } : {}),
     ...(then_goto ? { then_goto } : {}),
@@ -149,7 +162,7 @@ function normalizeStep(raw: unknown): PlaybookStep | null {
   };
 }
 
-/** Parses either TOML `[[steps]]` table array or legacy `steps = [...]` string array. */
+/** Parses either TOML `[[steps]]` table array or a `steps = [...]` string array. */
 export function parseSteps(raw: unknown): PlaybookStep[] {
   if (!Array.isArray(raw)) return [];
   const out: PlaybookStep[] = [];
@@ -201,7 +214,7 @@ export function stepToSummary(step: PlaybookStep): string {
 
 /** Extracts all strings within a step that may contain `{param}` placeholders. */
 export function stepParamTexts(step: PlaybookStep): string[] {
-  return [step.what, step.target, step.value, step.reason, ...(step.when ?? []), ...(step.checks ?? [])].filter(
+  return [step.what, step.target, step.value, step.reason, ...(step.when ?? []), ...(step.expect ?? [])].filter(
     (s): s is string => typeof s === "string" && s.length > 0,
   );
 }
@@ -215,7 +228,7 @@ export function isStructuredStep(step: PlaybookStep): boolean {
       step.role ||
       step.within ||
       step.value !== undefined ||
-      step.checks?.length ||
+      step.expect?.length ||
       step.when?.length ||
       step.on_inconclusive ||
       step.then_goto ||
@@ -283,7 +296,8 @@ export function serializeSteps(lines: string[], steps: PlaybookStep[]): void {
     if (s.next) lines.push(`next = ${tomlStr(s.next)}`);
     if (s.reason) lines.push(`reason = ${tomlStr(s.reason)}`);
     if (s.wait_ms !== undefined) lines.push(`wait_ms = ${s.wait_ms}`);
-    if (s.checks?.length) lines.push(`checks = [${s.checks.map(tomlStr).join(", ")}]`);
+    if (s.on_fail) lines.push(`on_fail = ${tomlStr(s.on_fail)}`);
+    if (s.expect?.length) lines.push(`expect = [${s.expect.map(tomlStr).join(", ")}]`);
   }
 }
 
@@ -293,4 +307,11 @@ export function serializeOutput(lines: string[], output?: PlaybookOutput): void 
   lines.push("", "[output]");
   if (output.fields?.length) lines.push(`fields = [${output.fields.map(tomlStr).join(", ")}]`);
   if (output.table !== undefined) lines.push(`table = ${output.table ? "true" : "false"}`);
+}
+
+/** The checkpoint steps after the last action: what must hold at the end. `steps` is the rest. */
+export function splitFinalCheckpoints<T extends { action?: string }>(all: T[]): { steps: T[]; finals: T[] } {
+  let end = all.length;
+  while (end > 0 && all[end - 1].action === "checkpoint") end -= 1;
+  return { steps: all.slice(0, end), finals: all.slice(end) };
 }

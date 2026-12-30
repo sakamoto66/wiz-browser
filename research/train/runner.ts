@@ -3,7 +3,6 @@
 import { randomUUID } from "node:crypto";
 import { appendFileSync, mkdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { writeFileAtomic } from "../../src/core/fs.ts";
 import { totalUsage } from "../batch/acpx.ts";
 import { cleanCommit } from "../batch/commit.ts";
 import { cleanLeftSessions } from "../batch/local/run-one.ts";
@@ -11,6 +10,7 @@ import { leaseWeb, runTask } from "../batch/local/runner.ts";
 import { trySessions } from "../batch/sessions.ts";
 import { sourceFor } from "../batch/tasks/index.ts";
 import type { AgentAdapter, Deps, Job, Json, TaskSource, UsageCounts } from "../batch/types.ts";
+import { endedOnUnmetCheckpoint } from "./checkpoints.ts";
 import {
   distillPlaybook,
   type ManifestEntry,
@@ -19,6 +19,7 @@ import {
   selectAttemptLog,
   selectSuccessLog,
   type TrainOutcome,
+  writeTrained,
 } from "./distill.ts";
 import { extractFacts } from "./facts.ts";
 import type { TrainOptions } from "./options.ts";
@@ -272,7 +273,10 @@ export async function trainOneTask(
         const check = await runAttempt(job, source, n, options, deps, adapter, onStart, sharedBrowserUrl, trial);
         attempts.push(check);
         lastAttempt = check;
-        validated = check.verdict === "ok";
+        // verify() can pass although the Playbook's own checkpoint stops the run: that one is not learnt.
+        const validationLogs = check.sessions ?? source.logs(job, check.home, check.outDir).map((log) => ({ log }));
+        if (endedOnUnmetCheckpoint(validationLogs)) validationError = "checkpoint_unmet";
+        validated = check.verdict === "ok" && !validationError;
       } catch (error) {
         // A validation run that fails to start must not leave an unvalidated playbook behind or stop the batch.
         validated = false;
@@ -280,12 +284,8 @@ export async function trainOneTask(
       } finally {
         rmSync(trial, { recursive: true, force: true });
       }
-      if (validated) {
-        mkdirSync(dirname(distilled.fullPath), { recursive: true });
-        writeFileAtomic(distilled.fullPath, distilled.toml);
-      } else {
-        outcome = "failed";
-      }
+      if (validated) writeTrained(distilled.fullPath, distilled.toml);
+      else outcome = "failed";
     }
     if (distilled.saved && validated) {
       savedInfo = {

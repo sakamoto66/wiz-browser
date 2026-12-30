@@ -3,7 +3,7 @@
  * Both the MCP server (`src/mcp/`) and the 9-command CLI (`src/commands/`) call directly into `src/service/`.
  */
 
-import type { Downloaded, PlaybookStepTrace, ScannedListSummary, StoppedByInfo } from "../core/types.ts";
+import type { Downloaded, OnFail, PlaybookStepTrace, ScannedListSummary, StoppedByInfo } from "../core/types.ts";
 import type { Format as ExtractFormat, Kind as ExtractKind, Rows as ExtractRows } from "../extract/index.ts";
 import type { PlaybookKind, StopRuleInput } from "../storage/playbook.ts";
 
@@ -34,11 +34,17 @@ export interface SiteKnowledge {
 
 export type SessionMode = "normal" | "read_only";
 
+export interface CheckpointInput {
+  expect: string[];
+  on_fail?: OnFail;
+  reason?: string;
+}
+
 export interface DoPhaseInput {
   id?: string;
   goal: string;
-  checks?: string[];
-  assert?: string[];
+  /** Strict unless `on_fail` says otherwise. */
+  checkpoints?: CheckpointInput[];
   stop_if?: StopRuleInput[];
   wait_ms?: number;
 }
@@ -46,10 +52,8 @@ export interface DoPhaseInput {
 export interface DoInput {
   goal?: string;
   url?: string;
-  /** Optional deterministic DOM, telemetry, download, `visual:`, or `aux:` completion-gate checks (up to 2 retries). */
-  checks?: string[];
-  /** Optional strict assertions evaluated immediately on completion (no Jev retry). */
-  assert?: string[];
+  /** Final checkpoints; `on_fail` defaults to `continue_work`. */
+  checkpoints?: CheckpointInput[];
   /** Optional global deterministic stop rules (OR across rules, AND inside `when`). */
   stop_if?: StopRuleInput[];
   /** Optional multi-phase ad-hoc checkpoints executed sequentially within 1 call. */
@@ -130,7 +134,7 @@ export interface DoPlaybookStats {
   fast_path_steps: number;
   jev_fallback_steps: number;
   human_steps: number;
-  assert_steps?: number;
+  checkpoint_steps?: number;
   branch_steps?: number;
   skipped_steps?: number;
   jev_calls: number;
@@ -144,6 +148,8 @@ export interface DoTrialDiagnostics {
 }
 
 export interface DoResult {
+  /** A playbook run that reported `done` with no final checkpoint: nothing checked that it completed. */
+  unconfirmed?: string;
   /** Playbooks and site profiles left out of this run because they cannot be read, `allowed_domains` included. */
   broken_files?: string[];
   /** With `close: true`: the material for keeping what the run taught. */

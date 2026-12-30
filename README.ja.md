@@ -14,7 +14,7 @@
 
 **wiz-browser** は、コーディングエージェント（**Claude Code**・**Antigravity**・**OpenAI Codex CLI**・**OpenCode**・**Pi** などの MCP クライアント）に、普段のブラウザから分離したブラウザを **5つの MCP ツール**で提供します。
 
-エージェントは `goal`、開始 `url`（または `playbook`）、必要に応じた `values` と `checks` を渡すだけです。`browser_do` は **1 回の呼び出し**で即座に **3 層エンジン**を動かします。決定論の事前事実抽出と `blur` 検証（Layer 1）、2 段階ゾーンルーティングと必要時 Vision を備えた Jev 並列知覚（Layer 2）、0-Jev の Fast-Path・一覧/レビュー/注文走査・Arbiter（Layer 3）です。wiz-browser は LLM を呼ばず、入力や判断が必要なときにホストエージェントへ制御を返します。
+エージェントは `goal`、開始 `url`（または `playbook`）、必要に応じた `values` と `checkpoints` を渡すだけです。`browser_do` は **1 回の呼び出し**で即座に **3 層エンジン**を動かします。決定論の事前事実抽出と `blur` 検証（Layer 1）、2 段階ゾーンルーティングと必要時 Vision を備えた Jev 並列知覚（Layer 2）、0-Jev の Fast-Path・一覧/レビュー/注文走査・Arbiter（Layer 3）です。wiz-browser は LLM を呼ばず、入力や判断が必要なときにホストエージェントへ制御を返します。
 
 > [!NOTE]
 > **外部送信されるデータ:** wiz-browser が操作するページのテキスト・要素情報、および視覚フォールバック／視覚質問／`visual:` 検証時の viewport JPEG 画像は **Jev（TypeSafe API）** に送信されます（`profile` や `auth` でログイン済みのページも含みます）。詳細は[安全性とプライバシー](#安全性とプライバシー)を参照してください。
@@ -23,10 +23,10 @@
 
 ## 動き方
 
-1. エージェントが `goal` とアドレス（必要なら `values`・`checks`・`close: true`）を付けて `browser_do` を呼びます。wiz-browser はページを開き、一致する承認済み Playbook の facts を注入して、1 コールで即座に実行を始めます。
+1. エージェントが `goal` とアドレス（必要なら `values`・`checkpoints`・`close: true`）を付けて `browser_do` を呼びます。wiz-browser はページを開き、一致する承認済み Playbook の facts を注入して、1 コールで即座に実行を始めます。
 2. Layer 1 / 3 が決定論の事実抽出、`blur` 検証、Fast-Path、一覧・レビュー・注文履歴の走査を Jev 呼び出しなしで処理し、Layer 2 が並列 `score`/`noul` 知覚（要素数が多いページでは 2 段階ゾーンルーティング、canvas やラベルなし要素では Vision フォールバック）を行います。
 3. 入力や方針の見直しが必要なとき（`needs_value` / `stuck` / `needs_human`）は停止してホストエージェントへ制御を返し、`values`・`note`・`human_done` を補って再開します。
-4. エージェントが結果を確かめ（または `checks` でインライン検証し）、セッションを閉じます（`close: true` で 1 ターン完了も可能）。
+4. エージェントが結果を確かめ（または `checkpoints` でインライン検証し）、セッションを閉じます（`close: true` で 1 ターン完了も可能）。
 
 ## 主な特徴
 
@@ -41,7 +41,7 @@
 
 | ツール | 用途 |
 | --- | --- |
-| `browser_do` | 1 回の呼び出しで目的に向けて即座に実行する（自動一覧→詳細巡回・表/長文抽出・Jev Vision・`values`・`checks`・`close: true` 対応） |
+| `browser_do` | 1 回の呼び出しで目的に向けて即座に実行する（自動一覧→詳細巡回・表/長文抽出・Jev Vision・`values`・`checkpoints`・`close: true` 対応） |
 | `browser_verify` | 画面（`text:`・`no-text:`・`field:`・`count:`・`visual:` など）や Playbook の回帰を検査する |
 | `browser_inspect` | タブ、コンソール、通信、ダウンロード |
 | `browser_playbook` | Playbook の保存・承認・録画、サイト記憶の一覧 |
@@ -56,7 +56,7 @@ CLI は2つだけです。`wiz-browser mcp` がサーバーを起動し、`wiz-b
 | [利用ガイド](docs/guide/usage.ja.md) | 作業を任せる、ログインする、困ったとき |
 | [サイトを自動で検証しやすくする](docs/guide/site-testing.ja.md) | 自分のサイトを止まらずに検証する、`navigator.webdriver` の扱い |
 | [1.0 から 2.0 への移行](docs/guide/migration-v2.ja.md) | 1.0 からのコマンド、ブラウザ、環境変数の更新 |
-| [ツール](docs/reference/tools.ja.md) | 引数、`checks`、status を調べる |
+| [ツール](docs/reference/tools.ja.md) | 引数、`checkpoints`、status を調べる |
 | [Playbook](docs/reference/playbooks.ja.md) | Playbook とサイトプロファイルを書く、共有する |
 | [ブラウザ](docs/reference/browsers.ja.md) | ブラウザを足す、WSL から Windows の Chrome を使う |
 | [設定](docs/reference/configuration.ja.md) | 保存場所、ログイン、環境変数、ログを調べる |

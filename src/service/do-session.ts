@@ -15,7 +15,7 @@ import { type Playbook, parseStopIf, parseWaitMs, type SiteProfile } from "../st
 import { autoPrune } from "../storage/runs.ts";
 import * as session from "../storage/session.ts";
 import { assertEngineCapabilities, NO_FILES, validateChecks } from "./do-receipt.ts";
-import { compilePhases, mergeValues, resolveSessionSpec, valuesFromRecord } from "./do-spec.ts";
+import { applyConditionUpdates, compilePhases, mergeValues, resolveSessionSpec, valuesFromRecord } from "./do-spec.ts";
 import {
   attachDriver,
   defaultLog,
@@ -51,21 +51,8 @@ export async function openNewSession(
   signal?: AbortSignal,
 ): Promise<session.State> {
   if (input.auth && input.profile) throw new CliExit("Cannot use both `auth` and `profile` on the same session.");
-  const {
-    startUrl,
-    goal,
-    values,
-    facts,
-    notes,
-    steps,
-    playbookKind,
-    fallback,
-    waitMs,
-    mode,
-    checks,
-    assertChecks,
-    stopIf,
-  } = resolveSessionSpec(input, matchedPb, domainFacts);
+  const { startUrl, goal, values, facts, notes, steps, playbookKind, fallback, waitMs, mode, checkpoints, stopIf } =
+    resolveSessionSpec(input, matchedPb, domainFacts);
   const engine = resolveEngine({
     browser: input.browser,
     headed: Boolean(input.headed),
@@ -142,8 +129,7 @@ export async function openNewSession(
       attempt: 1,
       attempt_started_ts: Date.now(),
       ...(facts.length ? { service: { description: serviceDesc, facts } } : {}),
-      ...(checks?.length ? { checks } : {}),
-      ...(assertChecks?.length ? { assert: assertChecks } : {}),
+      ...(checkpoints ? { checkpoints } : {}),
       ...(stopIf.length ? { stop_if: stopIf } : {}),
       ...(fallback ? { fallback } : {}),
       ...(waitMs !== undefined ? { wait_ms: waitMs } : {}),
@@ -261,14 +247,7 @@ export function applySessionUpdates(state: session.State, input: DoInput): void 
     state.checks_passed = false;
     delete plan.scanned;
   }
-  if (input.checks !== undefined) {
-    plan.checks = input.checks.length ? validateChecks(input.checks) : undefined;
-    state.checks_passed = false;
-  }
-  if (input.assert !== undefined) {
-    plan.assert = input.assert.length ? validateChecks(input.assert) : undefined;
-    state.checks_passed = false;
-  }
+  applyConditionUpdates(state, input);
   if (input.stop_if !== undefined) {
     const rules = parseStopIf(input.stop_if);
     for (const r of rules) validateChecks(r.when, { forbidModel: true });
@@ -285,7 +264,6 @@ export function applySessionUpdates(state: session.State, input: DoInput): void 
     plan.awaiting_human_cursor = undefined;
     plan.human_step_done_cursor = undefined;
     plan.awaiting_stop_cursor = undefined;
-    plan.failed_post_check_cursor = undefined;
     if (compiled.stopIf.length) plan.stop_if = [...(plan.stop_if ?? []), ...compiled.stopIf];
   }
   if (input.allow_controls?.length && state.read_only) {
@@ -311,6 +289,7 @@ export function applySessionUpdates(state: session.State, input: DoInput): void 
     if (nextAttempt > state.max_attempts)
       throw new CliExit(`Attempt limit (${state.max_attempts}) reached. Close session as blocked.`);
     plan.attempt = nextAttempt;
+    delete plan.checkpoint_warnings;
     const preserved = plan.scanned?.filter((k) => /^(reviews|orders|drilldown)\n/.test(k));
     if (preserved?.length) plan.scanned = preserved;
     else delete plan.scanned;
@@ -320,7 +299,6 @@ export function applySessionUpdates(state: session.State, input: DoInput): void 
       plan.awaiting_human_cursor = undefined;
       plan.human_step_done_cursor = undefined;
       plan.awaiting_stop_cursor = undefined;
-      plan.failed_post_check_cursor = undefined;
     }
     plan.attempt_started_ts = Date.now();
     plan.step_started_ts = undefined;

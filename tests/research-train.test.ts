@@ -10,7 +10,13 @@ import { SHARED_BROWSER_NAME } from "../research/batch/local/shared-browser.ts";
 import { readBatches, register, startsOf } from "../research/batch/registry.ts";
 import { summarize } from "../research/batch/summary.ts";
 import type { Deps, RunFile } from "../research/batch/types.ts";
-import { distillAndSavePlaybook, mergeManifest, normalizeTrainedStartUrl } from "../research/train/distill.ts";
+import { endedOnUnmetCheckpoint } from "../research/train/checkpoints.ts";
+import {
+  distillAndSavePlaybook,
+  distillPlaybook,
+  mergeManifest,
+  normalizeTrainedStartUrl,
+} from "../research/train/distill.ts";
 import { extractFacts, parseFactsJson, sanitizeFacts } from "../research/train/facts.ts";
 import { buildOraclePrompt, oracleForWebArena } from "../research/train/oracle.ts";
 import { trainPlaybooks } from "../research/train-playbooks.ts";
@@ -618,6 +624,67 @@ describe("research/train-playbooks.ts", () => {
     expect(summary.ng).toBe(0);
   });
 
+  it("rejects WebArena validation runs whose wiz-browser.jsonl ended on an unmet checkpoint", async () => {
+    const out = tmpPath();
+    const pbOut = tmpPath();
+    const base = fakeDeps(() => ({}));
+    let calls = 0;
+    const deps: Deps = {
+      ...base.deps,
+      webarenaIds: () => [201],
+      webarenaTaskSites: () => ["shopping"],
+      webarenaTask: (id) => ({
+        intent: `Find item ${id}`,
+        startUrls: ["http://localhost:7770/"],
+        dataset: "/nonexistent/dataset.json",
+        config: null,
+        responseFile: "agent_response.json",
+      }),
+      webarena(args) {
+        const outDir = args[args.indexOf("--output-dir") + 1];
+        const id = args[args.indexOf("--task-ids") + 1];
+        write(join(outDir, id, "eval_result.json"), { task_id: Number(id), status: "success", score: 1 });
+        return "eval ok";
+      },
+      async acpx(args, run) {
+        const res = await base.deps.acpx(args, run);
+        if (!args.includes("--mcp-config")) return res;
+        calls += 1;
+        const id = run.env.WIZ_BROWSER_WEBARENA_TASK;
+        const waOut = run.env.WIZ_BROWSER_WEBARENA_OUT;
+        write(
+          join(waOut, id, "wiz-browser.jsonl"),
+          { type: "run_start", goal: `Task ${id}`, url: "http://localhost:7770/" },
+          {
+            type: "step",
+            step: 1,
+            attempt: 1,
+            kind: "click",
+            action: "Search",
+            url: "http://localhost:7770/",
+            page_changed: true,
+          },
+          calls === 1
+            ? { type: "host_reply", attempt: 1, outcome: "GOAL_REPORTED", detail: "done" }
+            : { type: "host_reply", attempt: 1, outcome: "CHECK_FAILED", detail: "checkpoint failed: text:Found" },
+          { type: "run_end", status: "done" },
+        );
+        return res;
+      },
+    };
+
+    await trainPlaybooks(["--webarena", "201", "--out", out, "--playbooks-out", pbOut, "--model", "m"], deps);
+    const [row] = readEvents(join(out, "train-results.jsonl"));
+    expect(row).toMatchObject({
+      task: "webarena_201",
+      outcome: "failed",
+      validated: false,
+      skipped_playbook: "validation_failed",
+      validation_error: "checkpoint_unmet",
+    });
+    expect(existsSync(join(pbOut, "shopping", "webarena_201.toml"))).toBe(false);
+  });
+
   it("summarizes resumed train-results.jsonl starts without double-counting (both home-keyed and legacy rows)", () => {
     const regFile = join(tmpPath(), "batches.db");
     const out = tmpPath();
@@ -731,11 +798,9 @@ describe("train helpers", () => {
     expect(saved.saved).toBe(true);
     if (saved.saved) {
       expect(saved.spec.title).toBe("forma/hotel_filter");
-      expect(saved.spec.checks).toEqual([]);
       expect(saved.spec.stop_if).toEqual([]);
-      expect(saved.spec.step_specs?.every((s) => s.action !== "assert" && !s.checks?.length && !s.id)).toBe(true);
+      expect(saved.spec.step_specs?.every((s) => s.action !== "checkpoint" && !s.id)).toBe(true);
       const parsed = parsePlaybookFile(saved.fullPath, pbOut, "user", pbOut);
-      expect(parsed?.checks).toEqual([]);
       expect(parsed?.stop_if).toEqual([]);
     }
 
@@ -753,6 +818,51 @@ describe("train helpers", () => {
       playbooksOut: pbOut,
     });
     expect(skipped).toMatchObject({ saved: false, skippedReason: "no_steps" });
+  });
+
+  it("keeps passed checkpoints without the host's reason or environment URLs, and spots an unmet one", () => {
+    const dir = tmpPath();
+    const log = join(dir, "checkpoints.jsonl");
+    write(
+      log,
+      { type: "run_start", goal: "Find stays", url: "http://127.0.0.1:54321/tasks/fixtures/hotel.html" },
+      { type: "step", step: 1, attempt: 1, kind: "click", action: "Find stays", page_changed: true },
+      {
+        type: "checkpoints",
+        attempt: 1,
+        passed: [
+          { expect: ["text:Casa Flora", "url:http://127.0.0.1:54321/x"], on_fail: "stop", reason: "Not approved" },
+          { expect: ["url:http://127.0.0.1:54321/x"], on_fail: "stop" },
+        ],
+      },
+      { type: "host_reply", attempt: 1, outcome: "GOAL_REPORTED" },
+    );
+    const saved = distillPlaybook({
+      job: { spec: "hotel_filter", task: "hotel_filter", kind: "research", data: {} },
+      sites: ["forma"],
+      logPath: log,
+      playbooksOut: dir,
+    });
+    expect(saved.saved).toBe(true);
+    if (saved.saved) {
+      expect(saved.spec.step_specs?.slice(1)).toEqual([
+        {
+          what: "Checkpoint text:Casa Flora",
+          actor: "agent",
+          action: "checkpoint",
+          expect: ["text:Casa Flora"],
+          on_fail: "stop",
+        },
+      ]);
+      expect(saved.spec.no_checkpoint_reason).toBeUndefined();
+    }
+    expect(endedOnUnmetCheckpoint([{ log }, { log: null }])).toBe(false);
+    const unmet = join(dir, "unmet.jsonl");
+    const reply = { type: "host_reply", attempt: 1, outcome: "CHECK_FAILED" };
+    write(unmet, { ...reply, detail: "Premature completion rejected: Remaining step #2 has not completed yet." });
+    expect(endedOnUnmetCheckpoint([{ log: unmet }])).toBe(false);
+    write(unmet, { ...reply, detail: "checkpoint failed: text:Casa Flora" });
+    expect(endedOnUnmetCheckpoint([{ log: unmet }])).toBe(true);
   });
 
   it("normalizes local fixture URLs, preserves external URLs, and replaces WebArena origins (including #hash and localhost/127.0.0.1)", () => {

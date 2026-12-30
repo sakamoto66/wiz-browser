@@ -135,14 +135,14 @@ describe("Pillar 3: asksChange & mutation-execution invariant", () => {
     state.mutationsExecuted = 1;
     const second = await runAuxReplanStep(run, state, replanState, visCtx, "https://forum.test/f/news", 12, new Map(), {
       fetchFn: stubFetch('{"action":"done","hint":"upvoted"}'),
-      deferDone: true,
     });
     expect(second.candidateDone?.reason).toBe("upvoted");
 
+    run.plan.checkpoints = [{ expect: ["text:Upvoted"], on_fail: "continue_work" }];
     const gatedFail = await verifyBeforeFinalize({
       run,
       state,
-      options: { verifyChecks: async () => ({ ok: false, failed: ["text:Upvoted"] }) },
+      options: {},
       reason: second.candidateDone?.reason ?? "",
       verifyRejections: 2,
     });

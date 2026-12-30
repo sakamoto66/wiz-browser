@@ -1,6 +1,6 @@
 /**
- * Unified predicate evaluator service used by `browser_verify`, `browser_do` (`checks`, `assert`,
- * `stop_if`, `phases`), and Playbook steps (`when`, `checks`, `assert`).
+ * Unified predicate evaluator service used by `browser_verify`, `browser_do` (`checkpoints`,
+ * `stop_if`, `phases`), and Playbook steps (`when`, `expect`).
  *
  * Handles:
  * - Single parser/evaluator (`src/check/index.ts`)

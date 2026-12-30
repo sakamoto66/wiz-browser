@@ -10,8 +10,8 @@ import { listLinksExpression } from "../scans/drilldown/list-links.ts";
 import type { FieldJudge, LinkChooser, ListRow } from "../scans/drilldown/types.ts";
 import { type DrilldownResult, drilldownScan } from "../scans/drilldown.ts";
 import type { Attempt } from "./attempt.ts";
-import { finalizeDone } from "./attempt.ts";
-import type { AgentResult } from "./outcomes.ts";
+import { finishIfMet } from "./checkpoint.ts";
+import type { AgentOptions, AgentResult } from "./outcomes.ts";
 import type { AgentState } from "./state.ts";
 
 const ASKED = 0.7;
@@ -208,7 +208,8 @@ export async function runJevAutoDrilldown(
   step: number,
   allowedDomains?: string[] | null,
   _refuse?: ((a: Action) => string | null) | null,
-): Promise<{ done: AgentResult } | null> {
+  options: AgentOptions = {},
+): Promise<{ done: AgentResult } | { reobserve: true } | null> {
   const { browser, policy, plan, recorder } = run;
   const pageUrl = String(run.page.url ?? "");
   const checkKey = drilldownCheckKey(pageUrl);
@@ -299,5 +300,6 @@ export async function runJevAutoDrilldown(
   if (res.visited === 0) return null;
   const summary = `drilled down ${res.visited} of ${res.seen} detail page(s)`;
   run.pushNote("recovery", "AUTO_DRILLDOWN", summary);
-  return { done: finalizeDone(run, state, summary, { drilldown: res }) };
+  const done = await finishIfMet(run, state, options, summary, { drilldown: res });
+  return done ? { done } : { reobserve: true };
 }

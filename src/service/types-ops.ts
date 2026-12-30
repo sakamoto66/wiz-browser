@@ -21,7 +21,7 @@ export type CheckItemResult = CheckItemRecord;
 
 export interface VerifyInput {
   session?: string;
-  checks?: string[];
+  expect?: string[];
   playbook?: string;
   params?: Record<string, string>;
   allow_draft?: boolean;
@@ -88,6 +88,7 @@ interface PlaybookSaveSpec {
   mode?: PlaybookMode;
   fallback?: PlaybookFallback;
   wait_ms?: number;
+  no_checkpoint_reason?: string;
   viewport?: string;
   focus?: string[];
   skip?: string[];
@@ -95,7 +96,6 @@ interface PlaybookSaveSpec {
   params?: Record<string, string>;
   stop_if?: StopRuleInput[];
   steps?: PlaybookStepInput[];
-  checks?: string[];
   output?: PlaybookOutput;
   pages?: SitePage[];
   login?: SiteLogin;
@@ -124,6 +124,7 @@ export interface PlaybookInput {
   mode?: PlaybookMode;
   fallback?: PlaybookFallback;
   wait_ms?: number;
+  no_checkpoint_reason?: string;
   viewport?: string;
   focus?: string[];
   skip?: string[];
@@ -131,7 +132,6 @@ export interface PlaybookInput {
   params?: Record<string, string>;
   stop_if?: StopRuleInput[];
   steps?: PlaybookStepInput[];
-  checks?: string[];
   output?: PlaybookOutput;
   pages?: SitePage[];
   login?: SiteLogin;
@@ -228,7 +228,7 @@ export interface PlaybookResult {
     domains: string[];
     allowed_domains?: string[];
     params: string[];
-    checks: number;
+    checkpoints: number;
     facts?: string[];
     stop_if?: StopRule[];
     scope: string;

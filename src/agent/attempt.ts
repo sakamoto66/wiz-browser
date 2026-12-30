@@ -18,6 +18,7 @@ import {
   type ZoneKind,
 } from "../core/types.ts";
 import type { AuxSelection } from "./aux-config.ts";
+import { warnedEnd } from "./checkpoint-warnings.ts";
 import { selectBalancedCandidates, summarizeZones } from "./facts/candidates.ts";
 import { withSkipped } from "./goal-intent.ts";
 import { actionsIn } from "./guards.ts";
@@ -180,6 +181,8 @@ export function finalizeDone(
 ): AgentResult {
   const pendingHuman = pendingHumanStep(run.plan);
   if (pendingHuman) return pauseForHumanGate(run, pendingHuman, "playbook_human_done_gate");
+  const warned = warnedEnd(run.plan);
+  if (warned) return run.finish(warned.outcome, warned.detail);
   const mergedExtra =
     !extra.extracted && state.scannedSectionData ? { ...extra, extracted: state.scannedSectionData } : extra;
   return run.finish(GOAL_REPORTED, withSkipped(detail, state.signInBlockedUrls), mergedExtra);

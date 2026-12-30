@@ -2,7 +2,7 @@
 
 日本語 | [文書の案内](../README.md)
 
-> 検討メモ。まだ実装していない。決着したら [検証・アサート・停止条件・分岐](checks-and-control-flow.md) と [学習](learning.md) に移して、この文書を消す。
+> 検討メモ。`checkpoint` の形式は実装済み（[検証・チェックポイント・停止条件・分岐](checks-and-control-flow.md)）。承認条件と「完了は未確認」の表示も実装済み。研究の学習で通った条件を残すことも実装済み。決着したら残りを同文書と [学習](learning.md) に移して、この文書を消す。
 
 未リリースのため、今の形式との互換性は考えない。
 
@@ -86,4 +86,4 @@ reason = "合計が上限の {limit} 円を超えています。数量と送料�
 
 ## 影響する範囲
 
-Playbook の形式と蒸留、`browser_do` と `browser_verify` の引数、回帰記録のキー、利用者向けの文書とスキル、Jev への state の golden。研究の学習（`research/train/distill.ts`）は、今は条件をすべて外しているので、通った `checkpoint` を残す形に変える。
+Playbook の形式と蒸留、`browser_do` と `browser_verify` の引数、回帰記録のキー、利用者向けの文書とスキル、Jev への state の golden。研究の学習（`research/train/distill.ts`）は、通った `checkpoint` を残す。

@@ -7,7 +7,6 @@ import { writeFileAtomic } from "../../src/core/fs.ts";
 import { type DistillSummary, distillFromLog } from "../../src/storage/playbook/distill.ts";
 import {
   type PlaybookSpec,
-  type PlaybookStep,
   parsePlaybookFile,
   stepToSummary,
   validatePlaybookId,
@@ -18,6 +17,7 @@ import { normalizeLocalRelativePath } from "../batch/playbook-urls.ts";
 import type { Job, Json, Session } from "../batch/types.ts";
 import { loadConfig, type WebArenaConfig } from "../webarena/config.ts";
 import { SITES } from "../webarena/sites.ts";
+import { portableCheckpoints, stripCheckpoints } from "./checkpoints.ts";
 
 export type TrainOutcome = "first_ok" | "oracle_ok" | "failed";
 
@@ -143,19 +143,6 @@ function sha256Hex(content: string | Buffer): string {
   return createHash("sha256").update(content).digest("hex");
 }
 
-const AUTO_CHECK_ID = /^check_\d+$/;
-
-/** Drops `assert` steps, per-step `checks`, and orphaned `check_N` ids so trained Playbooks hold reusable actions. */
-function stripTrainedStepChecks(stepSpecs: PlaybookStep[]): PlaybookStep[] {
-  const cleaned: PlaybookStep[] = [];
-  for (const step of stepSpecs) {
-    if (step.action === "assert") continue;
-    const { checks: _checks, id, ...rest } = step;
-    cleaned.push(id && !AUTO_CHECK_ID.test(id) ? { id, ...rest } : rest);
-  }
-  return cleaned;
-}
-
 /** Produces a PII/placeholder-free Playbook title, falling back to the playbook `id`. */
 function safePlaybookTitle(id: string, rawTitle: string | undefined): string {
   const clean = String(rawTitle ?? "")
@@ -171,7 +158,7 @@ export function peekDistilledSteps(id: string, logPath: string | null): string[]
   if (!logPath || !existsSync(logPath)) return [];
   try {
     const spec = distillFromLog({ id, logPath }).spec;
-    return stripTrainedStepChecks(spec.step_specs ?? []).map(stepToSummary);
+    return stripCheckpoints(spec.step_specs ?? []).map(stepToSummary);
   } catch {
     return [];
   }
@@ -231,8 +218,8 @@ export function distillPlaybook(options: DistillPlaybookOptions): DistillSaveRes
       error: error instanceof Error ? error.message : String(error),
     };
   }
-  const cleanSteps = stripTrainedStepChecks(distilled.spec.step_specs ?? []);
-  if (distilled.summary.actions_count === 0 || cleanSteps.length === 0) {
+  const cleanSteps = portableCheckpoints(distilled.spec.step_specs ?? []);
+  if (distilled.summary.actions_count === 0 || stripCheckpoints(cleanSteps).length === 0) {
     return { saved: false, id, skippedReason: "no_steps", summary: distilled.summary };
   }
   const normalized = normalizeTrainedStartUrl(options.job.kind, distilled.spec.start_url, distilled.spec.domains, {
@@ -254,12 +241,13 @@ export function distillPlaybook(options: DistillPlaybookOptions): DistillSaveRes
     facts,
     step_specs: cleanSteps,
     steps: cleanSteps.map(stepToSummary),
-    checks: [],
     stop_if: [],
+    ...(cleanSteps.at(-1)?.action === "checkpoint"
+      ? {}
+      : { no_checkpoint_reason: "No checkpoint passed in the training run; the task's verify() judged it" }),
   };
   try {
     validatePlaybookRules({
-      checks: spec.checks,
       stop_if: spec.stop_if,
       steps: spec.step_specs,
       wait_ms: spec.wait_ms,
@@ -288,12 +276,16 @@ export function distillPlaybook(options: DistillPlaybookOptions): DistillSaveRes
   };
 }
 
+export function writeTrained(path: string, toml: string): void {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileAtomic(path, toml);
+}
+
 /** Distills a verified run log into an approved portable Playbook and writes it atomically under `playbooksOut`. */
 export function distillAndSavePlaybook(options: DistillPlaybookOptions): DistillSaveResult {
   const result = distillPlaybook(options);
   if (result.saved) {
-    mkdirSync(dirname(result.fullPath), { recursive: true });
-    writeFileAtomic(result.fullPath, result.toml);
+    writeTrained(result.fullPath, result.toml);
   }
   return result;
 }

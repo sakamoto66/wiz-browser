@@ -12,7 +12,6 @@ import { tableFile } from "../scans/drilldown/table-file.ts";
 import type { FieldJudge, LinkChooser } from "../scans/drilldown/types.ts";
 import { type DrilldownResult, drilldownScan } from "../scans/drilldown.ts";
 import type { Attempt } from "./attempt.ts";
-import { finalizeDone } from "./attempt.ts";
 import {
   detectLinkListRows,
   drilldownCheckedCount,
@@ -26,7 +25,8 @@ import {
   shouldDeferForSort,
 } from "./auto-drilldown.ts";
 import { type AuxOptions, callAuxLlm, isAuxEnabled, parseJsonObject } from "./aux-client.ts";
-import type { AgentResult } from "./outcomes.ts";
+import { finishIfMet } from "./checkpoint.ts";
+import type { AgentOptions, AgentResult } from "./outcomes.ts";
 import type { AgentState } from "./state.ts";
 
 const MAX_TSV_CHARS = 40_000;
@@ -151,10 +151,16 @@ export async function runAuxAutoDrilldown(
   allowedDomains?: string[] | null,
   refuse?: ((a: Action) => string | null) | null,
   auxOptions: AuxOptions = {},
+  options: AgentOptions = {},
 ): Promise<{ done: AgentResult } | { reobserve: true } | null> {
   const mergedAux: AuxOptions = { ...run.aux, ...auxOptions };
-  if (!isAuxEnabled(mergedAux, mergedAux.env)) return runJevAutoDrilldown(run, state, step, allowedDomains, refuse);
+  if (!isAuxEnabled(mergedAux, mergedAux.env))
+    return runJevAutoDrilldown(run, state, step, allowedDomains, refuse, options);
 
+  const finish = async (detail: string, extra: Partial<AgentResult>) => {
+    const done = await finishIfMet(run, state, options, detail, extra);
+    return done ? { done } : ({ reobserve: true } as const);
+  };
   const { browser, policy, plan, recorder } = run;
   const pageUrl = String(run.page.url ?? "");
   const checkKey = drilldownCheckKey(pageUrl);
@@ -264,7 +270,7 @@ export async function runAuxAutoDrilldown(
     if (ddPlan.after === "answer" && typeof resolved.answer === "string" && resolved.answer.trim()) {
       const extracted = `[drilldown: ${summary}; truncated=${res.truncated}]\n\n${resolved.answer.trim()}`;
       run.pushNote("recovery", "AUX_DRILLDOWN_ANSWER", summary);
-      return { done: finalizeDone(run, state, summary, { drilldown: res, extracted }) };
+      return finish(summary, { drilldown: res, extracted });
     }
     if (ddPlan.after === "navigate_best" && typeof resolved.best_url === "string") {
       const visitedSet = new Set(res.items.map((it) => it.url));
@@ -279,7 +285,7 @@ export async function runAuxAutoDrilldown(
           run.tacticalHints.push(`Opened best matching item from drilldown (${reason}). Complete remaining actions.`);
           return { reobserve: true };
         }
-        return { done: finalizeDone(run, state, reason, { drilldown: res, extracted: reason }) };
+        return finish(reason, { drilldown: res, extracted: reason });
       }
     }
     if (ddPlan.after === "extract_and_continue") {
@@ -301,5 +307,5 @@ export async function runAuxAutoDrilldown(
 
   run.pushNote("recovery", "AUTO_DRILLDOWN", summary);
   if (ddPlan.after !== "answer") return { reobserve: true };
-  return { done: finalizeDone(run, state, summary, { drilldown: res }) };
+  return finish(summary, { drilldown: res });
 }

@@ -22,7 +22,7 @@ export const MCP_TOOLS: Tool[] = [
   {
     name: "browser_do",
     description:
-      "Execute a goal in 1 call via Jev (DOM + Vision fallback). Use `checks` (gate), `assert` (strict, no retry), `stop_if` (guard), `phases` (multi-stage), and `close: true` for one-shot runs.",
+      "Execute a goal in 1 call via Jev (DOM + Vision fallback). Use `checkpoints` (verify, and what to do if unmet), `stop_if` (guard), `phases` (multi-stage), and `close: true` for one-shot runs.",
     inputSchema: {
       type: "object",
       properties: {
@@ -32,17 +32,24 @@ export const MCP_TOOLS: Tool[] = [
           description:
             "URL to open (required on new session unless `playbook` has `start_url`; also navigates directly on an existing session or with `restart: true`).",
         },
-        checks: {
+        checkpoints: {
           type: "array",
-          items: { type: "string" },
           description:
-            "Completion-gate predicates (up to 2 retries): `text:`, `no-text:`, `url:`, `url-contains:`, `title:`, `title-contains:`, `field:`, `field-contains:`, `checked:`, `exists:`, `enabled:`, `count:`, `number:`, `not:`, `in:<region>|`, `console-errors`, `no-network-error`, `network:`, `downloaded:`, `visual:`, `aux:`, `aux-visual:`.",
-        },
-        assert: {
-          type: "array",
-          items: { type: "string" },
-          description:
-            "Strict assertions (no Jev retry; FAIL -> `check_failed`, INCONCLUSIVE -> `check_inconclusive`).",
+            "Final conditions, all must hold, with what to do when unmet. `expect` predicates: `text:`, `no-text:`, `url:`, `url-contains:`, `title:`, `title-contains:`, `field:`, `field-contains:`, `checked:`, `exists:`, `enabled:`, `count:`, `number:`, `not:`, `in:<region>|`, `console-errors`, `no-network-error`, `network:`, `downloaded:`, `visual:`, `aux:`, `aux-visual:`.",
+          items: {
+            type: "object",
+            required: ["expect"],
+            properties: {
+              expect: { type: "array", items: { type: "string" } },
+              on_fail: {
+                type: "string",
+                enum: ["stop", "continue_work", "human", "warn"],
+                description:
+                  "`continue_work` (default): Jev works on, up to 2 times; stops instead once a commit button was pressed. `stop`: `check_failed`. `human`: `needs_human`. `warn`: go on, end `check_failed`.",
+              },
+              reason: { type: "string", description: "Returned when unmet (and given to Jev on `continue_work`)." },
+            },
+          },
         },
         stop_if: {
           type: "array",
@@ -51,15 +58,26 @@ export const MCP_TOOLS: Tool[] = [
         },
         phases: {
           type: "array",
-          description: "Sequential ad-hoc phases with per-phase strict `assert` checkpoints in 1 call.",
+          description:
+            "Sequential ad-hoc phases with per-phase `checkpoints` (`on_fail` defaults to `stop`) in 1 call.",
           items: {
             type: "object",
             required: ["goal"],
             properties: {
               id: { type: "string" },
               goal: { type: "string" },
-              checks: { type: "array", items: { type: "string" } },
-              assert: { type: "array", items: { type: "string" } },
+              checkpoints: {
+                type: "array",
+                items: {
+                  type: "object",
+                  required: ["expect"],
+                  properties: {
+                    expect: { type: "array", items: { type: "string" } },
+                    on_fail: { type: "string", enum: ["stop", "continue_work", "human", "warn"] },
+                    reason: { type: "string" },
+                  },
+                },
+              },
               stop_if: { type: "array", items: STOP_RULE_SCHEMA },
               wait_ms: { type: "integer", minimum: 0, maximum: 10000 },
             },
@@ -69,7 +87,7 @@ export const MCP_TOOLS: Tool[] = [
           type: "integer",
           minimum: 0,
           maximum: 10000,
-          description: "Read-only poll timeout (ms) for asserts.",
+          description: "Read-only poll timeout (ms) for conditions.",
         },
         resume_stop: { type: "boolean", description: 'Resume past an `action="stop"` pause step.' },
         values: {
@@ -109,12 +127,12 @@ export const MCP_TOOLS: Tool[] = [
   {
     name: "browser_verify",
     description:
-      "Verify live page with predicates (`text:`, `no-text:`, `url:`, `url-contains:`, `title:`, `title-contains:`, `field:`, `field-contains:`, `checked:`, `exists:`, `enabled:`, `count:<role><op><N>`, `number:`, `not:`, `in:<region>|`, `console-errors`, `no-network-error`, `network:`, `downloaded:`, `visual:` [boolean-only], `aux:`, `aux-visual:`) or playbook checks.",
+      "Verify live page with predicates (`text:`, `no-text:`, `url:`, `url-contains:`, `title:`, `title-contains:`, `field:`, `field-contains:`, `checked:`, `exists:`, `enabled:`, `count:<role><op><N>`, `number:`, `not:`, `in:<region>|`, `console-errors`, `no-network-error`, `network:`, `downloaded:`, `visual:` [boolean-only], `aux:`, `aux-visual:`) given as `expect`, or a playbook's conditions.",
     inputSchema: {
       type: "object",
       properties: {
         session: { type: "string" },
-        checks: {
+        expect: {
           type: "array",
           items: { type: "string" },
           description: "`visual:` is boolean-only (never for reading/listing). `count:` takes known ARIA roles only.",
@@ -177,6 +195,10 @@ export const MCP_TOOLS: Tool[] = [
             mode: { type: "string", enum: ["normal", "read_only"] },
             fallback: { type: "string", enum: ["jev", "none"] },
             wait_ms: { type: "integer", minimum: 0, maximum: 10000 },
+            no_checkpoint_reason: {
+              type: "string",
+              description: "Why a `workflow` playbook ends without a `checkpoint` step; needed to approve it.",
+            },
             viewport: { type: "string" },
             focus: { type: "array", items: { type: "string" } },
             skip: { type: "array", items: { type: "string" } },
@@ -196,7 +218,7 @@ export const MCP_TOOLS: Tool[] = [
                       actor: { type: "string", enum: ["agent", "human"] },
                       action: {
                         type: "string",
-                        enum: ["click", "fill", "select", "upload", "goto", "assert", "stop", "branch"],
+                        enum: ["click", "fill", "select", "upload", "goto", "stop", "branch", "checkpoint"],
                       },
                       target: { type: "string" },
                       role: { type: "string" },
@@ -209,13 +231,13 @@ export const MCP_TOOLS: Tool[] = [
                       next: { type: "string" },
                       reason: { type: "string" },
                       wait_ms: { type: "integer", minimum: 0, maximum: 10000 },
-                      checks: { type: "array", items: { type: "string" } },
+                      expect: { type: "array", items: { type: "string" }, description: "`checkpoint` conditions." },
+                      on_fail: { type: "string", enum: ["stop", "continue_work", "human", "warn"] },
                     },
                   },
                 ],
               },
             },
-            checks: { type: "array", items: { type: "string" } },
             output: {
               type: "object",
               properties: { fields: { type: "array", items: { type: "string" } }, table: { type: "boolean" } },
@@ -293,7 +315,7 @@ export const MCP_TOOLS: Tool[] = [
 
 export const SERVER_INSTRUCTIONS = [
   "wiz-browser runs browser tasks via Jev (DOM + Vision) using 4 tools: `browser_do`, `browser_verify`, `browser_playbook`, `browser_session`.",
-  "Control flow: pass `checks`, `assert`, `stop_if`, `phases`, or Playbook steps (`when`, `assert|stop|branch`, `next`) — never embed them as prose in `goal`.",
+  "Control flow: pass `checkpoints`, `stop_if`, `phases`, or Playbook steps (`when`, `checkpoint|stop|branch`, `next`) — never embed them as prose in `goal`.",
   'One-shot & close: pass `browser_do(close: true)` whenever a call completes the task. Otherwise close with `browser_session(action: "close", status: "done"|"stopped"|"failed"|"blocked"|"abandoned")`.',
   'Verify & diagnostics: `browser_verify` is PASS/FAIL/INCONCLUSIVE only (`visual:` is boolean-only, never for reading/listing). Check telemetry/downloads via predicates and `DoResult.downloads`; use `browser_session(action: "diagnostics")` only for raw local logs.',
   "Recovery: on `needs_value`/`stuck`/`needs_human`/`blocked`/`budget`, pass `values`/`note`/`human_done` to `browser_do`. On `stopped`, report or pass `resume_stop: true`. Never blindly retry `check_failed` mutations (`restart: true` required).",

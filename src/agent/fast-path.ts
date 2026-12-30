@@ -7,10 +7,12 @@
 import type { Recorder } from "../core/metrics.ts";
 import type { Action, FastPathResult, Page, StepFacts } from "../core/types.ts";
 import type { Attempt } from "./attempt.ts";
-import { finalizeDone, pauseForHumanGate } from "./attempt.ts";
+import { pauseForHumanGate } from "./attempt.ts";
+import { finishIfMet } from "./checkpoint.ts";
 import type { ExecuteChoice } from "./execute.ts";
 import { actionSig } from "./facts/diff.ts";
 import { pendingHumanStep } from "./human-gate.ts";
+import type { AgentOptions } from "./outcomes.ts";
 import { type Actor, type AgentResult, GOAL_REPORTED, NEEDS_HUMAN, READ_ONLY } from "./outcomes.ts";
 import type { AgentState } from "./state.ts";
 
@@ -27,6 +29,8 @@ export interface FastPathInput {
   separateJobs?: () => Promise<boolean>;
   /** Next uncompleted `actor === "human"` step, if any (blocks `explicit_stop` completion). */
   pendingHuman?: { index: number; what: string } | null;
+  /** Suppresses `explicit_stop` after final checkpoints already rejected it on this attempt. */
+  suppressExplicitStop?: boolean;
   refuse?: ((action: Action) => string | null) | null;
   recorder?: Recorder;
   attempt?: number;
@@ -56,7 +60,7 @@ export async function evaluateFastPath(input: FastPathInput): Promise<FastPathRe
 
   // 1. Explicit stop condition
   const stopMatch = /Stop when\s+(.+?)\s+is shown/i.exec(goal);
-  if (stopMatch && step > 1) {
+  if (stopMatch && step > 1 && !input.suppressExplicitStop) {
     const needle = stopMatch[1]
       .replace(/^the\s+/i, "")
       .trim()
@@ -171,6 +175,7 @@ export async function runFastPathIfReady(params: {
     by: string,
   ) => Promise<{ refusedResult?: AgentResult; page: Page; before: Page }>;
   onAttemptedChoice: (choice: ExecuteChoice) => void;
+  options: AgentOptions;
 }): Promise<{ done?: AgentResult; handled?: boolean; page?: Page; before?: Page }> {
   const { run, state, prevPage, facts, startUrl, step, separateJobs, refuse, reobserve, execStep, onAttemptedChoice } =
     params;
@@ -186,6 +191,7 @@ export async function runFastPathIfReady(params: {
     signInBlockedUrls: state.signInBlockedUrls,
     separateJobs,
     pendingHuman: pendingHuman ? { index: pendingHuman.index, what: pendingHuman.step.what } : null,
+    suppressExplicitStop: state.explicitStopRejected,
     refuse,
     recorder: run.recorder,
     attempt: run.number,
@@ -203,7 +209,13 @@ export async function runFastPathIfReady(params: {
   if (fp.rule === "playbook_human" && pendingHuman) {
     return { done: pauseForHumanGate(run, pendingHuman, "playbook_human_explicit_stop") };
   }
-  if (fp.outcome === GOAL_REPORTED) return { done: finalizeDone(run, state, fp.detail ?? null) };
+  if (fp.outcome === GOAL_REPORTED) {
+    const before = run.page;
+    const done = await finishIfMet(run, state, params.options, fp.detail ?? null);
+    if (done) return { done };
+    if (fp.rule === "explicit_stop") state.explicitStopRejected = true;
+    return run.page !== before ? { handled: true, page: run.page, before } : { handled: true };
+  }
   if (fp.outcome) return { done: run.finish(fp.outcome, fp.detail ?? null) };
   if (fp.reobserve) {
     if (fp.historyLabel) run.pushNote("recovery", "FAST_PATH", fp.historyLabel, fp.pageChanged ?? true);

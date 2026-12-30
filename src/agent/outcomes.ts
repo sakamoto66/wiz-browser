@@ -114,18 +114,6 @@ export interface AgentOptions {
   signal?: AbortSignal;
   /** Runtime auxiliary LLM / Vision model overrides (names from aux.json, or "off"). */
   aux?: AuxSelection;
-  /** Optional URL/DOM/visual/aux checks evaluated before accepting GOAL_REPORTED (completion gate). */
-  verifyChecks?: (
-    page: Page,
-    options?: {
-      checks?: string[];
-      sinceTs?: number;
-      stepId?: string;
-      stepIndex?: number;
-      phaseIndex?: number;
-      skipNonDeterministic?: boolean;
-    },
-  ) => Promise<{ ok: boolean; inconclusive?: boolean; failed: string[]; items?: CheckItemRecord[]; page?: Page }>;
   /** Evaluates a list of predicate strings with the unified evaluator (read-only). */
   evalChecks?: (
     page: Page,

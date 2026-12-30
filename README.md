@@ -14,7 +14,7 @@
 
 **wiz-browser** gives your coding agent (**Claude Code**, **Antigravity**, **OpenAI Codex CLI**, **OpenCode**, **Pi**, or any MCP client) an isolated browser through **5 MCP tools**.
 
-Your agent supplies the `goal`, starting `url` (or `playbook`), optional `values`, and optional `checks`. Inside `browser_do`, a **3-layer engine** runs immediately in **1 call**: deterministic pre-facts and `blur` verification (Layer 1), parallel Jev perception with 2-stage zone routing and on-demand Vision (Layer 2), and zero-Jev fast-path rules, list/section scanners and a deterministic arbiter (Layer 3). wiz-browser calls no LLM; control returns directly to your host agent whenever input or judgment is needed.
+Your agent supplies the `goal`, starting `url` (or `playbook`), optional `values`, and optional `checkpoints`. Inside `browser_do`, a **3-layer engine** runs immediately in **1 call**: deterministic pre-facts and `blur` verification (Layer 1), parallel Jev perception with 2-stage zone routing and on-demand Vision (Layer 2), and zero-Jev fast-path rules, list/section scanners and a deterministic arbiter (Layer 3). wiz-browser calls no LLM; control returns directly to your host agent whenever input or judgment is needed.
 
 > [!NOTE]
 > **Data sent externally:** The text, interactive elements, and (on visual fallback or `visual` Q&A/checks) viewport JPEG screenshots of operated pages are sent to **Jev (the TypeSafe API)**, including signed-in pages when using a saved `profile` or `auth`. See [Safety and privacy](#safety-and-privacy).
@@ -23,10 +23,10 @@ Your agent supplies the `goal`, starting `url` (or `playbook`), optional `values
 
 ## How it works
 
-1. Your agent calls `browser_do` with a `goal` and an address (plus optional `values`, `checks`, and `close: true`). wiz-browser opens the page, injects any matching approved playbook facts, and starts executing immediately in 1 call.
+1. Your agent calls `browser_do` with a `goal` and an address (plus optional `values`, `checkpoints`, and `close: true`). wiz-browser opens the page, injects any matching approved playbook facts, and starts executing immediately in 1 call.
 2. Layer 1/3 handle deterministic facts, `blur` verification, fast-paths, and full list/review/order scans with 0 Jev calls; Layer 2 uses parallel `score`/`noul` Jev perception (with 2-stage zone routing on large pages and Vision fallback on canvases/unlabeled controls).
 3. When input or replanning is needed (`needs_value` / `stuck` / `needs_human`), wiz-browser pauses and returns control to your host agent to supply `values`, a `note`, or `human_done` and resume.
-4. Your agent checks the result (or passes `checks` inline) and closes the session (or uses `close: true` for one-shot completion).
+4. Your agent checks the result (or passes `checkpoints` inline) and closes the session (or uses `close: true` for one-shot completion).
 
 ## Key features
 
@@ -41,7 +41,7 @@ Your agent supplies the `goal`, starting `url` (or `playbook`), optional `values
 
 | Tool | What it does |
 | --- | --- |
-| `browser_do` | Execute a browser goal immediately in 1 call (with automatic list-to-detail drilldown, page/table extract, Jev Vision, `values`, `checks`, and `close: true`) |
+| `browser_do` | Execute a browser goal immediately in 1 call (with automatic list-to-detail drilldown, page/table extract, Jev Vision, `values`, `checkpoints`, and `close: true`) |
 | `browser_verify` | Check a page (`text:`, `no-text:`, `field:`, `count:`, `visual:`, ...) or a playbook's regression checks |
 | `browser_inspect` | Tabs, console, network, downloads |
 | `browser_playbook` | Save, approve, and record playbooks; list site memory |
@@ -56,7 +56,7 @@ The CLI has two commands: `wiz-browser mcp` starts the server, and `wiz-browser 
 | [Usage guide](docs/guide/usage.md) | Delegate tasks, sign in, and fix common problems |
 | [Making sites easy to test automatically](docs/guide/site-testing.md) | Test your own site without stops, and handle `navigator.webdriver` |
 | [Moving from 1.0 to 2.0](docs/guide/migration-v2.md) | Update commands, browsers, and environment variables from 1.0 |
-| [Tools](docs/reference/tools.md) | Look up inputs, `checks`, and statuses |
+| [Tools](docs/reference/tools.md) | Look up inputs, `checkpoints`, and statuses |
 | [Playbooks](docs/reference/playbooks.md) | Write and share playbooks and site profiles |
 | [Browsers](docs/reference/browsers.md) | Add a browser, or use Windows Chrome from WSL |
 | [Configuration](docs/reference/configuration.md) | Look up files, sign-in, environment variables, and logs |

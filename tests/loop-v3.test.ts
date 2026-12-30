@@ -146,7 +146,7 @@ describe("blur-verify & intoView", () => {
 });
 
 describe("loop.ts integrated 4-layer flows", () => {
-  test("verifyChecks rejects premature completion and stops CHECK_FAILED after 2 rejections", async () => {
+  test("a continue_work checkpoint rejects premature completion and stops CHECK_FAILED after 2 rejections", async () => {
     const log = join(tmpPath(), "checks.jsonl");
     const recorder = new Recorder(log);
     const browser: Actor = {
@@ -167,12 +167,15 @@ describe("loop.ts integrated 4-layer flows", () => {
         confidence: 0.95,
       }),
     };
-    const res = await runAgent(browser, policy, { goal: "Finish", values: [] }, recorder, new Budget(), {
-      verifyChecks: async () => ({ ok: false, failed: ["text:Saved"] }),
-    });
+    const plan = {
+      goal: "Finish",
+      values: [],
+      checkpoints: [{ expect: ["text:Saved"], on_fail: "continue_work" as const }],
+    };
+    const res = await runAgent(browser, policy, plan, recorder, new Budget());
     recorder.close();
     expect(res.outcome).toBe(CHECK_FAILED);
-    expect(res.detail).toContain("verification checks failed");
+    expect(res.detail).toContain("checkpoint failed");
   });
 
   test("a field the plan holds no value for stops with NEEDS_VALUE", async () => {

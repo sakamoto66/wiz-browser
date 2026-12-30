@@ -5,6 +5,7 @@ import { ExpectationError, PlaybookError } from "../../core/errors.ts";
 import type { StopRule } from "../../core/types-v3.ts";
 
 type PlaybookFallback = "jev" | "none";
+const ON_FAIL = new Set(["stop", "continue_work", "human", "warn"]);
 interface ValidatableStep {
   id?: string;
   what?: string;
@@ -12,11 +13,12 @@ interface ValidatableStep {
   action?: string;
   target?: string;
   when?: string[];
-  checks?: string[];
+  expect?: string[];
   then_goto?: string;
   else_goto?: string;
   next?: string;
   wait_ms?: number;
+  on_fail?: string;
 }
 
 const RESERVED_TARGETS = new Set<string>(["$done", "$stop"]);
@@ -39,11 +41,11 @@ export function parseFallback(raw: unknown): PlaybookFallback | undefined {
 
 /** Statically validates predicates, step ids, DAG forward jumps, and action-specific required fields. */
 export function validatePlaybookRules(input: {
-  checks?: string[];
   stop_if?: StopRule[];
   steps?: ValidatableStep[];
   wait_ms?: number;
   fallback?: PlaybookFallback;
+  kind?: string;
 }): void {
   const wrap = (fn: () => void) => {
     try {
@@ -56,9 +58,6 @@ export function validatePlaybookRules(input: {
   if (input.wait_ms !== undefined) parseWaitMs(input.wait_ms);
   if (input.fallback !== undefined) parseFallback(input.fallback);
 
-  for (const c of input.checks ?? []) {
-    wrap(() => check.validateExpectation(c, { allowParams: true }));
-  }
   for (const rule of input.stop_if ?? []) {
     if (!rule.when?.length) throw new PlaybookError("stop_if rule requires a non-empty `when` array.");
     for (const w of rule.when) {
@@ -100,11 +99,19 @@ export function validatePlaybookRules(input: {
     for (const w of step.when ?? []) {
       wrap(() => check.validateExpectation(w, { allowParams: true }));
     }
-    for (const c of step.checks ?? []) {
+    for (const c of step.expect ?? []) {
       wrap(() => check.validateExpectation(c, { allowParams: true }));
     }
-    if (step.action === "assert" && !step.checks?.length) {
-      throw new PlaybookError(`Step #${i + 1} (action="assert") requires non-empty \`checks\`.`);
+    if (step.action === "checkpoint") {
+      if (!step.expect?.length) {
+        throw new PlaybookError(`Step #${i + 1} (action="checkpoint") requires non-empty \`expect\`.`);
+      }
+      if (step.on_fail && !ON_FAIL.has(step.on_fail)) {
+        throw new PlaybookError(`Step #${i + 1} on_fail must be one of ${[...ON_FAIL].join(", ")}.`);
+      }
+      if (step.on_fail === "continue_work" && input.kind === "e2e") {
+        throw new PlaybookError(`Step #${i + 1}: an e2e playbook cannot use on_fail="continue_work".`);
+      }
     }
     if (step.action === "branch") {
       if (!step.when?.length) {
@@ -117,5 +124,23 @@ export function validatePlaybookRules(input: {
     validateJump(i, "then_goto", step.then_goto);
     validateJump(i, "else_goto", step.else_goto);
     validateJump(i, "next", step.next);
+  }
+}
+
+/** An approved playbook says what must hold at the end, or, for a `workflow`, why it cannot. */
+export function requireFinalCheckpoint(pb: {
+  id: string;
+  kind?: string;
+  step_specs: { action?: string }[];
+  no_checkpoint_reason?: string;
+}): void {
+  if (pb.step_specs.at(-1)?.action === "checkpoint") return;
+  const add = 'end `steps` with an `action = "checkpoint"` step that has `expect`';
+  if (pb.kind === "e2e")
+    throw new PlaybookError(`Cannot approve e2e playbook "${pb.id}" without a final check: ${add}.`);
+  if (!pb.no_checkpoint_reason) {
+    throw new PlaybookError(
+      `Cannot approve "${pb.id}" without a final check: ${add}, or say in \`no_checkpoint_reason\` why completion cannot be checked.`,
+    );
   }
 }

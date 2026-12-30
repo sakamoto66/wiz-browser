@@ -151,7 +151,7 @@ Each session writes one JSONL file, `~/.wiz-browser/runs/<stamp>-<hex>/<name>.js
 | Event `type` | Contents |
 | --- | --- |
 | `run_start` | Goal, masked start URL, task, playbook, safety mode |
-| `host_input` / `host_reply` | What the host sent with each `browser_do` call (`playbook`, value/parameter/file labels, `checks`, `note`, `human_done`, `restart`) and how the call ended (`outcome`, `detail`, `actions`). A value of 2 or more characters found in those texts is written as `{label}` |
+| `host_input` / `host_reply` | What the host sent with each `browser_do` call (`playbook`, value/parameter/file labels, `checkpoints`, `note`, `human_done`, `restart`) and how the call ended (`outcome`, `detail`, `actions`). A value of 2 or more characters found in those texts is written as `{label}` |
 | `page` | Region outline at start and after page changes (counts only, no text) |
 | `call` | Tokens and latency per Jev call (`provider`: `"typesafe"`) |
 | `step` / `step_result` | Executed action, region, typed value label & `text_chars` (never value text), `decided_by`, confidence, `page_changed` |

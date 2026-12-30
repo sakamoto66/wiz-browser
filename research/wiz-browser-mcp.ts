@@ -18,15 +18,15 @@ function sessionIdArg(args: Record<string, unknown>): string {
 /**
  * Tools withheld from a research MCP run: the host must not re-verify outside `browser_do` (`browser_verify`).
  * `browser_playbook` is restricted to read-only `list`/`get` in `createResearchMcpHooks`, and `browser_session` to
- * `close`/`list`. Jev acts through `browser_do`; the host sets the goal, supplies values/checks, reads only for
+ * `close`/`list`. Jev acts through `browser_do`; the host sets the goal, supplies values/checkpoints, reads only for
  * evidence or final judgment, and closes the session.
  */
 export const RESEARCH_DISABLED_TOOLS: ReadonlySet<string> = new Set(["browser_verify"]);
 
 export const RESEARCH_RESTRICTED_INSTRUCTIONS = [
-  "wiz-browser delegates browser actions to Jev (DOM + Vision fallback); you set the goal, supply values/checks, and judge the results, saving tokens. Jev is the only actor that operates the page.",
-  "Workflow: browser_do runs immediately in 1 call (pass `url`, `goal`, optional `playbook`/`params`, optional `values` for every field the goal sets, optional `checks` (gate), `assert` (strict, no retry), `stop_if` (deterministic guard), `phases` (multi-stage), `wait_ms`, and `close: true` for one-shot; automatic list-to-detail drilldown, page/table extract, and Jev Vision are built into `browser_do`); `browser_playbook` only to `list` or `get` approved playbooks; `browser_session` only to `close` or `list`.",
-  'Recovery & close: when browser_do stops (`needs_value`, `stuck`, `needs_human`, `blocked`, `budget`), do not operate the page yourself: supply `values`, `checks`, `note`, `human_done`, or `restart` and call `browser_do` again. On `stopped`, report or pass `resume_stop: true`. Never blindly retry `check_failed` mutations (`restart: true` required). Before closing `done`, confirm the goal\'s stopping state appears in the last `browser_do` result (including `drilldown`/`page_extract` files if returned; if a later step moved away from it, call `browser_do` with `note` to return to that state first). Finish independent parts before closing `blocked`. Without `close: true`, always call `browser_session(action: "close", status: "done"|"stopped"|"failed"|"blocked"|"abandoned")` before ending.',
+  "wiz-browser delegates browser actions to Jev (DOM + Vision fallback); you set the goal, supply values/checkpoints, and judge the results, saving tokens. Jev is the only actor that operates the page.",
+  "Workflow: browser_do runs immediately in 1 call (pass `url`, `goal`, optional `playbook`/`params`, optional `values` for every field the goal sets, optional `checkpoints` (verify, and what to do if unmet), `stop_if` (deterministic guard), `phases` (multi-stage), `wait_ms`, and `close: true` for one-shot; automatic list-to-detail drilldown, page/table extract, and Jev Vision are built into `browser_do`); `browser_playbook` only to `list` or `get` approved playbooks; `browser_session` only to `close` or `list`.",
+  'Recovery & close: when browser_do stops (`needs_value`, `stuck`, `needs_human`, `blocked`, `budget`), do not operate the page yourself: supply `values`, `checkpoints`, `note`, `human_done`, or `restart` and call `browser_do` again. On `stopped`, report or pass `resume_stop: true`. Never blindly retry `check_failed` mutations (`restart: true` required). Before closing `done`, confirm the goal\'s stopping state appears in the last `browser_do` result (including `drilldown`/`page_extract` files if returned; if a later step moved away from it, call `browser_do` with `note` to return to that state first). Finish independent parts before closing `blocked`. Without `close: true`, always call `browser_session(action: "close", status: "done"|"stopped"|"failed"|"blocked"|"abandoned")` before ending.',
   "Safety:",
   "1. Confirm real-service mutations (booking, buying, sending, deleting) with the user.",
   "2. Never handle passwords/2FA/cards: use `headed: true` on `needs_human`.",

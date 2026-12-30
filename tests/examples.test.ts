@@ -48,5 +48,5 @@ test("repository .wiz-browser/playbooks/ contains the sites and playbooks", () =
 
   const reservePb = loadPlaybook("hotel-site/reserve", ROOT);
   expect(reservePb?.status).toBe("approved");
-  expect(reservePb?.checks).toEqual(["text:予約を完了しました"]);
+  expect(reservePb?.step_specs.at(-1)).toMatchObject({ action: "checkpoint", expect: ["text:予約を完了しました"] });
 });

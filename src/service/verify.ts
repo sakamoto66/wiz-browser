@@ -6,6 +6,7 @@
 import { validateAuxSelection } from "../agent/aux-config.ts";
 import * as check from "../check/index.ts";
 import { CHECK_FAIL, CHECK_INCONCLUSIVE, CliExit, OK } from "../commands/context.ts";
+import { splitFinalCheckpoints } from "../storage/playbook/steps.ts";
 import { fillParams, loadCheckRecord, type Playbook, saveCheckRecord } from "../storage/playbook.ts";
 import * as session from "../storage/session.ts";
 import { evaluateUnifiedChecks } from "./eval-checks.ts";
@@ -75,7 +76,7 @@ export async function executeVerify(input: VerifyInput): Promise<VerifyResult> {
   validateAuxSelection({ aux: input.aux, auxVision: input.aux_vision });
   const state = requireActiveSession(input.session);
   const sid = session.id();
-  const rawChecks: string[] = [...(input.checks ?? [])];
+  const rawChecks: string[] = [...(input.expect ?? [])];
   const pb = input.playbook
     ? loadCheckedPlaybook(input.playbook, {
         allowDraft: input.allow_draft,
@@ -85,9 +86,12 @@ export async function executeVerify(input: VerifyInput): Promise<VerifyResult> {
     : null;
   if (pb) {
     const params = input.params ?? {};
-    for (const c of pb.checks) rawChecks.push(fillParams(c, params));
+    for (const step of splitFinalCheckpoints(pb.step_specs).finals) {
+      for (const c of step.expect ?? []) rawChecks.push(fillParams(c, params));
+    }
   }
-  if (!rawChecks.length) throw new CliExit("No checks provided. Pass `checks` or a `playbook` with `checks`.");
+  if (!rawChecks.length)
+    throw new CliExit("No conditions provided. Pass `expect` or a `playbook` with a final checkpoint.");
   const parsedChecks: check.Expectation[] = [];
   for (const raw of rawChecks) {
     try {

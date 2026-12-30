@@ -130,7 +130,6 @@ test("executeDo validates conflicting flags, draft playbooks, and attempt limits
       facts: [],
       params: {},
       steps: [],
-      checks: [],
     },
     "user",
   );
@@ -196,10 +195,10 @@ test("executeRead, executeVerify, executeInspect, executePlaybook, and executeSe
   await expect(executeRead({ session: "misc", mode: "visual", question: "Red?" })).rejects.toThrow("JPEG");
 
   // Verify errors & inconclusive visual check without JPEG engine
-  await expect(executeVerify({ session: "misc" })).rejects.toThrow("No checks provided");
+  await expect(executeVerify({ session: "misc" })).rejects.toThrow("No conditions provided");
   await expect(executeVerify({ session: "misc", playbook: "nope" })).rejects.toThrow("Playbook not found");
-  await expect(executeVerify({ session: "misc", checks: ["visual:"] })).rejects.toThrow("Empty visual check");
-  const inc = await executeVerify({ session: "misc", checks: ["visual:Something"] });
+  await expect(executeVerify({ session: "misc", expect: ["visual:"] })).rejects.toThrow("Empty visual check");
+  const inc = await executeVerify({ session: "misc", expect: ["visual:Something"] });
   expect(inc.overall).toBe("NOT CONFIRMED");
   expect(inc.exit_code).toBe(CHECK_INCONCLUSIVE);
 
@@ -877,10 +876,40 @@ test("a new session with a goal executes immediately in 1 call and verifies inli
     session: "one-call-checks",
     url: "https://demo.test/form",
     goal: "Save the form",
-    checks: ["text:Saved"],
+    checkpoints: [{ expect: ["text:Saved"] }],
   });
   expect(res.status).toBe("done");
   expect(session.load("one-call-checks")?.checks_passed).toBe(true);
+});
+
+test("browser_do logs its final checkpoints without the typed values", async () => {
+  deps.startChrome = async () => ({ pid: 99994, port: 44443, engine: "chrome" }) as never;
+  mockAttach({
+    observe: async () => ({
+      url: "https://demo.test/form",
+      title: "Form",
+      text: "Saved alice@secret.example",
+      w: 1280,
+      h: 720,
+      actions: [],
+    }),
+    fresh: async () => true,
+  });
+
+  const res = await executeDo({
+    session: "masked-finals",
+    url: "https://demo.test/form",
+    goal: "Check the saved address",
+    values: { email: "alice@secret.example" },
+    checkpoints: [{ expect: ["text:alice@secret.example"], reason: "alice@secret.example is missing" }],
+  });
+  expect(res.status).toBe("done");
+  const logged = readFileSync(session.load("masked-finals")?.log ?? "", "utf8")
+    .split("\n")
+    .filter((line) => /"type":"(checkpoints|verify|host_input)"/.test(line));
+  expect(logged).toHaveLength(3);
+  expect(logged.join("\n")).not.toContain("alice@secret.example");
+  expect(logged.join("\n")).toContain("text:{email}");
 });
 
 test("a repeat browser_do on an unchanged page returns a delta instead of resending text", async () => {
@@ -932,7 +961,7 @@ test("a repeat browser_do on an unchanged page returns a delta instead of resend
     session: "delta-return",
     url: "https://demo.test/form",
     goal: "Save the form",
-    checks: ["text:Saved"],
+    checkpoints: [{ expect: ["text:Saved"] }],
   });
   expect(first.status).toBe("done");
   expect(first.text).toContain("Saved");
@@ -966,7 +995,6 @@ test("executeDo enforces explicit allowed_domains only, safely skips unmet-param
       facts: [],
       params: {},
       steps: [],
-      checks: [],
     },
     "project",
     cwd,
@@ -988,7 +1016,6 @@ test("executeDo enforces explicit allowed_domains only, safely skips unmet-param
       facts: [],
       params: {},
       steps: [],
-      checks: [],
     },
     "project",
     cwd,
@@ -1024,7 +1051,6 @@ test("executeDo enforces explicit allowed_domains only, safely skips unmet-param
       focus: ["main"],
       params: { term: "Search term" },
       steps: ["Fill {term}"],
-      checks: [],
     },
     "project",
     cwd,
@@ -1041,7 +1067,7 @@ test("executeDo enforces explicit allowed_domains only, safely skips unmet-param
   const autoRes = await executeDo({
     url: "local.html",
     goal: "Search books",
-    checks: ["text:Local"],
+    checkpoints: [{ expect: ["text:Local"] }],
   });
   expect(autoRes.status).toBe("done");
   expect(autoRes.matched_site).toBe("local");
@@ -1062,7 +1088,6 @@ test("executeDo enforces explicit allowed_domains only, safely skips unmet-param
       facts: [],
       params: {},
       steps: [],
-      checks: [],
     },
     "project",
     cwd,
@@ -1453,7 +1478,6 @@ test("an approved playbook injects steps and facts immediately on the first call
       facts: ["Terms first"],
       params: {},
       steps: ["Open the terms", "[person] Sign the terms"],
-      checks: [],
     },
     "user",
   );
@@ -1621,13 +1645,13 @@ test("executeVerify passes policy and recorder for negated model checks (not:vis
   };
 
   // not:visual: receives policy -> NOT_MET becomes PASS, MET becomes FAIL.
-  const visPass = await executeVerify({ session: "neg-verify", checks: ["not:visual:error banner"] });
+  const visPass = await executeVerify({ session: "neg-verify", expect: ["not:visual:error banner"] });
   expect(policyCreated).toBe(1);
   expect(visPass.overall).toBe("ACCEPT");
   expect(visPass.exit_code).toBe(OK);
   expect(visPass.items[0]).toMatchObject({ check: "not:visual:error banner", verdict: "PASS" });
 
-  const visFail = await executeVerify({ session: "neg-verify", checks: ["not:visual:loading spinner"] });
+  const visFail = await executeVerify({ session: "neg-verify", expect: ["not:visual:loading spinner"] });
   expect(policyCreated).toBe(2);
   expect(visFail.overall).toBe("REJECT");
   expect(visFail.items[0]).toMatchObject({ check: "not:visual:loading spinner", verdict: "FAIL" });
@@ -1635,7 +1659,7 @@ test("executeVerify passes policy and recorder for negated model checks (not:vis
   // not:aux: and not:aux-visual: also trigger policy/recorder creation (not missing-recorder error).
   const auxInc = await executeVerify({
     session: "neg-verify",
-    checks: ["not:aux:has typo", "not:aux-visual:broken chart"],
+    expect: ["not:aux:has typo", "not:aux-visual:broken chart"],
   });
   expect(policyCreated).toBe(3);
   expect(auxInc.overall).toBe("NOT CONFIRMED");

@@ -174,10 +174,28 @@ describe("auto-drilldown guards (Fix #1 & Fix #3)", () => {
 
     const run = makeAttempt(listPage, { goal: "Compare rack capacities", values: [] }, browser, policy);
     const out = await runJevAutoDrilldown(run, new AgentState(), 1, null, null);
-    expect(out?.done.outcome).toBe(GOAL_REPORTED);
-    expect(out?.done.drilldown?.visited).toBe(2);
+    expect(out && "done" in out).toBe(true);
+    if (out && "done" in out) {
+      expect(out.done.outcome).toBe(GOAL_REPORTED);
+      expect(out.done.drilldown?.visited).toBe(2);
+    }
     expect(visited).toContain("http://shop.test/p/1");
     expect(visited).toContain("http://shop.test/p/2");
+
+    const unmetRun = makeAttempt(
+      listPage,
+      {
+        goal: "Compare rack capacities",
+        values: [],
+        checkpoints: [{ expect: ["text:Not Yet"], on_fail: "continue_work" }],
+      },
+      browser,
+      policy,
+    );
+    const unmetState = new AgentState();
+    const retryOut = await runJevAutoDrilldown(unmetRun, unmetState, 1, null, null);
+    expect(retryOut).toEqual({ reobserve: true });
+    expect(unmetState.verifyRejections).toBe(1);
   });
 });
 
@@ -457,8 +475,8 @@ describe("aux-drilldown, aux-visual, and do-extract (opt-in Aux LLM)", () => {
     const stuckOut = await runAuxVisualStuck(run, new AgentState(), visCtx, {
       fetchFn: stubFetch([JSON.stringify({ action: "answer", answer: "380", hint: "Q3 is 380" })]),
     });
-    expect(stuckOut.done?.outcome).toBe(GOAL_REPORTED);
-    expect(stuckOut.done?.extracted).toContain("380");
+    // A visual answer is a claim: the done gate finishes the run.
+    expect(stuckOut.candidateDone?.extra?.extracted).toContain("380");
   });
 
   test("do-extract saves page_extract + drilldown TSV and runs optional aux_extract", async () => {

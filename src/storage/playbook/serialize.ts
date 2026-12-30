@@ -17,7 +17,7 @@ function pushTomlArray(lines: string[], key: string, values: string[], leadingBl
 
 /**
  * Serializes a Playbook into clean, human-editable, Git-diffable TOML.
- * Top-level keys (`fallback`, `wait_ms`, `checks`, etc.) are always emitted BEFORE tables
+ * Top-level keys (`fallback`, `wait_ms`, etc.) are always emitted BEFORE tables
  * (`[params]`, `[[stop_if]]`, `[[steps]]`, `[output]`).
  */
 export function serializePlaybook(spec: PlaybookSpec): string {
@@ -35,6 +35,7 @@ export function serializePlaybook(spec: PlaybookSpec): string {
   if (spec.mode !== "normal") lines.push(`mode = ${tomlString(spec.mode)}`);
   if (spec.fallback) lines.push(`fallback = ${tomlString(spec.fallback)}`);
   if (spec.wait_ms !== undefined) lines.push(`wait_ms = ${spec.wait_ms}`);
+  if (spec.no_checkpoint_reason) lines.push(`no_checkpoint_reason = ${tomlString(spec.no_checkpoint_reason)}`);
   if (spec.viewport) lines.push(`viewport = ${tomlString(spec.viewport)}`);
   if (spec.focus?.length) lines.push(`focus = [${spec.focus.map(tomlString).join(", ")}]`);
   if (spec.skip?.length) lines.push(`skip = [${spec.skip.map(tomlString).join(", ")}]`);
@@ -42,7 +43,6 @@ export function serializePlaybook(spec: PlaybookSpec): string {
   const stepSpecs = spec.step_specs?.length ? spec.step_specs : parseSteps(spec.steps);
   const structuredSteps = stepSpecs.some(isStructuredStep);
   if (!structuredSteps) serializeSteps(lines, stepSpecs);
-  pushTomlArray(lines, "checks", spec.checks, true);
   const paramKeys = Object.keys(spec.params);
   if (paramKeys.length) {
     lines.push("", "[params]");

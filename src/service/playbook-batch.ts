@@ -122,6 +122,7 @@ export async function handleRunBatch(input: PlaybookInput): Promise<PlaybookResu
           ...(res.verified !== undefined ? { verified: res.verified } : {}),
           ...(res.regression ? { regression: res.regression } : {}),
           ...(res.output ? { output: res.output } : {}),
+          ...(res.unconfirmed ? { unconfirmed: res.unconfirmed } : {}),
         });
       } else {
         if (res.status === "uncertain") uncertain += 1;

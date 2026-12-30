@@ -1,6 +1,6 @@
 /** Distills an executed session history into a secret-redacted draft Playbook spec. */
 
-import type { HistoryEntry, StopRule } from "../../core/types.ts";
+import type { Checkpoint, HistoryEntry, StopRule } from "../../core/types.ts";
 import { type PlaybookMode, type PlaybookSpec, validatePlaybookId } from "./format.ts";
 import { inferStructuredSteps, type PlaybookStep, stepToSummary } from "./steps.ts";
 
@@ -49,21 +49,12 @@ export function buildDraftSpec(
     startUrl: string;
     mode?: PlaybookMode;
     facts?: string[];
-    checks?: string[];
     stop_if?: StopRule[];
   },
   body: { params: Record<string, string>; steps: string[]; step_specs?: PlaybookStep[] },
 ): PlaybookSpec {
   const { cleanUrl, domains } = stripUrlSecrets(source.startUrl);
-  const stepSpecs = body.step_specs ?? inferStructuredSteps(body.steps);
-  let checkStepCounter = 0;
-  const withIds = stepSpecs.map((s) => {
-    if (s.checks?.length && !s.id) {
-      checkStepCounter += 1;
-      return { ...s, id: `check_${checkStepCounter}` };
-    }
-    return s;
-  });
+  const specs = body.step_specs ?? inferStructuredSteps(body.steps);
   return {
     id,
     title: source.title?.trim() || id,
@@ -74,30 +65,47 @@ export function buildDraftSpec(
     mode: source.mode ?? "normal",
     facts: source.facts ?? [],
     params: body.params,
-    steps: withIds.map(stepToSummary),
-    step_specs: withIds,
-    checks: source.checks ?? [],
+    steps: specs.map(stepToSummary),
+    step_specs: specs,
     stop_if: source.stop_if ?? [],
   };
 }
 
-function attachChecksToStep(stepSpecs: PlaybookStep[], rawChecks: string[]): void {
-  if (!rawChecks.length) return;
-  const last = stepSpecs[stepSpecs.length - 1];
-  if (last && last.action !== "assert" && last.actor !== "human") {
-    last.checks = [...new Set([...(last.checks ?? []), ...rawChecks])];
-    return;
-  }
-  stepSpecs.push({
-    what: `Assert ${rawChecks.join(", ")}`,
+/** Final checkpoints become checkpoint steps after the last action, keeping `on_fail` and `reason`. */
+function checkpointSteps(checkpoints: Checkpoint[]): PlaybookStep[] {
+  return checkpoints.map(({ expect, on_fail, reason }) => ({
+    what: `Checkpoint ${expect.join(", ")}`,
     actor: "agent",
-    action: "assert",
-    checks: [...new Set(rawChecks)],
-  });
+    action: "checkpoint",
+    expect: [...expect],
+    on_fail,
+    ...(reason ? { reason } : {}),
+  }));
 }
 
-function parseStepChecks(entry: HistoryEntry): string[] {
-  return Array.isArray(entry.checks) ? entry.checks.map((c) => String(c).trim()).filter(Boolean) : [];
+/**
+ * Masked checkpoint conditions name their value as `{label}`. Renames each to the key the fill steps use and declares
+ * it as a param.
+ */
+function declareMaskedParams(specs: PlaybookStep[], params: Record<string, string>, valueLabels: string[]): void {
+  // A label with no ASCII letters or digits has no slug, and `fillParams` cannot substitute the label itself.
+  const keys = new Map(valueLabels.map((label, n) => [label, slugParamKey(label) || `checked_${n + 1}`]));
+  const rename = (text: string): string => {
+    let out = text;
+    for (const [label, key] of keys) {
+      if (!out.includes(`{${label}}`)) continue;
+      out = out.replaceAll(`{${label}}`, `{${key}}`);
+      params[key] ??= `Value for ${label}`;
+    }
+    for (const [, key] of out.matchAll(/\{([A-Za-z_][A-Za-z0-9_-]*)\}/g)) params[key] ??= `Value for ${key}`;
+    return out;
+  };
+  for (const spec of specs) {
+    if (spec.action !== "checkpoint") continue;
+    spec.expect = spec.expect?.map(rename);
+    if (spec.reason) spec.reason = rename(spec.reason);
+    spec.what = rename(spec.what);
+  }
 }
 
 /** Distills a session's executed history into a safe, secret-redacted draft playbook. */
@@ -108,7 +116,7 @@ export function distillFromHistory(options: {
   history: HistoryEntry[];
   valueLabels?: string[];
   facts?: string[];
-  checks?: string[];
+  checkpoints?: Checkpoint[];
   stop_if?: StopRule[];
   mode?: PlaybookMode;
 }): PlaybookSpec {
@@ -126,9 +134,9 @@ export function distillFromHistory(options: {
   for (const entry of options.history) {
     if (maxAttempt !== null && typeof entry.attempt === "number" && entry.attempt !== maxAttempt) continue;
     const kind = String(entry.kind ?? "");
-    if (kind === "verify" || kind === "assert") {
-      const checks = parseStepChecks(entry);
-      if (checks.length) attachChecksToStep(stepSpecs, checks);
+    if (kind === "checkpoint") {
+      const expect = entry.expect?.map((c: unknown) => String(c).trim()).filter(Boolean) ?? [];
+      if (expect.length) stepSpecs.push(...checkpointSteps([{ expect, on_fail: "stop" }]));
       continue;
     }
     if (kind === "stop_if" || !kind || SKIP_KINDS.has(kind)) continue;
@@ -179,13 +187,14 @@ export function distillFromHistory(options: {
       stepSpecs.push({ what: line, actor: "agent" });
     }
   }
+  for (const step of checkpointSteps(options.checkpoints ?? [])) {
+    steps.push(step.what);
+    stepSpecs.push(step);
+  }
   for (const label of options.valueLabels ?? []) {
     const key = slugParamKey(label);
     if (key && !(key in params)) params[key] = `Value for ${label}`;
   }
-  return buildDraftSpec(
-    id,
-    { ...options, checks: [...new Set(options.checks ?? [])] },
-    { params, steps, step_specs: stepSpecs },
-  );
+  declareMaskedParams(stepSpecs, params, options.valueLabels ?? []);
+  return buildDraftSpec(id, options, { params, steps, step_specs: stepSpecs });
 }

@@ -7,12 +7,20 @@ import type * as agent from "../agent/index.ts";
 import { resolveGotoUrl } from "../agent/playbook-step-helpers.ts";
 import * as check from "../check/index.ts";
 import { CliExit } from "../commands/context.ts";
-import type { Action, Page, PlanStep } from "../core/types.ts";
+import type { Action, Checkpoint, OnFail, Page, PlanStep } from "../core/types.ts";
 import { engineFor } from "../engines/index.ts";
 import * as extract from "../extract/index.ts";
+import { splitFinalCheckpoints } from "../storage/playbook/steps.ts";
 import { fillParams, type Playbook, type PlaybookOutput } from "../storage/playbook.ts";
 import type * as session from "../storage/session.ts";
-import type { CheckItemResult, DoInput, DoPlaybookStats, DoResult, DoTrialDiagnostics } from "./types.ts";
+import type {
+  CheckItemResult,
+  CheckpointInput,
+  DoInput,
+  DoPlaybookStats,
+  DoResult,
+  DoTrialDiagnostics,
+} from "./types.ts";
 import { validateUploadPath } from "./upload-path.ts";
 import { applyRegression } from "./verify.ts";
 
@@ -53,6 +61,28 @@ export function validateChecks(checks: string[], options?: { forbidModel?: boole
   });
 }
 
+/** Validates checkpoints. Unless told otherwise, Jev may work on towards an unmet final one of `browser_do`. */
+export function validateCheckpoints(raw: CheckpointInput[], fallback: OnFail = "continue_work"): Checkpoint[] {
+  return raw.map((checkpoint, i) => {
+    if (!checkpoint.expect?.length) throw new CliExit(`Checkpoint #${i + 1} requires a non-empty \`expect\`.`);
+    const on_fail = checkpoint.on_fail ?? fallback;
+    if (!["stop", "continue_work", "human", "warn"].includes(on_fail)) {
+      throw new CliExit(`Checkpoint #${i + 1}: on_fail must be stop, continue_work, human, or warn.`);
+    }
+    const reason = checkpoint.reason?.trim();
+    return { expect: validateChecks(checkpoint.expect), on_fail, ...(reason ? { reason } : {}) };
+  });
+}
+
+/** The checkpoints whose every condition last evaluated to PASS. */
+export function passedCheckpoints(
+  checkpoints: Checkpoint[],
+  items: { check: string; verdict: string }[] = [],
+): Checkpoint[] {
+  const last = new Map(items.map((item) => [item.check, item.verdict]));
+  return checkpoints.filter((point) => point.expect.every((c) => last.get(c) === "PASS"));
+}
+
 /** Expands `{param}` placeholders across structured Playbook steps and validates upload/goto targets. */
 export function expandPlaybookSteps(pb: Playbook, params: Record<string, string>): PlanStep[] | undefined {
   if (!pb.step_specs.length) return undefined;
@@ -71,7 +101,7 @@ export function expandPlaybookSteps(pb: Playbook, params: Record<string, string>
       ...(value !== undefined ? { value } : {}),
       ...(s.reason ? { reason: fillParams(s.reason, params).trim() } : {}),
       ...(s.when?.length ? { when: s.when.map((w) => fillParams(w, params)) } : {}),
-      ...(s.checks?.length ? { checks: s.checks.map((c) => fillParams(c, params)) } : {}),
+      ...(s.expect?.length ? { expect: s.expect.map((c) => fillParams(c, params)) } : {}),
     };
   });
 }
@@ -159,6 +189,15 @@ export function computeVerified(items: CheckItemResult[]): boolean | null {
   return true;
 }
 
+/**
+ * True when a checkpoint step after the last action was judged. `when`, a jump, or a finish outside the steps can
+ * pass it by.
+ */
+export function judgedFinalStep(steps: { action?: string }[], checkItems?: CheckItemResult[]): boolean {
+  const first = splitFinalCheckpoints(steps).steps.length;
+  return Boolean(checkItems?.some((i) => i.step_index !== undefined && i.step_index >= first));
+}
+
 /** Computes Playbook execution stats and applies Compact Receipt + E2E regression tracking to `DoResult`. */
 export function applyPlaybookReceipt(params: {
   result: DoResult;
@@ -173,11 +212,11 @@ export function applyPlaybookReceipt(params: {
 
   const traces = agentResult.step_traces ?? [];
   const stats: DoPlaybookStats = {
-    steps_total: playbook.step_specs.length,
+    steps_total: splitFinalCheckpoints(playbook.step_specs).steps.length,
     fast_path_steps: traces.filter((t) => t.mode === "fast_path").length,
     jev_fallback_steps: traces.filter((t) => t.mode === "jev_fallback").length,
     human_steps: traces.filter((t) => t.mode === "human").length,
-    assert_steps: traces.filter((t) => t.mode === "assert").length,
+    checkpoint_steps: traces.filter((t) => t.mode === "checkpoint").length,
     branch_steps: traces.filter((t) => t.mode === "branch").length,
     skipped_steps: traces.filter((t) => t.mode === "skipped").length,
     jev_calls: agentResult.decisions,
@@ -189,7 +228,7 @@ export function applyPlaybookReceipt(params: {
   if (checkItems?.length) {
     result.checks = checkItems;
     result.verified = computeVerified(checkItems);
-    if (playbook.kind === "e2e" || playbook.checks.length > 0) {
+    if (playbook.kind === "e2e" || splitFinalCheckpoints(playbook.step_specs).finals.length > 0) {
       result.regression = applyRegression(playbook, checkItems);
     }
   }
@@ -200,10 +239,17 @@ export function applyPlaybookReceipt(params: {
 
   const checksOk = !checkItems?.length || checkItems.every((i) => i.verdict === "PASS");
   if (result.status === "done" && checksOk) {
+    if (!state.plan?.checkpoints?.length && !judgedFinalStep(playbook.step_specs, checkItems)) {
+      const why = playbook.no_checkpoint_reason ? `: ${playbook.no_checkpoint_reason}` : "";
+      result.unconfirmed = `Completion was not checked (no final checkpoint)${why}`;
+    }
     const extractedOutput = extractPlaybookOutput(state.page, playbook.output);
     if (extractedOutput) result.output = extractedOutput;
-    // Compact Receipt: omit bulky full-page text on clean Playbook completion.
-    delete result.text;
-    delete result.elements;
+    // Compact Receipt: omit bulky full-page text on clean Playbook completion. When nothing checked the completion,
+    // the page stays: the host has to judge it.
+    if (!result.unconfirmed) {
+      delete result.text;
+      delete result.elements;
+    }
   }
 }

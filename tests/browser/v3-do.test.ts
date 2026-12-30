@@ -87,7 +87,7 @@ test("1-call browser_do executes with host values, verifies checks, and closes s
         url: baseUrl,
         goal: "Apply the coupon SAVE8",
         values: { Coupon: "SAVE8" },
-        checks: ["text:Total $42.00"],
+        checkpoints: [{ expect: ["text:Total $42.00"] }],
         close: true,
       },
     });

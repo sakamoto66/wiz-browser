@@ -3,7 +3,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { PlaybookError } from "../../core/errors.ts";
-import type { HistoryEntry, StopRule } from "../../core/types.ts";
+import type { Checkpoint, HistoryEntry, StopRule } from "../../core/types.ts";
 import { buildDraftSpec, cleanLabel, distillFromHistory, slugParamKey, stripUrlSecrets } from "./distill-history.ts";
 import { type PlaybookMode, type PlaybookSpec, validatePlaybookId } from "./format.ts";
 
@@ -55,7 +55,7 @@ function parseLogEvents(logPath: string): LogEvent[] {
 function distillRecordEvents(
   id: string,
   events: LogEvent[],
-  options: { title?: string; facts?: string[]; checks?: string[]; mode?: PlaybookMode },
+  options: { title?: string; facts?: string[]; mode?: PlaybookMode },
 ): { spec: PlaybookSpec; summary: DistillSummary } {
   const recordStart = events.find((e) => e.type === "record_start");
   const firstWithUrl = events.find((e) => typeof e.url === "string" && e.url.trim());
@@ -155,7 +155,7 @@ function distillRecordEvents(
 function distillRunEvents(
   id: string,
   events: LogEvent[],
-  options: { title?: string; facts?: string[]; checks?: string[]; mode?: PlaybookMode },
+  options: { title?: string; facts?: string[]; mode?: PlaybookMode },
 ): { spec: PlaybookSpec; summary: DistillSummary } {
   const runStart = events.find((e) => e.type === "run_start");
   const runEnd = [...events].reverse().find((e) => e.type === "run_end");
@@ -174,12 +174,16 @@ function distillRunEvents(
   const regionsUsed: string[] = [];
   const pagesVisited: string[] = [];
   const warnings: string[] = [];
-  const derivedChecks: string[] = [...(options.checks ?? [])];
   const derivedStopIf: StopRule[] = [];
+  // The last call's final checkpoints that held. Their conditions are also in its `verify` event.
+  let checkpoints: Checkpoint[] = [];
 
   for (const ev of events) {
     if ((ev.type === "page" || ev.type === "step") && typeof ev.url === "string") {
       pushUnique(pagesVisited, stripUrlSecrets(ev.url).cleanUrl);
+    }
+    if (ev.type === "checkpoints" && Array.isArray(ev.passed)) {
+      checkpoints = ev.passed as Checkpoint[];
     }
     if (ev.type === "step") {
       pushUnique(regionsUsed, ev.region, (r) => r.includes("<redacted>"));
@@ -198,13 +202,8 @@ function distillRunEvents(
               ? (stepResults.get(ev.step) ?? null)
               : null,
       });
-    } else if ((ev.type === "verify" || ev.type === "assert") && Array.isArray(ev.checks) && ev.checks.length) {
-      const list = ev.checks.map((c: unknown) => String(c).trim()).filter(Boolean);
-      if (ev.scope === "final") {
-        for (const c of list) pushUnique(derivedChecks, c);
-      } else if (list.length) {
-        history.push({ step: ev.step, attempt: ev.attempt, kind: "assert", checks: list });
-      }
+    } else if (ev.type === "checkpoint" && ev.verdict === "PASS" && Array.isArray(ev.expect)) {
+      history.push({ step: ev.step, attempt: ev.attempt, kind: "checkpoint", expect: ev.expect });
     } else if (ev.type === "run_start" && Array.isArray(ev.stop_if)) {
       for (const r of ev.stop_if) {
         if (r && typeof r === "object" && Array.isArray(r.when) && r.when.length) derivedStopIf.push(r as StopRule);
@@ -235,7 +234,7 @@ function distillRunEvents(
     history,
     valueLabels,
     facts: options.facts,
-    checks: derivedChecks,
+    checkpoints,
     stop_if: derivedStopIf,
     mode,
   });
@@ -263,7 +262,6 @@ export function distillFromLog(options: {
   title?: string;
   logPath: string;
   facts?: string[];
-  checks?: string[];
   mode?: PlaybookMode;
 }): { spec: PlaybookSpec; summary: DistillSummary } {
   const id = validatePlaybookId(options.id);

@@ -36,6 +36,7 @@ import {
   savePlaybook,
   validatePlaybookRules,
 } from "../src/storage/playbook.ts";
+import { finalCheckpoint } from "./helpers.ts";
 
 const tempDirs: string[] = [];
 const mkTmp = () => {
@@ -174,7 +175,7 @@ describe("Unified predicates", () => {
     ).toThrow(PlaybookError);
     expect(() =>
       validatePlaybookRules({
-        steps: [{ id: "chk", what: "missing checks", actor: "agent", action: "assert" }],
+        steps: [{ id: "chk", what: "missing expect", actor: "agent", action: "checkpoint" }],
       }),
     ).toThrow(PlaybookError);
   });
@@ -192,14 +193,16 @@ describe("Unified predicates", () => {
       wait_ms: 1500,
       facts: [],
       params: { sku: "SKU" },
-      checks: ["url-contains:/cart"],
       stop_if: [{ id: "oos", when: ["text:Out of stock"], reason: "OOS" }],
       steps: ["Click Add"],
-      step_specs: [{ id: "s1", what: "Click Add", actor: "agent", action: "click", target: "Add" }],
+      step_specs: [
+        { id: "s1", what: "Click Add", actor: "agent", action: "click", target: "Add" },
+        finalCheckpoint(["url-contains:/cart"]),
+      ],
     });
     expect(toml.indexOf('fallback = "none"')).toBeLessThan(toml.indexOf("[params]"));
     expect(toml.indexOf("wait_ms = 1500")).toBeLessThan(toml.indexOf("[params]"));
-    expect(toml.indexOf("checks = [")).toBeLessThan(toml.indexOf("[[stop_if]]"));
+    expect(toml.indexOf("expect = [")).toBeGreaterThan(toml.indexOf("[[steps]]"));
     expect(toml.indexOf("[[stop_if]]")).toBeLessThan(toml.indexOf("[[steps]]"));
   });
 });
@@ -412,7 +415,7 @@ describe("aux: / aux-visual: checks, MCP 4 tools, and E2E regression separation"
         facts: [],
         params: {},
         steps: [],
-        checks: ["text:OK"],
+        step_specs: [finalCheckpoint(["text:OK"])],
         stop_if: [],
       },
       "user",
@@ -580,8 +583,8 @@ describe("PR #478 Stage 1/2 P1 regression fixes", () => {
     try {
       // 1. Premature done on Phase 1 triggers Phase 1 assert and fails with CHECK_FAILED (never runs Phase 2).
       const compiledFail = compilePhases([
-        { id: "p1", goal: "Search Tokyo", assert: ["text:Phase1Done"] },
-        { id: "p2", goal: "Open detail", assert: ["text:Phase2Done"] },
+        { id: "p1", goal: "Search Tokyo", checkpoints: [{ expect: ["text:Phase1Done"] }] },
+        { id: "p2", goal: "Open detail", checkpoints: [{ expect: ["text:Phase2Done"] }] },
       ]);
       const browserFail: Actor = {
         observe: async () => ({
@@ -603,13 +606,13 @@ describe("PR #478 Stage 1/2 P1 regression fixes", () => {
       };
       const failRes = await agent.runAgent(browserFail, alwaysDonePolicy, failPlan, recorder1);
       expect(failRes.outcome).toBe(agent.CHECK_FAILED);
-      expect(failRes.detail).toContain("Phase 1 assert");
+      expect(failRes.detail).toContain("Phase 1 checkpoint");
       expect(failPlan.step_cursor).toBe(1);
 
       // 2. Completing Phase 1 -> assert passes -> Phase 2 executes -> assert passes -> GOAL_REPORTED.
       const compiledPass = compilePhases([
-        { id: "p1", goal: "Search Tokyo", assert: ["text:Phase1Done"] },
-        { id: "p2", goal: "Open detail", assert: ["text:Phase2Done"] },
+        { id: "p1", goal: "Search Tokyo", checkpoints: [{ expect: ["text:Phase1Done"] }] },
+        { id: "p2", goal: "Open detail", checkpoints: [{ expect: ["text:Phase2Done"] }] },
       ]);
       let stage = 0;
       const acts: string[] = [];
@@ -685,8 +688,8 @@ describe("PR #478 Stage 1/2 P1 regression fixes", () => {
 
       // 3. Phase with `checks` rejects premature done without advancing cursor, then advances once checks pass.
       const compiledChecks = compilePhases([
-        { id: "p1", goal: "Prepare", checks: ["text:Ready"] },
-        { id: "p2", goal: "Finish", assert: ["text:Finished"] },
+        { id: "p1", goal: "Prepare", checkpoints: [{ expect: ["text:Ready"], on_fail: "continue_work" }] },
+        { id: "p2", goal: "Finish", checkpoints: [{ expect: ["text:Finished"] }] },
       ]);
       let ready = false;
       let finished = false;
@@ -771,7 +774,7 @@ describe("PR #478 Stage 1/2 P1 regression fixes", () => {
         values: [],
         steps: [
           { id: "s1", what: "Click Missing", actor: "agent", action: "click", target: "Missing" },
-          { id: "s2", what: "Check saved", actor: "agent", action: "assert", checks: ["text:Saved"] },
+          { id: "s2", what: "Check saved", actor: "agent", action: "checkpoint", expect: ["text:Saved"] },
         ],
         step_cursor: 0,
       };

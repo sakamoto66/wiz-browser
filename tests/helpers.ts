@@ -116,3 +116,11 @@ export async function inDirectory<T>(dir: string, fn: () => Promise<T> | T): Pro
     process.chdir(before);
   }
 }
+
+/** The step that states what must hold at the end of a playbook. */
+export const finalCheckpoint = (expect: string[]) => ({
+  what: `Checkpoint ${expect.join(", ")}`,
+  actor: "agent" as const,
+  action: "checkpoint" as const,
+  expect,
+});

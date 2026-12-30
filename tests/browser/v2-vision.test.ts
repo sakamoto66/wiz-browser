@@ -128,7 +128,7 @@ test("VisionFallback clicks an unseen Canvas seat via click_box and visual read/
   expect(visRead.visual.confidence).toBe(0.93);
 
   // 3. `verify` mixes deterministic DOM check and Jev Vision `visual:` check
-  const ver = await call(executeVerify, { checks: ["text:Seat B4 Picked", "visual:Green seat rectangle is visible"] });
+  const ver = await call(executeVerify, { expect: ["text:Seat B4 Picked", "visual:Green seat rectangle is visible"] });
   expect(ver.code).toBe(OK);
   const verJson = JSON.parse(ver.out);
   expect(verJson.overall).toBe("ACCEPT");

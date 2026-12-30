@@ -52,7 +52,7 @@ test("MCP server exposes exactly 7 compact browser_* tools and concise instructi
     ]);
     expect(SERVER_INSTRUCTIONS.length).toBeLessThan(1550);
     expect(SERVER_INSTRUCTIONS).toContain("browser_do");
-    expect(SERVER_INSTRUCTIONS).toContain("checks");
+    expect(SERVER_INSTRUCTIONS).toContain("checkpoints");
     expect(SERVER_INSTRUCTIONS).not.toContain("checklist_edits");
     expect(SERVER_INSTRUCTIONS).not.toContain("resume: true");
     expect(SERVER_INSTRUCTIONS).toContain("allow_draft");
@@ -67,7 +67,7 @@ test("MCP server exposes exactly 7 compact browser_* tools and concise instructi
     >;
     expect(doProps?.screenshots?.type).toBe("boolean");
     expect(doProps?.har?.type).toBe("boolean");
-    expect(doProps?.checks?.type).toBe("array");
+    expect(doProps?.checkpoints?.type).toBe("array");
     for (const legacy of [
       "checklist",
       "checklist_edits",
@@ -96,7 +96,7 @@ test("MCP server exposes exactly 7 compact browser_* tools and concise instructi
         spec: {
           title: "MCP Demo",
           url: "https://demo.test/",
-          steps: ["Click Start"],
+          steps: ["Click Start", { what: "Started", action: "checkpoint", expect: ["text:Started"] }],
         },
       },
     });
@@ -147,7 +147,7 @@ test("MCP server exposes exactly 7 compact browser_* tools and concise instructi
     for (const [name, args] of [
       ["browser_do", { goal: "Missing url" }],
       ["browser_read", { mode: "summary" }],
-      ["browser_verify", { checks: ["text:OK"] }],
+      ["browser_verify", { expect: ["text:OK"] }],
       ["browser_inspect", { what: "tabs" }],
       ["unknown_tool", {}],
     ] as const) {
@@ -571,7 +571,7 @@ test("runMcpStdioServer waits for browser_do(close: true) >500ms (including befo
         values: [],
         notes: [],
         attempt: 1,
-        checks: ["text:ok"],
+        checkpoints: [{ expect: ["text:ok"] }],
       },
       history: [],
       decisions: 0,
@@ -699,7 +699,7 @@ test("runMcpStdioServer aborts mid-runAgent (>500ms) without concurrent performC
         values: [],
         notes: [],
         attempt: 1,
-        checks: ["text:This never appears"],
+        checkpoints: [{ expect: ["text:This never appears"] }],
       },
       history: [],
       decisions: 0,
@@ -813,7 +813,7 @@ test("Round 3: slow policy exceeding shutdown budget does not append events afte
         values: [],
         notes: [],
         attempt: 1,
-        checks: ["text:This never appears"],
+        checkpoints: [{ expect: ["text:This never appears"] }],
       },
       history: [],
       decisions: 0,
@@ -1025,7 +1025,7 @@ test("MCP allocates a fresh session per browser_do(url/playbook) without session
     for (const [name, args] of [
       ["browser_do", { goal: "continue without session" }],
       ["browser_do", { goal: "whitespace url", url: "   ", session: "   " }],
-      ["browser_verify", { checks: ["text:OK"] }],
+      ["browser_verify", { expect: ["text:OK"] }],
       ["browser_session", { action: "close" }],
       ["browser_session", { action: "auth_save", name: "acct" }],
       ["browser_session", { action: "diagnostics", what: "console" }],

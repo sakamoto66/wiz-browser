@@ -28,6 +28,7 @@ import {
   savePlaybook,
   saveSite,
 } from "../src/storage/playbook.ts";
+import { finalCheckpoint } from "./helpers.ts";
 
 let origHome: string | undefined;
 let tmpHome: string;
@@ -90,12 +91,12 @@ describe("Playbook v2.4 schema & serialization", () => {
             target: "Status",
             role: "combobox",
             value: "{status}",
-            checks: ["field:Status={status}"],
           },
+          finalCheckpoint(["field:Status={status}"]),
           { id: "human_otp", what: "Enter approval OTP", actor: "human" },
           { id: "save", what: 'Click "Save"', actor: "agent", action: "click", target: "Save", role: "button" },
+          finalCheckpoint(["text:Saved", "field:Status={status}"]),
         ],
-        checks: ["text:Saved", "field:Status={status}"],
         output: { fields: ["Order ID", "Status"] },
       },
       "user",
@@ -104,22 +105,28 @@ describe("Playbook v2.4 schema & serialization", () => {
     const reloaded = loadPlaybook("portal/update-order");
     expect(reloaded).not.toBeNull();
     expect(reloaded?.kind).toBe("e2e");
-    expect(reloaded?.step_specs).toHaveLength(3);
+    expect(reloaded?.step_specs).toHaveLength(5);
     expect(reloaded?.step_specs[0]).toMatchObject({
       id: "fill_status",
       action: "select",
       target: "Status",
       value: "{status}",
-      checks: ["field:Status={status}"],
     });
-    expect(reloaded?.step_specs[1]).toMatchObject({ id: "human_otp", actor: "human", what: "Enter approval OTP" });
+    expect(reloaded?.step_specs[1]).toMatchObject({ action: "checkpoint", expect: ["field:Status={status}"] });
+    expect(reloaded?.step_specs[2]).toMatchObject({ id: "human_otp", actor: "human", what: "Enter approval OTP" });
     expect(reloaded?.output).toEqual({ fields: ["Order ID", "Status"] });
-    expect(reloaded?.steps).toEqual(["Select status {status}", "[person] Enter approval OTP", 'Click "Save"']);
+    expect(reloaded?.steps).toEqual([
+      "Select status {status}",
+      "Checkpoint field:Status={status}",
+      "[person] Enter approval OTP",
+      'Click "Save"',
+      "Checkpoint text:Saved, field:Status={status}",
+    ]);
 
     const approved = approvePlaybook(saved.id);
     expect(approved.status).toBe("approved");
     expect(approved.kind).toBe("e2e");
-    expect(approved.step_specs).toHaveLength(3);
+    expect(approved.step_specs).toHaveLength(5);
     expect(approved.output).toEqual({ fields: ["Order ID", "Status"] });
   });
 
@@ -175,7 +182,7 @@ describe("v2.4.0 P0 breaking-change guards", () => {
           facts: [],
           params: {},
           steps: [],
-          checks: [],
+          step_specs: [finalCheckpoint(["text:Done"])],
         },
         "user",
       ).id,
@@ -192,7 +199,7 @@ describe("v2.4.0 P0 breaking-change guards", () => {
           facts: [],
           params: {},
           steps: [],
-          checks: [],
+          step_specs: [finalCheckpoint(["text:Done"])],
         },
         "user",
       ).id,
@@ -283,9 +290,8 @@ describe("Layer 3 Playbook Fast-Path + [person] human gate + Jev fallback", () =
       // Call 2: after `human_done: true`, advances past step 1, executes step 2 via Fast-Path, completes at 0 Jev calls!
       plan.human_step_done_cursor = plan.awaiting_human_cursor;
       plan.awaiting_human_cursor = undefined;
-      const second = await agent.runAgent(browser, policy, plan, recorder, undefined, {
-        verifyChecks: async (p) => ({ ok: String(p.text).includes("Saved successfully"), failed: [] }),
-      });
+      plan.checkpoints = [{ expect: ["text:Saved successfully"], on_fail: "stop" }];
+      const second = await agent.runAgent(browser, policy, plan, recorder);
       expect(second.outcome).toBe(agent.GOAL_REPORTED);
       expect(second.decisions).toBe(0);
       expect(acts).toEqual([
@@ -314,7 +320,6 @@ describe("Layer 3 Playbook Fast-Path + [person] human gate + Jev fallback", () =
         params: { file: "File" },
         steps: [],
         step_specs: [{ what: "Upload file", actor: "agent", action: "upload", target: "Attachment", value: "{file}" }],
-        checks: [],
       },
       "user",
     );
@@ -700,7 +705,6 @@ describe("Layer 3 Playbook Fast-Path + [person] human gate + Jev fallback", () =
         params: {},
         steps: [],
         step_specs: [{ what: "XSS goto", actor: "agent", action: "goto", value: "javascript:alert(1)" }],
-        checks: [],
       },
       "user",
     );
@@ -750,8 +754,8 @@ describe("Layer 3 Playbook Fast-Path + [person] human gate + Jev fallback", () =
             actor: "agent",
             action: "goto",
             value: "local.html",
-            checks: ["text:Dashboard Ready"],
           },
+          finalCheckpoint(["text:Dashboard Ready"]),
         ],
         step_cursor: 0,
       };
@@ -759,7 +763,7 @@ describe("Layer 3 Playbook Fast-Path + [person] human gate + Jev fallback", () =
       expect(okRes.outcome).toBe(agent.GOAL_REPORTED);
       expect(okRes.decisions).toBe(0);
       expect(gotos[0]).toMatch(/^file:\/\/.*local\.html$/);
-      expect(okPlan.step_cursor).toBe(1);
+      expect(okPlan.step_cursor).toBe(2);
 
       // 3. Failing post-reobserve check records jev_fallback, does NOT advance step_cursor, and does NOT loop goto.
       gotos.length = 0;
@@ -773,8 +777,8 @@ describe("Layer 3 Playbook Fast-Path + [person] human gate + Jev fallback", () =
             actor: "agent",
             action: "goto",
             value: "https://portal.example.com/denied",
-            checks: ["text:Dashboard Ready"],
           },
+          finalCheckpoint(["text:Dashboard Ready"]),
         ],
         step_cursor: 0,
       };
@@ -797,10 +801,10 @@ describe("Layer 3 Playbook Fast-Path + [person] human gate + Jev fallback", () =
         recorder,
       );
       expect(failRes.outcome).toBe(agent.CHECK_FAILED);
-      expect(failPlan.step_cursor).toBe(0);
-      expect(failPlan.failed_post_check_cursor).toBe(0);
+      // The cursor stays on the checkpoint, so calling again judges it without repeating the action.
+      expect(failPlan.step_cursor).toBe(1);
       expect(gotos).toEqual(["https://portal.example.com/denied"]);
-      expect(failRes.step_traces).toContainEqual(expect.objectContaining({ index: 0, id: "nav_fail", mode: "failed" }));
+      expect(failRes.step_traces).toContainEqual(expect.objectContaining({ index: 1, mode: "checkpoint" }));
     } finally {
       recorder.close();
     }
@@ -822,8 +826,10 @@ describe("Compact Receipt, [output] extraction, and run_batch validation", () =>
           facts: [],
           params: {},
           steps: [],
-          step_specs: [{ what: 'Click "Save"', actor: "agent", action: "click", target: "Save" }],
-          checks: ["text:Saved"],
+          step_specs: [
+            { what: 'Click "Save"', actor: "agent", action: "click", target: "Save" },
+            finalCheckpoint(["text:Saved"]),
+          ],
           output: { fields: ["Order ID"] },
         },
         "user",
@@ -850,6 +856,7 @@ describe("Compact Receipt, [output] extraction, and run_batch validation", () =>
         regions: [{ name: "aside#promo", text_chars: 3000 }],
       },
       history: [],
+      plan: { checkpoints: [{ expect: ["text:Saved"], on_fail: "stop" }] },
     };
     const agentResult: agent.AgentResult = {
       outcome: agent.GOAL_REPORTED,
@@ -891,7 +898,6 @@ describe("Compact Receipt, [output] extraction, and run_batch validation", () =>
         facts: [],
         params: {},
         steps: [],
-        checks: [],
       },
       "user",
     );
