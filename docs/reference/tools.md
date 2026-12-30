@@ -47,7 +47,7 @@ browser_do(
 | Input | Meaning |
 | --- | --- |
 | `goal` | What to reach, ending in a visible state. Required on a new session unless `playbook` is given |
-| `url` | Page to open. Required on a new session unless the playbook has `start_url`; on a later call, opens another page |
+| `url` | Page to open. Required on a new session unless the playbook has `start_url`; on an existing session or with `restart: true`, navigates directly to that URL |
 | `checks` | Optional completion-gate [predicates](#expectations) verified before reporting `done` (up to 2 Jev retries) |
 | `assert` | Optional strict [predicates](#expectations) evaluated on completion (no Jev retry; `FAIL` → `check_failed`, `INCONCLUSIVE` → `check_inconclusive`) |
 | `stop_if` | Optional global deterministic stop guards (OR across rules, AND inside `when`; no `visual:`/`aux:`/`aux-visual:`) |
@@ -59,7 +59,7 @@ browser_do(
 | `note` | A hint for the rest of the run (used on `stuck` / `escalate` or `restart`) |
 | `lesson` | A fact about the site, kept as a [candidate](playbooks.md#candidate-lessons) until the user approves it |
 | `human_done` | The person finished the step a `needs_human` asked for |
-| `restart` | Start a new attempt from `start_url` (at most 3 attempts per session) |
+| `restart` | Start a new attempt from `url` if provided, else `start_url` (at most 3 attempts per session) |
 | `close` | Auto-close the session and confirm site memory when `status` is `done` |
 | `playbook`, `params`, `allow_draft` | Run a named [playbook](playbooks.md) |
 | `mode`, `allow_controls` | `read_only` refuses what may change something; `allow_controls` names buttons the user approved |
@@ -95,20 +95,26 @@ The reply also includes `actions` (what ran in this call), `text` (or `extracted
 
 Besides the 30-action / 60-decision / 180-second budget, an attempt stops as `stuck` (after trying the Vision fallback if applicable) when:
 
-- three operations in a row since the last recovery/answer did not change the page, or scrolling, clicking, or hovering loops back and forth across six steps;
+- three operations in a row since the last recovery/answer did not change the page, scrolling loops across six steps, or two alternating clicks/hovers repeat across four steps (two round trips);
+- the same dropdown (`<select>`) is picked three times in a row at low confidence (`< 0.4`), or five consecutive non-form actions run at low confidence (`< 0.5`);
 - the same `hover`, `scroll`, or `scroll_element` runs twice in a row with no page change;
 - the needed element was missing twice in a row on a page with unseen canvases/frames;
-- the policy arbiter finds no candidate above its viability score floor (`0.5`);
-- inline `checks` rejected completion three times (`verifyChecks` rejects premature `done` twice before stopping).
+- the policy arbiter finds no candidate above its risk-tier score floor (Tier 0 read/nav: `1.0`, Tier 1 local input: `0.8`, Tier 2 commit: `1.5`).
+
+Inline `checks` that fail twice before a third completion claim stop with `check_failed` (or `check_inconclusive`), and held borderline commits or external links stop with `escalate`.
 
 ### Guards before an action
 
 | Guard | What it refuses or prevents |
 | --- | --- |
 | Freshness | Any action when the page changed after it was observed (`StalePage`) |
-| `read_only` | Non-`GET` form submits, uploads, buttons outside a form, and unapproved visual clicks (`click_box`) — including inside fast-path rules and deterministic scanners |
+| `read_only` | Non-`GET` form submits, uploads, unknown buttons outside a form (excluding explicit view pagination/filter disclosures), and unapproved visual clicks (`click_box`) — including inside fast-path rules and deterministic scanners |
+| Form-readiness | Before submitting a form, checks for unused matching `values`, quoted empty body fields, or empty `required` fields in the same form and pivots directly to filling (`FILL` / `NEEDS_VALUE`) instead of submitting empty; hard-blocks numeric mismatches |
+| Commit gate | Classifies actions into Tier 0 (read/nav), Tier 1 (local input), and Tier 2 (state mutations); borderline (`1.5 <= score < 2.5`) or contested Tier 2 commits run a single-shot Jev `commit_check` and escalate (`escalate`) when uncertain |
+| Soft external boundary | Penalizes unrequested external-domain (`ext`) and media (`media`) links so same-site links win; if an unrequested external link still leads, runs a single-shot `external_nav_check` before leaving the site (without blocking OAuth redirects) |
 | Blur-revert check | After a `fill`, blurs plain text/number/tel inputs (skipping combobox/autocomplete fields) and re-observes; if the page reverted the value, marks the field so the arbiter switches away from typing |
 | Arbiter vetoes | Penalizes destructive/sign-in actions not in the goal, submit buttons when the goal says not to submit, premature finalize clicks while numeric targets (`°C`, `kg`, guests, quantity, photo index) or unsubmitted searches are incomplete, and repeated no-effect actions in the same page state |
+| Unified completion gate | Routes completion claims from Jev, `aux_replan`, `aux_visual_read`, and deterministic scans through `checks`/`assert`, and refuses read-only completion claims on mutating goals when zero mutations have executed |
 | Sign-in gate | When a strict sign-in gate is detected, Jev is asked whether the goal also holds an unrelated task. If so, the run returns to `start_url` and goes on with it, without using the control that led to the sign-in again. Completion is then judged on the rest of the goal, and its detail names the page it did not sign in to. Otherwise it stops with `NEEDS_HUMAN` |
 
 ### Vision fallback

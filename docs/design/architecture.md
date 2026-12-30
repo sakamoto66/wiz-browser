@@ -25,7 +25,7 @@ wiz-browser は、コーディングエージェント（ホスト）と Jev が
 | --- | --- | --- |
 | **Layer 1（決定論 Pre-Facts・状態記憶）** | `src/agent/facts/`、`state.ts`、`blur-verify.ts` | DOM 事実抽出（`StepFacts`：数値目標、日付書式、スクロール領域、未送信検索、ダイアログ、ログイン障壁等）、前後差分（`LastActionDiff`）、9 ゾーン分類と候補絞り込み（上限 34）、状態スコープ失敗記憶、入力後の `blur` 検証 |
 | **Layer 2（Jev 知覚・Vision）** | `src/policies/perception.ts`、`jev.ts`、`agent/vision-fallback.ts` | 1 回の並列質問による `goal_done`（`noul`）・`has_blocker`（`noul`）・候補別 `score`（0〜4）・条件付き `dest_<key>` / `fill_value` / `upload_file`、候補数 > 34 時の 2 段階ゾーンルーティング（`scoreZones`）、DOM 不可視時のオンデマンド Vision（`locateBox`） |
-| **Layer 3（0-Jev 決定論実行・調停）** | `src/agent/fast-path.ts`、`arbiter.ts`、`scans/auto-scan.ts`、`scans/paginated-section.ts` | Fast-Path（明示停止条件、サインイン停止、新規タブ切替、画面外一致ジャンプ、disabled submit 用スクロール）、一覧/レビュー/注文履歴の 0-Jev 走査、Arbiter（完了ゲート・各種ペナルティ/加点・Vision/値不足/停止判定） |
+| **Layer 3（0-Jev 決定論実行・調停）** | `src/agent/fast-path.ts`、`arbiter.ts`、`action-risk.ts`、`value-guard.ts`、`done-gate.ts`、`scans/auto-scan.ts`、`scans/paginated-section.ts` | Fast-Path（明示停止条件、サインイン停止、新規タブ切替、画面外一致ジャンプ、disabled submit 用スクロール）、一覧/レビュー/注文履歴の 0-Jev 走査、Arbiter（階層別スコア下限・各種ペナルティ/加点・やわらかい外部リンク境界）、Commit Gate（`commit_check`）・Form-Readiness 直接ピボット・統一完了ゲート（`done-gate.ts`） |
 
 | 担当 | 決めること | 決めないこと |
 | --- | --- | --- |
