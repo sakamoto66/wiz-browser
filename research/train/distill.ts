@@ -5,8 +5,10 @@ import { existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { writeFileAtomic } from "../../src/core/fs.ts";
 import { type DistillSummary, distillFromLog } from "../../src/storage/playbook/distill.ts";
+import { stripUrlSecrets } from "../../src/storage/playbook/distill-history.ts";
 import {
   type PlaybookSpec,
+  type PlaybookStep,
   parsePlaybookFile,
   stepToSummary,
   validatePlaybookId,
@@ -179,6 +181,8 @@ export interface DistillPlaybookOptions {
   playbooksOut: string;
   /** The task's own goal. The title comes from it: the host's goal in the log can state what it was told. */
   goal?: string;
+  /** Where the task starts. A host that opened another page first must not move the Playbook's start past the task's. */
+  taskStartUrl?: string;
   webarenaConfig?: WebArenaConfig | null;
   webarenaConfigPath?: string | null;
   root?: string;
@@ -210,11 +214,17 @@ export function distillPlaybook(options: DistillPlaybookOptions): DistillSaveRes
     webarenaConfigPath: options.webarenaConfigPath,
     root: options.root,
   };
-  const cleanSteps = portableCheckpoints(distilled.spec.step_specs ?? []).map((step) => {
-    if (step.action !== "goto" || !step.value) return step;
-    const value = normalizeTrainedStartUrl(options.job.kind, step.value, [], urlOptions).startUrl;
-    return { ...step, what: `Navigate to ${value}`, value };
+  const gotoStep = (url: string): PlaybookStep => ({
+    what: `Navigate to ${url}`,
+    actor: "agent",
+    action: "goto",
+    value: url,
   });
+  const cleanSteps = portableCheckpoints(distilled.spec.step_specs ?? []).map((step) =>
+    step.action === "goto" && step.value
+      ? gotoStep(normalizeTrainedStartUrl(options.job.kind, step.value, [], urlOptions).startUrl)
+      : step,
+  );
   // A scan-only run (no actions, e.g. a collect task) still teaches its passed final checkpoints: they guard
   // completion reporting when the playbook is used. Only a run with nothing to keep is skipped.
   if (cleanSteps.length === 0) {
@@ -226,6 +236,15 @@ export function distillPlaybook(options: DistillPlaybookOptions): DistillSaveRes
     distilled.spec.domains,
     urlOptions,
   );
+  if (options.taskStartUrl) {
+    const { cleanUrl, domains } = stripUrlSecrets(options.taskStartUrl);
+    const start = normalizeTrainedStartUrl(options.job.kind, cleanUrl, domains, urlOptions);
+    if (start.startUrl !== normalized.startUrl) {
+      cleanSteps.unshift(gotoStep(normalized.startUrl));
+      normalized.startUrl = start.startUrl;
+      normalized.domains = [...new Set([...start.domains, ...normalized.domains])];
+    }
+  }
   const relPath = `${id}.toml`;
   const fullPath = join(options.playbooksOut, relPath);
   const facts = existsSync(fullPath)

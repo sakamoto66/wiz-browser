@@ -50,7 +50,10 @@ describe("host instructions in the run log", () => {
     recordHostInput(recorder, 1, { allow_controls: ["Show more"] }, [], "https://app.test/list?token=abc");
     recordHostInput(recorder, 1, {}, []);
 
+    recordHostInput(recorder, 1, { values: { account: "12345678" }, allow_controls: ["Show 12345678"] }, []);
+
     expect(events[0]).toMatchObject({ allow_controls: ["Show more"] });
+    expect(events[2]).toMatchObject({ allow_controls: ["Show {account}"] });
     expect(String(events[0].url)).toMatch(/^https:\/\/app\.test\/list\?token=/);
     expect(String(events[0].url)).not.toContain("abc");
     expect(events[1].url).toBeUndefined();

@@ -240,7 +240,7 @@ export interface OracleHint {
 
 - **蒸留**: 成功した run のログ（`tasks/`: `home/runs/<stamp>/<task>.jsonl`、WebArena: `<dir>/wiz-browser.jsonl`）に対して `src/storage/playbook/distill.ts` の `distillFromLog()` を実行し、構造化 `[[steps]]`・`steps`・`params` を生成する。
   - **学習データに残すチェックポイント**: 学習の実行で通った `action = "checkpoint"` は、条件（`expect`）と `on_fail` だけを残す。`reason` は人が承認していない文なので落とし、絶対 URL を含む条件はその実行の環境でしか成り立たないので落とす。`stop_if` も除外する。末尾に条件が残らなければ `no_checkpoint_reason` を書く。成功判定は常に `verify()` のみだが、検証の実行が条件の未達（`check_failed` / `check_inconclusive`）で終わった Playbook は `verify()` を通っても保存しない（`validation_error: checkpoint_unmet`）。実操作ステップが 0 件でも、通ったチェックポイントが残れば checkpoint だけの Playbook として保存する（走査だけで解ける課題は、手順ではなく完了条件を残す。実行時は末尾の条件が完了条件として判定され、手順はなくなる）。残すものが何もなければ `no_steps` として保存をスキップし、保存前に `validatePlaybookRules()` で静的検証する。
-  - **ページの移動**: ホストが途中の `browser_do` に `url` を渡して開いたページは、`goto` の手順として残す（値は `start_url` と同じ規則で正規化する）。やり直し（`restart`）で開始ページに戻るだけの移動は残さない。
+  - **ページの移動**: ホストが途中の `browser_do` に `url` を渡して開いたページは、`goto` の手順として残す（値は `start_url` と同じ規則で正規化する）。やり直し（`restart`）で開始ページに戻るだけの移動は残さない。`tasks/` の課題では、ホストが最初から別のページを開いても `start_url` は課題の開始ページにし、開いたページへの `goto` を先頭に置く。
   - **モード**: 学習の実行が `read_only` でも、ホストが `allow_controls` で許可したボタンを押していれば `normal` で保存する。`read_only` のままでは、その手順が実行時に拒否される。
   - **複数セッション成功時のログ選択（暫定方針）**: `tasks/` 等で 1 run 内に複数セッションが開かれた場合は、`verify() === true` になったセッションのログ（複数ある場合は最後）を選ぶ。操作数 0 件で成功したログからは手順が蒸留できないため記録上区別して扱う（通常利用時の E2E 複数セッション仕様とあわせた最終整理は Issue #476 で管理）。
 - **ID 命名規則**:
