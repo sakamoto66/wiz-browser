@@ -253,6 +253,33 @@ describe("research/train-playbooks.ts", () => {
     expect(row.fact_candidates).toEqual(["Weights are in grams."]);
   });
 
+  it("restores the previous playbook when the validation run itself throws, and records the error", async () => {
+    const pbOut = tmpPath();
+    await trainPlaybooks(
+      ["--tasks", "hotel_filter", "--out", tmpPath(), "--playbooks-out", pbOut, "--model", "m"],
+      fakeDeps(() => ({ verified: true, steps: 1 })).deps,
+    );
+    const pbFile = join(pbOut, "research", "hotel_filter.toml");
+    const before = readFileSync(pbFile, "utf8");
+
+    const out = tmpPath();
+    const host = fakeDeps(() => ({ verified: true, steps: 1 }));
+    const outLine = host.deps.out;
+    host.deps.out = (text: string) => {
+      if (text.includes("(validation)")) throw new Error("validation exploded");
+      outLine(text);
+    };
+    await trainPlaybooks(
+      ["--tasks", "hotel_filter", "--out", out, "--playbooks-out", pbOut, "--model", "m"],
+      host.deps,
+    );
+
+    expect(readFileSync(pbFile, "utf8")).toBe(before);
+    const [row] = readEvents(join(out, "train-results.jsonl"));
+    expect(row).toMatchObject({ outcome: "failed", validated: false, skipped_playbook: "validation_failed" });
+    expect(row.validation_error).toContain("validation exploded");
+  });
+
   it("skips Stage 2 facts extraction when --facts off is passed", async () => {
     const out = tmpPath();
     const pbOut = tmpPath();

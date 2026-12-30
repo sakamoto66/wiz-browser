@@ -8,7 +8,7 @@
 
 学習データ（承認済み Playbook）がある状態での精度・コストを定量測定できるようにする。
 
-- **Phase 1（Playbook 作成モード）**: タスクを実行し、`verify()` が OK ならそのまま蒸留して Playbook を作成する。NG なら正解情報（答え）を確認して再実行し、OK になった場合のみ Playbook を作成する（Stage 2: 失敗→成功の差分から `facts` の候補を抽出する。候補は人が承認するまで使わない）。作成した Playbook は既定でリポジトリ管理の `research/playbooks/` に保存し、他ユーザーとも共有する。
+- **Phase 1（Playbook 作成モード）**: タスクを実行し、`verify()` が OK ならログを蒸留する。NG なら正解情報（答え）を確認して再実行し、OK になった場合のみ蒸留する（Stage 2: 失敗→成功の差分から `facts` の候補を抽出する。候補は人が承認するまで使わない）。蒸留した Playbook は、候補の `facts` を付けた一時コピーを答えなしでもう一度実行して `verify()` が通ったときだけ保存する（確認が NG・例外の場合は保存せず、既存の Playbook を戻す）。作成した Playbook は既定でリポジトリ管理の `research/playbooks/` に保存し、他ユーザーとも共有する。
 - **Phase 2（検証モード）**: 通常検証では既定のまま Playbook を参照せず（`--playbooks off`）、学習データありの検証時だけ `--playbooks on`（既定の `research/playbooks/` を参照）または `--playbooks DIR`（任意の別セットを参照）で比較測定する。
 
 `src/` には研究専用ロジック・LLM SDK・ホスト CLI の直接呼び出しを持ち込まず、すべて `research/` 配下で完結させる（[AGENTS.md](../../AGENTS.md)）。
@@ -26,10 +26,13 @@ flowchart TD
         O --> T2["2回目: 答え付きでタスク再実行"]
         T2 --> V2{"verify()"}
         V2 -- "OK" --> D2["成功ログから蒸留"]
-        D2 --> F2["Stage 2: 1回目NG vs 2回目OK 差分から facts の候補を抽出"]
+        D2 --> F2["Stage 2: 1回目NG vs 2回目OK 差分から facts の候補を抽出（候補）"]
         V2 -- "NG" --> FAIL["作成スキップ（失敗として記録）"]
-        D1 --> PB[("リポジトリ管理出力先<br/>research/playbooks/<br/>(status = approved, 変更可)")]
-        F2 --> PB
+        D1 --> VAL["蒸留した Playbook（＋候補 facts の一時コピー）で答えなし確認実行"]
+        F2 --> VAL
+        VAL --> VV{"verify()"}
+        VV -- "OK" --> PB[("リポジトリ管理出力先<br/>research/playbooks/<br/>(status = approved, 変更可)")]
+        VV -- "NG・例外" --> FAIL2["保存せず失敗として記録<br/>（既存 Playbook は復元・保持）"]
     end
 
     subgraph P2["Phase 2: 検証モード（research/batch.ts）"]
@@ -110,7 +113,15 @@ sequenceDiagram
     alt verify() == ok
         H->>D: 1回目ログを蒸留
         D-->>H: PlaybookSpec (steps / step_specs / params)
-        H->>H: URL 正規化 → PLAYBOOKS_OUT/ に approved 保存 (first_ok)
+        H->>H: URL 正規化 → 一時コピーで答えなし確認実行
+        H->>A: 確認実行（Playbook＋候補facts付き・答えなし）
+        A-->>H: 実行ログ
+        H->>V: verify()
+        alt verify() == ok
+            H->>H: PLAYBOOKS_OUT/ に approved 保存 (first_ok)
+        else verify() == ng または例外
+            H->>H: 保存せず failed (validation_failed)・既存 Playbook を復元・保持
+        end
     else verify() == ng
         Note over H,V: 2回目: 答え確認リトライ（oracle）
         H->>H: TaskSource.oracle() で正解条件＋1回目失敗根拠を抽出
@@ -126,7 +137,15 @@ sequenceDiagram
                 A-->>H: facts 候補 (JSON 配列)
                 H->>H: サニタイズして候補として記録（Playbook には書かない）
             end
-            H->>H: URL 正規化 → PLAYBOOKS_OUT/ に approved 保存 (oracle_ok)
+            H->>H: URL 正規化 → 一時コピー（候補facts付き）で答えなし確認実行
+            H->>A: 確認実行（Playbook＋候補facts付き・答えなし）
+            A-->>H: 実行ログ
+            H->>V: verify()
+            alt verify() == ok
+                H->>H: PLAYBOOKS_OUT/ に approved 保存 (oracle_ok)
+            else verify() == ng または例外
+                H->>H: 保存せず failed (validation_failed)・既存 Playbook を復元・保持
+            end
         else verify() == ng
             H->>H: Playbook 未作成・failed として記録（ログは保持）
         end
@@ -200,7 +219,7 @@ export interface OracleHint {
   - 既定の出力先は **`research/playbooks/<namespace>/<task>.toml`**（`--playbooks-out DIR` で変更可）とする。
     - `research/` 配下のため Git で管理して他ユーザーと共有できる一方、npm 配布物には含まれない（[package.json](../../package.json)）。
     - プロジェクト通常利用の `.wiz-browser/playbooks/` やユーザーの `~/.wiz-browser/playbooks/` には一切書き込まないため、普段使いの `wiz-browser` が研究用 Playbook を自動読み込みすることはない。
-  - `verify() === "ok"` を通過した実行からのみ生成し、検証用として `status = "approved"` を付与する。秘密情報・資格情報・PII を含めない（既存の蒸留リダクション＋`facts` サニタイズ）。
+  - `verify() === "ok"` の実行から蒸留し、答えなしの確認実行も `verify()` が通った場合だけ保存する（確認が NG・例外なら保存せず既存ファイルを復元・保持し、`validation_failed`／`validation_error` として記録する）。検証用として `status = "approved"` を付与する。秘密情報・資格情報・PII を含めない（既存の蒸留リダクション＋`facts` サニタイズ）。
 - **追加学習・再学習・途中再開のルール**:
   - **部分追加（マージ更新）**: 一部のタスクだけ追加学習したとき、出力先の既存 `.toml` と `manifest.json` の他タスク項目は消去せずマージ更新する。
   - **再学習失敗時の保護**: すでに Playbook が存在するタスクを再学習して `failed` になった場合、既存の成功済み Playbook は削除・上書きせず保持する。
@@ -210,7 +229,7 @@ export interface OracleHint {
 
 失敗実行もログから除外せず全件記録する。生ログ（`.gitignore` 対象）と共有用 Playbook（Git 管理対象）を分離する。`train-playbooks.ts` も `batch.ts` と同じ `~/.wiz-browser/research/batches.db` の順番待ちキューに参加し（同時実行による Docker コンテナ・Magento `ui_bookmark`・RAM の競合を防止）、Attempt 1 およびリトライ前の双方で `source.beforeRun()` を実行する。
 
-- `TRAIN_OUT/train-results.jsonl`（コミットしない）: タスクごとに 1 行。`task`, `spec`, `commit`, `agent`, `model`, `outcome`（`first_ok` | `oracle_ok` | `failed`）, `fact_candidates`, `attempts`（全試行の結果・`verify`・ログパス・`usage` の配列）, `playbook_id`, `playbook_path`, `facts_count`, `distill_summary`, `usage` を記録。
+- `TRAIN_OUT/train-results.jsonl`（コミットしない）: タスクごとに 1 行。`task`, `spec`, `commit`, `agent`, `model`, `outcome`（`first_ok` | `oracle_ok` | `failed`）, `fact_candidates`, `attempts`（全試行の結果・`verify`・ログパス・`usage` の配列）, `playbook_id`, `playbook_path`, `facts_count`, `distill_summary`, `validated`, `validation_error`／`skipped_playbook`, `usage` を記録。
 - `PLAYBOOKS_OUT/manifest.json`（既定 `research/playbooks/manifest.json`、Git 管理対象）: `commit`, `agent`, `model`, `facts_enabled`, 件数内訳（`first_ok` / `oracle_ok` / `failed`）, 各 Playbook の相対パスと SHA-256 ハッシュ。
 
 ## Phase 2: 検証モードの拡張（`research/batch.ts`）
@@ -308,9 +327,10 @@ node research/batch.ts \
 外部 API・`acpx`・ブラウザを実起動せず、既存の `deps` スタブ方式でユニットテストを作成する。
 
 - `research/train/` のユニットテスト:
-  - 初回 `ok` → リトライせず 1回目ログから Playbook 作成（`first_ok`）
-  - 初回 `ng` → 答え抽出 → 2回目 `ok` → 2回目ログ蒸留＋`facts` の候補抽出・サニタイズ → Playbook 作成（`oracle_ok`、候補は Playbook に入らず、承認済み `facts` は残る）
+  - 初回 `ok` → リトライせず 1回目ログを蒸留 → 答えなし確認実行 `ok` → Playbook 作成（`first_ok`）
+  - 初回 `ng` → 答え抽出 → 2回目 `ok` → 2回目ログ蒸留＋`facts` の候補抽出・サニタイズ → 答えなし確認実行 `ok` → Playbook 作成（`oracle_ok`、候補は Playbook に入らず、承認済み `facts` は残る）
   - 初回 `ng` → 2回目 `ng` → Playbook 未作成・`failed` 記録（ログ除外なし）
+  - 確認実行 `ng` → Playbook 未保存・既存 Playbook を復元（`validation_failed`）。確認実行の例外 → 既存 Playbook を復元し `validation_error` を記録してタスクを失敗扱いにする（バッチは止めない）
   - `--facts off` で Stage 1 動作（`facts` 抽出をスキップ）になること
   - `tasks/` 相対 URL 正規化、WebArena `eval` 抽出、`facts` の 140 字・PII/URL フィルタ
 - `research/batch/` のユニットテスト:

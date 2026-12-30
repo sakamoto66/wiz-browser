@@ -57,13 +57,29 @@ export const researchSource: TaskSource = {
   },
   // The fixtures' server takes a new port at each start, so their site memory is keyed by name instead of by address.
   env: (job) => ({ WIZ_BROWSER_TASK: job.task, WIZ_BROWSER_MEMORY_SITE: "research-fixtures" }),
+  // verify() must stay independent: the host is not to read the tasks or the pages' sources. The workspace deny
+  // below is read only by hosts with settings (Claude), so the same names are given again as a guard that every
+  // host enforces its own way. The patterns name task and research sources by path; a fixture page reached over
+  // HTTP as a browser start URL is a browser input, not a file read, and stays allowed.
+  guard: () => ({
+    files: [],
+    folders: [resolve("tasks"), resolve("research")],
+    commandFolders: [],
+    commands: [
+      { regex: "(^|[\\s/'\"])tasks/[^/]+\\.ts", glob: "tasks/*.ts" },
+      { regex: "(^|[\\s/'\"])research/[^\\s'\"]+\\.ts", glob: "research/*.ts" },
+      {
+        regex: "(curl|wget|cat|head|tail|less|more)[^\\n]*tasks/fixtures/[^\\s'\"]+\\.html",
+        glob: "tasks/fixtures/*.html",
+      },
+    ],
+  }),
   workspace: () => ({
     skills: [],
     command: "research/wiz-browser.ts",
     web: true,
-    // verify() must stay independent: the host is not to read the tasks or the pages' sources. It needs only the MCP
-    // tools: with a shell or a web fetch it can read a page's script over the fixture server, and the paths of the
-    // checkout are outside the run directory, so they are denied by their absolute names too.
+    // It needs only the MCP tools: with a shell or a web fetch it can read a page's script over the fixture server,
+    // and the paths of the checkout are outside the run directory, so they are denied by their absolute names too.
     deny: [
       "Read(./tasks/**)",
       "Read(./research/**)",

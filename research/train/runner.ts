@@ -252,6 +252,7 @@ export async function trainOneTask(
       goal: source.goal?.(job),
       webarenaConfigPath: taskEnv.WEBARENA_CONFIG ?? null,
     });
+    let validationError: string | undefined;
     if (distilled.saved) {
       // Learnt only if a run that is given the playbook and the candidate facts, but no answer, passes verify().
       const trial = mkdtempSync(join(tmpdir(), "wiz-browser-validate-"));
@@ -276,6 +277,10 @@ export async function trainOneTask(
         attempts.push(check);
         lastAttempt = check;
         validated = check.verdict === "ok";
+      } catch (error) {
+        // A validation run that fails to start must not leave the unvalidated playbook behind or stop the batch.
+        validated = false;
+        validationError = error instanceof Error ? error.message : String(error);
       } finally {
         rmSync(trial, { recursive: true, force: true });
       }
@@ -303,6 +308,7 @@ export async function trainOneTask(
         playbook_path: null,
         skipped_playbook: distilled.saved ? "validation_failed" : distilled.skippedReason,
         ...(!distilled.saved && distilled.error ? { distill_error: distilled.error } : {}),
+        ...(validationError ? { validation_error: validationError } : {}),
         ...(distilled.summary ? { distill_summary: distilled.summary } : {}),
       };
     }
