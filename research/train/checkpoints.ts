@@ -17,7 +17,10 @@ export function portableCheckpoints(stepSpecs: PlaybookStep[]): PlaybookStep[] {
   });
 }
 
-/** True when a log's last `browser_do` reply ended on an unmet checkpoint. */
+/**
+ * True when a log's last `browser_do` reply ended on an unmet checkpoint. `CHECK_FAILED` also ends runs for other
+ * reasons, such as steps left undone, so the reply has to name the checkpoint. A learnt one has no `reason`.
+ */
 export function endedOnUnmetCheckpoint(sessions?: { log?: string | null }[] | null): boolean {
   return (sessions ?? []).some(({ log: path }) => {
     if (!path || !existsSync(path)) return false;
@@ -25,7 +28,9 @@ export function endedOnUnmetCheckpoint(sessions?: { log?: string | null }[] | nu
       .split("\n")
       .filter((line) => line.includes('"host_reply"'))
       .at(-1);
-    return /"outcome":"CHECK_(FAILED|INCONCLUSIVE)"/.test(reply ?? "");
+    if (!reply) return false;
+    const { outcome, detail } = JSON.parse(reply) as { outcome?: string; detail?: unknown };
+    return /^CHECK_(FAILED|INCONCLUSIVE)$/.test(outcome ?? "") && /^checkpoint (".*" )?failed: /.test(String(detail));
   });
 }
 

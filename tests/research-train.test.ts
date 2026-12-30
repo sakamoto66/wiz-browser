@@ -797,7 +797,10 @@ describe("train helpers", () => {
     }
     expect(endedOnUnmetCheckpoint([{ log }, { log: null }])).toBe(false);
     const unmet = join(dir, "unmet.jsonl");
-    write(unmet, { type: "host_reply", attempt: 1, outcome: "CHECK_FAILED" });
+    const reply = { type: "host_reply", attempt: 1, outcome: "CHECK_FAILED" };
+    write(unmet, { ...reply, detail: "Premature completion rejected: Remaining step #2 has not completed yet." });
+    expect(endedOnUnmetCheckpoint([{ log: unmet }])).toBe(false);
+    write(unmet, { ...reply, detail: "checkpoint failed: text:Casa Flora" });
     expect(endedOnUnmetCheckpoint([{ log: unmet }])).toBe(true);
   });
 
