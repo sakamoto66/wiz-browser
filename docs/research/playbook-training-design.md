@@ -8,7 +8,7 @@
 
 学習データ（承認済み Playbook）がある状態での精度・コストを定量測定できるようにする。
 
-- **Phase 1（Playbook 作成モード）**: タスクを実行し、`verify()` が OK ならそのまま蒸留して Playbook を作成する。NG なら正解情報（答え）を確認して再実行し、OK になった場合のみ Playbook を作成する（Stage 2: 失敗→成功の差分から `facts` も自動付与する）。作成した Playbook は既定でリポジトリ管理の `research/playbooks/` に保存し、他ユーザーとも共有する。
+- **Phase 1（Playbook 作成モード）**: タスクを実行し、`verify()` が OK ならそのまま蒸留して Playbook を作成する。NG なら正解情報（答え）を確認して再実行し、OK になった場合のみ Playbook を作成する（Stage 2: 失敗→成功の差分から `facts` の候補を抽出する。候補は人が承認するまで使わない）。作成した Playbook は既定でリポジトリ管理の `research/playbooks/` に保存し、他ユーザーとも共有する。
 - **Phase 2（検証モード）**: 通常検証では既定のまま Playbook を参照せず（`--playbooks off`）、学習データありの検証時だけ `--playbooks on`（既定の `research/playbooks/` を参照）または `--playbooks DIR`（任意の別セットを参照）で比較測定する。
 
 `src/` には研究専用ロジック・LLM SDK・ホスト CLI の直接呼び出しを持ち込まず、すべて `research/` 配下で完結させる（[AGENTS.md](../../AGENTS.md)）。
@@ -26,7 +26,7 @@ flowchart TD
         O --> T2["2回目: 答え付きでタスク再実行"]
         T2 --> V2{"verify()"}
         V2 -- "OK" --> D2["成功ログから蒸留"]
-        D2 --> F2["Stage 2: 1回目NG vs 2回目OK 差分から facts 抽出"]
+        D2 --> F2["Stage 2: 1回目NG vs 2回目OK 差分から facts の候補を抽出"]
         V2 -- "NG" --> FAIL["作成スキップ（失敗として記録）"]
         D1 --> PB[("リポジトリ管理出力先<br/>research/playbooks/<br/>(status = approved, 変更可)")]
         F2 --> PB
@@ -90,6 +90,7 @@ node research/train-playbooks.ts \
   [--agent claude|codex|agy|opencode|pi] [--model MODEL] [--full] \
   [--max-oracle-retries 1] \           # NG 後の答え確認リトライ上限（既定 1）
   [--facts on|off] \                   # Stage 2: facts 抽出の有効/無効（既定 on）
+  [--shared-browser] \                 # 全 run で headless Chrome を1つ共有（batch.ts と同じ）
   [--parallel N | --max-parallel N] [--serial ...] [--reset-serial]
 ```
 
@@ -123,7 +124,7 @@ sequenceDiagram
             opt --facts on (Stage 2)
                 H->>A: 振り返りターン（ブラウザなし・1回目失敗 vs 2回目成功差分）
                 A-->>H: facts 候補 (JSON 配列)
-                H->>H: サニタイズして facts に付与
+                H->>H: サニタイズして候補として記録（Playbook には書かない）
             end
             H->>H: URL 正規化 → PLAYBOOKS_OUT/ に approved 保存 (oracle_ok)
         else verify() == ng
@@ -177,7 +178,9 @@ export interface OracleHint {
 - **サニタイズ規則（決定論コード側で強制）**:
   - 既存の `SiteMemory.recordLesson` と同等の規則を適用：1文 140 字以内、`@`（メール）・URL・長い数字列を除外し、重複排除して最大 5 件までに制限する。
   - 「UI の仕様・操作順序の罠・サイト固有の注意点」に限定し、特定タスクの答えそのもの（例: 特定 ID や集計結果の数値）が混入しないようプロンプトとフィルタの両面で抑止する。
-  - 抽出した `facts` は生成する Playbook の `facts = [...]` に書き込む。
+  - 抽出した `facts` は**候補**である。承認済み Playbook には書かず、`train-results.jsonl` の `fact_candidates` と標準出力に出す。`verify()` の `ok` は操作の結果を示すだけで、後から書いた文が正しいことは示さないためである（実測で、単位が逆の文が抽出された）。
+  - `title` はタスクの GOAL から作る。ログに残るホストの目的の文には、2回目に渡した答えが書かれることがあるためである（実測で `title` に入った）。
+  - 使うには、人が内容を確認して Playbook の `facts = [...]` に書き写す。同じタスクを作り直しても、書き写した `facts` は残る。
   - `--facts off` を指定すると Stage 1（`distillFromLog()` の決定論蒸留のみ）として動作し、`facts` 有無の 1 変数比較も可能にする。
 
 ### Playbook の蒸留・URL 正規化・隔離保存
@@ -205,7 +208,7 @@ export interface OracleHint {
 
 失敗実行もログから除外せず全件記録する。生ログ（`.gitignore` 対象）と共有用 Playbook（Git 管理対象）を分離する。`train-playbooks.ts` も `batch.ts` と同じ `~/.wiz-browser/research/batches.db` の順番待ちキューに参加し（同時実行による Docker コンテナ・Magento `ui_bookmark`・RAM の競合を防止）、Attempt 1 およびリトライ前の双方で `source.beforeRun()` を実行する。
 
-- `TRAIN_OUT/train-results.jsonl`（コミットしない）: タスクごとに 1 行。`task`, `spec`, `commit`, `agent`, `model`, `outcome`（`first_ok` | `oracle_ok` | `failed`）, `attempts`（全試行の結果・`verify`・ログパス・`usage` の配列）, `playbook_id`, `playbook_path`, `facts_count`, `distill_summary`, `usage` を記録。
+- `TRAIN_OUT/train-results.jsonl`（コミットしない）: タスクごとに 1 行。`task`, `spec`, `commit`, `agent`, `model`, `outcome`（`first_ok` | `oracle_ok` | `failed`）, `fact_candidates`, `attempts`（全試行の結果・`verify`・ログパス・`usage` の配列）, `playbook_id`, `playbook_path`, `facts_count`, `distill_summary`, `usage` を記録。
 - `PLAYBOOKS_OUT/manifest.json`（既定 `research/playbooks/manifest.json`、Git 管理対象）: `commit`, `agent`, `model`, `facts_enabled`, 件数内訳（`first_ok` / `oracle_ok` / `failed`）, 各 Playbook の相対パスと SHA-256 ハッシュ。
 
 ## Phase 2: 検証モードの拡張（`research/batch.ts`）
@@ -304,7 +307,7 @@ node research/batch.ts \
 
 - `research/train/` のユニットテスト:
   - 初回 `ok` → リトライせず 1回目ログから Playbook 作成（`first_ok`）
-  - 初回 `ng` → 答え抽出 → 2回目 `ok` → 2回目ログ蒸留＋`facts` 抽出・サニタイズ → Playbook 作成（`oracle_ok`）
+  - 初回 `ng` → 答え抽出 → 2回目 `ok` → 2回目ログ蒸留＋`facts` の候補抽出・サニタイズ → Playbook 作成（`oracle_ok`、候補は Playbook に入らず、承認済み `facts` は残る）
   - 初回 `ng` → 2回目 `ng` → Playbook 未作成・`failed` 記録（ログ除外なし）
   - `--facts off` で Stage 1 動作（`facts` 抽出をスキップ）になること
   - `tasks/` 相対 URL 正規化、WebArena `eval` 抽出、`facts` の 140 字・PII/URL フィルタ

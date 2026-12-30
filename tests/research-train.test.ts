@@ -163,7 +163,7 @@ describe("research/train-playbooks.ts", () => {
     expect(manifest.playbooks["research/hotel_filter"].path).toBe("research/hotel_filter.toml");
   });
 
-  it("retries with oracle hint on NG, extracts sanitized Stage 2 facts, and saves on oracle_ok", async () => {
+  it("retries with oracle hint on NG, keeps sanitized Stage 2 facts as candidates, and saves on oracle_ok", async () => {
     const out = tmpPath();
     const pbOut = tmpPath();
     let attempt = 0;
@@ -204,14 +204,29 @@ describe("research/train-playbooks.ts", () => {
     const pbFile = join(pbOut, "research", "hotel_filter.toml");
     const pb = parsePlaybookFile(pbFile, pbOut, "user", pbOut);
     expect(pb?.status).toBe("approved");
-    expect(pb?.facts).toEqual([
+    expect(pb?.facts).toEqual([]);
+    // The title is the task's goal, not the goal the host wrote after it was told the answer.
+    expect(pb?.title).toBe("research/hotel_filter"); // the GOAL is over the title limit
+    const [row] = readEvents(join(out, "train-results.jsonl"));
+    expect(row.outcome).toBe("oracle_ok");
+    expect(row.facts_count).toBe(0);
+    expect(row.fact_candidates).toEqual([
       "Press Find stays after typing the destination.",
       "Toggle Free cancellation only once.",
     ]);
-    const [row] = readEvents(join(out, "train-results.jsonl"));
-    expect(row.outcome).toBe("oracle_ok");
-    expect(row.facts_count).toBe(2);
     expect(row.attempts).toHaveLength(2);
+
+    // A fact a person approved stays when the task is trained again.
+    writeFileSync(
+      pbFile,
+      readFileSync(pbFile, "utf8").replace('status = "approved"', 'status = "approved"\nfacts = ["Approved fact."]'),
+    );
+    attempt = 1;
+    await trainPlaybooks(
+      ["--tasks", "hotel_filter", "--out", tmpPath(), "--playbooks-out", pbOut, "--model", "m"],
+      host.deps,
+    );
+    expect(parsePlaybookFile(pbFile, pbOut, "user", pbOut)?.facts).toEqual(["Approved fact."]);
     expect(row.attempts.map((a: { attempt: number; verdict: string }) => [a.attempt, a.verdict])).toEqual([
       [1, "ng"],
       [2, "ok"],

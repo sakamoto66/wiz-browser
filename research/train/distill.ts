@@ -8,6 +8,7 @@ import { type DistillSummary, distillFromLog } from "../../src/storage/playbook/
 import {
   type PlaybookSpec,
   type PlaybookStep,
+  parsePlaybookFile,
   stepToSummary,
   validatePlaybookId,
   validatePlaybookRules,
@@ -182,6 +183,8 @@ export type DistillSaveResult =
       relPath: string;
       fullPath: string;
       sha256: string;
+      /** The facts in the saved Playbook: only those a person had already put there. */
+      facts: string[];
       summary: DistillSummary;
       spec: PlaybookSpec;
     }
@@ -193,13 +196,18 @@ export type DistillSaveResult =
       summary?: DistillSummary;
     };
 
-/** Distills a verified run log into an approved portable Playbook and writes it under `playbooksOut`. */
+/**
+ * Distills a verified run log into an approved portable Playbook and writes it under `playbooksOut`. Training never
+ * adds facts: a run passing `verify()` says nothing about a sentence written about it, so a person approves each one.
+ * The facts already in the Playbook (approved that way) are kept.
+ */
 export function distillAndSavePlaybook(options: {
   job: Job;
   sites?: string[];
   logPath: string | null;
   playbooksOut: string;
-  facts?: string[];
+  /** The task's own goal. The title comes from it: the host's goal in the log can state what it was told. */
+  goal?: string;
   webarenaConfig?: WebArenaConfig | null;
   webarenaConfigPath?: string | null;
   root?: string;
@@ -210,7 +218,7 @@ export function distillAndSavePlaybook(options: {
   }
   let distilled: { spec: PlaybookSpec; summary: DistillSummary };
   try {
-    distilled = distillFromLog({ id, logPath: options.logPath, facts: options.facts ?? [] });
+    distilled = distillFromLog({ id, logPath: options.logPath });
   } catch (error) {
     return {
       saved: false,
@@ -228,13 +236,18 @@ export function distillAndSavePlaybook(options: {
     webarenaConfigPath: options.webarenaConfigPath,
     root: options.root,
   });
+  const relPath = `${id}.toml`;
+  const fullPath = join(options.playbooksOut, relPath);
+  const facts = existsSync(fullPath)
+    ? (parsePlaybookFile(fullPath, options.playbooksOut, "user", options.playbooksOut)?.facts ?? [])
+    : [];
   const spec: PlaybookSpec = {
     ...distilled.spec,
-    title: safePlaybookTitle(id, distilled.spec.title),
+    title: safePlaybookTitle(id, options.goal),
     status: "approved",
     start_url: normalized.startUrl,
     domains: normalized.domains,
-    facts: options.facts ?? [],
+    facts,
     step_specs: cleanSteps,
     steps: cleanSteps.map(stepToSummary),
     checks: [],
@@ -257,8 +270,6 @@ export function distillAndSavePlaybook(options: {
       summary: distilled.summary,
     };
   }
-  const relPath = `${id}.toml`;
-  const fullPath = join(options.playbooksOut, relPath);
   const toml = serializePlaybook(spec);
   mkdirSync(dirname(fullPath), { recursive: true });
   writeFileAtomic(fullPath, toml);
@@ -268,6 +279,7 @@ export function distillAndSavePlaybook(options: {
     relPath,
     fullPath,
     sha256: sha256Hex(toml),
+    facts,
     summary: distilled.summary,
     spec,
   };

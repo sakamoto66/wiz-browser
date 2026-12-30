@@ -276,7 +276,7 @@ node research/train-playbooks.ts --tasks hotel_filter,date_format --out runs/tra
 ```
 
 - 1回目は答えなし・Playbook なしで実行し、`verify()` が `ok` ならログを蒸留して承認済み Playbook として保存します（`first_ok`）。
-- `ng` の場合は正解条件・失敗根拠（`TaskSource.oracle()`）を埋め込んで再実行し、`ok` になれば蒸留に加えてブラウザなしの振り返りターン（Stage 2、既定 `--facts on`）で再利用可能な `facts` を抽出・サニタイズして付与します（`oracle_ok`）。再実行後も `ng` の場合は Playbook を作成せず `failed` として記録します（既存 Playbook は削除・上書きしません）。
+- `ng` の場合は正解条件・失敗根拠（`TaskSource.oracle()`）を埋め込んで再実行し、`ok` になれば蒸留に加えてブラウザなしの振り返りターン（Stage 2、既定 `--facts on`）で`facts` の候補を抽出・サニタイズします（`oracle_ok`）。候補は承認済み Playbook に書かず、`train-results.jsonl` の `fact_candidates` と標準出力に出します。内容を確認した人が Playbook の `facts` に書き写すと使われ、作り直しても残ります。再実行後も `ng` の場合は Playbook を作成せず `failed` として記録します（既存 Playbook は削除・上書きしません）。
 - 設計と詳細は [Playbook 学習モードと Playbook 参照検証の設計](playbook-training-design.md) を参照してください。
 
 ## 進捗と結果を見る

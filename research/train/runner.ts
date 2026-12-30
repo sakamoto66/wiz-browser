@@ -40,6 +40,7 @@ async function runAttempt(
   deps: Deps,
   adapter: AgentAdapter,
   onStart?: (home: string) => void,
+  sharedBrowserUrl: string | null = null,
 ): Promise<AttemptResult> {
   const outDir = job.kind === "webarena" ? join(options.out, `attempt${attempt}`) : options.out;
   const home = join(options.out, "homes", `attempt${attempt}-${job.task}-${randomUUID().slice(0, 8)}`);
@@ -52,7 +53,7 @@ async function runAttempt(
   onStart?.(home);
   const web = await leaseWeb(job, source, deps);
   const runOpts = { model: options.model, full: options.full, out: outDir, playbooks: { arm: "off" as const } };
-  const row = await runTask(job, source, home, acpxLog, runOpts, adapter, deps, web);
+  const row = await runTask(job, source, home, acpxLog, runOpts, adapter, deps, web, sharedBrowserUrl);
   const readSessions = source.sessions;
   const sessions = readSessions ? trySessions(() => readSessions(job, home), home, deps.out) : null;
   if (job.kind === "webarena") {
@@ -102,6 +103,7 @@ export interface TrainOneContext {
   onStart: (home: string) => void;
   onFinish: () => void;
   onSaved: () => void;
+  sharedBrowserUrl: string | null;
 }
 
 /** Runs one task through Attempt 1, optional oracle retries, Stage 2 facts, distillation, and JSONL recording. */
@@ -123,6 +125,7 @@ export async function trainOneTask(
     onStart,
     onFinish,
     onSaved,
+    sharedBrowserUrl,
   } = ctx;
   if (cleanCommit(deps, false) !== commit) {
     throw new Error(`HEAD moved from ${commit} during training. Stopped.`);
@@ -146,7 +149,7 @@ export async function trainOneTask(
   const targetId = playbookIdFor(job, sites);
 
   deps.out(`TRAIN ${job.task} (attempt 1)`);
-  const attempt1 = await runAttempt(job, source, 1, options, deps, adapter, onStart);
+  const attempt1 = await runAttempt(job, source, 1, options, deps, adapter, onStart, sharedBrowserUrl);
   const attempts: AttemptResult[] = [attempt1];
   let outcome: TrainOutcome = attempt1.verdict === "ok" ? "first_ok" : "failed";
   let winner: AttemptResult | null = attempt1.verdict === "ok" ? attempt1 : null;
@@ -176,7 +179,7 @@ export async function trainOneTask(
       prompt: (j, o, e) => buildOraclePrompt(source.prompt(j, o, e), hint),
     };
     deps.out(`TRAIN ${job.task} (attempt ${attempt}, oracle)`);
-    const retried = await runAttempt(job, oracleSource, attempt, options, deps, adapter, onStart);
+    const retried = await runAttempt(job, oracleSource, attempt, options, deps, adapter, onStart, sharedBrowserUrl);
     attempts.push(retried);
     lastAttempt = retried;
     if (retried.verdict === "ok") {
@@ -234,7 +237,7 @@ export async function trainOneTask(
       sites,
       logPath: successLog,
       playbooksOut: options.playbooksOut,
-      facts,
+      goal: source.goal?.(job),
       webarenaConfigPath: taskEnv.WEBARENA_CONFIG ?? null,
     });
     if (distilled.saved) {
@@ -247,7 +250,7 @@ export async function trainOneTask(
         path: distilled.relPath,
         sha256: distilled.sha256,
         outcome: outcome as Exclude<TrainOutcome, "failed">,
-        facts_count: facts.length,
+        facts_count: distilled.facts.length,
       };
     } else {
       savedInfo = {
@@ -261,6 +264,7 @@ export async function trainOneTask(
   }
 
   counts[outcome] += 1;
+  const factsCount = manifestEntries[savedInfo.playbook_id ?? ""]?.facts_count ?? 0;
   const record = {
     task: job.task,
     spec: job.spec,
@@ -272,7 +276,8 @@ export async function trainOneTask(
     home: lastAttempt.home,
     attempts: attempts.map(attemptSummary),
     ...savedInfo,
-    facts_count: facts.length,
+    facts_count: factsCount,
+    fact_candidates: facts,
     ...(factsLogPath ? { facts_log: factsLogPath } : {}),
     ...(factsError ? { facts_error: factsError } : {}),
     usage: sumUsages([...attempts.map((a) => a.row.usage as UsageCounts | null | undefined), factsUsage]),
@@ -281,6 +286,10 @@ export async function trainOneTask(
   onSaved();
   onFinish();
   deps.out(
-    `  ${job.task} outcome=${outcome} playbook=${savedInfo.playbook_id ?? savedInfo.skipped_playbook ?? "none"} facts=${facts.length}`,
+    `  ${job.task} outcome=${outcome} playbook=${savedInfo.playbook_id ?? savedInfo.skipped_playbook ?? "none"} facts=${factsCount}`,
   );
+  if (facts.length) {
+    deps.out(`  ${job.task} fact candidates (not used until a person adds them to the Playbook's facts):`);
+    for (const fact of facts) deps.out(`    - ${fact}`);
+  }
 }

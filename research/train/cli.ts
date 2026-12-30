@@ -146,6 +146,7 @@ export async function trainPlaybooks(argv: string[], deps: Deps = defaults): Pro
   };
 
   let endReason: "finished" | "stopped" = "stopped";
+  let shared: Awaited<ReturnType<NonNullable<Deps["startSharedBrowser"]>>> | null = null;
   try {
     await waitTurn(registration, deps);
     if (cleanCommit(deps, false) !== commit) {
@@ -157,6 +158,11 @@ export async function trainPlaybooks(argv: string[], deps: Deps = defaults): Pro
       if (jobs.length > 0) source.beforeAll?.(jobs, deps);
     }
     registration.running();
+    if (options.sharedBrowser) {
+      if (!deps.startSharedBrowser) throw new Error("--shared-browser is not supported in this environment");
+      shared = await deps.startSharedBrowser();
+      deps.out(`SHARED_BROWSER ${shared.url}`);
+    }
 
     const firstOfKind = new Set<string>();
     let failure: unknown = null;
@@ -175,6 +181,7 @@ export async function trainPlaybooks(argv: string[], deps: Deps = defaults): Pro
           onStart: (home) => registration.start(seq, home),
           onFinish: () => registration.finish(seq),
           onSaved: flushManifest,
+          sharedBrowserUrl: shared?.url ?? null,
         });
       } catch (caught) {
         failure = caught;
@@ -228,6 +235,7 @@ export async function trainPlaybooks(argv: string[], deps: Deps = defaults): Pro
     flushManifest();
     endReason = "finished";
   } finally {
+    await shared?.stop();
     try {
       registration.end(endReason);
     } catch (error) {
