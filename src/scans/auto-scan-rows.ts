@@ -1,6 +1,71 @@
 /** In-page script that reads the rows of a list: tables, ARIA rows, cards and list items. */
 
-import type { ScannedListSummary } from "../core/types.ts";
+import type { Action, ScannedListSummary } from "../core/types.ts";
+
+const PAGE_SIZE_FIELD_RE = /\b(per\s+page|limiter|items?\s+per|show)\b/i;
+
+/** Returns a page-size `<select>` option that increases items per page (up to 100), or null if none exists. */
+export function findLargerPageSizeSelect(actions: Action[]): Action | null {
+  let best: { action: Action; size: number } | null = null;
+  for (const a of actions) {
+    if (a.kind !== "select") continue;
+    const raw = String(a.label ?? "");
+    const idx = raw.lastIndexOf(" → ");
+    if (idx < 0) continue;
+    const field = raw.slice(0, idx).trim();
+    const opt = raw.slice(idx + 3).trim();
+    if (!PAGE_SIZE_FIELD_RE.test(field) || !/^\d{2,3}$/.test(opt)) continue;
+    const size = Number(opt);
+    const current = Number(String(a.current_value ?? "").trim());
+    if (size < 10 || size > 100 || (Number.isFinite(current) && size <= current)) continue;
+    if (!best || size > best.size) best = { action: a, size };
+  }
+  return best?.action ?? null;
+}
+
+export interface ScannedRow {
+  key: string;
+  name: string;
+  text: string;
+  price: number | null;
+  storageGb: number | null;
+  buttonText: string | null;
+  href?: string | null;
+  pageUrl: string;
+  scrollY: number;
+  inFeatured: boolean;
+}
+
+export function findLowestAction(actions: Action[], best: ScannedRow): Action | undefined {
+  const clicks = actions.filter((a) => a.kind === "click");
+  const isFeat = (a: Action) => /\(featured\)|^featured:/i.test(`${String(a.label ?? "")} ${String(a.context ?? "")}`);
+  const pool = best.inFeatured ? clicks : clicks.filter((a) => !isFeat(a));
+  const cands = pool.length ? pool : clicks;
+  const nameLower = best.name.toLowerCase();
+  const btn = best.buttonText ?? "";
+  const ctxOf = (a: Action) => String(a.context ?? "").toLowerCase();
+  const lblOf = (a: Action) => String(a.label ?? "");
+  return (
+    cands.find((a) => ctxOf(a).includes(nameLower) && (!btn || lblOf(a).trim() === btn)) ??
+    cands.find((a) => lblOf(a).toLowerCase().includes(nameLower)) ??
+    (btn ? cands.find((a) => lblOf(a).trim() === btn) : undefined)
+  );
+}
+
+export function filterCollectMatches(pool: ScannedRow[], goal: string): string[] {
+  const storageReq = /\b(\d+(?:\.\d+)?)\s*(GB|TB)\b/i.exec(goal);
+  const ltPriceReq = /\b(?:less than|under|below)\s*[€$£]\s*(\d+(?:\.\d+)?)/i.exec(goal);
+  const ltePriceReq = /\b(?:at most|up to|<=)\s*[€$£]\s*(\d+(?:\.\d+)?)/i.exec(goal);
+  if (storageReq && (ltPriceReq || ltePriceReq)) {
+    const reqGb = Number(storageReq[1]) * (storageReq[2].toUpperCase() === "TB" ? 1024 : 1);
+    const maxPrice = Number((ltPriceReq ?? ltePriceReq)?.[1] ?? 0);
+    const okPrice = (p: number) => (ltPriceReq ? p < maxPrice : p <= maxPrice);
+    return [
+      ...new Set(pool.filter((r) => r.storageGb === reqGb && r.price !== null && okPrice(r.price)).map((r) => r.name)),
+    ];
+  }
+  return [];
+}
 
 const MAX_READ_ITEMS = 500;
 const MAX_READ_CHARS = 40_000;

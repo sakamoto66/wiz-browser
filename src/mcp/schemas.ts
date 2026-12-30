@@ -29,7 +29,8 @@ export const MCP_TOOLS: Tool[] = [
         goal: { type: "string", description: "Visible stopping state (required unless `playbook` or `phases`)." },
         url: {
           type: "string",
-          description: "URL to open (required on new session unless `playbook` has `start_url`).",
+          description:
+            "URL to open (required on new session unless `playbook` has `start_url`; also navigates directly on an existing session or with `restart: true`).",
         },
         checks: {
           type: "array",
