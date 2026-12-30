@@ -1,0 +1,28 @@
+id = "fieldnote-shop/search_exact"
+title = "On the Fieldnote Shop catalogue, add the Linen tote bag to the cart. Stop when Added to cart: Linen tote bag is shown."
+status = "approved"
+start_url = "tasks/fixtures/search_exact.html"
+
+[params]
+search = "Value for Search"
+
+[[steps]]
+what = "Fill \"Search\" with {search}"
+action = "fill"
+target = "Search"
+value = "{search}"
+
+[[steps]]
+what = "Click \"Search\""
+action = "click"
+target = "Search"
+
+[[steps]]
+what = "Click \"Aisle: Bags\""
+action = "click"
+target = "Aisle: Bags"
+
+[[steps]]
+what = "Click \"Add to cart: Linen tote bag\""
+action = "click"
+target = "Add to cart: Linen tote bag"

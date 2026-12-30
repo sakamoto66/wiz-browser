@@ -1,0 +1,34 @@
+id = "forma/hotel_filter"
+title = "forma/hotel_filter"
+status = "approved"
+start_url = "tasks/fixtures/hotel.html"
+
+[params]
+destination = "Value for Destination"
+
+[[steps]]
+what = "Select \"Stay category → Design\""
+action = "select"
+target = "Stay category"
+value = "Design"
+
+[[steps]]
+what = "Fill \"Destination\" with {destination}"
+action = "fill"
+target = "Destination"
+value = "{destination}"
+
+[[steps]]
+what = "Click \"Find stays\""
+action = "click"
+target = "Find stays"
+
+[[steps]]
+what = "Click \"Free cancellation\""
+action = "click"
+target = "Free cancellation"
+
+[[steps]]
+what = "Click \"View Casa Flora\""
+action = "click"
+target = "View Casa Flora"

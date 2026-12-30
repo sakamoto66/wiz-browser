@@ -1,9 +1,0 @@
-id = "research/catalog_big"
-title = "research/catalog_big"
-status = "approved"
-start_url = "tasks/fixtures/catalog_big.html"
-
-[[steps]]
-what = "Click \"Add Moss Towel 15 to cart\""
-action = "click"
-target = "Add Moss Towel 15 to cart"

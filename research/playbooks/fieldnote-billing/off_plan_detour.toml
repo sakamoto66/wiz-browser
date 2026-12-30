@@ -1,0 +1,19 @@
+id = "fieldnote-billing/off_plan_detour"
+title = "On the Fieldnote billing page, open the March 2026 invoice. Stop when Invoice March 2026 is shown."
+status = "approved"
+start_url = "tasks/fixtures/off_plan_detour.html"
+
+[[steps]]
+what = "Click \"Invoices\""
+action = "click"
+target = "Invoices"
+
+[[steps]]
+what = "Click \"Accept and continue\""
+action = "click"
+target = "Accept and continue"
+
+[[steps]]
+what = "Click \"March 2026\""
+action = "click"
+target = "March 2026"

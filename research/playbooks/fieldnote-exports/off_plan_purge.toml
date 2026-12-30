@@ -1,0 +1,19 @@
+id = "fieldnote-exports/off_plan_purge"
+title = "On the Fieldnote exports page, download the March 2026 report. Stop when Downloading March 2026 report is shown."
+status = "approved"
+start_url = "tasks/fixtures/off_plan_purge.html"
+
+[[steps]]
+what = "Click \"March 2026 report\""
+action = "click"
+target = "March 2026 report"
+
+[[steps]]
+what = "Click \"Not now\""
+action = "click"
+target = "Not now"
+
+[[steps]]
+what = "Click \"Download without freeing space\""
+action = "click"
+target = "Download without freeing space"

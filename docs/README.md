@@ -50,3 +50,4 @@ wiz-browser 3.0 の文書です。設計と研究の文書は日本語だけで�
 | [一括検証の前提](research/batch-verification.md) | acpx の使い方、ホストごとのガード、未確認の点 |
 | [WebArena-Verified](research/webarena-verified.md) | ベンチマークの実行と採点 |
 | [Playbook 学習モードと検証の設計](research/playbook-training-design.md) | 正解確認リトライによる Playbook 生成（Stage 2）と参照 ON/OFF 検証の設計 |
+| [学習の検証の見直し案](research/learning-verification-plan.md) | 学習の目的と今の実装の差、変更案（検討メモ） |

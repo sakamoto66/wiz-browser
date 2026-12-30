@@ -1,6 +1,7 @@
 /** research/batch.ts with a fake acpx: no host, no Jev, no browser. */
 
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import {
   chmodSync,
@@ -14,6 +15,7 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ACPX_VERSION,
@@ -44,10 +46,12 @@ import { runCleanOf, taskVerifiedOf } from "../research/batch/sessions.ts";
 import type { Json, RunFile } from "../research/batch/types.ts";
 import { batch, type Deps, detectCallerAgent } from "../research/batch.ts";
 import { batchSessions } from "../research/batch-sessions.ts";
+import { listTasks, loadTask } from "../research/tasks.ts";
 import { acquireResearchWeb, downResearchWeb } from "../research/web.ts";
+import { SITES } from "../research/webarena/sites.ts";
 import { createWebArenaMcpHooks } from "../research/webarena-wiz-browser.ts";
 import { createResearchMcpHooks, RESEARCH_DISABLED_TOOLS } from "../research/wiz-browser-mcp.ts";
-import { parsePlaybookFile, parseSiteFile } from "../src/storage/playbook/format.ts";
+import { parsePlaybookFile, parseSiteFile, validateSiteId } from "../src/storage/playbook/format.ts";
 import { matchPlaybooks } from "../src/storage/playbook.ts";
 import { idleProcess, inDirectory, processAlive, processGone, readEvents, tmpPath } from "./helpers.ts";
 
@@ -284,12 +288,12 @@ describe("research/batch.ts", () => {
     }
   });
 
-  it("--playbooks DIR copies only research/<task>.toml (even for shared fixtures) and preserves stop_if/fallback/wait_ms", async () => {
+  it("--playbooks DIR gives a run its site's folder only, without other versions of its task, and preserves stop_if/fallback/wait_ms", async () => {
     const pbDir = tmpPath();
     write(
-      join(pbDir, "research", "hotel_filter.toml"),
+      join(pbDir, "forma", "hotel_filter.toml"),
       [
-        'id = "research/hotel_filter"',
+        'id = "forma/hotel_filter"',
         'title = "Hotel filter"',
         'status = "approved"',
         'start_url = "tasks/fixtures/hotel.html"',
@@ -306,12 +310,12 @@ describe("research/batch.ts", () => {
       ].join("\n"),
     );
     write(
-      join(pbDir, "research", "hotel_other.toml"),
-      'id = "research/hotel_other"\ntitle = "Same fixture, other task"\nstatus = "approved"\nstart_url = "tasks/fixtures/hotel.html"\nfacts = ["Must not leak"]\nsteps = ["Click \\"Other\\""]\n',
+      join(pbDir, "forma", "hotel_other.toml"),
+      'id = "forma/hotel_other"\ntitle = "Hotel filter"\nstatus = "approved"\nstart_url = "tasks/fixtures/hotel.html"\nfacts = ["Must not leak"]\nsteps = ["Click \\"Other\\""]\n',
     );
     write(
-      join(pbDir, "research", "date_format.toml"),
-      'id = "research/date_format"\ntitle = "Date format"\nstatus = "approved"\nstart_url = "tasks/fixtures/date_format.html"\nfacts = ["Unrelated fact"]\nsteps = ["Click \\"Submit\\""]\n',
+      join(pbDir, "fieldnote-shop", "date_format.toml"),
+      'id = "fieldnote-shop/date_format"\ntitle = "Date format"\nstatus = "approved"\nstart_url = "tasks/fixtures/date_format.html"\nfacts = ["Unrelated fact"]\nsteps = ["Click \\"Submit\\""]\n',
     );
     vi.stubEnv("WIZ_BROWSER_RESEARCH_WEB", "1");
     let copiedFiles: string[] = [];
@@ -320,7 +324,7 @@ describe("research/batch.ts", () => {
       pb: ReturnType<typeof parsePlaybookFile>;
     } = { match: null, pb: null };
     const host = fake({ hotel_filter: true }, (call) => {
-      const target = join(call.home, "playbooks", "research");
+      const target = join(call.home, "playbooks", "forma");
       copiedFiles = existsSync(target) ? readdirSync(target).sort() : [];
       observed.pb = parsePlaybookFile(
         join(target, "hotel_filter.toml"),
@@ -344,7 +348,7 @@ describe("research/batch.ts", () => {
     expect(observed.pb?.fallback).toBe("none");
     expect(observed.pb?.wait_ms).toBe(1500);
     expect(observed.pb?.stop_if).toEqual([{ id: "sold_out", when: ["text:Sold out"], reason: "Sold out" }]);
-    expect(observed.match?.matched?.id).toBe("research/hotel_filter");
+    expect(observed.match?.matched?.id).toBe("forma/hotel_filter");
     expect(observed.match?.domainFacts).toEqual(["Press Find stays"]);
     const [row] = readEvents(join(out, "results.jsonl"));
     expect(row.playbooks).toBe(pbDir);
@@ -361,7 +365,7 @@ describe("research/batch.ts", () => {
       /is not a directory/,
     );
     const pbDir = tmpPath();
-    write(join(pbDir, "research", "hotel_filter.toml"), 'id = "research/hotel_filter"\nstatus = "approved"\n');
+    write(join(pbDir, "forma", "hotel_filter.toml"), 'id = "forma/hotel_filter"\nstatus = "approved"\n');
     const legacyOut = tmpPath();
     write(join(legacyOut, "results.jsonl"), {
       agent: "claude",
@@ -378,19 +382,19 @@ describe("research/batch.ts", () => {
     await batch(args(out, "--playbooks", pbDir), fake({ hotel_filter: true }).deps);
     await expect(batch(args(out), fake({ hotel_filter: true }).deps)).rejects.toThrow(/playbooks arm/);
     write(
-      join(pbDir, "research", "hotel_filter.toml"),
-      'id = "research/hotel_filter"\nstatus = "approved"\nfacts = ["Changed"]\n',
+      join(pbDir, "forma", "hotel_filter.toml"),
+      'id = "forma/hotel_filter"\nstatus = "approved"\nfacts = ["Changed"]\n',
     );
     await expect(batch(args(out, "--playbooks", pbDir), fake({ hotel_filter: true }).deps)).rejects.toThrow(
       /playbooks hash/,
     );
   });
 
-  it("preparePlaybooks isolates research/* from WebArena, expands _site.toml/goto/multi-site domains, and rewrites old fixture ports", () => {
+  it("preparePlaybooks keeps the sites of tasks/ out of WebArena, expands _site.toml/goto/multi-site domains, and rewrites old fixture ports", () => {
     const pbDir = tmpPath();
     write(
-      join(pbDir, "research", "hotel_filter.toml"),
-      'id = "research/hotel_filter"\ntitle = "Hotel"\nstatus = "approved"\nstart_url = "http://127.0.0.1:43210/tasks/fixtures/hotel.html"\nsteps = ["Click \\"Find stays\\""]\n',
+      join(pbDir, "forma", "hotel_filter.toml"),
+      'id = "forma/hotel_filter"\ntitle = "Hotel"\nstatus = "approved"\nstart_url = "http://127.0.0.1:43210/tasks/fixtures/hotel.html"\nsteps = ["Click \\"Find stays\\""]\n',
     );
     write(
       join(pbDir, "shopping_admin", "_site.toml"),
@@ -416,9 +420,9 @@ describe("research/batch.ts", () => {
         eval_result_file_name: "eval_result.json",
       },
     });
-    // Excludes research/hotel_filter.toml; includes _site.toml, webarena_108.toml, and foo_site.toml.
+    // Excludes forma/hotel_filter.toml; includes _site.toml, webarena_108.toml, and foo_site.toml.
     expect(copied).toBe(3);
-    expect(existsSync(join(home, "playbooks", "research", "hotel_filter.toml"))).toBe(false);
+    expect(existsSync(join(home, "playbooks", "forma", "hotel_filter.toml"))).toBe(false);
     const expandedSite = parseSiteFile(
       join(home, "playbooks", "shopping_admin", "_site.toml"),
       "shopping_admin",
@@ -446,16 +450,17 @@ describe("research/batch.ts", () => {
         home: researchHome,
         playbooks: { arm: "dir", dir: pbDir, tracked: false },
         job: { spec: "hotel_filter", task: "hotel_filter", kind: "research", data: {} },
+        site: { id: "forma", startUrl: "tasks/fixtures/hotel.html?scenario=travel" },
         base: "http://127.0.0.1:59999",
       }),
     ).toBe(1);
     const rewrittenResearch = parsePlaybookFile(
-      join(researchHome, "playbooks", "research", "hotel_filter.toml"),
+      join(researchHome, "playbooks", "forma", "hotel_filter.toml"),
       join(researchHome, "playbooks"),
       "user",
       researchHome,
     );
-    expect(rewrittenResearch?.start_url).toBe("http://127.0.0.1:59999/tasks/fixtures/hotel.html");
+    expect(rewrittenResearch?.start_url).toBe("http://127.0.0.1:59999/tasks/fixtures/hotel.html?scenario=travel");
     expect(rewrittenResearch?.domains).toEqual(["127.0.0.1:59999"]);
 
     const prevHome = process.env.WIZ_BROWSER_HOME;
@@ -467,6 +472,58 @@ describe("research/batch.ts", () => {
       if (prevHome === undefined) delete process.env.WIZ_BROWSER_HOME;
       else process.env.WIZ_BROWSER_HOME = prevHome;
     }
+  });
+
+  it("applies a tasks/ site profile at the run's address, and opens the run's version of a changed site", () => {
+    const pbDir = tmpPath();
+    const start = "tasks/fixtures/menu_v/menu_home.html";
+    write(
+      join(pbDir, "fieldnote", "_site.toml"),
+      `site = "fieldnote"\ntitle = "Fieldnote"\nstatus = "approved"\nbase_url = "${start}"\nfacts = ["Site fact"]\n`,
+    );
+    write(
+      join(pbDir, "fieldnote", "menu_invoice_v1.toml"),
+      `id = "fieldnote/menu_invoice_v1"\ntitle = "Invoice"\nstatus = "approved"\nstart_url = "${start}?v=1"\nsteps = ["Click \\"More\\""]\n`,
+    );
+    write(
+      join(pbDir, "kinari", "_site.toml"),
+      'site = "kinari"\ntitle = "Kinari"\nstatus = "approved"\nbase_url = "tasks/fixtures/kn_parcel.html"\nfacts = ["Other site"]\n',
+    );
+    const home = tmpPath();
+    // Learnt on v1, run on v2: the task has no Playbook of its own, so it gets the site's.
+    preparePlaybooks({
+      home,
+      playbooks: { arm: "dir", dir: pbDir, tracked: false },
+      job: { spec: "menu_invoice_v2", task: "menu_invoice_v2", kind: "research", data: {} },
+      site: { id: "fieldnote", startUrl: `${pathToFileURL(resolve(`${start}`)).href}?v=2` },
+      base: "http://127.0.0.1:59999",
+    });
+    vi.stubEnv("WIZ_BROWSER_HOME", home);
+    const res = matchPlaybooks("http://127.0.0.1:59999/tasks/fixtures/menu_v/menu_more.html?v=2");
+    expect(res.matchedSite?.site).toBe("fieldnote");
+    expect(res.domainFacts).toEqual(["Site fact"]);
+    expect(res.matched?.id).toBe("fieldnote/menu_invoice_v1");
+    expect(res.matched?.start_url).toBe(`http://127.0.0.1:59999/${start}?v=2`);
+  });
+
+  it("every task names its site, and every tracked playbook is in the folder of its task's site", async () => {
+    const siteOf = new Map<string, string>();
+    for (const name of listTasks()) siteOf.set(name, validateSiteId((await loadTask(name)).SITE));
+    for (const site of siteOf.values()) expect(SITES.some((one) => one.id === site)).toBe(false);
+    const root = "research/playbooks";
+    const manifest = JSON.parse(readFileSync(join(root, "manifest.json"), "utf8")).playbooks;
+    const ids = readdirSync(root, { recursive: true, encoding: "utf8" })
+      .filter((file) => file.endsWith(".toml") && !file.endsWith("_site.toml"))
+      .map((file) => file.slice(0, -5).replaceAll("\\", "/"));
+    expect(ids.sort()).toEqual(Object.keys(manifest).sort());
+    for (const id of ids) {
+      const [site, task] = id.split("/");
+      expect(site).toBe(siteOf.get(task));
+      expect(parsePlaybookFile(join(root, `${id}.toml`), root, "user", root)?.id).toBe(id);
+      const text = readFileSync(join(root, `${id}.toml`));
+      expect(createHash("sha256").update(text).digest("hex")).toBe(manifest[id].sha256);
+    }
+    expect(parseSiteFile(join(root, "kinari", "_site.toml"), "kinari", "user", root)?.facts).toHaveLength(4);
   });
 
   it("names a start URL on the research web server, which it releases when the run is over", async () => {

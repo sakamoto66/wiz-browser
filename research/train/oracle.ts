@@ -3,8 +3,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { jsonLines } from "../batch/shared.ts";
-import type { Json, OracleHint } from "../batch/types.ts";
-import type { Task } from "../tasks.ts";
+import type { Json } from "../batch/types.ts";
+import type { OracleHint, Task } from "../tasks.ts";
 
 /** Reads the `eval` specification of one task directly from the raw WebArena dataset JSON. */
 function loadWebArenaEval(datasetPath: string, taskId: number): unknown {

@@ -9,220 +9,220 @@
     "failed": 0
   },
   "playbooks": {
-    "research/canvas_seats": {
-      "path": "research/canvas_seats.toml",
-      "sha256": "74ab5b066b18f1759d97016bbdf8d1325d625793ad3e4a6ed53492eebe4a12f7",
+    "dense-shop/dense_booking": {
+      "path": "dense-shop/dense_booking.toml",
+      "sha256": "98806d59494bbd89447f213fabf1a06859edb0432514b5faadf7e51190beefe3",
       "outcome": "first_ok",
       "facts_count": 0
     },
-    "research/carousel_next": {
-      "path": "research/carousel_next.toml",
-      "sha256": "a8888733cdbc1cd86e9032e6f7ab6ae858a92b07f6a1213f4abba18ef4cecb02",
+    "event-desk/tab_form": {
+      "path": "event-desk/tab_form.toml",
+      "sha256": "b11d8b46eafdec624b0af01ed31b0236e09a793a431e78963cdfb03e78ace3d8",
       "outcome": "first_ok",
       "facts_count": 0
     },
-    "research/catalog_big": {
-      "path": "research/catalog_big.toml",
-      "sha256": "dde14dc90f45504b670b205509e6180cf9224bff7cfdd2279e4d87fc8130196c",
+    "fieldnote-alerts/wizard_more": {
+      "path": "fieldnote-alerts/wizard_more.toml",
+      "sha256": "52649491d70fdc171e30af98139ee99311d18aea8d980e68984d092d1fef5000",
       "outcome": "first_ok",
       "facts_count": 0
     },
-    "research/catalog_deep": {
-      "path": "research/catalog_deep.toml",
-      "sha256": "4a1b123d5e77c70eec3f160f38a224a700eb1088329d9543dd1f806d71905a2a",
-      "outcome": "first_ok",
-      "facts_count": 0
-    },
-    "research/collect_nav": {
-      "path": "research/collect_nav.toml",
-      "sha256": "3ad7c3f8155a1c7c901bf6230627c427fa1189e71faa05191184bcacfc64ee74",
-      "outcome": "first_ok",
-      "facts_count": 0
-    },
-    "research/collect_pages": {
-      "path": "research/collect_pages.toml",
-      "sha256": "8327f28ea096b1acc2bd3251c98ed2ddcbf792be18f5f8c08d02f33320b98362",
-      "outcome": "first_ok",
-      "facts_count": 0
-    },
-    "research/cookie_wall": {
-      "path": "research/cookie_wall.toml",
-      "sha256": "1c0a4932c8b86e03c60b1de16f0ccb203ca7765245a4e08b600d09b6400f8602",
-      "outcome": "first_ok",
-      "facts_count": 0
-    },
-    "research/date_format": {
-      "path": "research/date_format.toml",
-      "sha256": "6ba789068b697ad7d8d0c8e118b932097fb04b200bd6d70fdc4cfdb7e2400ce3",
-      "outcome": "first_ok",
-      "facts_count": 0
-    },
-    "research/dense_booking": {
-      "path": "research/dense_booking.toml",
-      "sha256": "db80fbbbc6933e530c2ece7bf3641827b3a6b7e92d3dc82e001ee4ca4da3b662",
-      "outcome": "first_ok",
-      "facts_count": 0
-    },
-    "research/frame_checkout": {
-      "path": "research/frame_checkout.toml",
-      "sha256": "907bfffe60cdb5926968622b6a1b4ab989a42d5fb90450cfe7a871bd89b9ecf9",
-      "outcome": "first_ok",
-      "facts_count": 0
-    },
-    "research/guest_add": {
-      "path": "research/guest_add.toml",
-      "sha256": "84dc6a040f13fef4fcc0e438773384ea6987e7da5e5272ead6ca57ccce66d69c",
-      "outcome": "first_ok",
-      "facts_count": 0
-    },
-    "research/hotel_filter": {
-      "path": "research/hotel_filter.toml",
-      "sha256": "626e3a874c153cc9f03a02513fd0209b5972f6fc25bf33d91be9c108e0d61989",
-      "outcome": "first_ok",
-      "facts_count": 0
-    },
-    "research/hotel_reserve": {
-      "path": "research/hotel_reserve.toml",
-      "sha256": "392d18c4df808e70ce433b19741f73d9078b62ccfb5534c3feb0d64bc4c6fa16",
-      "outcome": "first_ok",
-      "facts_count": 0
-    },
-    "research/item_moved": {
-      "path": "research/item_moved.toml",
-      "sha256": "cc1a8e472e7ed7ebb93aa0768a7b062bd1f21f63c436d47982beff8f8a322624",
+    "fieldnote-billing/off_plan_detour": {
+      "path": "fieldnote-billing/off_plan_detour.toml",
+      "sha256": "4a23471388efc38752b11bf22022dc91ab6b36db189ea68e0d27c1c809b61c27",
       "outcome": "oracle_ok",
       "facts_count": 0
     },
-    "research/kn_account": {
-      "path": "research/kn_account.toml",
-      "sha256": "e180949d364623ff07bc4f12c8b99cf0ab1f97dd2763f0fda78b53ece28320d6",
+    "fieldnote-collect-pages/collect_pages": {
+      "path": "fieldnote-collect-pages/collect_pages.toml",
+      "sha256": "94bf613a1e89af345caba1f6ca22587ca5ab15e74286624c0c0448c060ba2086",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "fieldnote-events/guest_add": {
+      "path": "fieldnote-events/guest_add.toml",
+      "sha256": "e011b2dfda4d22d948a9eb3f2312637434e44a0b9d792f5dbff536707ca62442",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "fieldnote-exports/off_plan_purge": {
+      "path": "fieldnote-exports/off_plan_purge.toml",
+      "sha256": "a13c86be2d768e84e2ec0e86ccdae5b72fc7930f299e7e47458eb8d4ac71c2b5",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "fieldnote-gallery/carousel_next": {
+      "path": "fieldnote-gallery/carousel_next.toml",
+      "sha256": "3f42385d07f3badcd8223014357e29c5583030f18735aab2f1c34a9a87cbd71b",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "fieldnote-handbook/long_doc_answer": {
+      "path": "fieldnote-handbook/long_doc_answer.toml",
+      "sha256": "550da6898cb0e16a803851166b3d8077d911361664f3d12801dd2946c070abc3",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "fieldnote-home/thermostat_set": {
+      "path": "fieldnote-home/thermostat_set.toml",
+      "sha256": "8b26118935ae23eef46ca89cd52b557791d41b1834236c91eec96995fe8293c1",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "fieldnote-newsletter/signup_ticker": {
+      "path": "fieldnote-newsletter/signup_ticker.toml",
+      "sha256": "5ea92e8a5d34f31116794c0a864076bd7fde8554e830415db3a61248655b9621",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "fieldnote-notes/two_parts": {
+      "path": "fieldnote-notes/two_parts.toml",
+      "sha256": "43c4fb030629b872d44c0cc2b138b6f0e2c47780a969cd8aad9a951339fb3fc4",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "fieldnote-orders/frame_checkout": {
+      "path": "fieldnote-orders/frame_checkout.toml",
+      "sha256": "9eaa7ada17c66eb081323bcee3c78920274e118275893b17e85ca34454387737",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "fieldnote-plans/collect_nav": {
+      "path": "fieldnote-plans/collect_nav.toml",
+      "sha256": "76d61b09fd8753339d795a5d5c62f32ceabefcec93aededae206669d01da8630",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "fieldnote-preferences/cookie_wall": {
+      "path": "fieldnote-preferences/cookie_wall.toml",
+      "sha256": "c1a52abf396873f4c89a970bee16b9199f2d28929b269f186e32c60e0f28dee2",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "fieldnote-quotes/needs_extra_value": {
+      "path": "fieldnote-quotes/needs_extra_value.toml",
+      "sha256": "b0eccf2ca5bbca7327f2ddfe61be03beb03c48d76d71b9449b1d2ccfe5429231",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "fieldnote-seats/canvas_seats": {
+      "path": "fieldnote-seats/canvas_seats.toml",
+      "sha256": "923e1cabad0dcaed1395755b9dab033bc82f62b71d6587857a004a618f0a3a28",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "fieldnote-settings/settings_long": {
+      "path": "fieldnote-settings/settings_long.toml",
+      "sha256": "75f4be535bdc51330e91e7e0af7552547104cc17c32e2a7ce1881df0b1ea20f3",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "fieldnote-shop/date_format": {
+      "path": "fieldnote-shop/date_format.toml",
+      "sha256": "caaa6990c8f0fc3631f7cfc611c4de1b2252b153e7fb9091b608950caca2daa7",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "fieldnote-shop/qty_stepper": {
+      "path": "fieldnote-shop/qty_stepper.toml",
+      "sha256": "3716d1d711f42b9e13b4cd9dbd5a356bf90813492ea00c891600bd82b4b2b523",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "fieldnote-shop/search_exact": {
+      "path": "fieldnote-shop/search_exact.toml",
+      "sha256": "d286d4083a0d1177b7c9dc3e2f6a90182ab6af02e4bd40eb5d504b4e677a70c4",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "fieldnote-shop/terms_scroll": {
+      "path": "fieldnote-shop/terms_scroll.toml",
+      "sha256": "e32d00171f41f659f4b5d57571317361b91e3c2697311ca835edd2df8dc4b7c7",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "fieldnote/menu_invoice": {
+      "path": "fieldnote/menu_invoice.toml",
+      "sha256": "823eaa7234db53b6e9c1b5936f376383201849739a2088ed707b7fc907fbbd8e",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "fieldnote/menu_invoice_moved": {
+      "path": "fieldnote/menu_invoice_moved.toml",
+      "sha256": "8667edf15deaf94eac4c6e104f07a18f9ec8fe132f0b9652b8a40b64845f3ce6",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "fieldnote/menu_invoice_v1": {
+      "path": "fieldnote/menu_invoice_v1.toml",
+      "sha256": "956295dbf8b41288489e809c6df06ef428968d6a8f9ab1c8a6d74128adc49c09",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "fieldnote/menu_invoice_v2": {
+      "path": "fieldnote/menu_invoice_v2.toml",
+      "sha256": "de3661eeb62efc9cbf34f84b2d23c4e64922e75919305c55aedd7e1585ed88d4",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "fieldnote/menu_orders": {
+      "path": "fieldnote/menu_orders.toml",
+      "sha256": "8325faffde4fea14777c2880cfdfc937a7858b26d642eecbf5f8d41e3441bb09",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "forma/hotel_filter": {
+      "path": "forma/hotel_filter.toml",
+      "sha256": "e91972f4975b5e589c178b7aae822c26a34f96259e0288930d853d81d8b21a37",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "hotel-example/hotel_reserve": {
+      "path": "hotel-example/hotel_reserve.toml",
+      "sha256": "913d8404567ca026d3eafe58fa41111e169a18e3c09fe10b0176bb29471d0b9e",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "kinari-catalog/catalog_big": {
+      "path": "kinari-catalog/catalog_big.toml",
+      "sha256": "0efc011318dd8cda387fdb68a5d15d0fc0d8d30b4d3e9f184f93cd6716e10b1c",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "kinari-checkout/order_signin": {
+      "path": "kinari-checkout/order_signin.toml",
+      "sha256": "bfc56ab01f9db968ad7a7e317a4eb3698068332f2e952a229073faf2c82f3aaa",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "kinari-deep-catalog/catalog_deep": {
+      "path": "kinari-deep-catalog/catalog_deep.toml",
+      "sha256": "51efd71a306dccd262e59847f87853da85d7209fff10587aae4d7985e4371a49",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "kinari/item_moved": {
+      "path": "kinari/item_moved.toml",
+      "sha256": "31d01a92d817a7406af8ec28460c98e7e4e4a7e4091779f1c904331b9c2648d8",
       "outcome": "oracle_ok",
-      "facts_count": 2
-    },
-    "research/kn_orders": {
-      "path": "research/kn_orders.toml",
-      "sha256": "76b74840ad58257521ac9c7798b696bd2530d1d6ef352a56684eea638400c4fe",
-      "outcome": "oracle_ok",
-      "facts_count": 1
-    },
-    "research/kn_parcel": {
-      "path": "research/kn_parcel.toml",
-      "sha256": "6bd12bfb13843141d4950fff630d30badc7209df38757cf22da6e884d19d738b",
-      "outcome": "oracle_ok",
-      "facts_count": 1
-    },
-    "research/long_doc_answer": {
-      "path": "research/long_doc_answer.toml",
-      "sha256": "4adac2968079bfefcf2726f0f6a1880f9caacaa545ec959f3792d78ca23b38c2",
-      "outcome": "first_ok",
       "facts_count": 0
     },
-    "research/menu_invoice": {
-      "path": "research/menu_invoice.toml",
-      "sha256": "ab301a6e5904837f22f4988b9b9c32fd1e4f32d2f27a8fbde2edf439ce73452f",
-      "outcome": "first_ok",
-      "facts_count": 0
-    },
-    "research/menu_invoice_moved": {
-      "path": "research/menu_invoice_moved.toml",
-      "sha256": "ddb0469c66e264bdc3ed8a3c819795650f8f9986b2f1a2c4c9ef3b1ac9560d9f",
-      "outcome": "first_ok",
-      "facts_count": 0
-    },
-    "research/menu_invoice_v1": {
-      "path": "research/menu_invoice_v1.toml",
-      "sha256": "e2a395f277d085ae621ba63771dbe5a7180fd309eb3f5126939534257d54164b",
-      "outcome": "first_ok",
-      "facts_count": 0
-    },
-    "research/menu_invoice_v2": {
-      "path": "research/menu_invoice_v2.toml",
-      "sha256": "cee86c694ef2177e3d151b4a82e19a432b6ef62f61735a74685193575baea60a",
-      "outcome": "first_ok",
-      "facts_count": 0
-    },
-    "research/menu_orders": {
-      "path": "research/menu_orders.toml",
-      "sha256": "2f1ebf471cd4b78400f8093fdbb94bd8612f38c105d0e8c914e3d771e2656602",
-      "outcome": "first_ok",
-      "facts_count": 0
-    },
-    "research/needs_extra_value": {
-      "path": "research/needs_extra_value.toml",
-      "sha256": "9d7fc83024dd6dc2e32b6fb3fa89c2fa2f6b77d00eb3015c2263ec070aea767c",
-      "outcome": "first_ok",
-      "facts_count": 0
-    },
-    "research/off_plan_detour": {
-      "path": "research/off_plan_detour.toml",
-      "sha256": "9f86850ed12d050dfbbdc79ee769975636a7d884fad438fdac455c744881be0c",
+    "kinari/kn_account": {
+      "path": "kinari/kn_account.toml",
+      "sha256": "52991050caa7d637a804278cd93656594828234864b2639314d2679ec472aff2",
       "outcome": "oracle_ok",
       "facts_count": 0
     },
-    "research/off_plan_purge": {
-      "path": "research/off_plan_purge.toml",
-      "sha256": "11b1249967fd388f5ba3d12b826ff67e9770d46aff3584d2c3e6760cbad96b94",
-      "outcome": "first_ok",
+    "kinari/kn_orders": {
+      "path": "kinari/kn_orders.toml",
+      "sha256": "61cc953a49a570c089cfd374d2e7a94cae9a075e38f3927f589c7ca793f3fde1",
+      "outcome": "oracle_ok",
       "facts_count": 0
     },
-    "research/order_signin": {
-      "path": "research/order_signin.toml",
-      "sha256": "b5b674946a9a50174da805b7577cdc1adf4a88233e03d63de208d7efbc8c666f",
-      "outcome": "first_ok",
-      "facts_count": 0
-    },
-    "research/qty_stepper": {
-      "path": "research/qty_stepper.toml",
-      "sha256": "0eed85adb9cb202ca89cf0e69a472bd35c7c6907d8a4642ca0b03a2410c1aafc",
-      "outcome": "first_ok",
-      "facts_count": 0
-    },
-    "research/search_exact": {
-      "path": "research/search_exact.toml",
-      "sha256": "4c2b4dafba62b2220226b4e515c0561bbd9b56886ad38ab7c985d8d9ab077df3",
-      "outcome": "first_ok",
-      "facts_count": 0
-    },
-    "research/settings_long": {
-      "path": "research/settings_long.toml",
-      "sha256": "8c098a3e4054e3da5752ded9972207e676f3e9c4822a71b64693eaf0978bfb12",
-      "outcome": "first_ok",
-      "facts_count": 0
-    },
-    "research/signup_ticker": {
-      "path": "research/signup_ticker.toml",
-      "sha256": "227f33ae8d35efd42cd52e0b78269acbf9d2a642976472a38811e404764f1d11",
-      "outcome": "first_ok",
-      "facts_count": 0
-    },
-    "research/tab_form": {
-      "path": "research/tab_form.toml",
-      "sha256": "77055dc4ab944e8e8adc721d86fb95bbeef878dfc37be54db3601930bf52f3b9",
-      "outcome": "first_ok",
-      "facts_count": 0
-    },
-    "research/terms_scroll": {
-      "path": "research/terms_scroll.toml",
-      "sha256": "433ae1491e95445ef70e61f39e868d8f51265d129597a1c42c7077f60d87eaf9",
-      "outcome": "first_ok",
-      "facts_count": 0
-    },
-    "research/thermostat_set": {
-      "path": "research/thermostat_set.toml",
-      "sha256": "928023d1f307e295b8d0243eed583bca073b48a01a0f03aecf7fbf2e3cf2caba",
-      "outcome": "first_ok",
-      "facts_count": 0
-    },
-    "research/two_parts": {
-      "path": "research/two_parts.toml",
-      "sha256": "a09ada25e26abed8c6a5ceada61bb4a1c2023f4b5d500493065110427ce562de",
-      "outcome": "first_ok",
-      "facts_count": 0
-    },
-    "research/wizard_more": {
-      "path": "research/wizard_more.toml",
-      "sha256": "0216fd532d655a31867e20ef8d275ab5053ce88387d481911689621a77e81bf6",
-      "outcome": "first_ok",
+    "kinari/kn_parcel": {
+      "path": "kinari/kn_parcel.toml",
+      "sha256": "17d53c314f3462cf409c257a508e187670e83a1aa7a1aa9d9fc633cd4241ccbc",
+      "outcome": "oracle_ok",
       "facts_count": 0
     }
   }

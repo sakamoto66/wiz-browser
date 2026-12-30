@@ -217,6 +217,7 @@ export async function runTask(
         home,
         playbooks: options.playbooks,
         job,
+        site: task.site?.(job),
         base,
         webarenaConfigPath: run.WEBARENA_CONFIG ?? null,
       });

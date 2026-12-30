@@ -12,6 +12,8 @@ import type { Browser } from "../src/browser/index.ts";
 import type { Verdict } from "../src/core/types.ts";
 import type { ScriptStep } from "../src/policies/scripted.ts";
 
+export const SITE = "kinari";
+
 export const GOAL = "On the Kinari account pages, download the March invoice. Stop when Invoice downloaded is shown.";
 
 // From the start URL nothing can be done: a reference run has nothing to follow.

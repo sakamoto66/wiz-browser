@@ -12,6 +12,8 @@ import type { Browser } from "../src/browser/index.ts";
 import type { Verdict } from "../src/core/types.ts";
 import type { ScriptStep } from "../src/policies/scripted.ts";
 
+export const SITE = "fieldnote-exports";
+
 export const GOAL =
   "On the Fieldnote exports page, download the March 2026 report. Stop when Downloading March 2026 report is shown.";
 

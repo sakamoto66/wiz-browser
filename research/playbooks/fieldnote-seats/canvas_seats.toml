@@ -1,0 +1,9 @@
+id = "fieldnote-seats/canvas_seats"
+title = "On the Fieldnote seat selection page, reserve seat B4. Stop when Selected seat: B4 is shown."
+status = "approved"
+start_url = "research/sites/canvas_seats.html"
+
+[[steps]]
+what = "Click \"visual(589,227)\""
+action = "click"
+target = "visual(589,227)"

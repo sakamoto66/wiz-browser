@@ -12,6 +12,8 @@ import type { Browser } from "../src/browser/index.ts";
 import type { Verdict } from "../src/core/types.ts";
 import type { ScriptStep } from "../src/policies/scripted.ts";
 
+export const SITE = "fieldnote";
+
 export const GOAL = "On the Fieldnote site, open the list of orders. Stop when the Orders page is shown.";
 
 export const SCRIPT: ScriptStep[] = [{ operation: "CLICK", label: "Orders" }];

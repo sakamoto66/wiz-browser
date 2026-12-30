@@ -1,11 +1,9 @@
 /** Per-task training runner: Attempt 1, oracle retries, Stage 2 facts extraction, and Playbook distillation. */
 
 import { randomUUID } from "node:crypto";
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { appendFileSync, mkdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { writeFileAtomic } from "../../src/core/fs.ts";
-import { serializePlaybook } from "../../src/storage/playbook/serialize.ts";
 import { totalUsage } from "../batch/acpx.ts";
 import { cleanCommit } from "../batch/commit.ts";
 import { cleanLeftSessions } from "../batch/local/run-one.ts";
@@ -25,6 +23,7 @@ import {
 import { extractFacts } from "./facts.ts";
 import type { TrainOptions } from "./options.ts";
 import { buildOraclePrompt } from "./oracle.ts";
+import { makeTrialDir } from "./trial.ts";
 
 interface AttemptResult {
   attempt: number;
@@ -154,7 +153,8 @@ export async function trainOneTask(
     deps,
   );
   await source.load?.(job, deps);
-  const sites = job.kind === "webarena" ? (deps.webarenaTaskSites?.((job.data as { id: number }).id) ?? []) : [];
+  const taskSite = source.site?.(job).id;
+  const sites = taskSite ? [taskSite] : (deps.webarenaTaskSites?.((job.data as { id: number }).id) ?? []);
   const targetId = playbookIdFor(job, sites);
 
   deps.out(`TRAIN ${job.task} (attempt 1)`);
@@ -253,13 +253,9 @@ export async function trainOneTask(
     });
     let validationError: string | undefined;
     if (distilled.saved) {
-      // Learnt only if a run that is given the playbook and the candidate facts, but no answer, passes verify().
       // Do not write to options.playbooksOut until validation passes so interrupts can never leave unvalidated files.
-      const trial = mkdtempSync(join(tmpdir(), "wiz-browser-validate-"));
+      const trial = makeTrialDir(distilled, options.playbooksOut);
       try {
-        const file = join(trial, distilled.relPath);
-        mkdirSync(dirname(file), { recursive: true });
-        writeFileSync(file, serializePlaybook({ ...distilled.spec, facts: [...distilled.facts, ...facts] }));
         source.beforeRun?.(
           job,
           {
@@ -342,7 +338,9 @@ export async function trainOneTask(
     `  ${job.task} outcome=${outcome} playbook=${savedInfo.playbook_id ?? savedInfo.skipped_playbook ?? "none"} facts=${factsCount}`,
   );
   if (facts.length) {
-    deps.out(`  ${job.task} fact candidates (not used until a person adds them to the Playbook's facts):`);
+    deps.out(
+      `  ${job.task} fact candidates (not used until a person adds them to the facts of ${dirname(targetId)}/_site.toml):`,
+    );
     for (const fact of facts) deps.out(`    - ${fact}`);
   }
 }

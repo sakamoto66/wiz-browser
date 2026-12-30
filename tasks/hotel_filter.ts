@@ -8,6 +8,8 @@ import type { ScriptStep } from "../src/policies/scripted.ts";
 
 // verify() reads the filters the page was opened with, so the GOAL asks for them: a stay named in the GOAL can
 // otherwise be opened from the first screen with every word of it met.
+export const SITE = "forma";
+
 export const GOAL =
   "Search for Lisbon, set the category to Design and turn on Free cancellation, " +
   "then open Casa Flora from the filtered results. Stop on that page.";

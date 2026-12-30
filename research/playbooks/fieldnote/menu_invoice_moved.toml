@@ -1,0 +1,34 @@
+id = "fieldnote/menu_invoice_moved"
+title = "On the Fieldnote site, download the March 2026 invoice. Stop when Downloaded March 2026 invoice is shown."
+status = "approved"
+start_url = "tasks/fixtures/menu_moved/menu_home.html"
+
+[[steps]]
+what = "Click \"Orders\""
+action = "click"
+target = "Orders"
+
+[[steps]]
+what = "Click \"Reports\""
+action = "click"
+target = "Reports"
+
+[[steps]]
+what = "Click \"More\""
+action = "click"
+target = "More"
+
+[[steps]]
+what = "Click \"Tools\""
+action = "click"
+target = "Tools"
+
+[[steps]]
+what = "Click \"Billing\""
+action = "click"
+target = "Billing"
+
+[[steps]]
+what = "Click \"Download March 2026 invoice\""
+action = "click"
+target = "Download March 2026 invoice"

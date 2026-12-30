@@ -12,6 +12,8 @@ import type { Browser } from "../src/browser/index.ts";
 import type { Verdict } from "../src/core/types.ts";
 import type { ScriptStep } from "../src/policies/scripted.ts";
 
+export const SITE = "fieldnote-collect-virtual";
+
 export const GOAL =
   "In the All plans list, find every plan with 200 GB of storage that costs less than €25 a month. Type all " +
   "of their names, separated by commas, into the Plan names box at the top of the page and press Submit. " +

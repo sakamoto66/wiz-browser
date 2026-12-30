@@ -1,0 +1,26 @@
+id = "event-desk/tab_form"
+title = "event-desk/tab_form"
+status = "approved"
+start_url = "tasks/fixtures/tab_start.html"
+
+[params]
+guest = "Value for Guest"
+
+[[steps]]
+what = "Click \"Open guest form\""
+action = "click"
+target = "Open guest form"
+
+[[steps]]
+what = "Switch to the newly opened tab"
+
+[[steps]]
+what = "Fill \"Guest\" with {guest}"
+action = "fill"
+target = "Guest"
+value = "{guest}"
+
+[[steps]]
+what = "Click \"Register\""
+action = "click"
+target = "Register"

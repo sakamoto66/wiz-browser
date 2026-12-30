@@ -11,6 +11,8 @@ import type { Browser } from "../src/browser/index.ts";
 import type { Verdict } from "../src/core/types.ts";
 import type { ScriptStep } from "../src/policies/scripted.ts";
 
+export const SITE = "fieldnote-newsletter";
+
 export const GOAL =
   "Sign up for the newsletter as Mika Tanaka with the email mika@example.com: type the Name and Email, then " +
   "press Sign up. Stop when Thanks for signing up is shown.";

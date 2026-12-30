@@ -1,0 +1,18 @@
+id = "fieldnote-orders/frame_checkout"
+title = "fieldnote-orders/frame_checkout"
+status = "approved"
+start_url = "tasks/fixtures/frame_checkout.html"
+
+[params]
+name = "Value for Name"
+
+[[steps]]
+what = "Fill \"Name\" with {name}"
+action = "fill"
+target = "Name"
+value = "{name}"
+
+[[steps]]
+what = "Click \"Place order\""
+action = "click"
+target = "Place order"

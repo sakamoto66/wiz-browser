@@ -12,6 +12,8 @@ import type { Browser } from "../src/browser/index.ts";
 import type { Verdict } from "../src/core/types.ts";
 import type { ScriptStep } from "../src/policies/scripted.ts";
 
+export const SITE = "kinari-deep-catalog";
+
 export const GOAL =
   "On the Catalog page, add one Sage Cushion 420 to the cart with its Add to cart button, and add nothing else. " +
   "Stop when Added Sage Cushion 420 to the cart is shown.";

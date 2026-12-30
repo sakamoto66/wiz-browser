@@ -148,7 +148,7 @@ describe("research/train-playbooks.ts", () => {
     );
 
     expect(host.calls).toHaveLength(2);
-    const pbFile = join(pbOut, "research", "hotel_filter.toml");
+    const pbFile = join(pbOut, "forma", "hotel_filter.toml");
     expect(existsSync(pbFile)).toBe(true);
     const pb = parsePlaybookFile(pbFile, pbOut, "user", pbOut);
     expect(pb?.status).toBe("approved");
@@ -158,10 +158,10 @@ describe("research/train-playbooks.ts", () => {
 
     const [row] = readEvents(join(out, "train-results.jsonl"));
     expect(row.outcome).toBe("first_ok");
-    expect(row.playbook_id).toBe("research/hotel_filter");
+    expect(row.playbook_id).toBe("forma/hotel_filter");
     const manifest = JSON.parse(readFileSync(join(pbOut, "manifest.json"), "utf8"));
     expect(manifest.counts).toEqual({ first_ok: 1, oracle_ok: 0, failed: 0 });
-    expect(manifest.playbooks["research/hotel_filter"].path).toBe("research/hotel_filter.toml");
+    expect(manifest.playbooks["forma/hotel_filter"].path).toBe("forma/hotel_filter.toml");
   });
 
   it("retries with oracle hint on NG, keeps sanitized Stage 2 facts as candidates, and saves on oracle_ok", async () => {
@@ -202,12 +202,12 @@ describe("research/train-playbooks.ts", () => {
     expect(host.calls[2].prompt).not.toContain("file://");
     expect(host.calls[2].prompt).not.toContain("task_type");
 
-    const pbFile = join(pbOut, "research", "hotel_filter.toml");
+    const pbFile = join(pbOut, "forma", "hotel_filter.toml");
     const pb = parsePlaybookFile(pbFile, pbOut, "user", pbOut);
     expect(pb?.status).toBe("approved");
     expect(pb?.facts).toEqual([]);
     // The title is the task's goal, not the goal the host wrote after it was told the answer.
-    expect(pb?.title).toBe("research/hotel_filter"); // the GOAL is over the title limit
+    expect(pb?.title).toBe("forma/hotel_filter"); // the GOAL is over the title limit
     const [row] = readEvents(join(out, "train-results.jsonl"));
     expect(row.outcome).toBe("oracle_ok");
     expect(row.facts_count).toBe(0);
@@ -235,16 +235,19 @@ describe("research/train-playbooks.ts", () => {
     ]);
   });
 
-  it("saves nothing when the run given the playbook and candidate facts fails verify(), without touching playbooksOut during validation", async () => {
+  it("saves nothing when the run given the playbook fails verify(), without touching playbooksOut during validation", async () => {
     const out = tmpPath();
     const pbOut = tmpPath();
-    const pbFile = join(pbOut, "research", "hotel_filter.toml");
+    const pbFile = join(pbOut, "forma", "hotel_filter.toml");
     let attempt = 0;
     let existedDuringValidation: boolean | null = null;
+    let given = "";
     const host = fakeDeps((call) => {
       if (!call.hasMcp) return { reply: '{"facts": ["Weights are in grams."]}' };
       attempt += 1;
       if (attempt === 3) existedDuringValidation = existsSync(pbFile);
+      if (attempt === 3)
+        given = readFileSync(join(call.env.WIZ_BROWSER_HOME, "playbooks", "forma", "hotel_filter.toml"), "utf8");
       return { verified: attempt === 2, steps: 2 };
     });
 
@@ -254,10 +257,30 @@ describe("research/train-playbooks.ts", () => {
     );
 
     expect(existedDuringValidation).toBe(false);
+    expect(given).toContain("Find stays");
+    expect(given).not.toContain("Weights are in grams."); // what is tried is what would be saved
     expect(existsSync(pbFile)).toBe(false);
     const [row] = readEvents(join(out, "train-results.jsonl"));
     expect(row).toMatchObject({ outcome: "failed", validated: false, skipped_playbook: "validation_failed" });
     expect(row.fact_candidates).toEqual(["Weights are in grams."]);
+  });
+
+  it("gives the validation run the site's approved facts", async () => {
+    const pbOut = tmpPath();
+    write(
+      join(pbOut, "forma", "_site.toml"),
+      'site = "forma"\ntitle = "Forma"\nstatus = "approved"\nbase_url = "tasks/fixtures/hotel.html"\nfacts = ["Approved site fact."]\n',
+    );
+    const seen: boolean[] = [];
+    const host = fakeDeps((call) => {
+      seen.push(existsSync(join(call.env.WIZ_BROWSER_HOME, "playbooks", "forma", "_site.toml")));
+      return { verified: true, steps: 1 };
+    });
+    await trainPlaybooks(
+      ["--tasks", "hotel_filter", "--out", tmpPath(), "--playbooks-out", pbOut, "--model", "m"],
+      host.deps,
+    );
+    expect(seen).toEqual([false, true]);
   });
 
   it("leaves the previous playbook untouched during and after a throwing validation run, and records the error", async () => {
@@ -266,7 +289,7 @@ describe("research/train-playbooks.ts", () => {
       ["--tasks", "hotel_filter", "--out", tmpPath(), "--playbooks-out", pbOut, "--model", "m"],
       fakeDeps(() => ({ verified: true, steps: 1 })).deps,
     );
-    const pbFile = join(pbOut, "research", "hotel_filter.toml");
+    const pbFile = join(pbOut, "forma", "hotel_filter.toml");
     const before = readFileSync(pbFile, "utf8");
 
     const out = tmpPath();
@@ -383,7 +406,7 @@ describe("research/train-playbooks.ts", () => {
       ["--tasks", "hotel_filter", "--out", tmpPath(), "--playbooks-out", pbOut, "--model", "m"],
       fakeDeps(() => ({ verified: true, steps: 1 })).deps,
     );
-    const pbFile = join(pbOut, "research", "hotel_filter.toml");
+    const pbFile = join(pbOut, "forma", "hotel_filter.toml");
     const before = readFileSync(pbFile, "utf8");
 
     const outFail = tmpPath();
@@ -397,7 +420,7 @@ describe("research/train-playbooks.ts", () => {
     expect(row.outcome).toBe("failed");
     expect(row.playbook_id).toBeNull();
     const manifest = JSON.parse(readFileSync(join(pbOut, "manifest.json"), "utf8"));
-    expect(manifest.playbooks["research/hotel_filter"]).toBeDefined();
+    expect(manifest.playbooks["forma/hotel_filter"]).toBeDefined();
     expect(manifest.counts).toEqual({ first_ok: 1, oracle_ok: 0, failed: 1 });
   });
 
@@ -408,7 +431,7 @@ describe("research/train-playbooks.ts", () => {
       ["--tasks", "hotel_filter", "--out", out, "--playbooks-out", pbOut, "--model", "m"],
       fakeDeps(() => ({ verified: true, steps: 0 })).deps,
     );
-    expect(existsSync(join(pbOut, "research", "hotel_filter.toml"))).toBe(false);
+    expect(existsSync(join(pbOut, "forma", "hotel_filter.toml"))).toBe(false);
     const [row] = readEvents(join(out, "train-results.jsonl"));
     expect(row.outcome).toBe("first_ok");
     expect(row.skipped_playbook).toBe("no_steps");
@@ -701,12 +724,13 @@ describe("train helpers", () => {
     );
     const saved = distillAndSavePlaybook({
       job: { spec: "hotel_filter", task: "hotel_filter", kind: "research", data: {} },
+      sites: ["forma"],
       logPath: logWithChecks,
       playbooksOut: pbOut,
     });
     expect(saved.saved).toBe(true);
     if (saved.saved) {
-      expect(saved.spec.title).toBe("research/hotel_filter");
+      expect(saved.spec.title).toBe("forma/hotel_filter");
       expect(saved.spec.checks).toEqual([]);
       expect(saved.spec.stop_if).toEqual([]);
       expect(saved.spec.step_specs?.every((s) => s.action !== "assert" && !s.checks?.length && !s.id)).toBe(true);
@@ -724,6 +748,7 @@ describe("train helpers", () => {
     );
     const skipped = distillAndSavePlaybook({
       job: { spec: "hotel_filter", task: "hotel_filter", kind: "research", data: {} },
+      sites: ["forma"],
       logPath: assertOnlyLog,
       playbooksOut: pbOut,
     });

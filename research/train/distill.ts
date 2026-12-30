@@ -14,7 +14,7 @@ import {
   validatePlaybookRules,
 } from "../../src/storage/playbook/format.ts";
 import { serializePlaybook } from "../../src/storage/playbook/serialize.ts";
-import { normalizeLocalRelativePath } from "../batch/playbooks.ts";
+import { normalizeLocalRelativePath } from "../batch/playbook-urls.ts";
 import type { Job, Json, Session } from "../batch/types.ts";
 import { loadConfig, type WebArenaConfig } from "../webarena/config.ts";
 import { SITES } from "../webarena/sites.ts";
@@ -37,14 +37,15 @@ export interface TrainManifest {
   playbooks: Record<string, ManifestEntry>;
 }
 
-/** Deterministic Playbook ID: `research/<task>` for tasks/, `<site>/webarena_<id>` for WebArena. */
+/** Deterministic Playbook ID: `<site>/<task>` for tasks/, `<site>/webarena_<id>` for WebArena. */
 export function playbookIdFor(job: Job, sites: string[] = []): string {
   if (job.kind === "webarena") {
     const id = String((job.data as { id?: number }).id ?? job.task.replace(/^webarena_/, ""));
     const rawSite = (sites[0] ?? "webarena").toLowerCase().replace(/[^a-z0-9_-]/g, "_");
     return validatePlaybookId(`${rawSite}/webarena_${id}`);
   }
-  return validatePlaybookId(`research/${job.task}`);
+  if (!sites[0]) throw new Error(`${job.task} has no SITE, so its playbook has no id`);
+  return validatePlaybookId(`${sites[0]}/${job.task}`);
 }
 
 /** Selects the last verified session log for multi-session runs, falling back to `row.log` or known log paths. */

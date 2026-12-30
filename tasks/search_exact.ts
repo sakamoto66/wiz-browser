@@ -11,6 +11,8 @@ import type { Browser } from "../src/browser/index.ts";
 import type { Verdict } from "../src/core/types.ts";
 import type { ScriptStep } from "../src/policies/scripted.ts";
 
+export const SITE = "fieldnote-shop";
+
 export const GOAL =
   "On the Fieldnote Shop catalogue, add the Linen tote bag to the cart. Stop when Added to cart: Linen tote bag is shown.";
 

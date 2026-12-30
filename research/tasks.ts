@@ -12,6 +12,8 @@ import type { Verdict } from "../src/core/types.ts";
 import type { ScriptStep } from "../src/policies/scripted.ts";
 
 export interface Task {
+  /** The site the task is on. Fixtures share one local address, so the address does not tell which site it is. */
+  SITE: string;
   GOAL: string;
   SCRIPT: ScriptStep[];
   /** Questions about the goal the scripted policy answers yes to. */
@@ -20,6 +22,18 @@ export interface Task {
   startUrl(root: string): string;
   /** Reads the final page directly. It never looks at the agent's DONE or its history. */
   verify(browser: Browser): Promise<Verdict>;
+}
+
+/** What decides the site knowledge a `tasks/` run is given. */
+export interface RunSite {
+  id: string;
+  startUrl: string;
+}
+
+/** Phase 1 oracle hint (failure summary + expected answer) used during retry after Attempt 1 fails. */
+export interface OracleHint {
+  failureSummary: string;
+  expectedAnswer: string;
 }
 
 /** The task cannot be loaded. */
