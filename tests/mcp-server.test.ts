@@ -96,7 +96,7 @@ test("MCP server exposes exactly 7 compact browser_* tools and concise instructi
         spec: {
           title: "MCP Demo",
           url: "https://demo.test/",
-          steps: ["Click Start"],
+          steps: ["Click Start", { what: "Started", action: "checkpoint", expect: ["text:Started"] }],
         },
       },
     });

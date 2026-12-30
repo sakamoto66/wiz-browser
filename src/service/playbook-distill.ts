@@ -49,6 +49,7 @@ function resolveSaveFields(input: PlaybookInput) {
     stopIf: s?.stop_if ?? input.stop_if,
     steps: s?.steps ?? input.steps,
     output: s?.output ?? input.output,
+    noCheckpointReason: s?.no_checkpoint_reason ?? input.no_checkpoint_reason,
     pages: s?.pages ?? input.pages,
     login: s?.login ?? input.login,
   };
@@ -70,6 +71,7 @@ function applyPlaybookOverrides(spec: PlaybookSpec, f: ReturnType<typeof resolve
     ...(f.focus?.length ? { focus: f.focus } : {}),
     ...(f.skip?.length ? { skip: f.skip } : {}),
     ...(f.output ? { output: f.output } : {}),
+    ...(f.noCheckpointReason ? { no_checkpoint_reason: f.noCheckpointReason } : {}),
   };
 }
 

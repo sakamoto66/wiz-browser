@@ -148,6 +148,8 @@ export interface DoTrialDiagnostics {
 }
 
 export interface DoResult {
+  /** A playbook run that reported `done` with no final checkpoint: nothing checked that it completed. */
+  unconfirmed?: string;
   /** Playbooks and site profiles left out of this run because they cannot be read, `allowed_domains` included. */
   broken_files?: string[];
   /** With `close: true`: the material for keeping what the run taught. */

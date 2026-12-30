@@ -86,7 +86,7 @@ browser_do(
 | `jev_failed` | Jev から使える答えがなかった。何も実行していない | 呼び直す |
 | `error` | 対応するステータスがない結果 | `needs.why` を読んで閉じる |
 
-`checkpoints` なしの `done` はモデル／Arbiter の申告であり、証拠ではありません。呼び出しの失敗（引数の誤り、ブラウザの切断など）は、ステータスではなく MCP のエラーになります。
+`checkpoints` なしの `done` はモデル／Arbiter の申告であり、証拠ではありません。最後のチェックポイントがない Playbook の実行は、`unconfirmed` に完了は未確認と示します。呼び出しの失敗（引数の誤り、ブラウザの切断など）は、ステータスではなく MCP のエラーになります。
 
 返答にはほかに、`actions`（この呼び出しで行った操作）、ページの `text`（オプトイン補助 LLM が走査・抽出・視覚回答を生成した場合は `extracted`）と `elements`（`done` のときは省略）、`delta`（このセッションの前回の呼び出しからの変化。変わらない本文は省く）、`drilldown`（自動一覧→詳細巡回時の TSV ファイルパスと先頭プレビュー）、`visual`（視覚 Yes/No 質問への Jev Vision 回答）、`page_extract`（長文省略時・表あり完了時の全文/Markdown 表ファイルとプレビュー）、`matched_playbook` / `matched_site`、停止後は `site_knowledge`（今の URL に合う承認済みの事実）が入ります。
 

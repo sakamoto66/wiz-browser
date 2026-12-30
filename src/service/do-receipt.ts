@@ -230,6 +230,10 @@ export function applyPlaybookReceipt(params: {
 
   const checksOk = !checkItems?.length || checkItems.every((i) => i.verdict === "PASS");
   if (result.status === "done" && checksOk) {
+    if (!state.plan?.checkpoints?.length) {
+      const why = playbook.no_checkpoint_reason ? `: ${playbook.no_checkpoint_reason}` : "";
+      result.unconfirmed = `Completion was not checked (no final checkpoint)${why}`;
+    }
     const extractedOutput = extractPlaybookOutput(state.page, playbook.output);
     if (extractedOutput) result.output = extractedOutput;
     // Compact Receipt: omit bulky full-page text on clean Playbook completion.

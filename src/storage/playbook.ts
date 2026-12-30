@@ -48,6 +48,7 @@ import {
 } from "./playbook/format.ts";
 import { loadCheckRecord, removeCheckRecord, saveCheckRecord } from "./playbook/records.ts";
 import { serializePlaybook, serializeSite } from "./playbook/serialize.ts";
+import { requireFinalCheckpoint } from "./playbook/validate.ts";
 
 export {
   type DistillSummary,
@@ -394,6 +395,7 @@ export function saveSite(spec: SiteSpec, scope: PlaybookScope = "project", cwd =
 export function approvePlaybook(id: string, cwd = process.cwd()): Playbook {
   const pb = loadPlaybook(id, cwd);
   if (!pb) throw new PlaybookError(`Playbook not found: ${id}`);
+  requireFinalCheckpoint(pb);
   return savePlaybook(
     {
       id: pb.id,
@@ -411,6 +413,7 @@ export function approvePlaybook(id: string, cwd = process.cwd()): Playbook {
       stop_if: pb.stop_if,
       ...(pb.fallback ? { fallback: pb.fallback } : {}),
       ...(pb.wait_ms !== undefined ? { wait_ms: pb.wait_ms } : {}),
+      ...(pb.no_checkpoint_reason ? { no_checkpoint_reason: pb.no_checkpoint_reason } : {}),
       ...(pb.output ? { output: pb.output } : {}),
       ...(pb.viewport ? { viewport: pb.viewport } : {}),
       ...(pb.focus ? { focus: pb.focus } : {}),

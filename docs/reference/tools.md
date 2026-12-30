@@ -86,7 +86,7 @@ browser_do(
 | `jev_failed` | Jev gave no usable answer; nothing was executed | Call again |
 | `error` | An outcome without a status of its own | Read `needs.why` and close |
 
-`done` without `checkpoints` is a model/arbiter claim, not proof. A failed call (a bad argument, a lost browser) is an MCP error, not a status.
+`done` without `checkpoints` is a model/arbiter claim, not proof. A playbook run with no final checkpoint says so in `unconfirmed`. A failed call (a bad argument, a lost browser) is an MCP error, not a status.
 
 The reply also includes `actions` (what ran in this call), `text` (or `extracted` when the opt-in auxiliary LLM synthesized a scan/extract/visual answer), `elements` (omitted when `status` is `done`), `delta` (what changed since the previous call on this session; unchanged page text is omitted), `drilldown` (TSV file path and preview when automatic list-to-detail drilldown ran), `visual` (Jev Vision Yes/No verdict on visual questions), `page_extract` (full text and/or Markdown table files in the session's private temp folder when truncated or tabular), `matched_playbook` / `matched_site`, and after a stop `site_knowledge` (approved facts for the current URL).
 

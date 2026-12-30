@@ -96,6 +96,8 @@ export interface Playbook {
   stop_if: StopRule[];
   fallback?: PlaybookFallback;
   wait_ms?: number;
+  /** Why a `workflow` playbook has no final checkpoint. Needed to approve one; its runs report `unconfirmed`. */
+  no_checkpoint_reason?: string;
   output?: PlaybookOutput;
   viewport?: string;
   focus?: string[];
@@ -293,6 +295,8 @@ export function parsePlaybookFile(
     const fallback = parsed.fallback !== undefined ? parseFallback(parsed.fallback) : undefined;
     const wait_ms = parsed.wait_ms !== undefined ? parseWaitMs(parsed.wait_ms) : undefined;
     const output = parseOutput(parsed.output);
+    const no_checkpoint_reason =
+      typeof parsed.no_checkpoint_reason === "string" ? parsed.no_checkpoint_reason.trim() : "";
     return {
       id,
       title: typeof parsed.title === "string" && parsed.title.trim() ? parsed.title.trim() : id,
@@ -309,6 +313,7 @@ export function parsePlaybookFile(
       stop_if,
       ...(fallback ? { fallback } : {}),
       ...(wait_ms !== undefined ? { wait_ms } : {}),
+      ...(no_checkpoint_reason ? { no_checkpoint_reason } : {}),
       ...(output ? { output } : {}),
       ...(typeof parsed.viewport === "string" && parsed.viewport.trim() ? { viewport: parsed.viewport.trim() } : {}),
       ...(focus.length ? { focus } : {}),

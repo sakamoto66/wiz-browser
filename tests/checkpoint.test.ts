@@ -7,11 +7,18 @@ import * as agent from "../src/agent/index.ts";
 import type { Actor } from "../src/agent/outcomes.ts";
 import { Recorder } from "../src/core/metrics.ts";
 import type { Plan, Policy } from "../src/core/types.ts";
-import { passedCheckpoints, validateCheckpoints } from "../src/service/do-receipt.ts";
+import { applyPlaybookReceipt, passedCheckpoints, validateCheckpoints } from "../src/service/do-receipt.ts";
+import type { DoResult } from "../src/service/types.ts";
 import { distillFromLog } from "../src/storage/playbook/distill.ts";
 import { parseSteps, serializeSteps } from "../src/storage/playbook/steps.ts";
-import { validatePlaybookRules } from "../src/storage/playbook.ts";
-import { tmpPath } from "./helpers.ts";
+import {
+  approvePlaybook,
+  loadPlaybook,
+  type PlaybookSpec,
+  savePlaybook,
+  validatePlaybookRules,
+} from "../src/storage/playbook.ts";
+import { finalCheckpoint, tmpPath } from "./helpers.ts";
 
 /** Jev claims completion at once; `perceived` counts how often it was asked. */
 function claimsDone() {
@@ -177,5 +184,57 @@ describe("distilling", () => {
       on_fail: "human",
       reason: "Look",
     });
+  });
+});
+
+describe("approval needs a final checkpoint", () => {
+  const draft = (id: string, extra: Partial<PlaybookSpec> = {}) =>
+    savePlaybook(
+      {
+        id,
+        title: id,
+        status: "draft",
+        domains: ["shop.test"],
+        start_url: "https://shop.test/",
+        mode: "normal",
+        facts: [],
+        params: {},
+        steps: [],
+        step_specs: [{ what: 'Click "Add"', actor: "agent", action: "click", target: "Add" }],
+        stop_if: [],
+        allowed_domains: [],
+        ...extra,
+      },
+      "user",
+    ).id;
+
+  test("e2e is refused without one, whatever reason it gives", () => {
+    const id = draft("approve/e2e", { kind: "e2e", no_checkpoint_reason: "nothing to see" });
+    expect(() => approvePlaybook(id)).toThrow(/without a final check/);
+  });
+
+  test("workflow is approved with one, or with a written reason that survives the file", () => {
+    expect(() => approvePlaybook(draft("approve/none"))).toThrow(/no_checkpoint_reason/);
+    const approved = approvePlaybook(draft("approve/reason", { no_checkpoint_reason: "The page does not change" }));
+    expect(approved.status).toBe("approved");
+    expect(loadPlaybook("approve/reason")?.no_checkpoint_reason).toBe("The page does not change");
+    const checked = draft("approve/checked", { step_specs: [finalCheckpoint(["text:Added"])] });
+    expect(approvePlaybook(checked).status).toBe("approved");
+  });
+
+  test("a done run without one says completion was not checked", () => {
+    const playbook = loadPlaybook(draft("approve/run", { no_checkpoint_reason: "No confirmation shown" }));
+    const run = (checkpoints?: unknown[]) => {
+      const result = { status: "done" } as DoResult;
+      applyPlaybookReceipt({
+        result,
+        state: { plan: { checkpoints } } as never,
+        agentResult: { decisions: 0, elapsed_ms: 0 } as never,
+        playbook,
+      });
+      return result.unconfirmed;
+    };
+    expect(run()).toBe("Completion was not checked (no final checkpoint): No confirmation shown");
+    expect(run([{ expect: ["text:Added"], on_fail: "stop" }])).toBeUndefined();
   });
 });

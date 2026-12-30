@@ -195,6 +195,10 @@ export const MCP_TOOLS: Tool[] = [
             mode: { type: "string", enum: ["normal", "read_only"] },
             fallback: { type: "string", enum: ["jev", "none"] },
             wait_ms: { type: "integer", minimum: 0, maximum: 10000 },
+            no_checkpoint_reason: {
+              type: "string",
+              description: "Why a `workflow` playbook ends without a `checkpoint` step; needed to approve it.",
+            },
             viewport: { type: "string" },
             focus: { type: "array", items: { type: "string" } },
             skip: { type: "array", items: { type: "string" } },

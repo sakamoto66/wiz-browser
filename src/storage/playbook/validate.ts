@@ -126,3 +126,21 @@ export function validatePlaybookRules(input: {
     validateJump(i, "next", step.next);
   }
 }
+
+/** An approved playbook says what must hold at the end, or, for a `workflow`, why it cannot. */
+export function requireFinalCheckpoint(pb: {
+  id: string;
+  kind?: string;
+  step_specs: { action?: string }[];
+  no_checkpoint_reason?: string;
+}): void {
+  if (pb.step_specs.at(-1)?.action === "checkpoint") return;
+  const add = 'end `steps` with an `action = "checkpoint"` step that has `expect`';
+  if (pb.kind === "e2e")
+    throw new PlaybookError(`Cannot approve e2e playbook "${pb.id}" without a final check: ${add}.`);
+  if (!pb.no_checkpoint_reason) {
+    throw new PlaybookError(
+      `Cannot approve "${pb.id}" without a final check: ${add}, or say in \`no_checkpoint_reason\` why completion cannot be checked.`,
+    );
+  }
+}

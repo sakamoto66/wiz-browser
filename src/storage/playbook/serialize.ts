@@ -35,6 +35,7 @@ export function serializePlaybook(spec: PlaybookSpec): string {
   if (spec.mode !== "normal") lines.push(`mode = ${tomlString(spec.mode)}`);
   if (spec.fallback) lines.push(`fallback = ${tomlString(spec.fallback)}`);
   if (spec.wait_ms !== undefined) lines.push(`wait_ms = ${spec.wait_ms}`);
+  if (spec.no_checkpoint_reason) lines.push(`no_checkpoint_reason = ${tomlString(spec.no_checkpoint_reason)}`);
   if (spec.viewport) lines.push(`viewport = ${tomlString(spec.viewport)}`);
   if (spec.focus?.length) lines.push(`focus = [${spec.focus.map(tomlString).join(", ")}]`);
   if (spec.skip?.length) lines.push(`skip = [${spec.skip.map(tomlString).join(", ")}]`);

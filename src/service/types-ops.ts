@@ -88,6 +88,7 @@ interface PlaybookSaveSpec {
   mode?: PlaybookMode;
   fallback?: PlaybookFallback;
   wait_ms?: number;
+  no_checkpoint_reason?: string;
   viewport?: string;
   focus?: string[];
   skip?: string[];
@@ -123,6 +124,7 @@ export interface PlaybookInput {
   mode?: PlaybookMode;
   fallback?: PlaybookFallback;
   wait_ms?: number;
+  no_checkpoint_reason?: string;
   viewport?: string;
   focus?: string[];
   skip?: string[];
