@@ -236,8 +236,11 @@ export function applyPlaybookReceipt(params: {
     }
     const extractedOutput = extractPlaybookOutput(state.page, playbook.output);
     if (extractedOutput) result.output = extractedOutput;
-    // Compact Receipt: omit bulky full-page text on clean Playbook completion.
-    delete result.text;
-    delete result.elements;
+    // Compact Receipt: omit bulky full-page text on clean Playbook completion. When nothing checked the completion,
+    // the page stays: the host has to judge it.
+    if (!result.unconfirmed) {
+      delete result.text;
+      delete result.elements;
+    }
   }
 }

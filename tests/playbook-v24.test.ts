@@ -856,6 +856,7 @@ describe("Compact Receipt, [output] extraction, and run_batch validation", () =>
         regions: [{ name: "aside#promo", text_chars: 3000 }],
       },
       history: [],
+      plan: { checkpoints: [{ expect: ["text:Saved"], on_fail: "stop" }] },
     };
     const agentResult: agent.AgentResult = {
       outcome: agent.GOAL_REPORTED,

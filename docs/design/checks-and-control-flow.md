@@ -391,7 +391,7 @@ expect = ["url-contains:/cart", "count:listitem>=1", "not:text:エラー", "cons
 3. ステップ `id` の重複、`$` 始まりの予約名を拒否。
 4. `then_goto` / `else_goto` / `next` が存在するステップ `id` かつ `index(target) > index(current)`（または `"$done"` / `"$stop"`）であることを検証。
 5. `action = "checkpoint"` は `expect` 必須（トップレベル `checks`、ステップ `checks`、`action = "assert"` は拒否）、`action = "branch"` は `when` と `then_goto`（または `else_goto`）必須、`phases` と `playbook` の同時指定は拒否。
-6. **承認（`approve`）の条件**: Playbook の末尾に `checkpoint` ステップが必要。`workflow` は、`no_checkpoint_reason`（完了を確かめられない理由）があれば、なしで承認できる。`e2e` は例外なし。最後の条件を持たない Playbook の実行が `done` のときは、`DoResult.unconfirmed`（`run_batch` は項目ごと）に完了は未確認と理由を示す。`browser_do` で `checkpoints` を渡して判定したときは示さない。
+6. **承認（`approve`）の条件**: Playbook の末尾に `checkpoint` ステップが必要。`workflow` は、`no_checkpoint_reason`（完了を確かめられない理由）があれば、なしで承認できる。`e2e` は例外なし。最後の条件を持たない Playbook の実行が `done` のときは、`DoResult.unconfirmed`（`run_batch` は項目ごと）に完了は未確認と理由を示し、ページ本文を省かない。`browser_do` で `checkpoints` を渡して判定したときは示さない。
 7. **TOML シリアライズ順**: `serializePlaybook` はトップレベルキー（`fallback`, `wait_ms` 等）を必ず `[params]`・`[[stop_if]]`・`[[steps]]`・`[output]` より前に出力する。
 8. **`digest` と再承認**: 新フィールド（`stop_if`・`when`・`on_inconclusive`・`then_goto`・`else_goto`・`next`・`fallback`・`wait_ms`・`reason`）をすべて `pb.digest` の計算対象に含め、既存 `approved` Playbook を `save` で更新した場合は必ず `draft` に戻し再承認を必須とする。
 
