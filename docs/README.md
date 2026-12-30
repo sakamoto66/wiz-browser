@@ -41,7 +41,7 @@ wiz-browser 3.0 の文書です。設計と研究の文書は日本語だけで�
 | [セッションの終了](design/session-lifecycle.md) | 閉じる順序、異常時の後始末、HAR |
 | [AI レビュー体制と決定論的品質ゲート](design/ai-review.md) | 決定論ゲート、2 段階 AI レビュー、無限指摘防止、自動マージ |
 | [検証・チェックポイント・停止条件・分岐](design/checks-and-control-flow.md) | 統一条件式、3つの意味論、4ツール化 |
-| [Playbook に残すものと checkpoint](design/playbook-checkpoint.md) | 用途別に残す項目、checkpoint の検討メモ（研究の学習は未実装） |
+| [Playbook に残すものと checkpoint](design/playbook-checkpoint.md) | 用途別に残す項目、checkpoint の検討メモ |
 
 ## Research / 研究
 

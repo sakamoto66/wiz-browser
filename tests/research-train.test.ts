@@ -10,7 +10,13 @@ import { SHARED_BROWSER_NAME } from "../research/batch/local/shared-browser.ts";
 import { readBatches, register, startsOf } from "../research/batch/registry.ts";
 import { summarize } from "../research/batch/summary.ts";
 import type { Deps, RunFile } from "../research/batch/types.ts";
-import { distillAndSavePlaybook, mergeManifest, normalizeTrainedStartUrl } from "../research/train/distill.ts";
+import { endedOnUnmetCheckpoint } from "../research/train/checkpoints.ts";
+import {
+  distillAndSavePlaybook,
+  distillPlaybook,
+  mergeManifest,
+  normalizeTrainedStartUrl,
+} from "../research/train/distill.ts";
 import { extractFacts, parseFactsJson, sanitizeFacts } from "../research/train/facts.ts";
 import { buildOraclePrompt, oracleForWebArena } from "../research/train/oracle.ts";
 import { trainPlaybooks } from "../research/train-playbooks.ts";
@@ -751,6 +757,48 @@ describe("train helpers", () => {
       playbooksOut: pbOut,
     });
     expect(skipped).toMatchObject({ saved: false, skippedReason: "no_steps" });
+  });
+
+  it("keeps passed checkpoints without the host's reason or environment URLs, and spots an unmet one", () => {
+    const dir = tmpPath();
+    const log = join(dir, "checkpoints.jsonl");
+    write(
+      log,
+      { type: "run_start", goal: "Find stays", url: "http://127.0.0.1:54321/tasks/fixtures/hotel.html" },
+      { type: "step", step: 1, attempt: 1, kind: "click", action: "Find stays", page_changed: true },
+      {
+        type: "checkpoints",
+        attempt: 1,
+        passed: [
+          { expect: ["text:Casa Flora", "url:http://127.0.0.1:54321/x"], on_fail: "stop", reason: "Not approved" },
+          { expect: ["url:http://127.0.0.1:54321/x"], on_fail: "stop" },
+        ],
+      },
+      { type: "host_reply", attempt: 1, outcome: "GOAL_REPORTED" },
+    );
+    const saved = distillPlaybook({
+      job: { spec: "hotel_filter", task: "hotel_filter", kind: "research", data: {} },
+      sites: ["forma"],
+      logPath: log,
+      playbooksOut: dir,
+    });
+    expect(saved.saved).toBe(true);
+    if (saved.saved) {
+      expect(saved.spec.step_specs?.slice(1)).toEqual([
+        {
+          what: "Checkpoint text:Casa Flora",
+          actor: "agent",
+          action: "checkpoint",
+          expect: ["text:Casa Flora"],
+          on_fail: "stop",
+        },
+      ]);
+      expect(saved.spec.no_checkpoint_reason).toBeUndefined();
+    }
+    expect(endedOnUnmetCheckpoint([{ log }, { log: null }])).toBe(false);
+    const unmet = join(dir, "unmet.jsonl");
+    write(unmet, { type: "host_reply", attempt: 1, outcome: "CHECK_FAILED" });
+    expect(endedOnUnmetCheckpoint([{ log: unmet }])).toBe(true);
   });
 
   it("normalizes local fixture URLs, preserves external URLs, and replaces WebArena origins (including #hash and localhost/127.0.0.1)", () => {
