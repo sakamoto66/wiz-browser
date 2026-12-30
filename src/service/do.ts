@@ -12,6 +12,7 @@ import * as agent from "../agent/index.ts";
 import * as readonly from "../agent/readonly.ts";
 import type { Driver } from "../browser/driver.ts";
 import type { Hooks } from "../commands/context.ts";
+import { maskCheckpoints } from "../core/mask.ts";
 import type { Recorder } from "../core/metrics.ts";
 import type { Page, Policy } from "../core/types.ts";
 import { memoryEnabled, memoryUseEnabled, SiteMemory } from "../storage/memory.ts";
@@ -19,8 +20,8 @@ import { brokenPlaybooks, loadPlaybook } from "../storage/playbook.ts";
 import * as session from "../storage/session.ts";
 import { firstCall, laterCall, targetUrlFor } from "./do-entry.ts";
 import { buildDeterministicPageExtract, isAutoPageExtractEnabled, saveDoDrilldown } from "./do-extract.ts";
-import { recordHostInput, recordHostReply } from "./do-log.ts";
-import { applyPlaybookReceipt, computeVerified, passedCheckpoints } from "./do-receipt.ts";
+import { maskFor, recordHostInput, recordHostReply } from "./do-log.ts";
+import { applyPlaybookReceipt, computeVerified, judgedFinalStep, passedCheckpoints } from "./do-receipt.ts";
 import { addDelta, buildDoResult, snapshotSession } from "./do-result.ts";
 import { buildLoopEvalCallbacks } from "./do-spec.ts";
 import { refreshFacts, siteKnowledge } from "./knowledge.ts";
@@ -144,20 +145,28 @@ async function runAttempt(
     }
     const res = await runJevLoop(state, attemptDeps);
     const checkItems: CheckItemResult[] | undefined = res.check_items?.length ? res.check_items : undefined;
+    const mask = maskFor(input, state.plan.values ?? []);
     if (checkItems?.length) {
       recorder.event("verify", {
         attempt: state.plan.attempt ?? 1,
         scope: "final",
-        checks: checkItems.map((i) => i.check),
+        checks: checkItems.map((i) => mask(i.check)),
         verified: computeVerified(checkItems),
       });
     }
     // Met final checkpoints are evidence of success.
     if (state.plan.checkpoints) {
-      // Distilling a playbook keeps only the checkpoints that held.
-      const passed = passedCheckpoints(state.plan.checkpoints, checkItems);
+      // Distilling a playbook keeps only the checkpoints that held, with typed values masked.
+      const passed = maskCheckpoints(passedCheckpoints(state.plan.checkpoints, checkItems), mask);
       recorder.event("checkpoints", { attempt: state.plan.attempt ?? 1, passed });
       if (res.outcome === agent.GOAL_REPORTED) state.checks_passed = true;
+    } else if (
+      res.outcome === agent.GOAL_REPORTED &&
+      checkItems &&
+      judgedFinalStep(state.plan.steps ?? [], checkItems) &&
+      computeVerified(checkItems) === true
+    ) {
+      state.checks_passed = true;
     }
     await noteLoopResult(state, res, attemptDeps);
     const drilldown = res.drilldown ? saveDoDrilldown(sid, state, res.drilldown, false) : undefined;

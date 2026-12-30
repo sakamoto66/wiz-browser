@@ -29,6 +29,8 @@ export interface FastPathInput {
   separateJobs?: () => Promise<boolean>;
   /** Next uncompleted `actor === "human"` step, if any (blocks `explicit_stop` completion). */
   pendingHuman?: { index: number; what: string } | null;
+  /** Suppresses `explicit_stop` after final checkpoints already rejected it on this attempt. */
+  suppressExplicitStop?: boolean;
   refuse?: ((action: Action) => string | null) | null;
   recorder?: Recorder;
   attempt?: number;
@@ -58,7 +60,7 @@ export async function evaluateFastPath(input: FastPathInput): Promise<FastPathRe
 
   // 1. Explicit stop condition
   const stopMatch = /Stop when\s+(.+?)\s+is shown/i.exec(goal);
-  if (stopMatch && step > 1) {
+  if (stopMatch && step > 1 && !input.suppressExplicitStop) {
     const needle = stopMatch[1]
       .replace(/^the\s+/i, "")
       .trim()
@@ -189,6 +191,7 @@ export async function runFastPathIfReady(params: {
     signInBlockedUrls: state.signInBlockedUrls,
     separateJobs,
     pendingHuman: pendingHuman ? { index: pendingHuman.index, what: pendingHuman.step.what } : null,
+    suppressExplicitStop: state.explicitStopRejected,
     refuse,
     recorder: run.recorder,
     attempt: run.number,
@@ -207,8 +210,11 @@ export async function runFastPathIfReady(params: {
     return { done: pauseForHumanGate(run, pendingHuman, "playbook_human_explicit_stop") };
   }
   if (fp.outcome === GOAL_REPORTED) {
+    const before = run.page;
     const done = await finishIfMet(run, state, params.options, fp.detail ?? null);
-    return done ? { done } : {};
+    if (done) return { done };
+    if (fp.rule === "explicit_stop") state.explicitStopRejected = true;
+    return run.page !== before ? { handled: true, page: run.page, before } : { handled: true };
   }
   if (fp.outcome) return { done: run.finish(fp.outcome, fp.detail ?? null) };
   if (fp.reobserve) {
