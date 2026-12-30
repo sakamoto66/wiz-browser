@@ -1,0 +1,24 @@
+id = "fieldnote-collect-virtual/collect_virtual"
+title = "In the All plans list, find every plan with 200 GB of storage that costs less than €25 a month. Type all of their names, separated by commas, into the Plan names box at the top of the page and press Submit. Stop when Answer sent is shown."
+status = "approved"
+start_url = "tasks/fixtures/collect_virtual.html"
+
+[params]
+plan_names = "Value for Plan names"
+
+[[steps]]
+what = "Fill \"Plan names\" with {plan_names}"
+action = "fill"
+target = "Plan names"
+value = "{plan_names}"
+
+[[steps]]
+what = "Click \"Submit\""
+action = "click"
+target = "Submit"
+
+[[steps]]
+what = "Checkpoint text:Answer sent"
+action = "checkpoint"
+on_fail = "stop"
+expect = ["text:Answer sent"]

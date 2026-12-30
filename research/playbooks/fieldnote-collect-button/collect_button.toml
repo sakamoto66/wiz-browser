@@ -1,0 +1,10 @@
+id = "fieldnote-collect-button/collect_button"
+title = "In the All plans table, find every plan with 200 GB of storage that costs less than €40 a month. More plans appear when you press Show more plans below the table. Type all of their names, separated by commas, into the Plan names box at the top of the page and press Submit. Stop when Answer sent is shown."
+status = "approved"
+start_url = "tasks/fixtures/collect_button.html"
+
+[[steps]]
+what = "Checkpoint text:Answer sent"
+action = "checkpoint"
+on_fail = "continue_work"
+expect = ["text:Answer sent"]

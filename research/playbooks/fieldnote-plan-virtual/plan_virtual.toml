@@ -1,0 +1,10 @@
+id = "fieldnote-plan-virtual/plan_virtual"
+title = "In the All plans list, choose the plan with the lowest monthly price by pressing its Choose button. Do not choose the featured plan unless it is the cheapest. Stop when Plan chosen is shown."
+status = "approved"
+start_url = "tasks/fixtures/plans_virtual.html"
+
+[[steps]]
+what = "Checkpoint text:Plan chosen"
+action = "checkpoint"
+on_fail = "continue_work"
+expect = ["text:Plan chosen"]

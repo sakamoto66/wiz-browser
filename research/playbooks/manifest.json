@@ -1,10 +1,10 @@
 {
-  "commit": "10770f2d390e95bd64fa84ed87cbad9717b2d383",
+  "commit": "e4c16ca88318d681d78cac428424c38af9481f45",
   "agent": "opencode",
   "model": "opencode-go/muse-ember-1.1",
   "facts_enabled": true,
   "counts": {
-    "first_ok": 32,
+    "first_ok": 42,
     "oracle_ok": 4,
     "failed": 0
   },
@@ -33,9 +33,33 @@
       "outcome": "first_ok",
       "facts_count": 0
     },
+    "fieldnote-collect-button/collect_button": {
+      "path": "fieldnote-collect-button/collect_button.toml",
+      "sha256": "b94a8838bcb9b433e0f11f7b50f6ffb2d8628b42ffda8d7b4bc0769c5649ddbb",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "fieldnote-collect-long/collect_long": {
+      "path": "fieldnote-collect-long/collect_long.toml",
+      "sha256": "f5d40938847018381163a403f0c40c9e01b9a5ca72a14f95d3a9c330ff4a63bb",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "fieldnote-collect-more/collect_more": {
+      "path": "fieldnote-collect-more/collect_more.toml",
+      "sha256": "a19b3338575ad25556833af9ab486f39c0c6bec6ca61094fe6667e2dc25c9f7e",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
     "fieldnote-collect-pages/collect_pages": {
       "path": "fieldnote-collect-pages/collect_pages.toml",
-      "sha256": "94bf613a1e89af345caba1f6ca22587ca5ab15e74286624c0c0448c060ba2086",
+      "sha256": "0cd35ae8b16c31bb095a3f5af59e7a9d6334184fb8d29ca662f0f65741e65b8e",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "fieldnote-collect-virtual/collect_virtual": {
+      "path": "fieldnote-collect-virtual/collect_virtual.toml",
+      "sha256": "825b5e4e0ab1f46efbc55eb6eaa67f16fc4448c5c43843bd626322e56ebf190b",
       "outcome": "first_ok",
       "facts_count": 0
     },
@@ -84,6 +108,42 @@
     "fieldnote-orders/frame_checkout": {
       "path": "fieldnote-orders/frame_checkout.toml",
       "sha256": "2ef33ecdfd53bb6ca01c904f80194b18a3d97d1158c6a9d1f3973570d49e1079",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "fieldnote-plan-lowest/plan_lowest": {
+      "path": "fieldnote-plan-lowest/plan_lowest.toml",
+      "sha256": "6338bffa657c94fb537908e16085f1e597cda6578228f2fd9d4ab060eef1cda1",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "fieldnote-plan-many/plan_many": {
+      "path": "fieldnote-plan-many/plan_many.toml",
+      "sha256": "8b67824d47879d0438d12b44f7c1e7e91561df31bcc467a7cae2d86f32b24dc6",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "fieldnote-plan-more/plan_more": {
+      "path": "fieldnote-plan-more/plan_more.toml",
+      "sha256": "34f3fd61dfc569e1cdee9f3eb4dd257d978f70b14e411e7b2652d570ad58af47",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "fieldnote-plan-pages/plan_pages": {
+      "path": "fieldnote-plan-pages/plan_pages.toml",
+      "sha256": "bf7f2a8adda6988f5cc9385aca8ee0c071726cf0d52fb2a18649116ea72b65eb",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "fieldnote-plan-virtual/plan_virtual": {
+      "path": "fieldnote-plan-virtual/plan_virtual.toml",
+      "sha256": "5631b1317aeaf8e2cb910c02d5b1a7bc2a3681246e8c27cd2c4e894dac01a735",
+      "outcome": "first_ok",
+      "facts_count": 0
+    },
+    "fieldnote-plans/collect_cards": {
+      "path": "fieldnote-plans/collect_cards.toml",
+      "sha256": "f986b247fde57b34c05602eb88beafd10e248482495611e9b84fc84326ee1cb1",
       "outcome": "first_ok",
       "facts_count": 0
     },
