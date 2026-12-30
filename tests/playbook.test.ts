@@ -26,7 +26,7 @@ import {
   validatePlaybookId,
   validateSiteId,
 } from "../src/storage/playbook.ts";
-import { inDirectory, tmpPath } from "./helpers.ts";
+import { finalCheckpoint, inDirectory, tmpPath } from "./helpers.ts";
 
 test("savePlaybook, project-over-user precedence, and approvePlaybook work cleanly", () => {
   const cwd = tmpPath();
@@ -43,7 +43,10 @@ test("savePlaybook, project-over-user precedence, and approvePlaybook work clean
       facts: ["User fact"],
       params: { q: "Query" },
       steps: ["Search {q}"],
-      checks: ["text:Results"],
+      step_specs: [
+        ...["Search {q}"].map((what) => ({ what, actor: "agent" as const })),
+        finalCheckpoint(["text:Results"]),
+      ],
     },
     "user",
     cwd,
@@ -66,7 +69,10 @@ test("savePlaybook, project-over-user precedence, and approvePlaybook work clean
       facts: ["Project fact"],
       params: { q: "Query" },
       steps: ["Search {q}"],
-      checks: ["text:Results"],
+      step_specs: [
+        ...["Search {q}"].map((what) => ({ what, actor: "agent" as const })),
+        finalCheckpoint(["text:Results"]),
+      ],
     },
     "project",
     cwd,
@@ -140,7 +146,6 @@ test("Site profiles (_site.toml) support CRUD, precedence, approval, and validat
       facts: ["Playbook fact"],
       params: {},
       steps: ["Click Buy"],
-      checks: [],
     },
     "project",
     cwd,
@@ -201,7 +206,6 @@ test("1.0 fixes: domains vs allowed_domains separation, param-safe auto-match, s
       facts: ["Click Find after typing"],
       params: { item: "Item name" },
       steps: ["Fill Search with {item}", "Click Find"],
-      checks: [],
     },
     "project",
     project,
@@ -429,7 +433,6 @@ test("scope user refuses local pages (file, path, local address), scope project 
     facts: [],
     params: {},
     steps: [],
-    checks: [],
   });
   const site = (base_url: string, pageUrl: string) => ({
     site: "local",

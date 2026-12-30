@@ -95,7 +95,6 @@ interface PlaybookSaveSpec {
   params?: Record<string, string>;
   stop_if?: StopRuleInput[];
   steps?: PlaybookStepInput[];
-  checks?: string[];
   output?: PlaybookOutput;
   pages?: SitePage[];
   login?: SiteLogin;
@@ -131,7 +130,6 @@ export interface PlaybookInput {
   params?: Record<string, string>;
   stop_if?: StopRuleInput[];
   steps?: PlaybookStepInput[];
-  checks?: string[];
   output?: PlaybookOutput;
   pages?: SitePage[];
   login?: SiteLogin;
@@ -228,7 +226,7 @@ export interface PlaybookResult {
     domains: string[];
     allowed_domains?: string[];
     params: string[];
-    checks: number;
+    checkpoints: number;
     facts?: string[];
     stop_if?: StopRule[];
     scope: string;

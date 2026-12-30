@@ -143,17 +143,9 @@ function sha256Hex(content: string | Buffer): string {
   return createHash("sha256").update(content).digest("hex");
 }
 
-const AUTO_CHECK_ID = /^check_\d+$/;
-
-/** Drops `assert` steps, per-step `checks`, and orphaned `check_N` ids so trained Playbooks hold reusable actions. */
-function stripTrainedStepChecks(stepSpecs: PlaybookStep[]): PlaybookStep[] {
-  const cleaned: PlaybookStep[] = [];
-  for (const step of stepSpecs) {
-    if (step.action === "assert") continue;
-    const { checks: _checks, id, ...rest } = step;
-    cleaned.push(id && !AUTO_CHECK_ID.test(id) ? { id, ...rest } : rest);
-  }
-  return cleaned;
+/** Drops checkpoint steps so trained Playbooks hold reusable actions. */
+function stripCheckpoints(stepSpecs: PlaybookStep[]): PlaybookStep[] {
+  return stepSpecs.filter((step) => step.action !== "checkpoint");
 }
 
 /** Produces a PII/placeholder-free Playbook title, falling back to the playbook `id`. */
@@ -171,7 +163,7 @@ export function peekDistilledSteps(id: string, logPath: string | null): string[]
   if (!logPath || !existsSync(logPath)) return [];
   try {
     const spec = distillFromLog({ id, logPath }).spec;
-    return stripTrainedStepChecks(spec.step_specs ?? []).map(stepToSummary);
+    return stripCheckpoints(spec.step_specs ?? []).map(stepToSummary);
   } catch {
     return [];
   }
@@ -231,7 +223,7 @@ export function distillPlaybook(options: DistillPlaybookOptions): DistillSaveRes
       error: error instanceof Error ? error.message : String(error),
     };
   }
-  const cleanSteps = stripTrainedStepChecks(distilled.spec.step_specs ?? []);
+  const cleanSteps = stripCheckpoints(distilled.spec.step_specs ?? []);
   if (distilled.summary.actions_count === 0 || cleanSteps.length === 0) {
     return { saved: false, id, skippedReason: "no_steps", summary: distilled.summary };
   }
@@ -254,12 +246,10 @@ export function distillPlaybook(options: DistillPlaybookOptions): DistillSaveRes
     facts,
     step_specs: cleanSteps,
     steps: cleanSteps.map(stepToSummary),
-    checks: [],
     stop_if: [],
   };
   try {
     validatePlaybookRules({
-      checks: spec.checks,
       stop_if: spec.stop_if,
       steps: spec.step_specs,
       wait_ms: spec.wait_ms,

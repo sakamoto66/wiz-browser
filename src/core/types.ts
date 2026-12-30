@@ -92,13 +92,13 @@ export interface PlanStep {
   id?: string;
   what: string;
   actor: "agent" | "human";
-  action?: "click" | "fill" | "select" | "upload" | "goto" | "assert" | "stop" | "branch" | "checkpoint";
+  action?: "click" | "fill" | "select" | "upload" | "goto" | "stop" | "branch" | "checkpoint";
   on_fail?: OnFail;
   target?: string;
   role?: string;
   within?: string;
   value?: string;
-  checks?: string[];
+  expect?: string[];
   when?: string[];
   on_inconclusive?: "stop" | "skip";
   then_goto?: string;
@@ -113,7 +113,7 @@ export interface PlaybookStepTrace {
   index: number;
   id?: string;
   what: string;
-  mode: "fast_path" | "jev_fallback" | "human" | "assert" | "branch" | "stop" | "skipped" | "failed";
+  mode: "fast_path" | "jev_fallback" | "human" | "checkpoint" | "branch" | "stop" | "skipped" | "failed";
   reason?: string;
   branch_to?: string;
   checks?: CheckItemRecord[];
@@ -149,11 +149,9 @@ export interface Plan {
   human_step_done_cursor?: number;
   /** Playbook step index paused at `action = "stop"` awaiting `resume_stop: true`. */
   awaiting_stop_cursor?: number;
-  /** Playbook step index whose action already executed but post-check failed (blocks blind re-execution). */
-  failed_post_check_cursor?: number;
   /** Timestamp (ms) when the current attempt started (scopes attempt-level telemetry checks). */
   attempt_started_ts?: number;
-  /** Timestamp (ms) when the current step started (scopes step-level telemetry checks). */
+  /** Timestamp (ms) when the last acting step started (scopes a following checkpoint's telemetry conditions). */
   step_started_ts?: number;
   /** Playbook kind (`"workflow"` or `"e2e"`). */
   playbook_kind?: "workflow" | "e2e";

@@ -49,21 +49,12 @@ export function buildDraftSpec(
     startUrl: string;
     mode?: PlaybookMode;
     facts?: string[];
-    checks?: string[];
     stop_if?: StopRule[];
   },
   body: { params: Record<string, string>; steps: string[]; step_specs?: PlaybookStep[] },
 ): PlaybookSpec {
   const { cleanUrl, domains } = stripUrlSecrets(source.startUrl);
-  const stepSpecs = body.step_specs ?? inferStructuredSteps(body.steps);
-  let checkStepCounter = 0;
-  const withIds = stepSpecs.map((s) => {
-    if (s.checks?.length && !s.id) {
-      checkStepCounter += 1;
-      return { ...s, id: `check_${checkStepCounter}` };
-    }
-    return s;
-  });
+  const specs = body.step_specs ?? inferStructuredSteps(body.steps);
   return {
     id,
     title: source.title?.trim() || id,
@@ -74,30 +65,10 @@ export function buildDraftSpec(
     mode: source.mode ?? "normal",
     facts: source.facts ?? [],
     params: body.params,
-    steps: withIds.map(stepToSummary),
-    step_specs: withIds,
-    checks: source.checks ?? [],
+    steps: specs.map(stepToSummary),
+    step_specs: specs,
     stop_if: source.stop_if ?? [],
   };
-}
-
-function attachChecksToStep(stepSpecs: PlaybookStep[], rawChecks: string[]): void {
-  if (!rawChecks.length) return;
-  const last = stepSpecs[stepSpecs.length - 1];
-  if (last && last.action !== "assert" && last.actor !== "human") {
-    last.checks = [...new Set([...(last.checks ?? []), ...rawChecks])];
-    return;
-  }
-  stepSpecs.push({
-    what: `Assert ${rawChecks.join(", ")}`,
-    actor: "agent",
-    action: "assert",
-    checks: [...new Set(rawChecks)],
-  });
-}
-
-function parseStepChecks(entry: HistoryEntry): string[] {
-  return Array.isArray(entry.checks) ? entry.checks.map((c) => String(c).trim()).filter(Boolean) : [];
 }
 
 /** Final checkpoints become checkpoint steps after the last action, keeping `on_fail` and `reason`. */
@@ -106,7 +77,7 @@ function checkpointSteps(checkpoints: Checkpoint[]): PlaybookStep[] {
     what: `Checkpoint ${expect.join(", ")}`,
     actor: "agent",
     action: "checkpoint",
-    checks: [...expect],
+    expect: [...expect],
     on_fail,
     ...(reason ? { reason } : {}),
   }));
@@ -120,7 +91,6 @@ export function distillFromHistory(options: {
   history: HistoryEntry[];
   valueLabels?: string[];
   facts?: string[];
-  checks?: string[];
   checkpoints?: Checkpoint[];
   stop_if?: StopRule[];
   mode?: PlaybookMode;
@@ -139,9 +109,9 @@ export function distillFromHistory(options: {
   for (const entry of options.history) {
     if (maxAttempt !== null && typeof entry.attempt === "number" && entry.attempt !== maxAttempt) continue;
     const kind = String(entry.kind ?? "");
-    if (kind === "verify" || kind === "assert") {
-      const checks = parseStepChecks(entry);
-      if (checks.length) attachChecksToStep(stepSpecs, checks);
+    if (kind === "checkpoint") {
+      const expect = entry.expect?.map((c: unknown) => String(c).trim()).filter(Boolean) ?? [];
+      if (expect.length) stepSpecs.push(...checkpointSteps([{ expect, on_fail: "stop" }]));
       continue;
     }
     if (kind === "stop_if" || !kind || SKIP_KINDS.has(kind)) continue;
@@ -200,9 +170,5 @@ export function distillFromHistory(options: {
     const key = slugParamKey(label);
     if (key && !(key in params)) params[key] = `Value for ${label}`;
   }
-  return buildDraftSpec(
-    id,
-    { ...options, checks: [...new Set(options.checks ?? [])] },
-    { params, steps, step_specs: stepSpecs },
-  );
+  return buildDraftSpec(id, options, { params, steps, step_specs: stepSpecs });
 }

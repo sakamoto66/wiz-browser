@@ -60,7 +60,6 @@ export function findStepTargets(actions: Action[], step: PlanStep): Action[] {
   if (
     !step.action ||
     step.action === "goto" ||
-    step.action === "assert" ||
     step.action === "checkpoint" ||
     step.action === "stop" ||
     step.action === "branch" ||
@@ -127,22 +126,6 @@ export function resolveStepJump(
     throw new CliExit(`Invalid forward jump target "${target}" from step #${fromIndex + 1}`);
   }
   return idx;
-}
-
-/** Pure synchronous DOM-only check evaluation helper (used when no async `evalChecks` callback is wired). */
-function checkStepExpectations(page: Page, checks?: string[]): string[] {
-  if (!checks?.length) return [];
-  const failed: string[] = [];
-  for (const raw of checks) {
-    try {
-      const parsed = check.parseExpectation(raw);
-      const outcome = check.evaluate(page, parsed);
-      if (outcome.verdict !== "PASS") failed.push(`${raw} (${outcome.verdict})`);
-    } catch (error) {
-      failed.push(`${raw} (${error instanceof Error ? error.message : String(error)})`);
-    }
-  }
-  return failed;
 }
 
 /** Evaluates step predicates through the unified evaluator (including `visual:`, `aux:`, telemetry, `wait_ms`). */
@@ -236,8 +219,7 @@ export function advanceCompletedSteps(
   ) {
     const doneIdx = plan.human_step_done_cursor;
     const doneStep = steps[doneIdx];
-    // Defer advancing when the human step has post-checks; the runner validates them first.
-    if (!doneStep.checks?.length) {
+    {
       traces.push({ index: doneIdx, ...(doneStep.id ? { id: doneStep.id } : {}), what: doneStep.what, mode: "human" });
       plan.human_step_done_cursor = undefined;
       const dest = resolveStepJump(steps, doneStep.next, doneIdx);
@@ -260,19 +242,10 @@ export function advanceCompletedSteps(
     // Never auto-skip a step with explicit `when` or control actions.
     if (
       candidate.when?.length ||
-      candidate.action === "assert" ||
       candidate.action === "checkpoint" ||
       candidate.action === "stop" ||
       candidate.action === "branch"
     ) {
-      break;
-    }
-    if (candidate.action === "goto" && traces.some((t) => t.index === cursor && t.mode === "jev_fallback")) {
-      if (checkStepExpectations(page, candidate.checks).length === 0) {
-        cursor += 1;
-        plan.step_cursor = cursor;
-        continue;
-      }
       break;
     }
     if (
@@ -280,8 +253,7 @@ export function advanceCompletedSteps(
       candidate.target &&
       candidate.value !== undefined &&
       findStepTargets(actions, candidate).length === 0 &&
-      isSelectAlreadyAtValue(actions, candidate) &&
-      checkStepExpectations(page, candidate.checks).length === 0
+      isSelectAlreadyAtValue(actions, candidate)
     ) {
       traces.push({
         index: cursor,
@@ -297,10 +269,7 @@ export function advanceCompletedSteps(
     const matches = findStepTargets(actions, candidate);
     if (matches.length !== 1) break;
     if (!revertedFillLabels?.has(String(matches[0].label ?? "").trim())) break;
-    if (
-      String(matches[0].value ?? "").trim() === candidate.value.trim() &&
-      checkStepExpectations(page, candidate.checks).length === 0
-    ) {
+    if (String(matches[0].value ?? "").trim() === candidate.value.trim()) {
       cursor += 1;
       plan.step_cursor = cursor;
       continue;

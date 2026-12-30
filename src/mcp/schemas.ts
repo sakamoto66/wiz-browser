@@ -214,7 +214,7 @@ export const MCP_TOOLS: Tool[] = [
                       actor: { type: "string", enum: ["agent", "human"] },
                       action: {
                         type: "string",
-                        enum: ["click", "fill", "select", "upload", "goto", "assert", "stop", "branch", "checkpoint"],
+                        enum: ["click", "fill", "select", "upload", "goto", "stop", "branch", "checkpoint"],
                       },
                       target: { type: "string" },
                       role: { type: "string" },
@@ -227,7 +227,6 @@ export const MCP_TOOLS: Tool[] = [
                       next: { type: "string" },
                       reason: { type: "string" },
                       wait_ms: { type: "integer", minimum: 0, maximum: 10000 },
-                      checks: { type: "array", items: { type: "string" } },
                       expect: { type: "array", items: { type: "string" }, description: "`checkpoint` conditions." },
                       on_fail: { type: "string", enum: ["stop", "continue_work", "human", "warn"] },
                     },
@@ -235,7 +234,6 @@ export const MCP_TOOLS: Tool[] = [
                 ],
               },
             },
-            checks: { type: "array", items: { type: "string" } },
             output: {
               type: "object",
               properties: { fields: { type: "array", items: { type: "string" } }, table: { type: "boolean" } },

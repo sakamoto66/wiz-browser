@@ -13,7 +13,7 @@ interface ValidatableStep {
   action?: string;
   target?: string;
   when?: string[];
-  checks?: string[];
+  expect?: string[];
   then_goto?: string;
   else_goto?: string;
   next?: string;
@@ -41,7 +41,6 @@ export function parseFallback(raw: unknown): PlaybookFallback | undefined {
 
 /** Statically validates predicates, step ids, DAG forward jumps, and action-specific required fields. */
 export function validatePlaybookRules(input: {
-  checks?: string[];
   stop_if?: StopRule[];
   steps?: ValidatableStep[];
   wait_ms?: number;
@@ -59,9 +58,6 @@ export function validatePlaybookRules(input: {
   if (input.wait_ms !== undefined) parseWaitMs(input.wait_ms);
   if (input.fallback !== undefined) parseFallback(input.fallback);
 
-  for (const c of input.checks ?? []) {
-    wrap(() => check.validateExpectation(c, { allowParams: true }));
-  }
   for (const rule of input.stop_if ?? []) {
     if (!rule.when?.length) throw new PlaybookError("stop_if rule requires a non-empty `when` array.");
     for (const w of rule.when) {
@@ -103,14 +99,11 @@ export function validatePlaybookRules(input: {
     for (const w of step.when ?? []) {
       wrap(() => check.validateExpectation(w, { allowParams: true }));
     }
-    for (const c of step.checks ?? []) {
+    for (const c of step.expect ?? []) {
       wrap(() => check.validateExpectation(c, { allowParams: true }));
     }
-    if (step.action === "assert" && !step.checks?.length) {
-      throw new PlaybookError(`Step #${i + 1} (action="assert") requires non-empty \`checks\`.`);
-    }
     if (step.action === "checkpoint") {
-      if (!step.checks?.length) {
+      if (!step.expect?.length) {
         throw new PlaybookError(`Step #${i + 1} (action="checkpoint") requires non-empty \`expect\`.`);
       }
       if (step.on_fail && !ON_FAIL.has(step.on_fail)) {

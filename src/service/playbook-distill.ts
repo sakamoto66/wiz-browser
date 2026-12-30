@@ -48,7 +48,6 @@ function resolveSaveFields(input: PlaybookInput) {
     params: s?.params ?? input.params,
     stopIf: s?.stop_if ?? input.stop_if,
     steps: s?.steps ?? input.steps,
-    checks: s?.checks ?? input.checks,
     output: s?.output ?? input.output,
     pages: s?.pages ?? input.pages,
     login: s?.login ?? input.login,
@@ -78,6 +77,9 @@ export function handleSave(input: PlaybookInput): PlaybookResult {
   if (!input.id) throw new CliExit('`id` is required for action="save".');
   if (input.from_session && input.from_log) {
     throw new CliExit("Cannot combine `from_session` and `from_log`.");
+  }
+  if ("checks" in input || (input.spec && "checks" in input.spec)) {
+    throw new CliExit('`checks` was removed: end `steps` with an `action: "checkpoint"` step that has `expect`.');
   }
   const scope = input.scope ?? "project";
   const f = resolveSaveFields(input);
@@ -120,7 +122,6 @@ export function handleSave(input: PlaybookInput): PlaybookResult {
       title: f.title,
       logPath: input.from_log,
       facts: f.facts,
-      checks: f.checks,
       mode: f.mode,
     });
     const saved = savePlaybook(applyPlaybookOverrides(spec, f), scope);
@@ -143,7 +144,6 @@ export function handleSave(input: PlaybookInput): PlaybookResult {
           history: state.history ?? [],
           valueLabels: (state.plan?.values ?? []).map((v: { label: string }) => v.label),
           facts: f.facts ?? state.plan?.service?.facts ?? [],
-          checks: f.checks ?? [],
           checkpoints: passedCheckpoints(state.plan?.checkpoints ?? [], state.check_items ?? []),
           stop_if: f.stopIf !== undefined ? parseStopIf(f.stopIf) : sessionStopIf,
           mode: f.mode ?? (state.read_only ? "read_only" : "normal"),
@@ -168,7 +168,6 @@ export function handleSave(input: PlaybookInput): PlaybookResult {
           params: f.params ?? {},
           steps: stepSpecs.map(stepToSummary),
           step_specs: stepSpecs,
-          checks: f.checks ?? [],
           stop_if: parseStopIf(f.stopIf ?? []),
           ...(f.output ? { output: f.output } : {}),
         };
@@ -198,7 +197,6 @@ export function distillRecordedOutput(
       title: f.title,
       logPath: log,
       facts: f.facts,
-      checks: f.checks,
       mode: f.mode,
     });
     const hasActivity = (counts.action ?? 0) + (counts.unsupported ?? 0) + (counts.tab ?? 0) > 0;

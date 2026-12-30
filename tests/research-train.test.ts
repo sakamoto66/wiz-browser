@@ -731,11 +731,9 @@ describe("train helpers", () => {
     expect(saved.saved).toBe(true);
     if (saved.saved) {
       expect(saved.spec.title).toBe("forma/hotel_filter");
-      expect(saved.spec.checks).toEqual([]);
       expect(saved.spec.stop_if).toEqual([]);
-      expect(saved.spec.step_specs?.every((s) => s.action !== "assert" && !s.checks?.length && !s.id)).toBe(true);
+      expect(saved.spec.step_specs?.every((s) => s.action !== "checkpoint" && !s.id)).toBe(true);
       const parsed = parsePlaybookFile(saved.fullPath, pbOut, "user", pbOut);
-      expect(parsed?.checks).toEqual([]);
       expect(parsed?.stop_if).toEqual([]);
     }
 

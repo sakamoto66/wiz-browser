@@ -19,10 +19,7 @@ steps = [
   "Choose メールでのご連絡 for 確認のご連絡 and enter {email} as メールアドレス (done when: 確認のご連絡 shows メールでのご連絡 and メールアドレス shows {email})",
   "Press 予約内容を確認する (done when: The page heading is 宿泊予約確認)",
   "Press この内容で予約する (done when: The dialog 予約を完了しました is shown)",
-]
-
-checks = [
-  "text:予約を完了しました",
+  { what = "Checkpoint: 予約を完了しました", actor = "agent", action = "checkpoint", expect = ["text:予約を完了しました"] },
 ]
 
 [params]

@@ -50,7 +50,6 @@ test("a failure is compared with an approved playbook, else with an earlier succ
     facts: [],
     params: {},
     steps: ['Click "Terms"', 'Click "Order"'],
-    checks: [],
   });
   expect(reviewRun(state([click("Order")]), "blocked")?.worked_before?.steps).toHaveLength(2);
 });

@@ -36,6 +36,7 @@ import {
   savePlaybook,
   validatePlaybookRules,
 } from "../src/storage/playbook.ts";
+import { finalCheckpoint } from "./helpers.ts";
 
 const tempDirs: string[] = [];
 const mkTmp = () => {
@@ -174,7 +175,7 @@ describe("Unified predicates", () => {
     ).toThrow(PlaybookError);
     expect(() =>
       validatePlaybookRules({
-        steps: [{ id: "chk", what: "missing checks", actor: "agent", action: "assert" }],
+        steps: [{ id: "chk", what: "missing expect", actor: "agent", action: "checkpoint" }],
       }),
     ).toThrow(PlaybookError);
   });
@@ -192,14 +193,16 @@ describe("Unified predicates", () => {
       wait_ms: 1500,
       facts: [],
       params: { sku: "SKU" },
-      checks: ["url-contains:/cart"],
       stop_if: [{ id: "oos", when: ["text:Out of stock"], reason: "OOS" }],
       steps: ["Click Add"],
-      step_specs: [{ id: "s1", what: "Click Add", actor: "agent", action: "click", target: "Add" }],
+      step_specs: [
+        { id: "s1", what: "Click Add", actor: "agent", action: "click", target: "Add" },
+        finalCheckpoint(["url-contains:/cart"]),
+      ],
     });
     expect(toml.indexOf('fallback = "none"')).toBeLessThan(toml.indexOf("[params]"));
     expect(toml.indexOf("wait_ms = 1500")).toBeLessThan(toml.indexOf("[params]"));
-    expect(toml.indexOf("checks = [")).toBeLessThan(toml.indexOf("[[stop_if]]"));
+    expect(toml.indexOf("expect = [")).toBeGreaterThan(toml.indexOf("[[steps]]"));
     expect(toml.indexOf("[[stop_if]]")).toBeLessThan(toml.indexOf("[[steps]]"));
   });
 });
@@ -412,7 +415,7 @@ describe("aux: / aux-visual: checks, MCP 4 tools, and E2E regression separation"
         facts: [],
         params: {},
         steps: [],
-        checks: ["text:OK"],
+        step_specs: [finalCheckpoint(["text:OK"])],
         stop_if: [],
       },
       "user",
@@ -771,7 +774,7 @@ describe("PR #478 Stage 1/2 P1 regression fixes", () => {
         values: [],
         steps: [
           { id: "s1", what: "Click Missing", actor: "agent", action: "click", target: "Missing" },
-          { id: "s2", what: "Check saved", actor: "agent", action: "assert", checks: ["text:Saved"] },
+          { id: "s2", what: "Check saved", actor: "agent", action: "checkpoint", expect: ["text:Saved"] },
         ],
         step_cursor: 0,
       };

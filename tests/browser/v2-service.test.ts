@@ -126,13 +126,13 @@ afterEach(async () => {
 });
 
 /** Has Jev put the city in the field and press Search on the current session. */
-async function search(city: string) {
+async function search(city: string, checkpoints?: { expect: string[] }[]) {
   ScriptedJev.moves = [
     ["TYPE_TEXT", "City", "City"],
     ["CLICK", "Search", null],
     ["DONE", null, null],
   ];
-  return await executeDo({ values: { City: city }, note: `Search for ${city}` });
+  return await executeDo({ values: { City: city }, note: `Search for ${city}`, checkpoints });
 }
 
 /** Opens a page of the fixture site in the current session. */
@@ -194,7 +194,7 @@ test("read (summary, elements --query, extract) and verify (DOM + Playbook regre
   expect(readFileSync(csvOut, "utf8")).toContain("Standard");
 
   // Jev fills City and presses Search
-  const searched = await search("Sapporo");
+  const searched = await search("Sapporo", [{ expect: ["text:Results for Sapporo"] }]);
   expect(searched.text).toContain("Results for Sapporo");
 
   // verify deterministic DOM assertions
@@ -209,7 +209,6 @@ test("read (summary, elements --query, extract) and verify (DOM + Playbook regre
         action: "save",
         id: "demo/shop",
         from_session: true,
-        checks: ["text:Results for Sapporo"],
       })
     ).out,
   );
@@ -221,7 +220,7 @@ test("read (summary, elements --query, extract) and verify (DOM + Playbook regre
   expect(JSON.parse(reg1.out).overall).toBe("NO REGRESSION");
 
   // Change state so the saved expectation breaks -> NEW FAIL / REGRESSION
-  await search("Tokyo");
+  await search("Tokyo", []);
   const reg2 = await call(executeVerify, { playbook: "demo/shop", read_whole: true });
   expect(reg2.code).toBe(CHECK_FAIL);
   const reg2Json = JSON.parse(reg2.out);
@@ -339,7 +338,7 @@ test("read drilldown and verify (RECOVERED/production refusal)", async () => {
     start_url: `${baseUrl}detail/2`,
     base_url: `${baseUrl}detail/2`,
     url: `${baseUrl}detail/2`,
-    checks: ["text:SKU-2"],
+    steps: [{ what: "Checkpoint SKU-2", actor: "agent", action: "checkpoint", expect: ["text:SKU-2"] }],
   });
   await call(executePlaybook, { action: "approve", id: "demo/detail" });
   await expect(call(executeVerify, { playbook: "demo/detail", production: true })).rejects.toThrow("read_only");

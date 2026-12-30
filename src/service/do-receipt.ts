@@ -10,6 +10,7 @@ import { CliExit } from "../commands/context.ts";
 import type { Action, Checkpoint, OnFail, Page, PlanStep } from "../core/types.ts";
 import { engineFor } from "../engines/index.ts";
 import * as extract from "../extract/index.ts";
+import { splitFinalCheckpoints } from "../storage/playbook/steps.ts";
 import { fillParams, type Playbook, type PlaybookOutput } from "../storage/playbook.ts";
 import type * as session from "../storage/session.ts";
 import type {
@@ -100,7 +101,7 @@ export function expandPlaybookSteps(pb: Playbook, params: Record<string, string>
       ...(value !== undefined ? { value } : {}),
       ...(s.reason ? { reason: fillParams(s.reason, params).trim() } : {}),
       ...(s.when?.length ? { when: s.when.map((w) => fillParams(w, params)) } : {}),
-      ...(s.checks?.length ? { checks: s.checks.map((c) => fillParams(c, params)) } : {}),
+      ...(s.expect?.length ? { expect: s.expect.map((c) => fillParams(c, params)) } : {}),
     };
   });
 }
@@ -202,11 +203,11 @@ export function applyPlaybookReceipt(params: {
 
   const traces = agentResult.step_traces ?? [];
   const stats: DoPlaybookStats = {
-    steps_total: playbook.step_specs.length,
+    steps_total: splitFinalCheckpoints(playbook.step_specs).steps.length,
     fast_path_steps: traces.filter((t) => t.mode === "fast_path").length,
     jev_fallback_steps: traces.filter((t) => t.mode === "jev_fallback").length,
     human_steps: traces.filter((t) => t.mode === "human").length,
-    assert_steps: traces.filter((t) => t.mode === "assert").length,
+    checkpoint_steps: traces.filter((t) => t.mode === "checkpoint").length,
     branch_steps: traces.filter((t) => t.mode === "branch").length,
     skipped_steps: traces.filter((t) => t.mode === "skipped").length,
     jev_calls: agentResult.decisions,
@@ -218,7 +219,7 @@ export function applyPlaybookReceipt(params: {
   if (checkItems?.length) {
     result.checks = checkItems;
     result.verified = computeVerified(checkItems);
-    if (playbook.kind === "e2e" || playbook.checks.length > 0) {
+    if (playbook.kind === "e2e" || splitFinalCheckpoints(playbook.step_specs).finals.length > 0) {
       result.regression = applyRegression(playbook, checkItems);
     }
   }

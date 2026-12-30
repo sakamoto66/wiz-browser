@@ -134,7 +134,7 @@ export interface DoPlaybookStats {
   fast_path_steps: number;
   jev_fallback_steps: number;
   human_steps: number;
-  assert_steps?: number;
+  checkpoint_steps?: number;
   branch_steps?: number;
   skipped_steps?: number;
   jev_calls: number;

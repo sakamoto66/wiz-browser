@@ -46,7 +46,7 @@ export async function verifyBeforeFinalize(params: {
     const blocking = findBlockingStep(steps, cursor);
     if (blocking) {
       const current = steps[cursor];
-      if (!current.action && current.actor !== "human" && !current.checks?.length) {
+      if (!current.action && current.actor !== "human") {
         if (!run.stepTraces.some((t) => t.index === cursor)) {
           run.stepTraces.push({ ...traceBase(cursor, current), mode: "jev_fallback" });
         }
@@ -92,13 +92,13 @@ export async function verifyBeforeFinalize(params: {
 }
 
 function isControlStep(step: PlanStep): boolean {
-  return step.action === "assert" || step.action === "checkpoint" || step.action === "stop" || step.action === "branch";
+  return step.action === "checkpoint" || step.action === "stop" || step.action === "branch";
 }
 
 function findBlockingStep(steps: PlanStep[], cursor: number): { index: number; step: PlanStep } | null {
   const current = steps[cursor];
   if (!current) return null;
-  if (isControlStep(current) || current.checks?.length) {
+  if (isControlStep(current)) {
     return { index: cursor, step: current };
   }
   for (let i = cursor + 1; i < steps.length; i += 1) {
@@ -106,7 +106,6 @@ function findBlockingStep(steps: PlanStep[], cursor: number): { index: number; s
     if (
       isControlStep(step) ||
       step.action ||
-      step.checks?.length ||
       (step.phase_index !== undefined && (current.phase_index === undefined || step.phase_index > current.phase_index))
     ) {
       return { index: i, step };

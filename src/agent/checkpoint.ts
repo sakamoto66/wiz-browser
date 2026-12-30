@@ -61,14 +61,16 @@ export async function runFinalCheckpoints(
       page: run.page,
       checks: expect,
       options,
-      stepIndex: run.plan.steps?.length ?? 0,
+      stepIndex: 0,
       sinceTs: run.plan.attempt_started_ts,
       waitMs: run.plan.wait_ms,
     });
     run.throwIfAborted();
     run.page = res.page as Page;
+    // A final condition is the playbook's, not a step's: regression records key it by the condition alone.
+    const items = res.items.map(({ step_index: _index, ...item }) => item);
     if (res.verdict === "PASS") {
-      passed.push(...res.items);
+      passed.push(...items);
       continue;
     }
     const message = checkpointMessage(reason, res.failed);
@@ -76,7 +78,7 @@ export async function runFinalCheckpoints(
     if (action === "continue_work" && rejections < MAX_FINAL_RETRIES) {
       return { retry: message, rejections: rejections + 1 };
     }
-    run.checkItems.push(...res.items);
+    run.checkItems.push(...items);
     if (action === "warn") {
       recordWarning(run.plan, `final:${i}`, res.verdict, message);
       continue;

@@ -11,9 +11,7 @@ steps = [
   "Open the selected plan and switch to the new tab",
   "Fill check-in={checkin}, nights={nights}, guests={guests}, name={guest_name}",
   "Confirm and stop when the reservation confirmation screen is shown",
-]
-checks = [
-  "text:予約を完了しました",
+  { what = "Checkpoint: 予約を完了しました", actor = "agent", action = "checkpoint", expect = ["text:予約を完了しました"] },
 ]
 
 [params]

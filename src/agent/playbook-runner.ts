@@ -1,6 +1,6 @@
 /**
  * Layer 3 Playbook Step Runner: executes structured Playbook / phase steps deterministically (0 Jev calls),
- * enforces `when` guards, `assert`/`stop`/`branch` control steps, `fallback="none"`, and double-execution prevention.
+ * enforces `when` guards, `checkpoint`/`stop`/`branch` control steps, `fallback="none"`, and double-execution prevention.
  */
 
 import type { Action, CheckItemRecord, Page } from "../core/types.ts";
@@ -17,14 +17,7 @@ import {
   NEEDS_HUMAN,
   READ_ONLY,
 } from "./outcomes.ts";
-import {
-  applyJump,
-  handleHumanResumeChecks,
-  runControlStep,
-  runPostActionChecks,
-  stopForStep,
-  traceBase,
-} from "./playbook-control.ts";
+import { runControlStep, runPostActionChecks, stopForStep, traceBase } from "./playbook-control.ts";
 import { finishAllPlaybookSteps } from "./playbook-finish.ts";
 import {
   advanceCompletedSteps,
@@ -71,44 +64,20 @@ export async function runPlaybookStepIfReady(params: {
   const steps = run.plan.steps;
   if (!steps?.length) return {};
 
-  if (run.plan.failed_post_check_cursor !== undefined) {
-    const failedIdx = run.plan.failed_post_check_cursor;
-    const failedStep = steps[failedIdx];
-    return {
-      done: run.finish(
-        CHECK_FAILED,
-        `Step #${failedIdx + 1}${failedStep?.id ? ` (${failedStep.id})` : ""} already executed and failed its post-check; restart: true is required to rerun.`,
-      ),
-    };
-  }
-
   const advanced = advanceCompletedSteps(run.plan, run.page, run.stepTraces, state.revertedFillLabels);
   if (advanced.stoppedStep) {
     return { done: stopForStep(run, advanced.stoppedStep.index, advanced.stoppedStep.step) };
   }
-  let cursor = advanced.cursor;
-  let explicitDone = Boolean(advanced.explicitDone);
-
-  if (
-    run.plan.human_step_done_cursor !== undefined &&
-    run.plan.human_step_done_cursor >= cursor &&
-    run.plan.human_step_done_cursor < steps.length &&
-    steps[run.plan.human_step_done_cursor].actor === "human" &&
-    steps[run.plan.human_step_done_cursor].checks?.length
-  ) {
-    const resumed = await handleHumanResumeChecks(run, steps, run.plan.human_step_done_cursor, options);
-    if (resumed.done || resumed.handled) return { done: resumed.done, handled: resumed.handled };
-    cursor = resumed.cursor;
-    explicitDone = Boolean(resumed.explicitDone);
-  }
+  const cursor = advanced.cursor;
+  const explicitDone = Boolean(advanced.explicitDone);
 
   if (cursor >= steps.length) {
     return await finishAllPlaybookSteps(run, state, steps, options, explicitDone);
   }
 
   const step = steps[cursor];
-  const stepStartedTs = Date.now();
-  run.plan.step_started_ts = stepStartedTs;
+  // A checkpoint judges what the acting step before it did, so it keeps that step's start.
+  if (step.action !== "checkpoint") run.plan.step_started_ts = Date.now();
 
   let whenItems: CheckItemRecord[] = [];
   if (step.when?.length && step.action !== "branch") {
@@ -162,7 +131,7 @@ export async function runPlaybookStepIfReady(params: {
   }
 
   if (step.action === "stop") return { done: stopForStep(run, cursor, step, whenItems) };
-  if (step.action === "branch" || step.action === "assert" || step.action === "checkpoint") {
+  if (step.action === "branch" || step.action === "checkpoint") {
     const control = await runControlStep(run, steps, cursor, step, options);
     // An unmet `continue_work` checkpoint leaves the step current and lets Jev act.
     return control.handled ? control : {};
@@ -174,7 +143,7 @@ export async function runPlaybookStepIfReady(params: {
   }
 
   const post = (beforePage: Page, afterPage: Page, mode: "fast_path" | "jev_fallback") =>
-    runPostActionChecks({ run, steps, cursor, step, stepStartedTs, beforePage, afterPage, mode, options, execStep });
+    runPostActionChecks({ run, steps, cursor, step, beforePage, afterPage, mode, options, execStep });
 
   if (step.action === "goto" && step.value && run.browser.goto) {
     if (run.stepTraces.some((t) => t.index === cursor && t.mode === "jev_fallback")) {
@@ -257,27 +226,6 @@ export async function runPlaybookStepIfReady(params: {
     }
     addHint(run, stepHint(run, step.what));
     return {};
-  }
-
-  if (step.checks?.length) {
-    const chk = await evaluateStepPredicates({
-      page: run.page,
-      checks: step.checks,
-      options,
-      step,
-      stepIndex: cursor,
-      sinceTs: run.plan.attempt_started_ts,
-      shortCircuitOnFail: true,
-    });
-    run.throwIfAborted();
-    run.page = chk.page;
-    if (chk.verdict === "PASS") {
-      run.checkItems.push(...chk.items);
-      run.stepTraces.push({ ...traceBase(cursor, step), mode: "fast_path", checks: chk.items });
-      const jump = applyJump(run.plan, steps, cursor, step.next);
-      if (jump === "$stop") return { done: stopForStep(run, cursor, step, chk.items) };
-      return { handled: true };
-    }
   }
 
   addHint(run, stepHint(run, step.what));

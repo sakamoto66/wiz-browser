@@ -137,10 +137,12 @@ export function listPlaybooks(cwd = process.cwd()): Playbook[] {
   return [...byId.values()].sort((a, b) => a.id.localeCompare(b.id));
 }
 
-/** Why a file cannot be read as TOML, or null. The first line only: what follows quotes the file. */
+/** Why a file cannot be used, or null. The first line only: what follows quotes the file. */
 function tomlError(file: string): string | null {
   try {
-    parseToml(readFileSync(file, "utf8"));
+    const parsed = parseToml(readFileSync(file, "utf8")) as Record<string, unknown>;
+    if (parsed.checks !== undefined) return '`checks` was removed: use an `action = "checkpoint"` step';
+    parseSteps(parsed.steps);
     return null;
   } catch (error) {
     const reason = (error instanceof Error ? error.message : String(error)).split("\n")[0];
@@ -361,7 +363,6 @@ export function savePlaybook(spec: PlaybookSpec, scope: PlaybookScope = "project
   const id = validatePlaybookId(spec.id);
   const stepSpecs = spec.step_specs?.length ? spec.step_specs : parseSteps(spec.steps);
   validatePlaybookRules({
-    checks: spec.checks,
     stop_if: spec.stop_if,
     steps: stepSpecs,
     kind: spec.kind,
@@ -407,7 +408,6 @@ export function approvePlaybook(id: string, cwd = process.cwd()): Playbook {
       params: pb.params,
       steps: pb.steps,
       step_specs: pb.step_specs,
-      checks: pb.checks,
       stop_if: pb.stop_if,
       ...(pb.fallback ? { fallback: pb.fallback } : {}),
       ...(pb.wait_ms !== undefined ? { wait_ms: pb.wait_ms } : {}),

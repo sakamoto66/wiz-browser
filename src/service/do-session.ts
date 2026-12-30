@@ -264,7 +264,6 @@ export function applySessionUpdates(state: session.State, input: DoInput): void 
     plan.awaiting_human_cursor = undefined;
     plan.human_step_done_cursor = undefined;
     plan.awaiting_stop_cursor = undefined;
-    plan.failed_post_check_cursor = undefined;
     if (compiled.stopIf.length) plan.stop_if = [...(plan.stop_if ?? []), ...compiled.stopIf];
   }
   if (input.allow_controls?.length && state.read_only) {
@@ -300,7 +299,6 @@ export function applySessionUpdates(state: session.State, input: DoInput): void 
       plan.awaiting_human_cursor = undefined;
       plan.human_step_done_cursor = undefined;
       plan.awaiting_stop_cursor = undefined;
-      plan.failed_post_check_cursor = undefined;
     }
     plan.attempt_started_ts = Date.now();
     plan.step_started_ts = undefined;

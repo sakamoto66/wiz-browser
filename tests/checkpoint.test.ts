@@ -102,7 +102,7 @@ describe("checkpoint steps", () => {
     playbook_kind: kind,
     steps: [
       { what: "Place order", actor: "agent", action: "click", target: "Place order" },
-      { what: "Confirm", actor: "agent", action: "checkpoint", checks: ["text:Ordered"], on_fail },
+      { what: "Confirm", actor: "agent", action: "checkpoint", expect: ["text:Ordered"], on_fail },
       { what: "Close", actor: "agent", action: "click", target: "Close" },
     ],
   });
@@ -122,7 +122,7 @@ describe("checkpoint steps", () => {
       goal: "Open",
       values: [],
       steps: [
-        { what: "Confirm", actor: "agent", action: "checkpoint", checks: ["text:Ready"], on_fail: "continue_work" },
+        { what: "Confirm", actor: "agent", action: "checkpoint", expect: ["text:Ready"], on_fail: "continue_work" },
       ],
     });
     expect(res.outcome).toBe(agent.CHECK_FAILED);
@@ -138,12 +138,12 @@ describe("checkpoint steps", () => {
 
   test("steps keep expect and on_fail through parse and serialize; e2e refuses continue_work", () => {
     const [step] = parseSteps([{ action: "checkpoint", expect: ["text:A"], on_fail: "human", reason: "Look" }]);
-    expect(step).toMatchObject({ action: "checkpoint", checks: ["text:A"], on_fail: "human", reason: "Look" });
+    expect(step).toMatchObject({ action: "checkpoint", expect: ["text:A"], on_fail: "human", reason: "Look" });
     const lines: string[] = [];
     serializeSteps(lines, [step]);
     expect(lines).toContain('expect = ["text:A"]');
     expect(lines).toContain('on_fail = "human"');
-    const invalid = { steps: [{ action: "checkpoint", checks: ["text:A"], on_fail: "continue_work" }], kind: "e2e" };
+    const invalid = { steps: [{ action: "checkpoint", expect: ["text:A"], on_fail: "continue_work" }], kind: "e2e" };
     expect(() => validatePlaybookRules(invalid)).toThrow(/e2e/);
     expect(() => validatePlaybookRules({ steps: [{ action: "checkpoint" }] })).toThrow(/expect/);
   });
@@ -171,10 +171,9 @@ describe("distilling", () => {
     ];
     writeFileSync(log, lines.map((line) => JSON.stringify(line)).join("\n"));
     const { spec } = distillFromLog({ id: "shop/order", logPath: log });
-    expect(spec.checks).toEqual([]);
     expect(spec.step_specs?.at(-1)).toMatchObject({
       action: "checkpoint",
-      checks: ["text:Ordered"],
+      expect: ["text:Ordered"],
       on_fail: "human",
       reason: "Look",
     });

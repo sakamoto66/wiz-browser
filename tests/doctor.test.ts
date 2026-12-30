@@ -120,7 +120,6 @@ test("doctor summarizes playbooks and saved logins without printing auth content
       facts: [],
       params: {},
       steps: ["Search"],
-      checks: [],
     },
     "user",
   );

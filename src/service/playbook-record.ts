@@ -21,7 +21,6 @@ interface ActiveRecording {
   log: string;
   title?: string;
   facts?: string[];
-  checks?: string[];
   mode?: PlaybookInput["mode"];
   scope?: PlaybookInput["scope"];
   allowed_domains?: string[];
@@ -212,7 +211,6 @@ export async function handleRecordStart(input: PlaybookInput): Promise<PlaybookR
       log,
       title: input.title,
       facts: input.facts,
-      checks: input.checks,
       mode: input.mode,
       scope: input.scope,
       allowed_domains: input.allowed_domains,
@@ -275,7 +273,6 @@ export async function handleRecordStop(input: PlaybookInput): Promise<PlaybookRe
     id,
     title: input.title ?? entry.title,
     facts: input.facts ?? entry.facts,
-    checks: input.checks ?? entry.checks,
     mode: input.mode ?? entry.mode,
     scope: input.scope ?? entry.scope,
     allowed_domains: input.allowed_domains ?? entry.allowed_domains,
