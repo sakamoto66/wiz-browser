@@ -8,8 +8,8 @@ What the four MCP tools take, do and return. The exact input schema of each tool
 
 | Tool | Purpose |
 | --- | --- |
-| [`browser_do`](#browser_do) | Execute a goal immediately in 1 call via the 3-layer Jev + deterministic engine (including `checks`, `assert`, `stop_if`, `phases`, automatic drilldown, page/table extract, and Jev Vision) |
-| [`browser_verify`](#browser_verify) | Check the page against unified predicates (DOM, telemetry, downloads, `visual:`, `aux:`, `aux-visual:`), or a playbook's checks for regressions |
+| [`browser_do`](#browser_do) | Execute a goal immediately in 1 call via the 3-layer Jev + deterministic engine (including `checkpoints`, `stop_if`, `phases`, automatic drilldown, page/table extract, and Jev Vision) |
+| [`browser_verify`](#browser_verify) | Check the page against unified predicates (DOM, telemetry, downloads, `visual:`, `aux:`, `aux-visual:`), or a playbook's final checkpoints for regressions |
 | [`browser_playbook`](#browser_playbook) | Site profiles, playbooks, recordings, deletion, batch runs, site memory |
 | [`browser_session`](#browser_session) | Close and list sessions, local `diagnostics` (raw console/network logs), saved profiles, saved logins |
 
@@ -19,7 +19,7 @@ Omitting `session` on `browser_do` with `url` or `playbook` opens a new session 
 
 | Who | Role |
 | --- | --- |
-| Host agent (your coding agent) | Sets the `goal`, starting `url` (or `playbook`), `values`, and `checks`; confirms real-service changes with the user; intervenes on `needs_value` / `stuck` / `needs_human` when needed; verifies and closes the session |
+| Host agent (your coding agent) | Sets the `goal`, starting `url` (or `playbook`), `values`, and `checkpoints`; confirms real-service changes with the user; intervenes on `needs_value` / `stuck` / `needs_human` when needed; verifies and closes the session |
 | Jev (TypeSafe API, Layer 2) | Evaluates `goal_done`, `has_blocker`, per-candidate `score` (0–4), and value choices in 1 parallel call (plus 2-stage zone routing when usable controls exceed 34); answers Vision `locateBox` / `askVisual` / `verifyVisualClaims` on viewport JPEGs |
 | wiz-browser (Layers 1 & 3) | Computes deterministic DOM pre-facts (`StepFacts`), diffs, 9-zone candidate filtering, blur-revert verification, 0-Jev fast-paths and list/section scans, policy arbitration, freshness checks, `read_only`, and `allow_domains` |
 
@@ -27,8 +27,8 @@ Omitting `session` on `browser_do` with `url` or `playbook` opens a new session 
 
 ### The calls
 
-1. **Single call**: pass `goal` and `url` (or `playbook`), optionally with `values`, `files`, `checks`, and `close: true`. wiz-browser opens the session and page, injects any matching approved playbook facts and steps, and starts executing immediately.
-2. **After a stop** (if the run pauses with `needs_value`, `needs_human`, `stuck`, `escalate`, `blocked`, or `budget`): call again with `session` and only what changes (`values`, `files`, `note`, `human_done`, `restart`, or updated `checks`).
+1. **Single call**: pass `goal` and `url` (or `playbook`), optionally with `values`, `files`, `checkpoints`, and `close: true`. wiz-browser opens the session and page, injects any matching approved playbook facts and steps, and starts executing immediately.
+2. **After a stop** (if the run pauses with `needs_value`, `needs_human`, `stuck`, `escalate`, `blocked`, or `budget`): call again with `session` and only what changes (`values`, `files`, `note`, `human_done`, `restart`, or updated `checkpoints`).
 3. **End**: `close: true` closes the session automatically as soon as `status` is `done`. Otherwise close with `browser_session`.
 
 ```text
@@ -36,7 +36,7 @@ browser_do(
   goal: "Show hotel plans for 2 guests, cheapest first",
   url: "https://example.com/plans",
   values: { "Guests": "2" },
-  checks: ["field:Guests=2"],
+  checkpoints: [{ expect: ["field:Guests=2"] }],
   close: true
 )
 → status: "done", actions: [...], closed: true
@@ -48,11 +48,9 @@ browser_do(
 | --- | --- |
 | `goal` | What to reach, ending in a visible state. Required on a new session unless `playbook` is given |
 | `url` | Page to open. Required on a new session unless the playbook has `start_url`; on an existing session or with `restart: true`, navigates directly to that URL |
-| `checks` | Optional completion-gate [predicates](#expectations) verified before reporting `done` (up to 2 Jev retries) |
-| `assert` | Optional strict [predicates](#expectations) evaluated on completion (no Jev retry; `FAIL` → `check_failed`, `INCONCLUSIVE` → `check_inconclusive`) |
 | `stop_if` | Optional global deterministic stop guards (OR across rules, AND inside `when`; no `visual:`/`aux:`/`aux-visual:`) |
 | `checkpoints` | Final conditions and what to do when unmet (`[{ expect, on_fail?, reason? }]`). `on_fail`: `continue_work` (default: Jev works on, re-checked up to twice; stops once a commit button was pressed), `stop` (`check_failed`), `human` (`needs_human`), `warn` (go on, end `check_failed`). `reason` is returned when unmet |
-| `phases` | Optional multi-stage checkpoints (`[{ id?, goal, checks?, assert?, stop_if?, wait_ms? }]`) run sequentially in 1 call |
+| `phases` | Optional multi-stage run (`[{ id?, goal, checkpoints?, stop_if?, wait_ms? }]`) run sequentially in 1 call. A phase's `on_fail` defaults to `stop` |
 | `wait_ms` | Read-only observe polling timeout (`0`–`10000` ms) for async assertions (never re-executes mutations) |
 | `resume_stop` | Advance past an `action = "stop"` pause step to continue with the next step |
 | `values` | Text Jev may type, by field label. Include numeric fields set by the goal or values named by `needs_value`. A repeated label replaces the earlier value |
@@ -73,7 +71,7 @@ browser_do(
 
 | Status | Meaning | What to do next |
 | --- | --- | --- |
-| `done` | Goal reported reached (and `checks`/`assert`, if given, all passed) | Verify the result if needed, then close (unless `close: true`) |
+| `done` | Goal reported reached (and `checkpoints`, if given, all passed, except `warn` ones which end `check_failed`) | Verify the result if needed, then close (unless `close: true`) |
 | `stopped` | Global `stop_if` or step `action = "stop"` matched intentionally | Report `stopped_by`, or resume with `resume_stop: true` (for step stops) |
 | `check_failed` | A strict assertion or exhausted completion gate failed | Do not blindly retry a mutating step; report or `restart: true` |
 | `check_inconclusive` | A strict assertion, guard, or branch condition was `INCONCLUSIVE` | Inspect page/config and report |
@@ -88,7 +86,7 @@ browser_do(
 | `jev_failed` | Jev gave no usable answer; nothing was executed | Call again |
 | `error` | An outcome without a status of its own | Read `needs.why` and close |
 
-`done` without `checks` is a model/arbiter claim, not proof. A failed call (a bad argument, a lost browser) is an MCP error, not a status.
+`done` without `checkpoints` is a model/arbiter claim, not proof. A failed call (a bad argument, a lost browser) is an MCP error, not a status.
 
 The reply also includes `actions` (what ran in this call), `text` (or `extracted` when the opt-in auxiliary LLM synthesized a scan/extract/visual answer), `elements` (omitted when `status` is `done`), `delta` (what changed since the previous call on this session; unchanged page text is omitted), `drilldown` (TSV file path and preview when automatic list-to-detail drilldown ran), `visual` (Jev Vision Yes/No verdict on visual questions), `page_extract` (full text and/or Markdown table files in the session's private temp folder when truncated or tabular), `matched_playbook` / `matched_site`, and after a stop `site_knowledge` (approved facts for the current URL).
 
@@ -102,7 +100,7 @@ Besides the 30-action / 60-decision / 180-second budget, an attempt stops as `st
 - the needed element was missing twice in a row on a page with unseen canvases/frames;
 - the policy arbiter finds no candidate above its risk-tier score floor (Tier 0 read/nav: `1.0`, Tier 1 local input: `0.8`, Tier 2 commit: `1.5`).
 
-Inline `checks` that fail twice before a third completion claim stop with `check_failed` (or `check_inconclusive`), and held borderline commits or external links stop with `escalate`.
+A `continue_work` checkpoint still unmet at the third completion claim stops with `check_failed` (or `check_inconclusive`), and held borderline commits or external links stop with `escalate`.
 
 ### Guards before an action
 
@@ -115,7 +113,7 @@ Inline `checks` that fail twice before a third completion claim stop with `check
 | Soft external boundary | Penalizes unrequested external-domain (`ext`) and media (`media`) links so same-site links win; if an unrequested external link still leads, runs a single-shot `external_nav_check` before leaving the site (without blocking OAuth redirects) |
 | Blur-revert check | After a `fill`, blurs plain text/number/tel inputs (skipping combobox/autocomplete fields) and re-observes; if the page reverted the value, marks the field so the arbiter switches away from typing |
 | Arbiter vetoes | Penalizes destructive/sign-in actions not in the goal, submit buttons when the goal says not to submit, premature finalize clicks while numeric targets (`°C`, `kg`, guests, quantity, photo index) or unsubmitted searches are incomplete, and repeated no-effect actions in the same page state |
-| Unified completion gate | Routes completion claims from Jev, `aux_replan`, `aux_visual_read`, and deterministic scans through `checks`/`assert`, and refuses read-only completion claims on mutating goals when zero mutations have executed |
+| Unified completion gate | Routes completion claims from Jev, `aux_replan`, `aux_visual_read`, and deterministic scans through `checkpoints`, and refuses read-only completion claims on mutating goals when zero mutations have executed |
 | Sign-in gate | When a strict sign-in gate is detected, Jev is asked whether the goal also holds an unrelated task. If so, the run returns to `start_url` and goes on with it, without using the control that led to the sign-in again. Completion is then judged on the rest of the goal, and its detail names the page it did not sign in to. Otherwise it stops with `NEEDS_HUMAN` |
 
 ### Vision fallback
@@ -124,7 +122,7 @@ Normal steps use structured DOM observation and send no image. When the page has
 
 ## `browser_verify`
 
-Pass `checks`, or `playbook` (with `params`) to run its checks. `read_whole: true` also looks at text outside the viewport. `production: true` refuses a playbook that is not `read_only`.
+Pass `expect`, or `playbook` (with `params`) to judge its final checkpoints. `read_whole: true` also looks at text outside the viewport. `production: true` refuses a playbook that is not `read_only`.
 
 ### Expectations
 
@@ -155,7 +153,7 @@ A check that could not be judged, for example because part of the page was not s
 
 ### Result
 
-- With `checks`: `ACCEPT`, `REJECT` (at least one `FAIL`) or `NOT CONFIRMED`.
+- With `expect`: `ACCEPT`, `REJECT` (at least one `FAIL`) or `NOT CONFIRMED`.
 - With `playbook`: `NO REGRESSION`, `REGRESSION` or `NOT CONFIRMED`. Each check is compared with its last result: `PASS`, `NEW FAIL`, `STILL FAILING`, `RECOVERED`, `INCONCLUSIVE`, or `CHANGED` when the playbook was edited in between. Non-deterministic checks (`aux:`, `aux-visual:`) do not trigger `REGRESSION`. Partial runs preserve unreached downstream verdicts.
 
 ## `browser_playbook`

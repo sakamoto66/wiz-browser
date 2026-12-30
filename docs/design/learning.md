@@ -16,7 +16,7 @@
 | --- | --- | --- | --- |
 | facts | ホストか人が下書き、ユーザーが承認 | 承認済み | Jev の質問、ホストの計画 |
 | Playbook の手順（`[[steps]]` / `steps`） | 実行記録・録画の構造化蒸留、手書き | 承認済み・明示指定（または `allow_draft: true`） | Layer 3 Playbook Fast-Path（0-Jev 実行）＋ `[person]` 停止保証 ＋ Layer 2 Jev フォールバック |
-| Playbook の `checks` / `[output]` | 蒸留または手書き | 承認済み・明示指定 | `browser_do` 内で自動検証・回帰記録・成功時 Compact Receipt 生成 |
+| Playbook の `checkpoint` / `[output]` | 蒸留または手書き | 承認済み・明示指定 | `browser_do` 内で自動検証・回帰記録・成功時 Compact Receipt 生成 |
 | lesson の候補 | ホスト | 使わない。承認すると facts になる | 承認待ちの一覧 |
 | landmarks | 自動 | Jev Vision で探すときだけ | 要素の位置の手がかり |
 | transitions | 自動 | 操作の判断には使わない | 記録と振り返り |
@@ -59,7 +59,7 @@ flowchart LR
 
 ### 読み込み
 
-`browser_do` は開始時に一致した承認済み **Site Profile** の `facts`・`focus`・`skip`・`viewport`・`allowed_domains` を自動適用する。Playbook 本体は誤爆防止のため自動実行せず、一致候補がある場合は `suggested_playbook` を返す。明示的に `playbook` が指定されたときのみ、構造化 `[[steps]]` を Layer 3 Playbook Fast-Path（一意一致時は 0-Jev 実行、`actor = "human"` / `[person]` は必ず `needs_human` 停止、不一致時は Layer 2 Jev へ自己修復フォールバック）で実行し、Playbook の `checks` 自動検証・回帰記録・成功時 Compact Receipt（`[output]` 抽出、全文 `text` 省略）まで 1 コールで完結する。大量実行・E2E スイートは `browser_playbook(action: "run_batch")` で 1 ホストターンで処理する。枠の記号は `src/service/knowledge.ts` の `refreshFacts`、`siteKnowledge`（`PRK`）を表す。
+`browser_do` は開始時に一致した承認済み **Site Profile** の `facts`・`focus`・`skip`・`viewport`・`allowed_domains` を自動適用する。Playbook 本体は誤爆防止のため自動実行せず、一致候補がある場合は `suggested_playbook` を返す。明示的に `playbook` が指定されたときのみ、構造化 `[[steps]]` を Layer 3 Playbook Fast-Path（一意一致時は 0-Jev 実行、`actor = "human"` / `[person]` は必ず `needs_human` 停止、不一致時は Layer 2 Jev へ自己修復フォールバック）で実行し、Playbook の `checkpoint` 自動判定・回帰記録・成功時 Compact Receipt（`[output]` 抽出、全文 `text` 省略）まで 1 コールで完結する。大量実行・E2E スイートは `browser_playbook(action: "run_batch")` で 1 ホストターンで処理する。枠の記号は `src/service/knowledge.ts` の `refreshFacts`、`siteKnowledge`（`PRK`）を表す。
 
 1段目: 開始時・停止時の注入と返却
 
@@ -146,7 +146,7 @@ flowchart TD
     class OK,K,G logic
 ```
 
-`ok` を足すのは、実行が成功した根拠があるときだけである。根拠は、ホスト自身による `browser_session(close)`、`verify()` の成功、`browser_do(checks)` がすべて通ったこと（`checks_passed`）のどれか。`checks` なしで `close: true` とした実行は Jev の `DONE` だけが根拠になるため数えない。
+`ok` を足すのは、実行が成功した根拠があるときだけである。根拠は、ホスト自身による `browser_session(close)`、`verify()` の成功、`browser_do(checkpoints)` がすべて通ったこと（`checks_passed`）のどれか。`checkpoints` なしで `close: true` とした実行は Jev の `DONE` だけが根拠になるため数えない。
 
 承認が要るもの。
 

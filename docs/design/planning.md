@@ -4,7 +4,7 @@
 
 ## 目的と範囲
 
-`browser_do` は 1 回の呼び出しで即座にセッションを開き（または継続し）、3 層のエージェントループ（`src/agent/loop.ts`）で目標状態まで進める。ホストは `goal`・`url`（または `playbook`）・必要な `values` / `checks` を渡すだけでよく、画面ごとの操作選択・決定論走査・知覚・調停を内部ループが担う。
+`browser_do` は 1 回の呼び出しで即座にセッションを開き（または継続し）、3 層のエージェントループ（`src/agent/loop.ts`）で目標状態まで進める。ホストは `goal`・`url`（または `playbook`）・必要な `values` / `checkpoints` を渡すだけでよく、画面ごとの操作選択・決定論走査・知覚・調停を内部ループが担う。
 
 この文書は、`browser_do` の入口処理、3 層ループのステップ順序、各層の判断ロジック、停止条件を扱う。引数と返り値は [ツールのリファレンス](../reference/tools.ja.md)、facts と手順書の渡し方は [学習](learning.md) を参照。
 
@@ -134,7 +134,7 @@ flowchart TD
 - **鮮度確認と非リトライ**: `Browser.act` 実行直前に `fresh()` を確認する。変更操作の結果が曖昧な `MutationUncertain` ではリトライも再計画も行わず即 `UNCERTAIN` で停止する。
 - **`read_only` モード（最優先）**: `src/agent/readonly.ts` がフォーム送信（非 GET）、アップロード、フォーム外の未知ボタン、未承認の視覚クリック（`click_box`）を Form-Readiness ピボットや実行より先に拒否する。`Next Page` / `Previous Page` や `aria-expanded` 付きフィルタ・列表示切替、`Reset Filter` 等の明示的な閲覧 UI コントロールは `actions.js` で安全な閲覧操作として区別する。Fast-Path や 0-Jev スキャナ内でも同じ検査を通す。
 - **Form-Readiness Contract（`src/agent/value-guard.ts`）**: フォーム送信ボタン実行前に、同一領域内の「未消費の `plan.values` に対応する空欄」「ゴールが本文を引用している空の本文欄」「`required: true` の空欄」を検査する。未入力があれば送信を拒否し、ソフト警告で諦めるのではなく Layer 3 が直接その空欄への `FILL`（値解決→`aux_value`→不可なら `NEEDS_VALUE`）へピボットする。数値不一致時は確定クリックをハードブロックし、2 回拒否後に `ESCALATE` でホストへ返す。
-- **統一完了ゲートと変更不変条件（`src/agent/done-gate.ts`）**: Arbiter の `done` に加え、`aux_replan("done")`・`aux_visual_read("answer")`・`auto_scan` の完了申告もすべて `verifyBeforeFinalize` を通し、`[person]` ゲート・残ステップ・`verifyChecks`・厳格 `assert` を検証する。変更を求めるゴール（`asksChange(goal)`）で変更操作が 1 回も実行されていない状態（`state.mutationsExecuted === 0`）では、`aux_replan` / `aux_visual_read` による完了を拒否（再試行または `ESCALATE`）する。
+- **統一完了ゲートと変更不変条件（`src/agent/done-gate.ts`）**: Arbiter の `done` に加え、`aux_replan("done")`・`aux_visual_read("answer")`・`auto_scan` の完了申告もすべて `verifyBeforeFinalize` を通し、`[person]` ゲート・残ステップ・最後のチェックポイントを検証する。変更を求めるゴール（`asksChange(goal)`）で変更操作が 1 回も実行されていない状態（`state.mutationsExecuted === 0`）では、`aux_replan` / `aux_visual_read` による完了を拒否（再試行または `ESCALATE`）する。
 
 ### 停止条件
 
@@ -152,6 +152,6 @@ flowchart TD
 | 不可視要素（canvas/frame）ありの状態で要素未提示が連続 | 2 回 | `stuck`（回復試み後） |
 | Arbiter で各リスク階層の下限（Tier 0: `1.0` / Tier 1: `0.8` / Tier 2: `1.5`）以上の候補なし | 下限未満 | `decline`（解決不可なら `blocked`）または `stuck` |
 | Commit Gate（`commit_check`）または外部リンク境界（`external_nav_check`）の保留 | `< 0.75` | `escalate` |
-| `verifyChecks` の連続失敗 / 厳格 `assert` 不一致 | 2 回拒否後の 3 回目 / 即時 | `check_failed`（または `check_inconclusive`） |
+| `continue_work` のチェックポイントの連続失敗 / `stop` の不一致 | 2 回拒否後の 3 回目 / 即時 | `check_failed`（または `check_inconclusive`） |
 | `MutationUncertain` | 発生時即座に停止 | `uncertain` |
 | 試行回数上限（`restart: true`） | 3 試行超 | エラー（`blocked` での終了を案内） |

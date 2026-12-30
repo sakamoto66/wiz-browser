@@ -6,7 +6,7 @@ import { runFinalCheckpoints } from "./checkpoint.ts";
 import type { AgentOptions, AgentResult } from "./outcomes.ts";
 import type { AgentState } from "./state.ts";
 
-/** Runs strict final `checks` / `assert` once all structured steps have completed. */
+/** Runs the final checkpoints once all structured steps have completed. */
 export async function finishAllPlaybookSteps(
   run: Attempt,
   state: AgentState,

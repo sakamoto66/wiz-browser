@@ -89,9 +89,7 @@ facts = [
 steps = [
   "Open the selected plan and switch to the new tab",
   "Fill check-in={checkin}, nights={nights}",
-]
-checks = [
-  "text:予約を完了しました",
+  { what = "Checkpoint: the booking is complete", action = "checkpoint", expect = ["text:予約を完了しました"] },
 ]
 
 [params]
@@ -107,11 +105,11 @@ nights = "Number of nights"
 | `status`, `domains`, `allowed_domains`, `viewport`, `facts` | As in a site profile (site profiles also support `focus` and `skip`) |
 | `start_url` | Where it starts. A relative path is resolved from the folder that holds `.wiz-browser/` |
 | `mode` | `normal` or `read_only` |
-| `steps` / `[[steps]]` | Ordered steps: plain strings (`[person] ` always pauses with `needs_human`) or structured tables (`id`, `what`, `actor`, `action`, `target`, `role`, `within`, `value`, `checks`). A check step is `action = "checkpoint"`: its conditions in `expect`, what to do when unmet in `on_fail` (`stop` (default), `continue_work`, `human`, `warn`) and the message in `reason`. `continue_work` becomes `stop` once a commit button was pressed, and `e2e` refuses it. Unique `action` + `target` matches run via Layer 3 Fast-Path (0 Jev calls) and fall back to Layer 2 Jev when UI drifts |
-| `checks` | [Expectations](tools.md#expectations) or `visual:...`, evaluated automatically during `browser_do(playbook)` with regression tracking |
+| `steps` / `[[steps]]` | Ordered steps: plain strings (`[person] ` always pauses with `needs_human`) or structured tables (`id`, `what`, `actor`, `action`, `target`, `role`, `within`, `value`). A check step is `action = "checkpoint"`: its conditions in `expect`, what to do when unmet in `on_fail` (`stop` (default), `continue_work`, `human`, `warn`) and the message in `reason`. `continue_work` becomes `stop` once a commit button was pressed, and `e2e` refuses it. Unique `action` + `target` matches run via Layer 3 Fast-Path (0 Jev calls) and fall back to Layer 2 Jev when UI drifts |
+| `expect` | A checkpoint's conditions: [expectations](tools.md#expectations) or `visual:...`. The trailing `checkpoint` steps are the playbook's final conditions, judged when `browser_do(playbook)` completes, with regression tracking (`e2e` tracks mid-run ones too) |
 | `[output]` | Optional fields/table to include in the Compact Receipt on clean completion |
 | `focus`, `skip` | Regions to read first, and regions to leave out of the page text (their operations are not offered either) |
-| `[params]` | Each parameter and what it is. `{name}` in `start_url`, `title`, `steps` and `checks` is replaced |
+| `[params]` | Each parameter and what it is. `{name}` in `start_url`, `title`, `steps` and `expect` is replaced |
 
 ## Matching
 
@@ -119,7 +117,7 @@ When `browser_do` opens a session without `playbook`:
 
 - Approved **site profiles** for the start page's host (or local file) automatically supply `facts`, `allowed_domains`, `viewport`, `focus`, and `skip`.
 - Approved playbooks are **never auto-executed** without being requested (preventing unintended runs); when one matches the URL and goal, its id is returned in `suggested_playbook`.
-- Calling `browser_do(playbook: "<id>", params: ..., close: true)` runs structured `[[steps]]` through Layer 3 Fast-Path + Layer 2 Jev fallback, pauses deterministically on `[person]` / `actor = "human"`, evaluates `checks` + regression tracking, and returns a **Compact Receipt** (omitting bulky page `text`) in 1 call.
+- Calling `browser_do(playbook: "<id>", params: ..., close: true)` runs structured `[[steps]]` through Layer 3 Fast-Path + Layer 2 Jev fallback, pauses deterministically on `[person]` / `actor = "human"`, judges the checkpoints + regression tracking, and returns a **Compact Receipt** (omitting bulky page `text`) in 1 call.
 - For bulk runs or E2E suites, use `browser_playbook(action: "run_batch", ...)` (`playbook` + `items`, explicit `playbooks`, or `site` E2E suite) to finish N runs in 1 host turn.
 - Drafts never match and cannot run in `run_batch`. Try one with `browser_do(playbook, allow_draft: true)` to get `trial_diagnostics` (per-step Fast-Path / Jev fallback traces and `skip` candidates).
 

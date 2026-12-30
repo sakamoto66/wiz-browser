@@ -30,7 +30,7 @@ wiz-browser は、コーディングエージェント（ホスト）と Jev が
 | 担当 | 決めること | 決めないこと |
 | --- | --- | --- |
 | ユーザー | 頼む作業、ログイン、実サービスの変更の許可、学習データの承認 | — |
-| ホスト（Claude Code、Codex 等） | GOAL、入力値、完了条件（`checks`）、停止時の介入（`values` / `note` / `human_done`）、最終判断 | 画面ごとの操作 |
+| ホスト（Claude Code、Codex 等） | GOAL、入力値、完了条件（`checkpoints`）、停止時の介入（`values` / `note` / `human_done`）、最終判断 | 画面ごとの操作 |
 | Jev（TypeSafe） | 並列 `score` / `noul` による次操作の評価、入力値の番号選択、視覚フォールバックの座標枠 | セレクタ、自由入力文、完了の確定 |
 | コード（Layer 1 / 3 / 実行器） | 事前事実抽出、決定論走査、調停、ガード、鮮度確認、実行、記録 | 曖昧な自然言語の意味解釈 |
 
@@ -75,10 +75,10 @@ flowchart LR
 
 ### 1回の作業の流れ
 
-1. ホストが `browser_do` に `goal` と `url`（または `playbook`）、必要なら `values`・`checks`・`close` を渡す。
+1. ホストが `browser_do` に `goal` と `url`（または `playbook`）、必要なら `values`・`checkpoints`・`close` を渡す。
 2. セッションとページが開き、一致した承認済み Playbook / Site Profile の `facts` と `steps`（`notes`）を注入して、そのまま 3 層ループに入る。
 3. ループは Layer 1 → Layer 3a（Fast-Path / 0-Jev 走査）→ Layer 2（Jev 並列知覚）→ Layer 3b（Arbiter）→ 実行・`blur` 検証を繰り返す。
-4. 完了条件（`checks` があれば評価後）または停止条件に達すると結果を返す。`close: true` かつ `done` なら即時にセッションを閉じる。停止したときは呼び出し元へ制御を返し、呼び出し元が `values` / `note` / `human_done` を補って再開する。
+4. 完了条件（`checkpoints` があれば判定後）または停止条件に達すると結果を返す。`close: true` かつ `done` なら即時にセッションを閉じる。停止したときは呼び出し元へ制御を返し、呼び出し元が `values` / `note` / `human_done` を補って再開する。
 
 ### 外へ送るデータ
 
@@ -95,7 +95,7 @@ flowchart LR
 | Jev には候補キーとホスト値の番号のみ選ばせる | 観測外の要素や未承認の文字列を実行させないため | セレクタや自由文字列を生成させる |
 | wiz-browser は既定で LLM を持たない | 計画・回答組み立てはホストに任せ、サーバーは Jev と決定論コードだけで動く（`drilldown`・`visual`・`page_extract` も `browser_do` に内蔵）。`aux-*.ts`（`aux_value`・`aux_extract`・停滞時 `aux_replan`・`aux_drilldown`・`aux_visual_read`）は `aux.json`・環境変数（`WIZ_BROWSER_AUX` / `WIZ_BROWSER_AUX_VISION`）・実行時引数（`aux` / `aux_vision`）で明示設定したときだけのオプトインとし、重量 SDK を入れず `fetch` の 4 プロトコルアダプタで呼ぶ | 既定有効の補助 LLM や内蔵の代理ホスト、重量 AI SDK の同梱 |
 | 変更操作を再試行しない | 二重の予約や送信を防ぐ。結果が不確かなら `uncertain` で止める | 失敗時の自動リトライ |
-| `DONE` を成功の証拠にしない | モデル自身の申告だから。`checks`（コード/`visual:`）、ホスト判断、研究の `verify()` で確かめる | `DONE` だけで成功とみなす |
+| `DONE` を成功の証拠にしない | モデル自身の申告だから。`checkpoints`（コード/`visual:`）、ホスト判断、研究の `verify()` で確かめる | `DONE` だけで成功とみなす |
 | 接続を子プロセス（`worker.ts`）で持つ | ブラウザ用ライブラリの内部エラーがサーバーごと落とすのを防ぐ（[理由](browsers.md#設計の判断)） | サーバーが直接持つ |
 | 使い捨てプロファイルが既定 | 普段のログインに触れない。ログインが要るときだけユーザーが選ぶ | 普段使いの Chrome に接続する |
 

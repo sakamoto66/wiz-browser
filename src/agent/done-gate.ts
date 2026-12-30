@@ -1,6 +1,6 @@
 /**
  * Completion verification gate for `decision.kind === "done"`:
- * enforces pending `[person]` human gates, inline `checks`, optional Aux Vision check,
+ * enforces pending `[person]` human gates, inline checkpoints, optional Aux Vision check,
  * Jev Vision verification, and visual goal answers before calling `finalizeDone`.
  */
 

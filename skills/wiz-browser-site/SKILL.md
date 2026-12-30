@@ -12,7 +12,7 @@ The goal is saved knowledge that is true today and that the user has agreed to. 
 | Kind | Where | Holds |
 | --- | --- | --- |
 | Site profile | `playbooks/<site>/_site.toml` | `base_url`, `domains`, `allowed_domains`, `focus`, `skip`, `[login]`, `[[pages]]`, `facts` |
-| Playbook | `playbooks/<id>.toml` | `kind` (`workflow`\|`e2e`), `fallback`, `wait_ms`, `start_url`, `[[stop_if]]`, structured `[[steps]]` (`when`/`on_inconclusive`/`then_goto`/`else_goto`/`next`/`reason`/`checks`), `params`, `checks`, `[output]`, `mode`, `facts` |
+| Playbook | `playbooks/<id>.toml` | `kind` (`workflow`\|`e2e`), `fallback`, `wait_ms`, `start_url`, `[[stop_if]]`, structured `[[steps]]` (`when`/`on_inconclusive`/`then_goto`/`else_goto`/`next`/`reason`/`expect`/`on_fail`), `params`, `[output]`, `mode`, `facts` |
 | Site memory | `memory/<host>.json` | what worked on a page, landmarks, candidate lessons |
 
 `playbooks/` is under the project's `.wiz-browser/` (shared through Git; wins on the same id) or `~/.wiz-browser/` (this user). Start with `browser_playbook(action: "list")`; `get` returns the file's `path`. If the reply has `broken_files`, tell the user first: those files are not applied, their `allowed_domains` included.
@@ -21,7 +21,7 @@ The goal is saved knowledge that is true today and that the user has agreed to. 
 
 1. Settle what the playbook is for. Ask only when the request does not show it.
 
-   | Purpose | How to drive it | What `checks` show |
+   | Purpose | How to drive it | What the final checkpoint shows |
    | --- | --- | --- |
    | Get a result | Any shortcut that works, such as a `start_url` that already holds the conditions | The conditions took effect on the result page |
    | Test the UI | Operate the screen. No URL shortcut past what is under test | Every condition took effect |
@@ -29,11 +29,11 @@ The goal is saved knowledge that is true today and that the user has agreed to. 
 
    Write the purpose as one line in `facts`, so that a later change does not break it.
 2. Choose one source: the current session (`action: "save", from_session: true`), a finished log (`from_log`), a demonstration by the user (`record_start`, they operate the window, `record_stop`), or the service's source code (use the labels a user sees).
-3. Facts and login that hold for the whole site go in the profile (`target_type: "site"`), one task in a playbook. Express assertions, stop guards, and branches structurally (`checks`, `assert`, `stop_if`, `when`, `action: "assert"|"stop"|"branch"`, `next`) — never as prose inside `goal` or step descriptions. Values that change become `params`. No passwords, tokens or personal data. Sign-in and anything a person must do are `[person]` steps.
+3. Facts and login that hold for the whole site go in the profile (`target_type: "site"`), one task in a playbook. Express assertions, stop guards, and branches structurally (`stop_if`, `when`, `action: "checkpoint"|"stop"|"branch"`, `next`) — never as prose inside `goal` or step descriptions. Values that change become `params`. No passwords, tokens or personal data. Sign-in and anything a person must do are `[person]` steps.
 4. Set `allowed_domains` only when the user wants navigation limited; it must then list every sign-in host.
 5. See whether a large area the task never uses, such as a long result list, can go in `skip`: it makes replies smaller and leaves Jev fewer elements to choose from. The run log's `page` events name the regions. Pass it to `save` as `skip: ["<region>"]`, and say in `facts` what it leaves out and why.
-6. Try it with `browser_do(playbook: ID, params: ..., allow_draft: true, close: true)`. Playbook `checks` run automatically inside `browser_do`, and `trial_diagnostics` reports per-step Fast-Path vs Jev fallback and `skip_candidates`. A playbook without `checks` cannot be regression-checked later, so give it at least one.
-7. If `trial_diagnostics` shows Jev fallbacks or unused large regions, refine `steps` / `facts` / `skip` / `checks` (see [references/improve.md](references/improve.md)) and try again.
+6. Try it with `browser_do(playbook: ID, params: ..., allow_draft: true, close: true)`. `checkpoint` steps (`expect`, `on_fail`, `reason`) are judged automatically inside `browser_do`, and `trial_diagnostics` reports per-step Fast-Path vs Jev fallback and `skip_candidates`. A playbook that does not end with a `checkpoint` step cannot be regression-checked later, so end it with one.
+7. If `trial_diagnostics` shows Jev fallbacks or unused large regions, refine `steps` / `facts` / `skip` / checkpoints (see [references/improve.md](references/improve.md)) and try again.
 8. Show the user the file and the trial result, with Fast-Path rate and Jev call counts. `approve` only after they say so. For bulk runs or E2E suites of approved playbooks, use `browser_playbook(action: "run_batch", ...)`.
 
 ## Improve

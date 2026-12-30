@@ -8,7 +8,7 @@
 
 | ツール | 用途 |
 | --- | --- |
-| [`browser_do`](#browser_do) | 3層 Jev＋決定論エンジンで、1回の呼び出しから即座に目的まで実行する（`checks`・`assert`・`stop_if`・`phases`・自動詳細巡回・表/長文抽出・Jev Vision 内蔵） |
+| [`browser_do`](#browser_do) | 3層 Jev＋決定論エンジンで、1回の呼び出しから即座に目的まで実行する（`checkpoints`・`stop_if`・`phases`・自動詳細巡回・表/長文抽出・Jev Vision 内蔵） |
 | [`browser_verify`](#browser_verify) | 統一条件式（DOM・テレメトリ・ダウンロード・`visual:`・`aux:`・`aux-visual:`）で検証する。Playbook の検査で回帰も見る |
 | [`browser_playbook`](#browser_playbook) | サイトプロファイル、Playbook、録画、削除、一括実行、サイト記憶 |
 | [`browser_session`](#browser_session) | セッションの終了と一覧、ローカル診断ログ `diagnostics`、保存プロファイル、保存ログイン |
@@ -19,7 +19,7 @@
 
 | 担当 | 役割 |
 | --- | --- |
-| ホストエージェント（コーディングエージェント） | `goal`、開始 `url`（または `playbook`）、`values`、`checks` を渡す。実サービスの変更をユーザーに確認する。`needs_value` / `stuck` / `needs_human` 時に介入し、結果を確かめてセッションを閉じる |
+| ホストエージェント（コーディングエージェント） | `goal`、開始 `url`（または `playbook`）、`values`、`checkpoints` を渡す。実サービスの変更をユーザーに確認する。`needs_value` / `stuck` / `needs_human` 時に介入し、結果を確かめてセッションを閉じる |
 | Jev（TypeSafe API、Layer 2） | 1回の並列呼び出しで `goal_done`・`has_blocker`・候補別 `score`（0〜4）・入力値の番号を選ぶ（操作候補が 34 件超のときは 2 段階ゾーンルーティングも実行）。画面の JPEG に対して `locateBox` / `askVisual` / `verifyVisualClaims` に答える |
 | wiz-browser（Layer 1・3） | 決定論 DOM 事前事実（`StepFacts`）、差分、9 ゾーン候補選定、入力後 `blur` 検証、0-Jev の Fast-Path・一覧/セクション走査、Arbiter、鮮度確認、`read_only`、`allow_domains` を担う |
 
@@ -27,8 +27,8 @@
 
 ### 呼び出しの流れ
 
-1. **1回の呼び出し**: `goal` と `url`（または `playbook`）、必要に応じて `values`・`files`・`checks`・`close: true` を渡します。wiz-browser がセッションとページを開き、一致する承認済み Playbook の facts と手順を注入して即座に実行を始めます。
-2. **停止したら**（`needs_value`・`needs_human`・`stuck`・`escalate`・`blocked`・`budget` で止まった場合）: `session` と変えるものだけ（`values`・`files`・`note`・`human_done`・`restart`・更新した `checks`）を渡して呼び直します。
+1. **1回の呼び出し**: `goal` と `url`（または `playbook`）、必要に応じて `values`・`files`・`checkpoints`・`close: true` を渡します。wiz-browser がセッションとページを開き、一致する承認済み Playbook の facts と手順を注入して即座に実行を始めます。
+2. **停止したら**（`needs_value`・`needs_human`・`stuck`・`escalate`・`blocked`・`budget` で止まった場合）: `session` と変えるものだけ（`values`・`files`・`note`・`human_done`・`restart`・更新した `checkpoints`）を渡して呼び直します。
 3. **終わり**: `close: true` なら `done` になった時点で自動的に閉じます。それ以外は `browser_session` で閉じます。
 
 ```text
@@ -36,7 +36,7 @@ browser_do(
   goal: "2名のプランを安い順に表示する",
   url: "https://example.com/plans",
   values: { "人数": "2" },
-  checks: ["field:人数=2"],
+  checkpoints: [{ expect: ["field:人数=2"] }],
   close: true
 )
 → status: "done", actions: [...], closed: true
@@ -48,11 +48,9 @@ browser_do(
 | --- | --- |
 | `goal` | 到達したい状態。画面で見える状態で終える。新しいセッションでは必須（`playbook` があれば省略可） |
 | `url` | 開くページ。新しいセッションでは必須（Playbook に `start_url` があれば省略可）。既存セッションや `restart: true` 指定時は、その URL へ直接遷移する |
-| `checks` | 完了ゲートとしての[期待の書式](#期待の書式)（最大2回まで Jev 再試行） |
-| `assert` | 完了時の厳格な[期待の書式](#期待の書式)（Jev 再試行なし。`FAIL` → `check_failed`、`INCONCLUSIVE` → `check_inconclusive`） |
 | `stop_if` | 毎観測で評価する決定論停止ガード（要素間 OR、`when` 内 AND。`visual:`/`aux:`/`aux-visual:` 不可） |
 | `checkpoints` | 最後に確かめる条件と、NG の時の対応（`[{ expect, on_fail?, reason? }]`）。`on_fail` は `continue_work`（既定。Jev が作業を続け、最大2回確かめ直す。確定ボタンを押した後は停止する）、`stop`（`check_failed`）、`human`（`needs_human`）、`warn`（続けて最後に `check_failed`）。`reason` は NG の時に返す文 |
-| `phases` | 1コール内の多段階チェックポイント（`[{ id?, goal, checks?, assert?, stop_if?, wait_ms? }]`） |
+| `phases` | 1コール内の多段階実行（`[{ id?, goal, checkpoints?, stop_if?, wait_ms? }]`）。フェーズの `on_fail` の既定は `stop` |
 | `wait_ms` | 非同期描画向けの読み取り専用ポーリング上限（`0`〜`10000` ms。操作は再実行しない） |
 | `resume_stop` | `action = "stop"` で停止した後に次ステップへ進む再開指定 |
 | `values` | Jev が入力してよい文字列。キーは入力欄のラベル。目的が設定する数値欄や `needs_value` が示した欄も含める。同じラベルは上書き |
@@ -73,7 +71,7 @@ browser_do(
 
 | ステータス | 意味 | 次にすること |
 | --- | --- | --- |
-| `done` | 目的達成と判断された（`checks`/`assert` 指定時はすべて合格） | 必要なら結果を確かめ、閉じる（`close: true` 以外） |
+| `done` | 目的達成と判断された（`checkpoints` 指定時はすべて合格。`warn` が NG なら `check_failed`） | 必要なら結果を確かめ、閉じる（`close: true` 以外） |
 | `stopped` | `stop_if` または `action = "stop"` により意図的に停止した | `stopped_by` を報告するか、`resume_stop: true` で次へ進む |
 | `check_failed` | 厳格アサート、または上限に達した完了ゲートが失敗した | 変更ステップを盲目的に再実行せず、報告または `restart: true` |
 | `check_inconclusive` | 厳格アサート・ガード・分岐条件が `INCONCLUSIVE` になった | 画面や設定を確認して報告する |
@@ -88,7 +86,7 @@ browser_do(
 | `jev_failed` | Jev から使える答えがなかった。何も実行していない | 呼び直す |
 | `error` | 対応するステータスがない結果 | `needs.why` を読んで閉じる |
 
-`checks` なしの `done` はモデル／Arbiter の申告であり、証拠ではありません。呼び出しの失敗（引数の誤り、ブラウザの切断など）は、ステータスではなく MCP のエラーになります。
+`checkpoints` なしの `done` はモデル／Arbiter の申告であり、証拠ではありません。呼び出しの失敗（引数の誤り、ブラウザの切断など）は、ステータスではなく MCP のエラーになります。
 
 返答にはほかに、`actions`（この呼び出しで行った操作）、ページの `text`（オプトイン補助 LLM が走査・抽出・視覚回答を生成した場合は `extracted`）と `elements`（`done` のときは省略）、`delta`（このセッションの前回の呼び出しからの変化。変わらない本文は省く）、`drilldown`（自動一覧→詳細巡回時の TSV ファイルパスと先頭プレビュー）、`visual`（視覚 Yes/No 質問への Jev Vision 回答）、`page_extract`（長文省略時・表あり完了時の全文/Markdown 表ファイルとプレビュー）、`matched_playbook` / `matched_site`、停止後は `site_knowledge`（今の URL に合う承認済みの事実）が入ります。
 
@@ -102,7 +100,7 @@ browser_do(
 - 不可視要素（canvas / frame）がある画面で、必要な要素が2回連続で提示されなかった
 - Policy Arbiter の下で各リスク階層の下限スコア（Tier 0 閲覧/移動: `1.0`、Tier 1 ローカル入力: `0.8`、Tier 2 変更操作: `1.5`）以上の候補がなかった
 
-インライン `checks` の検証が2回拒否後の3回目に失敗したときは `check_failed`（または `check_inconclusive`）で止まり、不確かな変更操作や未許可の外部リンク遷移が保留されたときは `escalate` で止まります。
+`continue_work` のチェックポイントが3回目の完了申告でも NG のときは `check_failed`（または `check_inconclusive`）で止まり、不確かな変更操作や未許可の外部リンク遷移が保留されたときは `escalate` で止まります。
 
 ### 操作前のガード
 
@@ -115,7 +113,7 @@ browser_do(
 | やわらかい外部境界 | 未許可の外部ドメインリンク（`ext`）と画像/PDF リンク（`media`）を減点して同一サイト内リンクを優先し、それでも外部リンクが選ばれた場合は遷移前に単発の `external_nav_check` で確認する（OAuth 等のリダイレクトは遮断しない） |
 | `blur` 検証 | `fill` 直後に通常の text/number/tel 入力欄からフォーカスを外し（combobox / autocomplete 欄はスキップ）再観測。ページ側で値が戻されたら登録し、Arbiter が再入力を避ける |
 | Arbiter 減点 | ゴールが許していない破壊的・ログイン操作、送信禁止時の送信ボタン、数値目標（`°C`・`kg`・人数・数量・写真番号）や未送信検索が残る状態での確定ボタン、同一状態での無変化操作の繰り返しを強く減点する |
-| 統一完了ゲート | Jev・`aux_replan`・`aux_visual_read`・決定論走査の完了申告をすべて `checks`/`assert` 経由にし、変更を求めるゴールで変更操作が 0 回のまま読み取り完了することを拒否する |
+| 統一完了ゲート | Jev・`aux_replan`・`aux_visual_read`・決定論走査の完了申告をすべて `checkpoints` 経由にし、変更を求めるゴールで変更操作が 0 回のまま読み取り完了することを拒否する |
 | サインイン障壁 | 厳密なサインイン障壁を検知した際、goal に無関係な別の用事もあるかを Jev に聞く。あれば `start_url` へ戻り、サインインの壁へ進んだ操作は使わずに続ける。完了は goal の残りの部分で判定し、詳細にサインインしなかったページを書く。なければ `NEEDS_HUMAN` で停止する |
 
 ### Vision への切り替え
@@ -124,7 +122,7 @@ browser_do(
 
 ## `browser_verify`
 
-`checks` を渡すか、`playbook`（と `params`）でその検査を実行します。`read_whole: true` は画面の外の文字も見ます。`production: true` は、`read_only` でない Playbook を拒否します。
+`expect` を渡すか、`playbook`（と `params`）でその最後のチェックポイントを判定します。`read_whole: true` は画面の外の文字も見ます。`production: true` は、`read_only` でない Playbook を拒否します。
 
 ### 期待の書式
 
@@ -155,7 +153,7 @@ browser_do(
 
 ### 結果
 
-- `checks` の場合: `ACCEPT`、`REJECT`（`FAIL` が1つ以上）、`NOT CONFIRMED`。
+- `expect` の場合: `ACCEPT`、`REJECT`（`FAIL` が1つ以上）、`NOT CONFIRMED`。
 - `playbook` の場合: `NO REGRESSION`、`REGRESSION`、`NOT CONFIRMED`。検査ごとに前回と比べ、`PASS`、`NEW FAIL`、`STILL FAILING`、`RECOVERED`、`INCONCLUSIVE`、間に Playbook を編集していれば `CHANGED` になります。非決定論チェック（`aux:`・`aux-visual:`）は `REGRESSION` を発火させず、途中停止時は未到達の過去履歴を上書きしません。
 
 ## `browser_playbook`

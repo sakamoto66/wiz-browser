@@ -89,9 +89,7 @@ facts = [
 steps = [
   "Open the selected plan and switch to the new tab",
   "Fill check-in={checkin}, nights={nights}",
-]
-checks = [
-  "text:予約を完了しました",
+  { what = "Checkpoint: the booking is complete", action = "checkpoint", expect = ["text:予約を完了しました"] },
 ]
 
 [params]
@@ -107,11 +105,11 @@ nights = "Number of nights"
 | `status`・`domains`・`allowed_domains`・`viewport`・`facts` | サイトプロファイルと同じ（サイトプロファイルにも `focus`・`skip` を設定可） |
 | `start_url` | 開始ページ。相対パスは、`.wiz-browser/` があるフォルダから解決する |
 | `mode` | `normal` または `read_only` |
-| `steps` / `[[steps]]` | 順番に並べた手順。文字列配列（`[person] ` で始まる手順は必ず `needs_human` 停止）または構造化テーブル（`id`・`what`・`actor`・`action`・`target`・`role`・`within`・`value`・`checks`）。確認のステップは `action = "checkpoint"` で、条件を `expect`、NG の時の対応を `on_fail`（`stop`（既定）・`continue_work`・`human`・`warn`）、返す文を `reason` に書く。`continue_work` は確定ボタンを押した後は `stop` になり、`e2e` では指定できない。`action`＋`target` が一意に一致するステップは Layer 3 Fast-Path が 0-Jev で実行し、UI 変化時は Layer 2 Jev へ自動フォールバックする |
-| `checks` | [期待の書式](tools.ja.md#期待の書式) または `visual:...`。`browser_do(playbook)` 実行時に自動評価され、回帰状態も記録される |
+| `steps` / `[[steps]]` | 順番に並べた手順。文字列配列（`[person] ` で始まる手順は必ず `needs_human` 停止）または構造化テーブル（`id`・`what`・`actor`・`action`・`target`・`role`・`within`・`value`）。確認のステップは `action = "checkpoint"` で、条件を `expect`、NG の時の対応を `on_fail`（`stop`（既定）・`continue_work`・`human`・`warn`）、返す文を `reason` に書く。`continue_work` は確定ボタンを押した後は `stop` になり、`e2e` では指定できない。`action`＋`target` が一意に一致するステップは Layer 3 Fast-Path が 0-Jev で実行し、UI 変化時は Layer 2 Jev へ自動フォールバックする |
+| `expect` | チェックポイントの条件。[期待の書式](tools.ja.md#期待の書式) または `visual:...`。末尾に並ぶ `checkpoint` ステップが Playbook の最後の条件で、`browser_do(playbook)` の完了時に判定し、回帰状態を記録する（途中のステップの条件も `e2e` では記録する） |
 | `[output]` | 任意。成功時の Compact Receipt に含める抽出項目（`fields`・`table`） |
 | `focus`・`skip` | 先に読む領域と、本文から外す領域（その領域の操作も選べなくなる） |
-| `[params]` | パラメーターとその説明。`start_url`・`title`・`steps`・`checks` の `{name}` を置き換える |
+| `[params]` | パラメーターとその説明。`start_url`・`title`・`steps`・`expect` の `{name}` を置き換える |
 
 ## 自動での一致
 
@@ -119,7 +117,7 @@ nights = "Number of nights"
 
 - 開始ページのホスト（またはローカルのファイル）に合う承認済みの**サイトプロファイル**が、`facts`、`allowed_domains`、`viewport`、`focus`、`skip` を自動適用します。
 - 承認済みの Playbook は**自動実行しません**（意図しない手順の誤爆防止）。URL と目的に合う承認済み Playbook がある場合は、返答の `suggested_playbook` で ID を知らせます。
-- 明示的に `browser_do(playbook: "<id>", params: ..., close: true)` を呼ぶと、構造化 `[[steps]]` の Layer 3 Fast-Path ＋ Layer 2 Jev ハイブリッド実行、`[person]` / `actor = "human"` での確実な `needs_human` 停止、`checks` の自動評価と回帰記録、および成功時の **Compact Receipt**（全文 `text` を省いた軽量レシート）が 1 回の呼び出しで完結します。
+- 明示的に `browser_do(playbook: "<id>", params: ..., close: true)` を呼ぶと、構造化 `[[steps]]` の Layer 3 Fast-Path ＋ Layer 2 Jev ハイブリッド実行、`[person]` / `actor = "human"` での確実な `needs_human` 停止、チェックポイントの自動判定と回帰記録、および成功時の **Compact Receipt**（全文 `text` を省いた軽量レシート）が 1 回の呼び出しで完結します。
 - 大量実行や E2E スイート実行には `browser_playbook(action: "run_batch", ...)` を使います（1 Playbook × 複数 `items`、複数 `playbooks`、または `site` 指定の E2E 一括実行を 1 ホストターンで完了）。
 - 下書きは自動一致・`run_batch` の対象になりません。試すときは `browser_do(playbook, allow_draft: true)` を指定すると `trial_diagnostics`（ステップごとの Fast-Path / Jev フォールバック記録と `skip` 候補）が返ります。
 

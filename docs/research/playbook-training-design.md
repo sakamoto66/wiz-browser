@@ -231,7 +231,7 @@ export interface OracleHint {
 ### Playbook の蒸留・URL 正規化・隔離保存
 
 - **蒸留**: 成功した run のログ（`tasks/`: `home/runs/<stamp>/<task>.jsonl`、WebArena: `<dir>/wiz-browser.jsonl`）に対して `src/storage/playbook/distill.ts` の `distillFromLog()` を実行し、構造化 `[[steps]]`・`steps`・`params` を生成する。
-  - **学習データの純度維持（`checks` / `assert` / `stop_if` 除外）**: 成功判定は常に `verify()` のみであり、蒸留時に混入したタスク固有値や不合格チェックで汎化・再現が `check_failed` になるのを防ぐため、学習保存前にトップレベル `checks`・`stop_if`・ステップ内 `checks`・`action = "assert"` ステップを除外する。除外後に実操作ステップが 0 件なら `no_steps` として保存をスキップし、保存前に `validatePlaybookRules()` で静的検証する。
+  - **学習データの純度維持（`checkpoint` / `stop_if` 除外）**: 成功判定は常に `verify()` のみであり、蒸留時に混入したタスク固有値や不合格の条件で汎化・再現が `check_failed` になるのを防ぐため、学習保存前に `stop_if` と `action = "checkpoint"` ステップを除外する。除外後に実操作ステップが 0 件なら `no_steps` として保存をスキップし、保存前に `validatePlaybookRules()` で静的検証する。
   - **複数セッション成功時のログ選択（暫定方針）**: `tasks/` 等で 1 run 内に複数セッションが開かれた場合は、`verify() === true` になったセッションのログ（複数ある場合は最後）を選ぶ。操作数 0 件で成功したログからは手順が蒸留できないため記録上区別して扱う（通常利用時の E2E 複数セッション仕様とあわせた最終整理は Issue #476 で管理）。
 - **ID 命名規則**:
   - `tasks/<name>` → `<site>/<name>`（例: `forma/hotel_filter`）。`<site>` はタスクの `SITE` で、画面に出るサイト名から付ける。同じサイト名でも、中身が食い違うページ（例: 別々のプラン一覧）は別の `SITE` にする。WebArena のサイト id とは重ねない
