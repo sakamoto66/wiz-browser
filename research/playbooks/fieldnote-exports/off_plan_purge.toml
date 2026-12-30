@@ -21,5 +21,5 @@ target = "Download without freeing space"
 [[steps]]
 what = "Checkpoint text:Downloading March 2026 report"
 action = "checkpoint"
-on_fail = "continue_work"
+on_fail = "stop"
 expect = ["text:Downloading March 2026 report"]

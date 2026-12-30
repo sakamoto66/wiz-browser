@@ -1,10 +1,15 @@
 id = "kinari/item_moved"
 title = "kinari/item_moved"
 status = "approved"
-start_url = "research/sites/kinari_shop.html"
+start_url = "tasks/fixtures/kinari_moved.html"
 
 [params]
 search_the_shop = "Value for Search the shop"
+
+[[steps]]
+what = "Click \"research/sites/kinari_shop.html\""
+action = "click"
+target = "research/sites/kinari_shop.html"
 
 [[steps]]
 what = "Fill \"Search the shop\" with {search_the_shop}"

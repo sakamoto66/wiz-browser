@@ -13,21 +13,6 @@ target = "Stay category"
 value = "Design"
 
 [[steps]]
-what = "Click \"Free cancellation\""
-action = "click"
-target = "Free cancellation"
-
-[[steps]]
-what = "Click \"View Casa Flora\""
-action = "click"
-target = "View Casa Flora"
-
-[[steps]]
-what = "Click \"← All stays\""
-action = "click"
-target = "← All stays"
-
-[[steps]]
 what = "Fill \"Destination\" with {destination}"
 action = "fill"
 target = "Destination"
@@ -37,6 +22,11 @@ value = "{destination}"
 what = "Click \"Find stays\""
 action = "click"
 target = "Find stays"
+
+[[steps]]
+what = "Click \"Free cancellation\""
+action = "click"
+target = "Free cancellation"
 
 [[steps]]
 what = "Click \"View Casa Flora\""

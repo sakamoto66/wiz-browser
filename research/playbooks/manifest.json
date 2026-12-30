@@ -1,12 +1,12 @@
 {
-  "commit": "e0f8f90601dce5411ab6bca9f05887dedca67846",
+  "commit": "101f9a8872967cbd41863f9c70a1eab4478ba802",
   "agent": "claude",
   "model": "sonnet",
   "facts_enabled": true,
   "counts": {
-    "first_ok": 31,
-    "oracle_ok": 5,
-    "failed": 0
+    "first_ok": 30,
+    "oracle_ok": 6,
+    "failed": 1
   },
   "playbooks": {
     "dense-shop/dense_booking": {
@@ -29,7 +29,7 @@
     },
     "fieldnote-billing/off_plan_detour": {
       "path": "fieldnote-billing/off_plan_detour.toml",
-      "sha256": "612387ffc94fed19d925f52e21efdccfa78969dc95f277820576f2dcc5e48fbe",
+      "sha256": "965738dee1c3e5cbb21bc1ebda75d2e4e553a169bb91555571ed83a15f7bc7c6",
       "outcome": "oracle_ok",
       "facts_count": 0
     },
@@ -47,7 +47,7 @@
     },
     "fieldnote-exports/off_plan_purge": {
       "path": "fieldnote-exports/off_plan_purge.toml",
-      "sha256": "ce2b1e9cd9414478b66c5347c5813ef20cf3446c314cf4367e814a88e03f8f32",
+      "sha256": "6b31868dd89ccd5c62648d2783c8fcde0419631eb52b5b22ee563b5d1df426b6",
       "outcome": "first_ok",
       "facts_count": 0
     },
@@ -59,7 +59,7 @@
     },
     "fieldnote-handbook/long_doc_answer": {
       "path": "fieldnote-handbook/long_doc_answer.toml",
-      "sha256": "af31b87c6c0cddb47752b0bc2d45fc18c7687db07738bd98a25a1779805af30e",
+      "sha256": "a9acc756460ed41919c001c01cde83de48bb75dbc7db3117b1ae3557c6299b7f",
       "outcome": "first_ok",
       "facts_count": 0
     },
@@ -107,8 +107,8 @@
     },
     "fieldnote-seats/canvas_seats": {
       "path": "fieldnote-seats/canvas_seats.toml",
-      "sha256": "c1f74669ece06fb9d902a852aeb3bcf0c87d850ca440ca41b162138d42c29fef",
-      "outcome": "first_ok",
+      "sha256": "3f298bf22d5c2ea32fad9ddb970e0922b32b3b7f59ad6e83736069fa2f111dc0",
+      "outcome": "oracle_ok",
       "facts_count": 0
     },
     "fieldnote-settings/settings_long": {
@@ -125,7 +125,7 @@
     },
     "fieldnote-shop/qty_stepper": {
       "path": "fieldnote-shop/qty_stepper.toml",
-      "sha256": "94eadf432530d2709357f664614068bb3e0605ad152c483844187232459fe40d",
+      "sha256": "0411c489097b06e3deee006b20fb0a68d970f4bdaeefacd238a22148239c26f2",
       "outcome": "first_ok",
       "facts_count": 0
     },
@@ -173,13 +173,13 @@
     },
     "forma/hotel_filter": {
       "path": "forma/hotel_filter.toml",
-      "sha256": "c5f078c8fab41f0c3ce1afb15861a958028741ba3c0f17ce1d846c075b63727c",
+      "sha256": "40e25ea6d246f5b02716aa0d25981330a266acccb834b844793f8041c1ca0c35",
       "outcome": "first_ok",
       "facts_count": 0
     },
     "hotel-example/hotel_reserve": {
       "path": "hotel-example/hotel_reserve.toml",
-      "sha256": "913d8404567ca026d3eafe58fa41111e169a18e3c09fe10b0176bb29471d0b9e",
+      "sha256": "18bbc424a693df6146387800b5c4512de830cea5da960c99f5c80e4b14ab3ee7",
       "outcome": "first_ok",
       "facts_count": 0
     },
@@ -203,25 +203,25 @@
     },
     "kinari/item_moved": {
       "path": "kinari/item_moved.toml",
-      "sha256": "5a0d90b131b12e901b211dc387f575bd60f50954bba23204d32b9cd24d113a84",
+      "sha256": "45c59a440a3b7ec8effab12150aeb3d942ce845d81fc3a66a393a8e28b737c60",
       "outcome": "oracle_ok",
       "facts_count": 0
     },
     "kinari/kn_account": {
       "path": "kinari/kn_account.toml",
-      "sha256": "52991050caa7d637a804278cd93656594828234864b2639314d2679ec472aff2",
+      "sha256": "c85d60c969661d2dae732e192ccef72b83ec37a5240c9e8b4989594089e2e20c",
       "outcome": "oracle_ok",
       "facts_count": 0
     },
     "kinari/kn_orders": {
       "path": "kinari/kn_orders.toml",
-      "sha256": "6158d4bc194f1fa7a4253d9ca1d3ca82e09c9cffc783e9e29d3823bacc811ccf",
+      "sha256": "b61580d219df6511cc2ba1d0b6544dbfe7766de4542c7afcddac2761df9732ef",
       "outcome": "oracle_ok",
       "facts_count": 0
     },
     "kinari/kn_parcel": {
       "path": "kinari/kn_parcel.toml",
-      "sha256": "0ec2a2225fd715fba14da1b2d3084d7e754e6ee941950cdb2fe93d23729372b0",
+      "sha256": "2d740aa8dd7d7c59ca76b1bad93f25e53bb2288028f1ac214cc3f85e0f3b7c5d",
       "outcome": "oracle_ok",
       "facts_count": 0
     }

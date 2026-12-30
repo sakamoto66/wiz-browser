@@ -2,11 +2,10 @@ id = "kinari/kn_orders"
 title = "On the Kinari order status page, look up order number 17. Stop when its status is shown."
 status = "approved"
 start_url = "tasks/fixtures/kn_orders.html"
-no_checkpoint_reason = "No checkpoint passed in the training run; the task's verify() judged it"
 
 [params]
 order_reference = "Value for Order reference"
-order = "Value for order"
+order_number = "Value for Order number"
 
 [[steps]]
 what = "Fill \"Order reference\" with {order_reference}"
@@ -18,3 +17,9 @@ value = "{order_reference}"
 what = "Click \"Look up\""
 action = "click"
 target = "Look up"
+
+[[steps]]
+what = "Checkpoint text:ORD-000017"
+action = "checkpoint"
+on_fail = "continue_work"
+expect = ["text:ORD-000017"]

@@ -7,3 +7,9 @@ start_url = "tasks/fixtures/kn_statements.html"
 what = "Click \"Download\""
 action = "click"
 target = "Download"
+
+[[steps]]
+what = "Checkpoint text:Invoice downloaded"
+action = "checkpoint"
+on_fail = "continue_work"
+expect = ["text:Invoice downloaded"]

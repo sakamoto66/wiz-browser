@@ -4,9 +4,9 @@ status = "approved"
 start_url = "research/sites/canvas_seats.html"
 
 [[steps]]
-what = "Click \"visual(570,227)\""
+what = "Click \"Seat B4\""
 action = "click"
-target = "visual(570,227)"
+target = "Seat B4"
 
 [[steps]]
 what = "Checkpoint text:Selected seat: B4"

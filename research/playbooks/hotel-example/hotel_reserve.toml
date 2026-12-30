@@ -6,10 +6,10 @@ start_url = "https://hotel-example-site.takeyaqa.dev/ja/reserve.html"
 
 [params]
 value_1 = "Value for メールアドレス 必須"
-value_2 = "Value for 宿泊日 必須"
-value_3 = "Value for 宿泊数 必須"
-value_4 = "Value for 氏名 必須"
-value_5 = "Value for 人数 必須"
+value_2 = "Value for 人数 必須"
+value_3 = "Value for 氏名 必須"
+value_4 = "Value for 宿泊日 必須"
+value_5 = "Value for 宿泊数 必須"
 
 [[steps]]
 what = "Select \"確認のご連絡 必須 → メールでのご連絡\""
@@ -24,15 +24,27 @@ target = "メールアドレス 必須"
 value = "{value_1}"
 
 [[steps]]
+what = "Fill \"人数 必須\" with {value_2}"
+action = "fill"
+target = "人数 必須"
+value = "{value_2}"
+
+[[steps]]
 what = "Click \"朝食バイキング\""
 action = "click"
 target = "朝食バイキング"
 
 [[steps]]
-what = "Fill \"宿泊日 必須\" with {value_2}"
+what = "Fill \"氏名 必須\" with {value_3}"
+action = "fill"
+target = "氏名 必須"
+value = "{value_3}"
+
+[[steps]]
+what = "Fill \"宿泊日 必須\" with {value_4}"
 action = "fill"
 target = "宿泊日 必須"
-value = "{value_2}"
+value = "{value_4}"
 
 [[steps]]
 what = "Click \"閉じる\""
@@ -40,21 +52,9 @@ action = "click"
 target = "閉じる"
 
 [[steps]]
-what = "Fill \"宿泊数 必須\" with {value_3}"
+what = "Fill \"宿泊数 必須\" with {value_5}"
 action = "fill"
 target = "宿泊数 必須"
-value = "{value_3}"
-
-[[steps]]
-what = "Fill \"氏名 必須\" with {value_4}"
-action = "fill"
-target = "氏名 必須"
-value = "{value_4}"
-
-[[steps]]
-what = "Fill \"人数 必須\" with {value_5}"
-action = "fill"
-target = "人数 必須"
 value = "{value_5}"
 
 [[steps]]
@@ -66,3 +66,9 @@ target = "予約内容を確認する"
 what = "Click \"この内容で予約する\""
 action = "click"
 target = "この内容で予約する"
+
+[[steps]]
+what = "Checkpoint text:予約を完了しました"
+action = "checkpoint"
+on_fail = "continue_work"
+expect = ["text:予約を完了しました"]
