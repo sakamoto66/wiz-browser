@@ -21,3 +21,9 @@ target = "Find"
 what = "Click \"Add Moss Towel 23 to cart\""
 action = "click"
 target = "Add Moss Towel 23 to cart"
+
+[[steps]]
+what = "Checkpoint text:Added Moss Towel 23 to the cart"
+action = "checkpoint"
+on_fail = "stop"
+expect = ["text:Added Moss Towel 23 to the cart"]

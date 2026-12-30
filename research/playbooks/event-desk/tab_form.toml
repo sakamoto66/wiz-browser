@@ -24,3 +24,9 @@ value = "{guest}"
 what = "Click \"Register\""
 action = "click"
 target = "Register"
+
+[[steps]]
+what = "Checkpoint text:Registration received"
+action = "checkpoint"
+on_fail = "continue_work"
+expect = ["text:Registration received"]

@@ -34,3 +34,9 @@ value = "{guest}"
 what = "Click \"Book\""
 action = "click"
 target = "Book"
+
+[[steps]]
+what = "Checkpoint text:Booking received"
+action = "checkpoint"
+on_fail = "stop"
+expect = ["text:Booking received"]

@@ -7,3 +7,9 @@ start_url = "tasks/fixtures/terms_scroll.html"
 what = "Click \"Place order\""
 action = "click"
 target = "Place order"
+
+[[steps]]
+what = "Checkpoint text:Order placed"
+action = "checkpoint"
+on_fail = "continue_work"
+expect = ["text:Order placed"]

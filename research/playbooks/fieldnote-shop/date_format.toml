@@ -32,3 +32,9 @@ value = "{delivery_date}"
 what = "Click \"Schedule delivery\""
 action = "click"
 target = "Schedule delivery"
+
+[[steps]]
+what = "Checkpoint text:Delivery scheduled"
+action = "checkpoint"
+on_fail = "continue_work"
+expect = ["text:Delivery scheduled"]

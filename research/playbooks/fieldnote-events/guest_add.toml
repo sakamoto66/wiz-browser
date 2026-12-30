@@ -22,3 +22,9 @@ target = "Add guest"
 what = "Click \"Confirm RSVP\""
 action = "click"
 target = "Confirm RSVP"
+
+[[steps]]
+what = "Checkpoint text:RSVP confirmed"
+action = "checkpoint"
+on_fail = "continue_work"
+expect = ["text:RSVP confirmed"]

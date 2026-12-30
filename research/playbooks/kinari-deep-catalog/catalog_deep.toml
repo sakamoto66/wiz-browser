@@ -7,3 +7,9 @@ start_url = "tasks/fixtures/catalog_deep.html"
 what = "Click \"Add Sage Cushion 420 to cart\""
 action = "click"
 target = "Add Sage Cushion 420 to cart"
+
+[[steps]]
+what = "Checkpoint text:Added Sage Cushion 420 to the cart"
+action = "checkpoint"
+on_fail = "stop"
+expect = ["text:Added Sage Cushion 420 to the cart"]

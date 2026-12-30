@@ -12,3 +12,9 @@ target = "Weekly summary on"
 what = "Click \"Save settings\""
 action = "click"
 target = "Save settings"
+
+[[steps]]
+what = "Checkpoint text:Settings saved"
+action = "checkpoint"
+on_fail = "continue_work"
+expect = ["text:Settings saved"]

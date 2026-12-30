@@ -17,3 +17,9 @@ target = "Notes"
 what = "Click \"Pin Ideas\""
 action = "click"
 target = "Pin Ideas"
+
+[[steps]]
+what = "Checkpoint text:Pinned Ideas"
+action = "checkpoint"
+on_fail = "stop"
+expect = ["text:Pinned Ideas"]

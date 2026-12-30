@@ -17,3 +17,9 @@ target = "Weekly digest"
 what = "Click \"Save preferences\""
 action = "click"
 target = "Save preferences"
+
+[[steps]]
+what = "Checkpoint text:Preferences saved"
+action = "checkpoint"
+on_fail = "continue_work"
+expect = ["text:Preferences saved"]

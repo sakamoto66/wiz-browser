@@ -17,3 +17,9 @@ target = "Increase quantity"
 what = "Click \"Place order\""
 action = "click"
 target = "Place order"
+
+[[steps]]
+what = "Checkpoint text:Order placed"
+action = "checkpoint"
+on_fail = "stop"
+expect = ["text:Order placed"]

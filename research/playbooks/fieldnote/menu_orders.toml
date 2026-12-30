@@ -8,3 +8,9 @@ mode = "read_only"
 what = "Click \"Orders\""
 action = "click"
 target = "Orders"
+
+[[steps]]
+what = "Checkpoint title-contains:Orders"
+action = "checkpoint"
+on_fail = "continue_work"
+expect = ["title-contains:Orders"]

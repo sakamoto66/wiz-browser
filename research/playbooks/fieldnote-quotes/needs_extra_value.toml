@@ -35,3 +35,9 @@ value = "{company_code}"
 what = "Click \"Request quote\""
 action = "click"
 target = "Request quote"
+
+[[steps]]
+what = "Checkpoint text:Quote requested"
+action = "checkpoint"
+on_fail = "continue_work"
+expect = ["text:Quote requested"]

@@ -23,3 +23,9 @@ value = "{email}"
 what = "Click \"Sign up\""
 action = "click"
 target = "Sign up"
+
+[[steps]]
+what = "Checkpoint text:Thanks for signing up"
+action = "checkpoint"
+on_fail = "continue_work"
+expect = ["text:Thanks for signing up"]

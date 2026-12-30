@@ -27,3 +27,9 @@ target = "Warmer"
 what = "Click \"Save\""
 action = "click"
 target = "Save"
+
+[[steps]]
+what = "Checkpoint text:Thermostat saved"
+action = "checkpoint"
+on_fail = "continue_work"
+expect = ["text:Thermostat saved"]

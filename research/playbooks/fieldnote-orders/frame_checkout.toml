@@ -16,3 +16,9 @@ value = "{name}"
 what = "Click \"Place order\""
 action = "click"
 target = "Place order"
+
+[[steps]]
+what = "Checkpoint text:Order placed for Mika Tanaka"
+action = "checkpoint"
+on_fail = "continue_work"
+expect = ["text:Order placed for Mika Tanaka"]

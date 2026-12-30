@@ -22,3 +22,9 @@ target = "Next photo"
 what = "Click \"Use this photo\""
 action = "click"
 target = "Use this photo"
+
+[[steps]]
+what = "Checkpoint text:Cover saved"
+action = "checkpoint"
+on_fail = "continue_work"
+expect = ["text:Cover saved"]

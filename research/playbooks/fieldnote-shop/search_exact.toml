@@ -26,3 +26,9 @@ target = "Aisle: Bags"
 what = "Click \"Add to cart: Linen tote bag\""
 action = "click"
 target = "Add to cart: Linen tote bag"
+
+[[steps]]
+what = "Checkpoint text:Added to cart: Linen tote bag"
+action = "checkpoint"
+on_fail = "continue_work"
+expect = ["text:Added to cart: Linen tote bag"]

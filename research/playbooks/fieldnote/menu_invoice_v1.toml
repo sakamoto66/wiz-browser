@@ -4,14 +4,14 @@ status = "approved"
 start_url = "tasks/fixtures/menu_v/menu_home.html"
 
 [[steps]]
-what = "Click \"Reports\""
-action = "click"
-target = "Reports"
-
-[[steps]]
 what = "Click \"Orders\""
 action = "click"
 target = "Orders"
+
+[[steps]]
+what = "Click \"Reports\""
+action = "click"
+target = "Reports"
 
 [[steps]]
 what = "Click \"More\""
@@ -27,3 +27,9 @@ target = "Billing"
 what = "Click \"Download March 2026 invoice\""
 action = "click"
 target = "Download March 2026 invoice"
+
+[[steps]]
+what = "Checkpoint text:Downloaded March 2026 invoice"
+action = "checkpoint"
+on_fail = "continue_work"
+expect = ["text:Downloaded March 2026 invoice"]

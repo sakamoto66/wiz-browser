@@ -2,6 +2,7 @@ id = "kinari/kn_parcel"
 title = "On the Kinari parcel page, set the parcel weight to 2.5 kg and press Save. Stop when Saved is shown."
 status = "approved"
 start_url = "tasks/fixtures/kn_parcel.html"
+no_checkpoint_reason = "No checkpoint passed in the training run; the task's verify() judged it"
 
 [params]
 weight = "Value for Weight"

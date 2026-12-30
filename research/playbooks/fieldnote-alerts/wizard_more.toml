@@ -31,3 +31,9 @@ target = "Next"
 what = "Click \"Create alert\""
 action = "click"
 target = "Create alert"
+
+[[steps]]
+what = "Checkpoint text:Alert created"
+action = "checkpoint"
+on_fail = "continue_work"
+expect = ["text:Alert created"]
