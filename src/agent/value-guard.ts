@@ -8,7 +8,7 @@
 
 import { quote } from "../core/format.ts";
 import type { Action, ArbiterDecision, Page, Value } from "../core/types.ts";
-import { isFinalizingClick, verifyCommitWithJev } from "./action-risk.ts";
+import { isFinalizingClick, verifyCommitWithJev, verifyExternalNavWithJev } from "./action-risk.ts";
 import { type Attempt, needsValue, pauseForHumanGate } from "./attempt.ts";
 import { tryAuxNeedsValue } from "./aux-luna.ts";
 import type { ExecuteChoice } from "./execute.ts";
@@ -294,6 +294,11 @@ export class ValueGuard {
         run.onChange(run.page);
         return { kind: "refused" };
       }
+    }
+
+    if (decision.needsExternalCheck && decision.candidate) {
+      const extChk = await verifyExternalNavWithJev(run, decision.candidate, step, decision.score);
+      if (!extChk.approved && extChk.escalate) return { kind: "done", result: extChk.escalate };
     }
 
     if (decision.needsCommitCheck && decision.candidate) {

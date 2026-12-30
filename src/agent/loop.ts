@@ -231,6 +231,7 @@ export async function runAgent(
         pageUrl,
         allActions,
         numericMismatch,
+        allowedDomains: options.allowedDomains,
       });
       const top = decision.rankedPreview?.[0];
       recorder.metric({

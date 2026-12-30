@@ -177,6 +177,7 @@ export interface ArbiterDecision {
   riskTier?: 0 | 1 | 2;
   needsCommitCheck?: boolean;
   competingCommits?: string[];
+  needsExternalCheck?: boolean;
 }
 
 export interface FastPathResult {

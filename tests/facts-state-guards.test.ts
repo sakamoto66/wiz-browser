@@ -313,6 +313,44 @@ describe("guards: 0-step latch regression & helpers", () => {
     expect(stopReason(recoveredHistory, { actions: [] }, 1, new Budget(), 0)).toBeNull();
   });
 
+  test("Pillar 4 fail-fast guards: 2 alternating toggle round trips and 5 consecutive low-confidence actions", () => {
+    const step = (n: number, action: string, confidence = 0.9, kind = "click"): HistoryEntry => ({
+      step: n,
+      attempt: 1,
+      kind,
+      operation: kind.toUpperCase(),
+      action,
+      url: "https://shop.test/",
+      page_changed: true,
+      confidence,
+    });
+
+    // 2 alternating round trips (My Cart <-> Close x2) trigger STUCK immediately
+    const twoRoundTrips = [step(1, "My Cart"), step(2, "Close"), step(3, "My Cart"), step(4, "Close")];
+    expect(stopReason(twoRoundTrips, { actions: [] }, 1, new Budget(), 0)?.[0]).toBe("STUCK");
+
+    // 5 consecutive low-confidence wandering steps (< 0.5) trigger STUCK
+    const drifting = [
+      step(1, "Shoes", 0.35),
+      step(2, "Storage", 0.4),
+      step(3, "Racks", 0.25),
+      step(4, "Boxes", 0.45),
+      step(5, "Organizers", 0.3),
+    ];
+    expect(stopReason(drifting, { actions: [] }, 1, new Budget(), 0)).toEqual([
+      "STUCK",
+      "five consecutive low-confidence actions without form progress",
+    ]);
+
+    // Filling a field breaks drift
+    const withFill = [...drifting.slice(0, 4), step(5, "Search", 0.3, "fill")];
+    expect(stopReason(withFill, { actions: [] }, 1, new Budget(), 0)).toBeNull();
+
+    // Confident navigation does not trigger drift
+    const confident = drifting.map((d) => ({ ...d, confidence: 0.75 }));
+    expect(stopReason(confident, { actions: [] }, 1, new Budget(), 0)).toBeNull();
+  });
+
   test("revealedNewContent and missingValue handle new elements/lines and mask passwords", () => {
     expect(revealedNewContent({ actions: [], text: "A" }, { actions: [], text: "A\nB" })).toBe(true);
     expect(revealedNewContent({ actions: [], text: "A" }, { actions: [], text: "A" })).toBe(false);

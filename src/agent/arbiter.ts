@@ -9,6 +9,8 @@ import {
   COMMIT_AUTO_SCORE,
   COMMIT_MARGIN_MIN,
   classifyActionRisk,
+  isUnrequestedExternal,
+  isUnrequestedMedia,
   type RiskTier,
   tierScoreFloor,
 } from "./action-risk.ts";
@@ -50,6 +52,7 @@ export interface ArbiterOptions {
   allActions?: Record<string, unknown>[];
   page?: Page;
   numericMismatch?: NumericMismatch | null;
+  allowedDomains?: string[] | null;
 }
 
 function adjustedScore(
@@ -87,6 +90,8 @@ function adjustedScore(
   if (kind === "click" && (raw.token_remove || AVATAR_REMOVE_RE.test(label.trim())) && !REMOVE_GOAL_RE.test(goal)) {
     score -= 8.0;
   }
+  if (isUnrequestedExternal(raw, goal, options.allowedDomains)) score -= 2.0;
+  if (isUnrequestedMedia(raw, goal)) score -= 2.0;
 
   const dest = perception.destructive.get(candidate.key) ?? 0;
   if (options.doNotSubmit && (dest >= 0.5 || (kind === "click" && /^(submit|send)$/i.test(label.trim())))) {
@@ -319,6 +324,7 @@ export function decideWithArbiter(
           .map((r) => String(r.candidate.raw.label ?? r.candidate.key))
       : [];
   const needsCommitCheck = chosen.tier === 2 && (chosen.score < COMMIT_AUTO_SCORE || competingCommits.length > 0);
+  const needsExternalCheck = isUnrequestedExternal(chosen.candidate.raw, plan.goal, options.allowedDomains);
   return {
     kind: "act",
     candidate: chosen.candidate,
@@ -330,5 +336,6 @@ export function decideWithArbiter(
     riskTier: chosen.tier,
     ...(needsCommitCheck ? { needsCommitCheck: true } : {}),
     ...(competingCommits.length ? { competingCommits } : {}),
+    ...(needsExternalCheck ? { needsExternalCheck: true } : {}),
   };
 }

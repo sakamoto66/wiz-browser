@@ -70,18 +70,40 @@ function guessingSelect(recent: HistoryEntry[]): boolean {
 }
 
 /**
- * v2: repeated click/hover loop with nothing else done between (6 identical actions in a row, or 3 round trips of
- * two alternating actions). Each click may change the page (sort toggle, Edit/Back), so stuck() never sees it.
+ * v2+: repeated click/hover loop with nothing else done between (6 identical actions in a row, or 2 round trips of
+ * two alternating actions). Each click may change the page (sort toggle, mini-cart open/close), so stuck() never sees it.
  */
 function actionLooping(history: HistoryEntry[], attempt = 1): boolean {
-  if (guessingSelect(sinceAnswer(history, attempt).slice(-3))) return true;
-  const recent = sinceAnswer(history, attempt).slice(-6);
+  const own = sinceAnswer(history, attempt);
+  if (guessingSelect(own.slice(-3))) return true;
+  const last4 = own.slice(-4);
+  if (last4.length === 4 && last4.every((h) => !h.counted && LOOP_ACTION_KINDS.has(String(h.kind ?? "")))) {
+    const k4 = last4.map(actionKey);
+    if (k4[0] !== k4[1] && k4[0] === k4[2] && k4[1] === k4[3]) return true;
+  }
+  const recent = own.slice(-6);
   if (recent.length < 6 || !recent.every((h) => !h.counted && LOOP_ACTION_KINDS.has(String(h.kind ?? ""))))
     return false;
   const keys = recent.map(actionKey);
-  if (keys.every((k) => k === keys[0])) return true;
+  return keys.every((k) => k === keys[0]);
+}
+
+const DRIFT_NON_PROGRESS_KINDS = new Set(["click", "hover", "scroll", "scroll_element"]);
+
+/** Five consecutive non-form actions with confidence < 0.5 (score < 2.0/4): hand back to host before burning budget. */
+function lowConfidenceDrift(history: HistoryEntry[], attempt = 1): boolean {
+  const recent = sinceAnswer(history, attempt)
+    .filter((h) => h.kind !== "wait")
+    .slice(-5);
   return (
-    keys[0] !== keys[1] && keys[0] === keys[2] && keys[2] === keys[4] && keys[1] === keys[3] && keys[3] === keys[5]
+    recent.length === 5 &&
+    recent.every(
+      (h) =>
+        !h.counted &&
+        DRIFT_NON_PROGRESS_KINDS.has(String(h.kind ?? "")) &&
+        typeof h.confidence === "number" &&
+        h.confidence < 0.5,
+    )
   );
 }
 
@@ -169,6 +191,8 @@ export function stopReason(
   if (stuck(history, attempt)) return [STUCK, "three actions without a page change"];
   if (looping(history, attempt)) return [STUCK, "scrolled up and down three times with nothing else done"];
   if (actionLooping(history, attempt)) return [STUCK, "repeated the same actions in a loop with nothing else done"];
+  if (lowConfidenceDrift(history, attempt))
+    return [STUCK, "five consecutive low-confidence actions without form progress"];
   if (repeatedNoEffect(history, attempt)) return [STUCK, "repeated the same action twice without a page change"];
   if (missingInUnseen(history, page, attempt)) {
     return [STUCK, "the needed element was not offered twice, and the page has parts wiz-browser cannot see"];

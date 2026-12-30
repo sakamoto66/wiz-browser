@@ -260,3 +260,100 @@ describe("runAgent Commit Gate (案2: single-shot Jev commit_check)", () => {
     expect(readEvents(log).some((e) => e.type === "commit_gate" && e.approved === true)).toBe(true);
   });
 });
+
+describe("Pillar 4: soft domain boundary (external links & media links)", () => {
+  test("penalizes unrequested external and media links so internal comments link wins", () => {
+    const actions: Action[] = [
+      { id: "ext", kind: "click", node: 1, role: "link", label: "Breaking Space News", ext: "deadline.com" },
+      { id: "img", kind: "click", node: 2, role: "link", label: "Space Photo", media: "image" },
+      { id: "int", kind: "click", node: 3, role: "link", label: "42 comments" },
+    ];
+    const cands = buildAllUsableCandidates(actions, "Reply to the Breaking Space News post");
+    const keyOf = (id: string) => cands.find((c) => c.raw.id === id)?.key ?? "";
+
+    const dec = decideWithArbiter(
+      {
+        goalDone: 0,
+        hasBlocker: 0,
+        scores: new Map([
+          [keyOf("ext"), 3.2], // 3.2 - 2.0 = 1.2
+          [keyOf("img"), 3.0], // 3.0 - 2.0 = 1.0
+          [keyOf("int"), 2.0], // 2.0 wins!
+        ]),
+        destructive: new Map(),
+        fillValue: null,
+        confidence: 0.8,
+      },
+      baseFacts,
+      cands,
+      new AgentState(),
+      { goal: "Reply to the Breaking Space News post", values: [] },
+    );
+    expect(dec.kind).toBe("act");
+    expect(dec.candidate?.raw.id).toBe("int");
+    expect(dec.needsExternalCheck).toBeUndefined();
+
+    // When domain is explicitly allowed via allow_domains, no penalty or external check applies.
+    const allowedDec = decideWithArbiter(
+      {
+        goalDone: 0,
+        hasBlocker: 0,
+        scores: new Map([
+          [keyOf("ext"), 3.2],
+          [keyOf("int"), 2.0],
+        ]),
+        destructive: new Map(),
+        fillValue: null,
+        confidence: 0.8,
+      },
+      baseFacts,
+      cands,
+      new AgentState(),
+      { goal: "Reply to the Breaking Space News post", values: [] },
+      { allowedDomains: ["deadline.com"] },
+    );
+    expect(allowedDec.candidate?.raw.id).toBe("ext");
+    expect(allowedDec.needsExternalCheck).toBeUndefined();
+  });
+
+  test("holds unrequested external navigation when external_nav_check rejects it", async () => {
+    const clicked: string[] = [];
+    const browser: Actor = {
+      observe: async () => ({
+        url: "https://forum.test/f/news",
+        title: "News",
+        text: "Breaking news",
+        actions: [{ id: "ext", kind: "click", node: 1, role: "link", label: "External article", ext: "deadline.com" }],
+      }),
+      fresh: async () => true,
+      act: async (a) => {
+        clicked.push(String(a.label));
+      },
+    };
+    const policy: Policy = {
+      name: "stub",
+      calls: [],
+      config: () => ({}),
+      perceive: async (req: PerceptionRequest): Promise<PerceptionResult> => ({
+        goalDone: 0,
+        hasBlocker: 0,
+        scores: new Map(req.candidates.map((c) => [c.key, 3.8])), // 3.8 - 2.0 = 1.8 >= 1.0
+        destructive: new Map(),
+        fillValue: null,
+        confidence: 0.9,
+      }),
+      scoreNoul: async (_s, _i, purpose) =>
+        new Map([[purpose === "external_nav_check" ? "external_ok" : "commit_ok", 0.2]]),
+    };
+
+    const log = join(tmpPath(), "ext-hold.jsonl");
+    const recorder = new Recorder(log);
+    const res = await runAgent(browser, policy, { goal: "Dislike the post", values: [] }, recorder);
+    recorder.close();
+
+    expect(res.outcome).toBe(ESCALATE);
+    expect(res.detail).toContain('Held navigation to external domain "deadline.com"');
+    expect(clicked).toEqual([]);
+    expect(readEvents(log).some((e) => e.type === "external_nav_gate" && e.approved === false)).toBe(true);
+  });
+});
