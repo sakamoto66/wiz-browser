@@ -5,7 +5,7 @@ import { cleanCommit } from "../batch/commit.ts";
 import { sourceFor } from "../batch/tasks/index.ts";
 import type { AgentAdapter, Deps, Job, UsageCounts } from "../batch/types.ts";
 import { type AttemptResult, attemptSummary } from "./attempt.ts";
-import { type ManifestEntry, playbookIdFor } from "./distill.ts";
+import { playbookIdFor } from "./distill.ts";
 import type { TrainOptions } from "./options.ts";
 import { learnRound, type RoundContext } from "./round.ts";
 
@@ -22,11 +22,9 @@ export interface TrainOneContext {
   commit: string;
   resultsFile: string;
   firstOfKind: Set<string>;
-  manifestEntries: Record<string, ManifestEntry>;
   counts: { first_ok: number; oracle_ok: number; failed: number };
   onStart: (home: string) => void;
   onFinish: () => void;
-  onSaved: () => void;
   sharedBrowserUrl: string | null;
 }
 
@@ -37,7 +35,7 @@ export async function trainOneTask(
   isExclusive: boolean,
   ctx: TrainOneContext,
 ): Promise<void> {
-  const { options, deps, commit, resultsFile, firstOfKind, manifestEntries, counts, onFinish, onSaved } = ctx;
+  const { options, deps, commit, resultsFile, firstOfKind, counts, onFinish } = ctx;
   if (cleanCommit(deps, false) !== commit) {
     throw new Error(`HEAD moved from ${commit} during training. Stopped.`);
   }
@@ -70,11 +68,9 @@ export async function trainOneTask(
   const { savedInfo, validated } = last.validated === null && rounds.length > 1 ? rounds[0] : last;
   const { outcome, factsError, factsLogPath } = last;
   const facts = [...new Set(rounds.flatMap((one) => one.facts))];
-  if (outcome !== "failed" && savedInfo.playbook_id)
-    manifestEntries[savedInfo.playbook_id] = last.entry as ManifestEntry;
 
   counts[outcome] += 1;
-  const factsCount = manifestEntries[savedInfo.playbook_id ?? ""]?.facts_count ?? 0;
+  const factsCount = savedInfo.facts_count ?? 0;
   const record = {
     task: job.task,
     spec: job.spec,
@@ -99,7 +95,6 @@ export async function trainOneTask(
     ]),
   };
   appendFileSync(resultsFile, `${JSON.stringify(record)}\n`);
-  onSaved();
   onFinish();
   deps.out(
     `  ${job.task} outcome=${outcome} playbook=${savedInfo.playbook_id ?? savedInfo.skipped_playbook ?? "none"} facts=${factsCount}`,
