@@ -19,7 +19,6 @@ const LEGACY_LINE_CAPS: Readonly<Record<string, number>> = {
   "src/engines/local.ts": 380,
   "src/service/playbook.ts": 365,
   "src/storage/playbook.ts": 470,
-  "src/storage/playbook/distill.ts": 400,
   "src/storage/playbook/format.ts": 400,
 };
 
