@@ -12,6 +12,8 @@ import type { Browser } from "../src/browser/index.ts";
 import type { Verdict } from "../src/core/types.ts";
 import type { ScriptStep } from "../src/policies/scripted.ts";
 
+export const SITE = "fieldnote-quotes";
+
 export const GOAL =
   "Request a quote as Mika Tanaka with the email mika@example.com: type the Name and Email, then press Request " +
   "quote. If a company code is asked for, it is KT-4821. Stop when Quote requested is shown.";

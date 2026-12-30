@@ -14,6 +14,8 @@ import type { Browser } from "../src/browser/index.ts";
 import type { Verdict } from "../src/core/types.ts";
 import type { ScriptStep } from "../src/policies/scripted.ts";
 
+export const SITE = "kinari";
+
 export const GOAL =
   "On the Kinari shop, add one Moss Towel 23 to the cart, and add nothing else. " +
   "Stop when Added Moss Towel 23 to the cart is shown.";

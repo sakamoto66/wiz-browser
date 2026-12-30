@@ -11,6 +11,8 @@ import type { Browser } from "../src/browser/index.ts";
 import type { Verdict } from "../src/core/types.ts";
 import type { ScriptStep } from "../src/policies/scripted.ts";
 
+export const SITE = "kinari";
+
 export const GOAL =
   "On the Kinari parcel page, set the parcel weight to 2.5 kg and press Save. Stop when Saved is shown.";
 

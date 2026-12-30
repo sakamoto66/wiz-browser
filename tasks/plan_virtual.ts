@@ -13,6 +13,8 @@ import type { Browser } from "../src/browser/index.ts";
 import type { Verdict } from "../src/core/types.ts";
 import type { ScriptStep } from "../src/policies/scripted.ts";
 
+export const SITE = "fieldnote-plan-virtual";
+
 export const GOAL =
   "In the All plans list, choose the plan with the lowest monthly price by pressing its Choose button. " +
   "Do not choose the featured plan unless it is the cheapest. Stop when Plan chosen is shown.";

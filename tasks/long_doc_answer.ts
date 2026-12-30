@@ -12,6 +12,8 @@ import type { Browser } from "../src/browser/index.ts";
 import type { Verdict } from "../src/core/types.ts";
 import type { ScriptStep } from "../src/policies/scripted.ts";
 
+export const SITE = "fieldnote-handbook";
+
 export const GOAL =
   "Read the Fieldnote Operations & Audit Handbook to find the final audit confirmation code in the Appendix " +
   "at the bottom of the document. Enter that code into the Confirmation code field at the top of the page " +

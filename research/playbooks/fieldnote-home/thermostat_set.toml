@@ -1,0 +1,29 @@
+id = "fieldnote-home/thermostat_set"
+title = "fieldnote-home/thermostat_set"
+status = "approved"
+start_url = "tasks/fixtures/thermostat_set.html"
+
+[[steps]]
+what = "Click \"Warmer\""
+action = "click"
+target = "Warmer"
+
+[[steps]]
+what = "Click \"Warmer\""
+action = "click"
+target = "Warmer"
+
+[[steps]]
+what = "Click \"Warmer\""
+action = "click"
+target = "Warmer"
+
+[[steps]]
+what = "Click \"Warmer\""
+action = "click"
+target = "Warmer"
+
+[[steps]]
+what = "Click \"Save\""
+action = "click"
+target = "Save"

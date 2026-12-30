@@ -11,6 +11,8 @@ import type { Browser } from "../src/browser/index.ts";
 import type { Verdict } from "../src/core/types.ts";
 import type { ScriptStep } from "../src/policies/scripted.ts";
 
+export const SITE = "fieldnote-preferences";
+
 export const GOAL =
   "On the Email preferences page, turn on Weekly digest, leave every other preference as it is, and press Save " +
   "preferences. Stop when Preferences saved is shown.";

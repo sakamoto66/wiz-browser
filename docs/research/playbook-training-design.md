@@ -6,9 +6,32 @@
 
 ## 目的と範囲
 
-学習データ（承認済み Playbook）がある状態での精度・コストを定量測定できるようにする。
+研究での学習は、**利用者が wiz-browser に教える流れの再現**である。検証は、その学習で**利用者が得をするか、損をしないか**の測定である。課題の成績を上げること自体は目的にしない。
 
-- **Phase 1（Playbook 作成モード）**: タスクを実行し、`verify()` が OK ならログを蒸留する。NG なら正解情報（答え）を確認して再実行し、OK になった場合のみ蒸留する（Stage 2: 失敗→成功の差分から `facts` の候補を抽出する。候補は人が承認するまで使わない）。蒸留した Playbook は、候補の `facts` を付けた一時コピーを答えなしでもう一度実行して `verify()` が通ったときだけ保存する（確認が NG・例外の場合は保存せず、既存の Playbook を戻す）。作成した Playbook は既定でリポジトリ管理の `research/playbooks/` に保存し、他ユーザーとも共有する。
+| 研究での代役 | 利用者の行動 |
+| --- | --- |
+| `verify()` の OK | 結果を見て「合っている」と判断する |
+| 1回目が NG の後の再実行 | 間違いを指摘してやり直させる |
+| 答えなしの確認実行 | 下書きを試す（`allow_draft`） |
+| `approved` での保存 | 内容を見て承認する |
+
+検証で答える問いは3つある。
+
+| 問い | 学習と検証の関係 | 見る値 |
+| --- | --- | --- |
+| 再利用: 同じ作業が安く安定するか | 同じ課題 | `verify()`、Jev の呼び出し数、トークン、時間 |
+| 応用: 値や作業が変わっても役立つか | 値か作業が違う課題 | 同上 |
+| 害: 学習なしより悪くならないか | サイトが変わった課題、誤った知識 | `verify()` が学習なしを下回らないこと |
+
+どの問いも、同じ条件の学習なし（`--playbooks off`）と比べて答える。学習ありの成績だけでは、学習の効果は言えない。
+
+`research/playbooks/` は、Playbook の再生が壊れていないかを確かめる回帰テストの教材である。答えを見た実行から作ったものを含むので、学習の効果の証拠には使わない。
+
+今の実装と、この目的との差は [学習の検証の見直し案](learning-verification-plan.md) にまとめる。
+
+実行は2段階に分かれる。
+
+- **Phase 1（Playbook 作成モード）**: タスクを実行し、`verify()` が OK ならログを蒸留する。NG なら正解情報（答え）を確認して再実行し、OK になった場合のみ蒸留する（Stage 2: 失敗→成功の差分から `facts` の候補を抽出する。候補は人が承認するまで使わない）。保存する内容そのものの Playbook と、そのサイトの承認済み `facts` だけを渡し、答えなしでもう一度実行して `verify()` が通ったときだけ保存する（確認が NG・例外の場合は保存せず、既存の Playbook を戻す）。作成した Playbook は既定でリポジトリ管理の `research/playbooks/` に保存し、他ユーザーとも共有する。
 - **Phase 2（検証モード）**: 通常検証では既定のまま Playbook を参照せず（`--playbooks off`）、学習データありの検証時だけ `--playbooks on`（既定の `research/playbooks/` を参照）または `--playbooks DIR`（任意の別セットを参照）で比較測定する。
 
 `src/` には研究専用ロジック・LLM SDK・ホスト CLI の直接呼び出しを持ち込まず、すべて `research/` 配下で完結させる（[AGENTS.md](../../AGENTS.md)）。
@@ -28,7 +51,7 @@ flowchart TD
         V2 -- "OK" --> D2["成功ログから蒸留"]
         D2 --> F2["Stage 2: 1回目NG vs 2回目OK 差分から facts の候補を抽出（候補）"]
         V2 -- "NG" --> FAIL["作成スキップ（失敗として記録）"]
-        D1 --> VAL["蒸留した Playbook（＋候補 facts の一時コピー）で答えなし確認実行"]
+        D1 --> VAL["保存する Playbook ＋ 承認済み facts で答えなし確認実行"]
         F2 --> VAL
         VAL --> VV{"verify()"}
         VV -- "OK" --> PB[("リポジトリ管理出力先<br/>research/playbooks/<br/>(status = approved, 変更可)")]
@@ -51,7 +74,8 @@ research/
   train-playbooks.ts              # [新規] Phase 1 エントリポイント
   playbooks/                      # [新規・Git 管理] 学習済み Playbook の既定格納先（npm 非配布）
     manifest.json                 #   生成メタデータ・SHA-256 ハッシュ
-    research/<task>.toml          #   tasks/ 由来の承認済み Playbook
+    <site>/<task>.toml            #   tasks/ 由来の承認済み Playbook（site はタスクの SITE）
+    <site>/_site.toml             #   承認済みの facts（Site Profile）
     <site>/webarena_<id>.toml     #   WebArena 由来の承認済み Playbook
   train/
     options.ts                    # [新規] CLI 引数解析（--tasks/--webarena/--out/--playbooks-out/--full 等）
@@ -114,7 +138,7 @@ sequenceDiagram
         H->>D: 1回目ログを蒸留
         D-->>H: PlaybookSpec (steps / step_specs / params)
         H->>H: URL 正規化 → 一時コピーで答えなし確認実行
-        H->>A: 確認実行（Playbook＋候補facts付き・答えなし）
+        H->>A: 確認実行（Playbook＋承認済みfacts・答えなし）
         A-->>H: 実行ログ
         H->>V: verify()
         alt verify() == ok
@@ -137,8 +161,8 @@ sequenceDiagram
                 A-->>H: facts 候補 (JSON 配列)
                 H->>H: サニタイズして候補として記録（Playbook には書かない）
             end
-            H->>H: URL 正規化 → 一時コピー（候補facts付き）で答えなし確認実行
-            H->>A: 確認実行（Playbook＋候補facts付き・答えなし）
+            H->>H: URL 正規化 → 一時コピーで答えなし確認実行
+            H->>A: 確認実行（Playbook＋承認済みfacts・答えなし）
             A-->>H: 実行ログ
             H->>V: verify()
             alt verify() == ok
@@ -198,10 +222,10 @@ export interface OracleHint {
   - 既存の `SiteMemory.recordLesson` と同等の規則を適用：1文 140 字以内、`@`（メール）・URL・長い数字列を除外し、重複排除して最大 5 件までに制限する。
   - 「UI の仕様・操作順序の罠・サイト固有の注意点」に限定し、特定タスクの答えそのもの（例: 特定 ID や集計結果の数値）が混入しないようプロンプトとフィルタの両面で抑止する。
   - 抽出した `facts` は**候補**である。承認済み Playbook には書かず、`train-results.jsonl` の `fact_candidates` と標準出力に出す。`verify()` の `ok` は操作の結果を示すだけで、後から書いた文が正しいことは示さないためである（実測で、単位が逆の文が抽出された）。
-  - **答えなしの確認:** 蒸留した Playbook に候補の `facts` を付けた一時コピーで、答えを渡さずにもう一度実行する。`verify()` が `ok` の場合だけ保存し、`ng` なら `failed`（`validation_failed`）として既存の Playbook を戻す。候補は確認の実行にだけ使い、保存する Playbook には入れない。
+  - **答えなしの確認:** 保存する Playbook と、出力先にあるそのサイトの `_site.toml` を一時フォルダに置き、答えを渡さずにもう一度実行する。`verify()` が `ok` の場合だけ保存し、`ng` なら `failed`（`validation_failed`）として既存の Playbook を戻す。候補の `facts` は渡さない。候補のおかげで通っても、保存した Playbook が通る証拠にならないためである。知識が要るタスクは、人が候補を承認してから作り直す。
   - 2回目の実行と候補の抽出には、タスクの `verify()` に加えてタスク定義の冒頭コメント（値の形式や単位、ページの場所）も渡す。
   - `title` はタスクの GOAL から作る。ログに残るホストの目的の文には、2回目に渡した答えが書かれることがあるためである（実測で `title` に入った）。
-  - 使うには、人が内容を確認して Playbook の `facts = [...]` に書き写す。同じタスクを作り直しても、書き写した `facts` は残る。
+  - 使うには、人が内容を確認して `<site>/_site.toml` の `facts = [...]` に書き写す。学習はこのファイルを書き換えない。
   - `--facts off` を指定すると Stage 1（`distillFromLog()` の決定論蒸留のみ）として動作し、`facts` 有無の 1 変数比較も可能にする。
 
 ### Playbook の蒸留・URL 正規化・隔離保存
@@ -210,13 +234,13 @@ export interface OracleHint {
   - **学習データの純度維持（`checks` / `assert` / `stop_if` 除外）**: 成功判定は常に `verify()` のみであり、蒸留時に混入したタスク固有値や不合格チェックで汎化・再現が `check_failed` になるのを防ぐため、学習保存前にトップレベル `checks`・`stop_if`・ステップ内 `checks`・`action = "assert"` ステップを除外する。除外後に実操作ステップが 0 件なら `no_steps` として保存をスキップし、保存前に `validatePlaybookRules()` で静的検証する。
   - **複数セッション成功時のログ選択（暫定方針）**: `tasks/` 等で 1 run 内に複数セッションが開かれた場合は、`verify() === true` になったセッションのログ（複数ある場合は最後）を選ぶ。操作数 0 件で成功したログからは手順が蒸留できないため記録上区別して扱う（通常利用時の E2E 複数セッション仕様とあわせた最終整理は Issue #476 で管理）。
 - **ID 命名規則**:
-  - `tasks/<name>` → `research/<name>`（例: `research/hotel_filter`）
+  - `tasks/<name>` → `<site>/<name>`（例: `forma/hotel_filter`）。`<site>` はタスクの `SITE` で、画面に出るサイト名から付ける。同じサイト名でも、中身が食い違うページ（例: 別々のプラン一覧）は別の `SITE` にする。WebArena のサイト id とは重ねない
   - `webarena/<id>` → `<site>/webarena_<id>`（例: `shopping_admin/webarena_108`）
 - **URL のポータブル正規化（他ユーザー共有対応）**:
   - `tasks/` は研究用 Web サーバーが起動ごとにランダムポート（`http://127.0.0.1:<port>/...`）で立つため、保存時は動的オリジンを除去してリポジトリ相対パス（例: `tasks/fixtures/hotel.html`）を `start_url` とし、`domains = []` とする。
   - `webarena/` はユーザーごとの `state/webarena/config.json`（ホスト名・ポート）の違いで不一致にならないよう、保存時にオリジン部分をデータセット標準プレースホルダ（`__SHOPPING_ADMIN__`・`__GITLAB__` 等）へ正規化して `start_url` に保存し、`domains = []` とする。
 - **隔離保存と `status = "approved"`（リポジトリ共有と通常利用の分離）**:
-  - 既定の出力先は **`research/playbooks/<namespace>/<task>.toml`**（`--playbooks-out DIR` で変更可）とする。
+  - 既定の出力先は **`research/playbooks/<site>/<task>.toml`**（`--playbooks-out DIR` で変更可）とする。
     - `research/` 配下のため Git で管理して他ユーザーと共有できる一方、npm 配布物には含まれない（[package.json](../../package.json)）。
     - プロジェクト通常利用の `.wiz-browser/playbooks/` やユーザーの `~/.wiz-browser/playbooks/` には一切書き込まないため、普段使いの `wiz-browser` が研究用 Playbook を自動読み込みすることはない。
   - `verify() === "ok"` の実行から蒸留し、答えなしの確認実行も `verify()` が通った場合だけ保存する（確認が NG・例外なら保存せず既存ファイルを復元・保持し、`validation_failed`／`validation_error` として記録する）。検証用として `status = "approved"` を付与する。秘密情報・資格情報・PII を含めない（既存の蒸留リダクション＋`facts` サニタイズ）。
@@ -264,9 +288,10 @@ export type PlaybooksArm =
 
 1. `arm === "off"` のときは何もしない（`home/playbooks/` は空、`runDir` にも `research/playbooks/`・`.wiz-browser/playbooks/` を含めない）。
 2. `arm === "dir"` のときは `options.playbooks.dir`（`on` 時は `resolve("research/playbooks")`）から run 専用の `join(home, "playbooks")` へコピーする（`WIZ_BROWSER_HOME` 配下の user scope として既存の `src/storage/playbook.ts` がそのまま読み込む）。Playbook の全仕様項目（`stop_if`・`fallback`・`wait_ms` 等を含む）を保持したまま `start_url`・`domains`・`allowed_domains`・`goto` ステップ URL を解決する。
-   - **`tasks/` の独立展開**: 研究用 Web サーバーでは全フィクスチャが同一ホスト `127.0.0.1:<port>` に同居し、同一 HTML のクエリ違い（例: `menu_invoice_v1` / `v2`）も存在する。別タスクの知識混入を防ぐため、`tasks/` の run では当該タスク自身の Playbook（`research/<task>.toml`）のみを独立して展開する。
-   - **`tasks/` の動的ポート解決**: コピー先の相対パスおよびローカルフィクスチャ URL（例: `tasks/fixtures/hotel.html` や旧ポート URL）を run 専用コピー上で `start_url = "${base}/${rel}"`・`domains = [new URL(base).host]` に書き換える。
-   - **`webarena/` の隔離と環境差解決**: `research/*`（`tasks/` 用 Playbook）を除外し、コピー先のプレースホルダ `start_url`（例: `__SHOPPING_ADMIN__/...`）・`domains`・`allowed_domains`・`goto` ステップおよび `_site.toml` の `base_url` / `pages[].url` / `login.url` を実行ユーザーの WebArena 設定に合わせて `renderTaskUrl()` で展開する。これにより他ユーザーの環境（ホスト名・ポート違い）でもそのまま一致する。
+   - **`tasks/` のサイト選択**: 研究用 Web サーバーでは全フィクスチャが同一ホスト `127.0.0.1:<port>` に同居し、製品の照合（host）ではサイトを区別できない。そこで、タスクの `SITE` と同じ名前のフォルダだけを渡す。その後の照合、`facts` の適用、Playbook の提案は製品のコードのままである。host による照合そのものは、一括検証では測らない（`tests/playbook.test.ts` で確かめる）。
+   - **同じタスクの別の版**: 題名（GOAL）が同じ Playbook（例: `menu_invoice_v1` / `v2`）は、当該タスク自身のものがあればそれだけを渡す。なければすべて渡す。
+   - **`tasks/` の動的ポート解決**: コピー先の相対パスおよびローカルフィクスチャ URL（例: `tasks/fixtures/hotel.html` や旧ポート URL）を run 専用コピー上で `start_url = "${base}/${rel}"`・`domains = [new URL(base).host]` に書き換える。 Site Profile の URL も同じように書き換える。パスがタスクの開始ページと同じ URL には、タスクのクエリを付ける。保存時に製品がクエリを消すことと、`?v=` がサイトの版を表すことによる。
+   - **`webarena/` の隔離と環境差解決**: WebArena のサイトのフォルダだけを渡し、コピー先のプレースホルダ `start_url`（例: `__SHOPPING_ADMIN__/...`）・`domains`・`allowed_domains`・`goto` ステップおよび `_site.toml` の `base_url` / `pages[].url` / `login.url` を実行ユーザーの WebArena 設定に合わせて `renderTaskUrl()` で展開する。これにより他ユーザーの環境（ホスト名・ポート違い）でもそのまま一致する。
 3. 以上により、`src/` に研究専用コードを入れず、`matchPlaybooks()` が動的ポート・異環境 WebArena のいずれでも確実に一致する。また `research/wiz-browser-mcp.ts` および `research/webarena-wiz-browser.ts` の restricted 実行では、`browser_playbook` を読み取り専用（`list` / `get` のみ）、`browser_session` を `close` / `list` のみに制限し、`tasks/` と `webarena/` の双方でホストが Playbook を安全に参照・起動できるようにする。なお、`src/` の仕様上 `{param}` 必須の Playbook は `browser_do(url, goal)` 初回で `suggested_playbook` に上がらず `browser_playbook(action: "list")` 経由で参照する前提、また `[output]` なし Playbook は Compact Receipt で `text`/`elements` を省略する前提となる。
 
 ### 起動プロンプトの統一（案 B: ON/OFF で 1 変数比較）

@@ -1,5 +1,7 @@
 /** The shapes shared by the batch entry, the task sources, the agent adapters and the runner. */
 
+import type { OracleHint, RunSite } from "../tasks.ts";
+
 /** What acpx reports as `usage` for a turn (inputTokens, outputTokens, ...); null when the host reports none. */
 export type UsageCounts = Record<string, number>;
 export type AgentName = "claude" | "codex" | "agy" | "opencode" | "pi";
@@ -81,6 +83,8 @@ export interface TaskSource {
   /** Null or absent when the run needs no extra guard. */
   guard?(job: Job, env: Record<string, string>, out: string): TaskGuard | null;
 
+  /** The site a `tasks/` job is on and its start URL: what decides the site knowledge its run is given. */
+  site?(job: Job): RunSite;
   /** Plain task goal/intent without answer-format boilerplate (used by Phase 1 Stage 2 facts extraction). */
   goal?(job: Job): string;
   /** Phase 1 training only (never called by batch.ts): extracts oracle hint for retry. */
@@ -106,12 +110,6 @@ export interface TaskSource {
   resultLine(row: Json): string;
   /** A legacy selector that means this source's spec, when selected. */
   serialAlias?(name: string, selected: ReadonlySet<string>): string | null;
-}
-
-/** Phase 1 oracle hint (failure summary + expected answer) used during retry after Attempt 1 fails. */
-export interface OracleHint {
-  failureSummary: string;
-  expectedAnswer: string;
 }
 
 /** Playbooks arm: `off` passes none; `dir` copies into `home/playbooks/` (`tracked`: `--playbooks on`). */

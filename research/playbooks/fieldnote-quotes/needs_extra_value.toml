@@ -1,0 +1,37 @@
+id = "fieldnote-quotes/needs_extra_value"
+title = "fieldnote-quotes/needs_extra_value"
+status = "approved"
+start_url = "tasks/fixtures/needs_extra_value.html"
+
+[params]
+name = "Value for Name"
+email = "Value for Email"
+company_code = "Value for Company code"
+
+[[steps]]
+what = "Fill \"Name\" with {name}"
+action = "fill"
+target = "Name"
+value = "{name}"
+
+[[steps]]
+what = "Fill \"Email\" with {email}"
+action = "fill"
+target = "Email"
+value = "{email}"
+
+[[steps]]
+what = "Click \"Request quote\""
+action = "click"
+target = "Request quote"
+
+[[steps]]
+what = "Fill \"Company code\" with {company_code}"
+action = "fill"
+target = "Company code"
+value = "{company_code}"
+
+[[steps]]
+what = "Click \"Request quote\""
+action = "click"
+target = "Request quote"

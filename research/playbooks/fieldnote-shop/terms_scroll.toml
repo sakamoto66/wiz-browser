@@ -1,0 +1,9 @@
+id = "fieldnote-shop/terms_scroll"
+title = "On the Fieldnote Shop checkout page, place the order. Stop when Order placed is shown."
+status = "approved"
+start_url = "tasks/fixtures/terms_scroll.html"
+
+[[steps]]
+what = "Click \"Place order\""
+action = "click"
+target = "Place order"

@@ -11,6 +11,8 @@ import type { Browser } from "../src/browser/index.ts";
 import type { Verdict } from "../src/core/types.ts";
 import type { ScriptStep } from "../src/policies/scripted.ts";
 
+export const SITE = "kinari";
+
 export const GOAL = "On the Kinari order status page, look up order number 17. Stop when its status is shown.";
 
 // The reference form is not on the page: a reference run has nothing to follow.

@@ -1,0 +1,14 @@
+id = "fieldnote-settings/settings_long"
+title = "fieldnote-settings/settings_long"
+status = "approved"
+start_url = "tasks/fixtures/settings_long.html"
+
+[[steps]]
+what = "Click \"Weekly summary on\""
+action = "click"
+target = "Weekly summary on"
+
+[[steps]]
+what = "Click \"Save settings\""
+action = "click"
+target = "Save settings"

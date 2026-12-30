@@ -1,0 +1,36 @@
+id = "dense-shop/dense_booking"
+title = "dense-shop/dense_booking"
+status = "approved"
+start_url = "tasks/fixtures/dense.html"
+
+[params]
+guest = "Value for Guest"
+
+[[steps]]
+what = "Select \"Arrival → arrival 12\""
+action = "select"
+target = "Arrival"
+value = "arrival 12"
+
+[[steps]]
+what = "Select \"Departure → departure 14\""
+action = "select"
+target = "Departure"
+value = "departure 14"
+
+[[steps]]
+what = "Select \"Region → region 30\""
+action = "select"
+target = "Region"
+value = "region 30"
+
+[[steps]]
+what = "Fill \"Guest\" with {guest}"
+action = "fill"
+target = "Guest"
+value = "{guest}"
+
+[[steps]]
+what = "Click \"Book\""
+action = "click"
+target = "Book"

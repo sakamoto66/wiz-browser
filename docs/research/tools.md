@@ -55,7 +55,7 @@ npm run batch -- [--tasks A,B,webarena/0] [--webarena 0,11] [--model MODEL] --ou
 - `--serial` のタスクは他がすべて終わってから 1 件ずつ実行します（サイトのデータを変えるタスク）。
 - バッチの途中で `--eval-every N`（既定 10 件ごと、`0` で最後だけ）に採点します。
 - `--max-ng N` を指定すると NG が N 件に達した時点でそれ以上の実行を始めません。
-- `--playbooks off|on|DIR`（既定 `off`）で学習済み Playbook の持ち込みを制御します。`off` は `research/playbooks/`・`.wiz-browser/playbooks/` のいずれも持ち込みません。`on` はリポジトリ管理の `research/playbooks/` を各実行の隔離 `home/playbooks/` へコピーし（`cleanCommit()` の検査対象）、`DIR` は指定ディレクトリをコピーします。`results.jsonl` の行には `playbooks`（`"off"` / `"research/playbooks"` / パス）と参照時は `playbooks_hash` が付き、異なる条件の混在は拒否されます（従来の `--memory` / `--memory-from` は廃止しました）。
+- `--playbooks off|on|DIR`（既定 `off`）で学習済み Playbook の持ち込みを制御します。`off` は `research/playbooks/`・`.wiz-browser/playbooks/` のいずれも持ち込みません。`on` はリポジトリ管理の `research/playbooks/` を各実行の隔離 `home/playbooks/` へコピーし（`cleanCommit()` の検査対象）、`DIR` は指定ディレクトリをコピーします。`tasks/` の実行に渡すのは、タスクの `SITE` と同じ名前のフォルダだけです。`results.jsonl` の行には `playbooks`（`"off"` / `"research/playbooks"` / パス）と参照時は `playbooks_hash` が付き、異なる条件の混在は拒否されます（従来の `--memory` / `--memory-from` は廃止しました）。
 - 20 分で `run_end` がない実行は記録して次へ進み、再試行しません。
 - 実行に持ち込まれるファイル（docs・tests・指示ファイル・サイト記憶などを除く）に未コミット変更・未追跡ファイルがある場合と、DIR の行や次の実行の commit が違う場合は停止します。DIR はリポジトリ外か git の無視対象にします。
 
@@ -275,8 +275,8 @@ node research/train-playbooks.ts --tasks hotel_filter,date_format --out runs/tra
   [--max-oracle-retries 1] [--facts on|off] [--shared-browser] [--parallel N | --max-parallel N] [--serial ...] [--reset-serial]
 ```
 
-- 1回目は答えなし・Playbook なしで実行し、`verify()` が `ok` ならログを蒸留します。蒸留した Playbook は候補の `facts` を付けた一時コピーを答えなしでもう一度実行して `verify()` が通ったときだけ保存します（`first_ok`）。確認が `ng`・例外の場合は保存せず、既存の Playbook を戻して `failed`（`validation_failed`／`validation_error`）として記録します。
-- `ng` の場合は正解条件・失敗根拠（`TaskSource.oracle()`）を埋め込んで再実行し、`ok` になれば蒸留と確認実行に加えてブラウザなしの振り返りターン（Stage 2、既定 `--facts on`）で`facts` の候補を抽出・サニタイズします（確認実行を通った場合に `oracle_ok` として保存）。候補は承認済み Playbook に書かず、`train-results.jsonl` の `fact_candidates` と標準出力に出します。内容を確認した人が Playbook の `facts` に書き写すと使われ、作り直しても残ります。再実行後も `ng` の場合は Playbook を作成せず `failed` として記録します（既存 Playbook は削除・上書きしません）。
+- 1回目は答えなし・Playbook なしで実行し、`verify()` が `ok` ならログを蒸留します。保存する Playbook と、出力先にあるそのサイトの `_site.toml`（承認済みの `facts`）だけを渡して答えなしでもう一度実行し、 `verify()` が通ったときだけ保存します（`first_ok`）。確認が `ng`・例外の場合は保存せず、既存の Playbook を戻して `failed`（`validation_failed`／`validation_error`）として記録します。
+- `ng` の場合は正解条件・失敗根拠（`TaskSource.oracle()`）を埋め込んで再実行し、`ok` になれば蒸留と確認実行に加えてブラウザなしの振り返りターン（Stage 2、既定 `--facts on`）で`facts` の候補を抽出・サニタイズします（確認実行を通った場合に `oracle_ok` として保存）。候補は承認済み Playbook に書かず、`train-results.jsonl` の `fact_candidates` と標準出力に出します。確認実行にも渡しません。内容を確認した人が `<site>/_site.toml` の `facts` に書き写すと使われ、作り直しても残ります。再実行後も `ng` の場合は Playbook を作成せず `failed` として記録します（既存 Playbook は削除・上書きしません）。
 - 設計と詳細は [Playbook 学習モードと Playbook 参照検証の設計](playbook-training-design.md) を参照してください。
 
 ## 進捗と結果を見る

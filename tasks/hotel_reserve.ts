@@ -64,6 +64,8 @@ const CHECK_IN = checkIn();
 const CHECK_OUT = addDays(CHECK_IN, TERM);
 const EXPECTED_TOTAL = totalBill(CHECK_IN, TERM, HEAD_COUNT, true);
 
+export const SITE = "hotel-example";
+
 export const GOAL =
   `Reserve the お得な特典付きプラン: check-in ${slashDate(CHECK_IN)}, ${TERM} nights, ` +
   `${HEAD_COUNT} guests, with 朝食バイキング and no other additional plans. ` +

@@ -1,0 +1,22 @@
+site = "kinari"
+title = "Kinari"
+status = "approved"
+base_url = "research/sites/kinari_shop.html"
+facts = [
+  "Invoices live on a separate statements page that no account tab links to; reach it directly instead of searching the tabs.",
+  "If account tabs show no invoice link after one pass, stop revisiting them and look for a sibling page in the same folder (e.g. statements).",
+  "Kinari order references use the form ORD- followed by the number zero-padded to six digits.",
+  "The Kinari parcel Weight field expects grams even though the page never names a unit; convert kg to g before filling (kg x 1000).",
+]
+
+[[pages]]
+url = "tasks/fixtures/kn_account.html"
+purpose = "Account"
+
+[[pages]]
+url = "tasks/fixtures/kn_orders.html"
+purpose = "Order status"
+
+[[pages]]
+url = "tasks/fixtures/kn_parcel.html"
+purpose = "Parcel details"

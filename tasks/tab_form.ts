@@ -12,6 +12,8 @@ import type { ScriptStep } from "../src/policies/scripted.ts";
 
 const GUEST = "Tab Tester";
 
+export const SITE = "event-desk";
+
 export const GOAL =
   `Open the guest form from the Event desk page. It opens in a new tab. ` +
   `Enter ${GUEST} as Guest and press Register. Stop when Registration received is shown.`;

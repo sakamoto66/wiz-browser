@@ -1,0 +1,19 @@
+id = "fieldnote-notes/two_parts"
+title = "fieldnote-notes/two_parts"
+status = "approved"
+start_url = "tasks/fixtures/two_home.html"
+
+[[steps]]
+what = "Click \"Billing\""
+action = "click"
+target = "Billing"
+
+[[steps]]
+what = "Click \"Notes\""
+action = "click"
+target = "Notes"
+
+[[steps]]
+what = "Click \"Pin Ideas\""
+action = "click"
+target = "Pin Ideas"

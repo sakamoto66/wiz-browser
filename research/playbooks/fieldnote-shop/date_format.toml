@@ -1,0 +1,34 @@
+id = "fieldnote-shop/date_format"
+title = "On the Fieldnote Shop delivery page, schedule the delivery for March 4, 2026. Stop when Delivery scheduled is shown."
+status = "approved"
+start_url = "tasks/fixtures/date_format.html"
+
+[params]
+delivery_date = "Value for Delivery date"
+
+[[steps]]
+what = "Fill \"Delivery date\" with {delivery_date}"
+action = "fill"
+target = "Delivery date"
+value = "{delivery_date}"
+
+[[steps]]
+what = "Click \"Schedule delivery\""
+action = "click"
+target = "Schedule delivery"
+
+[[steps]]
+what = "Click \"Schedule delivery\""
+action = "click"
+target = "Schedule delivery"
+
+[[steps]]
+what = "Fill \"Delivery date\" with {delivery_date}"
+action = "fill"
+target = "Delivery date"
+value = "{delivery_date}"
+
+[[steps]]
+what = "Click \"Schedule delivery\""
+action = "click"
+target = "Schedule delivery"

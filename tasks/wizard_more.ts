@@ -11,6 +11,8 @@ import type { Browser } from "../src/browser/index.ts";
 import type { Verdict } from "../src/core/types.ts";
 import type { ScriptStep } from "../src/policies/scripted.ts";
 
+export const SITE = "fieldnote-alerts";
+
 export const GOAL =
   "On the Fieldnote alerts page, open More options, select Send me a confirmation first, and create an alert named Weekly report. Stop when Alert created is shown.";
 

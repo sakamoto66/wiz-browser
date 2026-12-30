@@ -76,7 +76,7 @@ export function blocked(rules: DenyRules, input: unknown, cwd: string, toolName?
         commandPatterns.some((one) => one.test(value))
       );
     }
-    // A Playbook ID such as "research/hotel_filter" on browser_do is not a filesystem path.
+    // A Playbook ID such as "forma/hotel_filter" on browser_do is not a filesystem path.
     if (PLAYBOOK_ID_KEY.test(key)) return false;
     // Text that is no path, such as the content of a file being written, is not looked at.
     if (value.includes("\n") || value.length > MAX_PATH_LENGTH) return false;

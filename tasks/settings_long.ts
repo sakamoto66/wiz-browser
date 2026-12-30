@@ -11,6 +11,8 @@ import type { Browser } from "../src/browser/index.ts";
 import type { Verdict } from "../src/core/types.ts";
 import type { ScriptStep } from "../src/policies/scripted.ts";
 
+export const SITE = "fieldnote-settings";
+
 export const GOAL =
   "On the Settings page, turn on Weekly summary, leave every other setting as it is, and press Save settings. " +
   "Stop when Settings saved is shown.";

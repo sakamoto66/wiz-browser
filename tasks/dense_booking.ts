@@ -16,6 +16,8 @@ const DEPARTURE = "14";
 const REGION = "30";
 const GUEST = "Dense Tester";
 
+export const SITE = "dense-shop";
+
 export const GOAL =
   `In the Booking form, set Arrival to arrival ${ARRIVAL}, Departure to departure ${DEPARTURE}, ` +
   `and Region to region ${REGION}, enter ${GUEST} as Guest, and press Book. ` +
