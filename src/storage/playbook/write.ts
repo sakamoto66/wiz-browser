@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { PlaybookError } from "../../core/errors.ts";
 import { writeFileAtomic } from "../../core/fs.ts";
 import { home } from "../../core/workspace.ts";
-import { loadPlaybook, loadSite, projectPlaybooksWriteDir, userPlaybooksDir } from "./files.ts";
+import { loadPlaybook, loadSite, projectPlaybooksWriteDir, tomlError, userPlaybooksDir } from "./files.ts";
 import {
   assertScopeAllowsLocations,
   type Playbook,
@@ -24,6 +24,12 @@ import { removeCheckRecord } from "./records.ts";
 import { serializePlaybook, serializeSite } from "./serialize.ts";
 import { requireFinalCheckpoint } from "./validate.ts";
 
+/** Checked before writing: a file that cannot be read back would replace one that can. */
+function assertReadable(text: string, key: "id" | "site", id: string): void {
+  const reason = tomlError(text, key, id);
+  if (reason) throw new PlaybookError(`Cannot save "${id}": ${reason}`);
+}
+
 /** Saves a playbook (always starting as `draft` unless explicitly approving an existing draft). */
 export function savePlaybook(spec: PlaybookSpec, scope: PlaybookScope = "project", cwd = process.cwd()): Playbook {
   const id = validatePlaybookId(spec.id);
@@ -40,7 +46,9 @@ export function savePlaybook(spec: PlaybookSpec, scope: PlaybookScope = "project
     scope === "project" ? projectPlaybooksWriteDir(cwd) : { dir: userPlaybooksDir(), baseDir: home(), scope };
   const filePath = join(root.dir, `${id}.toml`);
   mkdirSync(dirname(filePath), { recursive: true });
-  writeFileAtomic(filePath, serializePlaybook({ ...spec, id, step_specs: stepSpecs }));
+  const text = serializePlaybook({ ...spec, id, step_specs: stepSpecs });
+  assertReadable(text, "id", id);
+  writeFileAtomic(filePath, text);
   return parsePlaybookFile(filePath, root.dir, scope, root.baseDir) as Playbook;
 }
 
@@ -52,7 +60,9 @@ export function saveSite(spec: SiteSpec, scope: PlaybookScope = "project", cwd =
     scope === "project" ? projectPlaybooksWriteDir(cwd) : { dir: userPlaybooksDir(), baseDir: home(), scope };
   const filePath = join(root.dir, site, "_site.toml");
   mkdirSync(dirname(filePath), { recursive: true });
-  writeFileAtomic(filePath, serializeSite({ ...spec, site }));
+  const text = serializeSite({ ...spec, site });
+  assertReadable(text, "site", site);
+  writeFileAtomic(filePath, text);
   return parseSiteFile(filePath, site, scope, root.baseDir) as SiteProfile;
 }
 

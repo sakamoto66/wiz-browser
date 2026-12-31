@@ -82,6 +82,8 @@ export interface FieldResult {
 /** A detail page's tables, as `extract` reads them. */
 export interface DetailTables {
   result: string;
+  /** The page was still loading, so its tables were not read. */
+  stale?: true;
   records: Record<string, string>[];
   missing_columns?: string[];
   notes?: string[];

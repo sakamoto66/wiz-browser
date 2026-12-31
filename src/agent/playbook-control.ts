@@ -55,7 +55,7 @@ export function stopForStep(
     attempt: run.number,
     step: stepIndex,
     step_id: step.id ?? null,
-    reason,
+    reason: masker(run.plan.values ?? [])(reason),
   });
   run.pushNote("stop_if", "STOP_STEP", reason, false);
   return run.finish(STOP_CONDITION, reason);
@@ -106,8 +106,9 @@ export async function runControlStep(
     });
     run.throwIfAborted();
     run.page = branchRes.page;
-    run.checkItems.push(...branchRes.items);
+    // Only a condition that stops the run is a check result, as for `when`: an unmet one just picks the other path.
     if (branchRes.verdict === "INCONCLUSIVE" && step.on_inconclusive !== "skip") {
+      run.checkItems.push(...branchRes.items);
       run.stepTraces.push({
         ...traceBase(cursor, step),
         mode: "failed",
@@ -170,7 +171,7 @@ export async function runControlStep(
   return { handled: true };
 }
 
-/** Switches to a newly opened tab, checks global `stop_if`, then advances. */
+/** Advances past the step that ran, switches to a newly opened tab, then checks global `stop_if`. */
 export async function runPostActionChecks(params: {
   run: Attempt;
   steps: PlanStep[];
@@ -189,6 +190,10 @@ export async function runPostActionChecks(params: {
   const { run, steps, cursor, step, beforePage, afterPage, mode, options, execStep } = params;
   // The next press is judged against run.page: left on the pre-click page, a tab switch finds no tabs there.
   run.page = afterPage;
+  // The step ran: leave it before anything below can stop or throw, or the next call would press it again.
+  run.stepTraces.push({ ...traceBase(cursor, step), mode });
+  const jump = applyJump(run.plan, steps, cursor, step.next);
+
   const activePage = await switchToNewTabIfOpened(beforePage, afterPage, execStep);
   run.page = activePage;
   run.onChange(activePage);
@@ -196,8 +201,6 @@ export async function runPostActionChecks(params: {
   const stopOut = await evaluateGlobalStopIf(run, options, "post_action");
   if (stopOut.done) return { done: stopOut.done, handled: true, page: stopOut.page, before: beforePage };
 
-  run.stepTraces.push({ ...traceBase(cursor, step), mode });
-  const jump = applyJump(run.plan, steps, cursor, step.next);
   if (jump === "$stop")
     return { done: stopForStep(run, cursor, step), handled: true, page: run.page, before: beforePage };
   return { handled: true, page: run.page, before: beforePage };

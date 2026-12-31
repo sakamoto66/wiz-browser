@@ -177,7 +177,7 @@ export async function handleRunBatch(input: PlaybookInput): Promise<PlaybookResu
 
   for (let i = 0; i < targets.length; i += 1) {
     const target = targets[i];
-    const sid = `batch-${batchTag}-${i + 1}`;
+    const sid = `batch-${process.pid}-${batchTag}-${i + 1}`;
     try {
       const counted = countResult(await runTarget(input, target, sid, tally), i, target.id, tally);
       results.push(counted.item);

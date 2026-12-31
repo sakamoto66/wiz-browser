@@ -1,7 +1,7 @@
 /** Turns a `playbook record` log into draft steps: one line per operation, secrets left to a person. */
 
 import { type Distilled, type DistillOptions, type LogEvent, pushUnique } from "./distill-common.ts";
-import { buildDraftSpec, cleanLabel, slugParamKey, stripUrlSecrets } from "./distill-history.ts";
+import { buildDraftSpec, cleanLabel, paramKeys, stripUrlSecrets } from "./distill-history.ts";
 
 interface Recording {
   params: Record<string, string>;
@@ -11,7 +11,7 @@ interface Recording {
   actionsCount: number;
   unsupportedCount: number;
   redactedCount: number;
-  paramCounter: number;
+  keyOf: ReturnType<typeof paramKeys>;
   lastOp: string | null;
   lastFillStep: { label: string; index: number } | null;
 }
@@ -26,7 +26,7 @@ function addFill(rec: Recording, ev: LogEvent, label: string): void {
     return;
   }
   if (rec.lastFillStep && rec.lastFillStep.label === label && label) return;
-  const key = slugParamKey(label) || `value_${rec.paramCounter++}`;
+  const key = rec.keyOf.fill(label);
   rec.params[key] = `Value for ${label || key}`;
   rec.steps.push(`Fill "${label || key}" with {${key}}`);
   rec.lastFillStep = { label, index: rec.steps.length - 1 };
@@ -103,7 +103,7 @@ export function distillRecordEvents(id: string, events: LogEvent[], options: Dis
     actionsCount: 0,
     unsupportedCount: 0,
     redactedCount: 0,
-    paramCounter: 1,
+    keyOf: paramKeys(),
     lastOp: null,
     lastFillStep: null,
   };

@@ -3,7 +3,7 @@
 import { ExpectationError } from "../core/errors.ts";
 import { quote } from "../core/format.ts";
 import type { Action, Page } from "../core/types.ts";
-import { offscreen } from "../policies/base.ts";
+import { actionSpace, offscreen } from "../policies/base.ts";
 import { isCssSelectorLike, KNOWN_ARIA_ROLES } from "./roles.ts";
 import type { CompareOp, EvalContext, Kind, Outcome } from "./types.ts";
 
@@ -96,12 +96,12 @@ export function parseNormalizedNumber(raw: string): number | null {
     .replace(/\s+/g, " ")
     .trim();
   if (!halfWidth) return null;
-  const stripped = halfWidth
+  const written = halfWidth
     .replace(/^[¥￥$€£+\s]+/g, (m) => (m.includes("+") ? "+" : ""))
-    .replace(/[,\s]/g, "")
-    .replace(/(?:円|件|%|％|個|点|名|人|回|枚|本|台|pt|pts|px|ms|s|usd|jpy|eur)$/i, "");
-  if (!/^[+-]?\d+(?:\.\d+)?$/.test(stripped)) return null;
-  const num = Number(stripped);
+    .replace(/\s*(?:円|件|%|％|個|点|名|人|回|枚|本|台|pt|pts|px|ms|s|usd|jpy|eur)$/i, "");
+  // Commas and spaces only group digits: 12,50 and "2 3" are not one number. 1,00,000 is the Indian grouping.
+  if (!/^[+-]?\s*(?:\d+|\d{1,3}(?:,\d{2,3})*,\d{3}|\d{1,3}(?: \d{3})+)(?:\.\d+)?$/.test(written)) return null;
+  const num = Number(written.replace(/[,\s]/g, ""));
   return Number.isFinite(num) ? num : null;
 }
 
@@ -114,6 +114,37 @@ export function seenWhole(page: Page): boolean {
   const unseen = Object.values((page.unseen ?? {}) as Record<string, number>);
   return !unseen.some((n) => n > 0);
 }
+
+/** The snapshot keeps this much text of a region, newlines included. */
+const REGION_TEXT_LIMIT = 12_000;
+const isCut = (text: string) => text.length >= REGION_TEXT_LIMIT - 1;
+
+function regionTexts(page: Page, region?: string): string[] {
+  const texts = page.region_texts;
+  if (!texts || typeof texts !== "object") return [];
+  const needle = region?.trim().toLowerCase();
+  return Object.entries(texts as Record<string, unknown>).flatMap(([key, value]) => {
+    const lower = key.toLowerCase();
+    const wanted = needle === undefined || lower === needle || lower.endsWith(`/${needle}`);
+    return wanted && typeof value === "string" ? [value] : [];
+  });
+}
+
+/** Whether none of the text, or of a region's text, was left out by a limit. Only then can words be missing from it. */
+export function textSeenWhole(page: Page, region?: string): boolean {
+  const texts = regionTexts(page, region);
+  if (texts.some(isCut)) return false;
+  if (region) return true;
+  if (texts.length) {
+    const known = page.region_texts as Record<string, unknown>;
+    return !page.regions?.some((r: { key?: string; text_chars?: number }) => r.text_chars && !((r.key ?? "") in known));
+  }
+  const chars = Object.values((page.read?.chars ?? {}) as Record<string, [number, number]>);
+  return !chars.some(([shown, total]) => shown < total);
+}
+
+/** Whether a limit left controls out of the observation. */
+export const omitsControls = (page: Page): boolean => Boolean(page.omitted_actions || page.omitted_beyond);
 
 /** Returns whether a named region is observed in `page.regions`, `page.region_texts`, or `page.actions`. */
 export function hasObservedRegion(page: Page, region: string): boolean {
@@ -143,7 +174,10 @@ export function hasObservedRegion(page: Page, region: string): boolean {
 export function scopedText(page: Page, region?: string): { text: string; foundRegion: boolean } {
   if (!region) {
     return {
-      text: normalize([page.text, page.read?.text].filter((part) => typeof part === "string").join("\n")),
+      // The full-text observation leaves out tables, lists, links and controls; the region texts have every line.
+      text: normalize(
+        [page.text, page.read?.text, ...regionTexts(page)].filter((part) => typeof part === "string").join("\n"),
+      ),
       foundRegion: true,
     };
   }
@@ -191,7 +225,7 @@ export function scopedRawLines(page: Page, region?: string): { lines: string[]; 
       const lower = key.toLowerCase();
       if (typeof value === "string" && (lower === needle || lower.endsWith(`/${needle}`))) {
         found = true;
-        lines.push(...value.split(/\r?\n/));
+        lines.push(...value.split(/\r?\n/).slice(0, isCut(value) ? -1 : undefined));
       }
     }
     if (found) return { lines, foundRegion: true };
@@ -226,23 +260,25 @@ export function actionMatchesRegion(action: { region?: unknown; at?: unknown }, 
 
 export function scopeElementsByRegion(ctx: EvalContext, region?: string) {
   if (!region) return ctx.elements;
-  const rawActions = (ctx.page.actions ?? []) as Action[];
-  const byNode = new Map<unknown, Action>();
-  for (const a of rawActions) byNode.set(a.node, a);
+  // An element does not carry its region; its action does. Same-named elements are told apart by their index.
+  const [, targets] = actionSpace((ctx.page.actions ?? []) as Action[]);
   return ctx.elements.filter((el) => {
     if (actionMatchesRegion(el, region)) return true;
-    const matched = rawActions.find(
-      (a) =>
-        normalize(String(a.label ?? "")).split(" → ")[0] === normalize(String(el.label ?? "")) &&
-        a.role === el.role &&
-        actionMatchesRegion(a, region),
-    );
-    return Boolean(matched);
+    const target = el.options?.length ? el.options[0].index : el.index;
+    const own = el.operations.map((operation: string) => targets.get(operation)?.get(target));
+    return own.some((a: Action | undefined) => a && actionMatchesRegion(a, region));
   });
 }
 
+/** The lines beyond what is shown, for a value that is not in view. A line cut by the limit is left out. */
+export const unshownLines = (page: Page): string[] =>
+  regionTexts(page).flatMap((text) => text.split(/\r?\n/).slice(0, isCut(text) ? -1 : undefined));
+
 export function matchingLine(page: Page, needle: string, region?: string): string {
-  const { lines } = scopedRawLines(page, region);
+  const lines = [
+    ...scopedRawLines(page, region).lines,
+    ...(region ? [] : regionTexts(page).flatMap((text) => text.split(/\r?\n/))),
+  ];
   const hit = lines.map(normalize).find((line) => line.includes(needle));
   return hit ?? needle;
 }

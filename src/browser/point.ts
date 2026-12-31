@@ -1,4 +1,7 @@
-/** Inspects the DOM element at viewport coordinates (x, y) to enforce read-only guards on visual box clicks. */
+/**
+ * Inspects the DOM element at viewport coordinates (x, y) to enforce read-only guards on visual box clicks. It is looked
+ * for inside open shadow roots and frames of the same origin; a frame of another origin is reported as the frame.
+ */
 
 export interface PointInfo {
   tag: string;
@@ -14,7 +17,20 @@ export async function inspectPoint(
   y: number,
 ): Promise<PointInfo | null> {
   const expr = `(() => {
-    const el = document.elementFromPoint(${Math.round(x)}, ${Math.round(y)});
+    let x = ${Math.round(x)}, y = ${Math.round(y)}, el = document.elementFromPoint(x, y);
+    while (el) {
+      let root = el.shadowRoot;
+      if (/^I?FRAME$/.test(el.tagName) && el.offsetWidth && el.offsetHeight) {
+        try { root = el.contentDocument; } catch (e) { root = null; }
+        const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+        const inX = (x - r.x) * el.offsetWidth / r.width - el.clientLeft - (parseFloat(s.paddingLeft) || 0);
+        const inY = (y - r.y) * el.offsetHeight / r.height - el.clientTop - (parseFloat(s.paddingTop) || 0);
+        if (root) [x, y] = [inX, inY];
+      }
+      const inner = root && root.elementFromPoint(x, y);
+      if (!inner || inner === el) break;
+      el = inner;
+    }
     if (!el) return null;
     const tag = (el.tagName || "").toLowerCase();
     const role = (el.getAttribute && el.getAttribute("role")) || "";

@@ -14,6 +14,8 @@ import {
   regionNotFound,
   scopedRawLines,
   scopeElementsByRegion,
+  textSeenWhole,
+  unshownLines,
 } from "../helpers.ts";
 import type { EvalContext, ExpectationHandler, Outcome } from "../types.ts";
 
@@ -24,6 +26,11 @@ function extractLineValues(
 ): { values: string[]; foundRegion: boolean } {
   const { lines, foundRegion } = scopedRawLines(ctx.page, region);
   if (region && !foundRegion) return { values: [], foundRegion: false };
+  const values = lineValues(lines, label);
+  return { values: values.length || region ? values : lineValues(unshownLines(ctx.page), label), foundRegion: true };
+}
+
+function lineValues(lines: string[], label: string): string[] {
   const target = normalize(label).toLowerCase();
   const matched: string[] = [];
   for (const rawLine of lines) {
@@ -43,7 +50,7 @@ function extractLineValues(
       if (rhs && parseNormalizedNumber(rhs) !== null) matched.push(rhs);
     }
   }
-  return { values: matched, foundRegion: true };
+  return matched;
 }
 
 export const numberHandler: ExpectationHandler = {
@@ -85,7 +92,7 @@ export const numberHandler: ExpectationHandler = {
     for (const v of lineRes.values) candidates.push({ raw: v, source: "text" });
 
     if (candidates.length === 0) {
-      return ctx.whole || item.region
+      return (ctx.whole || item.region) && textSeenWhole(ctx.page, item.region)
         ? {
             verdict: "INCONCLUSIVE",
             reason: "not_found",

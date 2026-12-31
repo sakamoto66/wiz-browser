@@ -28,27 +28,34 @@ export interface ScannedRow {
   name: string;
   text: string;
   price: number | null;
+  /** It shows a price that could not be read for certain, such as 1.299,00. */
+  priceUnread?: boolean;
   storageGb: number | null;
   buttonText: string | null;
   href?: string | null;
   pageUrl: string;
   scrollY: number;
   inFeatured: boolean;
+  /** The observed elements inside the row, read only for the row asked for by `nodesOf`. */
+  nodes?: number[];
 }
 
+/** The control that takes the chosen row, or none: a control outside the row may take another item. */
 export function findLowestAction(actions: Action[], best: ScannedRow): Action | undefined {
   const clicks = actions.filter((a) => a.kind === "click");
-  const isFeat = (a: Action) => /\(featured\)|^featured:/i.test(`${String(a.label ?? "")} ${String(a.context ?? "")}`);
-  const pool = best.inFeatured ? clicks : clicks.filter((a) => !isFeat(a));
-  const cands = pool.length ? pool : clicks;
-  const nameLower = best.name.toLowerCase();
   const btn = best.buttonText ?? "";
-  const ctxOf = (a: Action) => String(a.context ?? "").toLowerCase();
-  const lblOf = (a: Action) => String(a.label ?? "");
+  const named = clicks.filter((a) => btn && String(a.label ?? "").trim() === btn);
+  if (!best.nodes) return named.length === 1 ? named[0] : undefined;
+  const inRow = clicks.filter((a) => best.nodes?.includes(a.node));
+  const nameLower = best.name.toLowerCase();
   return (
-    cands.find((a) => ctxOf(a).includes(nameLower) && (!btn || lblOf(a).trim() === btn)) ??
-    cands.find((a) => lblOf(a).toLowerCase().includes(nameLower)) ??
-    (btn ? cands.find((a) => lblOf(a).trim() === btn) : undefined)
+    inRow.find((a) => named.includes(a)) ??
+    inRow.find((a) =>
+      String(a.label ?? "")
+        .toLowerCase()
+        .includes(nameLower),
+    ) ??
+    (inRow.length === 1 ? inRow[0] : undefined)
   );
 }
 
@@ -135,25 +142,41 @@ export const HAS_SCANNABLE_LIST_JS = `(() => {
 })()`;
 
 /** Builds the in-page row/card extraction script. `requireMetric: false` allows generic card/grid lists in `read_list`. */
-export function extractRowsScript(options: { requireMetric?: boolean } = {}): string {
+export function extractRowsScript(options: { requireMetric?: boolean; nodesOf?: string } = {}): string {
   const requireMetric = options.requireMetric ?? true;
   return `(() => {
   const REQUIRE_METRIC = ${JSON.stringify(requireMetric)};
+  const NODES_OF = ${JSON.stringify(options.nodesOf ?? null)};
   const CHROME = ${JSON.stringify(CHROME_SELECTOR)};
   const out = [], seen = new Set(), scrollY = Math.round(window.scrollY || 0), url = location.href;
-  const parsePrice = (text) => {
-    const pm = /[€$£¥]\\s*(\\d{1,3}(?:,\\d{3})*(?:\\.\\d+)?|\\d+(?:\\.\\d+)?)/.exec(text);
-    return pm ? Number(pm[1].replace(/,/g, '')) : null;
+  // The number as written, or null. A struck-out price is the old one, so it is left out.
+  const priceText = (el, text) => {
+    const OLD = 's, del, strike';
+    let shown = text;
+    if (el.querySelector(OLD)) {
+      const parts = [];
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) {
+        const parent = walker.currentNode.parentElement;
+        if (!parent.closest(OLD + ', script, style') && parent.getClientRects().length) parts.push(walker.currentNode.data);
+      }
+      shown = parts.join(' ');
+    }
+    const pm = /[€$£¥]\\s*(\\d[\\d.,]*)/.exec(shown);
+    return pm ? pm[1].replace(/[.,]+$/, '') : null;
   };
+  const parsePrice = (written) =>
+    written !== null && /^(?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d+)?$/.test(written) ? Number(written.replace(/,/g, '')) : null;
   const pickName = (el, text) => {
     const selectors = [
       'h1, h2, h3, h4, .product-item-link, a[title], [class*="title"], [class*="name"], strong',
-      'td, [role="cell"]',
+      'th, td, [role="cell"]',
       'a[href], span',
     ];
     for (const sel of selectors) {
       for (const node of el.querySelectorAll(sel)) {
         const cand = (node.innerText || node.getAttribute?.('title') || '').replace(/\\s+/g, ' ').trim();
+        if (node.tagName === 'TH' && /^#?\\d+$/.test(cand)) continue; // A row number.
         if (cand && cand.length >= 2 && !/^[€$£¥\\d.,\\s%]+$/.test(cand) && !/^rating:?$/i.test(cand)) return cand.slice(0, 140);
       }
     }
@@ -166,13 +189,16 @@ export function extractRowsScript(options: { requireMetric?: boolean } = {}): st
     if (!r || (r.width === 0 && r.height === 0)) return null;
     const text = (el.innerText || '').replace(/\\s+/g, ' ').trim();
     if (!text || text.length < 4 || text.length > 800 || el.querySelector('tr, [role="row"]')) return null;
-    const price = parsePrice(text);
+    const written = priceText(el, text);
+    const price = parsePrice(written);
+    const priceUnread = price === null && /[€$£¥]\\s*\\d/.test(text);
     const sm = /(\\d+(?:\\.\\d+)?)\\s*(GB|TB)\\b/i.exec(text);
-    if (REQUIRE_METRIC && price === null && !sm) return null;
+    const unmeasured = price === null && !priceUnread && !sm;
+    if (REQUIRE_METRIC && unmeasured) return null;
     // One cell across a table of columns, with nothing to open or buy, is a notice such as a loading row.
-    if (price === null && !sm && el.tagName === 'TR' && el.cells.length === 1 && !el.querySelector('a[href], button')
+    if (unmeasured && el.tagName === 'TR' && el.cells.length === 1 && !el.querySelector('a[href], button')
       && (el.cells[0].colSpan > 1 || [...(el.closest('table')?.rows ?? [])].some((row) => row.cells.length > 1))) return null;
-    if (!REQUIRE_METRIC && price === null && !sm) {
+    if (!REQUIRE_METRIC && unmeasured) {
       if (text.length < 12 || !el.querySelector('a[href], h1, h2, h3, h4, td, [role="cell"]')) return null;
     }
     const btn = el.querySelector('button, a');
@@ -181,8 +207,8 @@ export function extractRowsScript(options: { requireMetric?: boolean } = {}): st
     let name = pickName(el, text).replace(/^Featured:\\s*/i, '').trim();
     if (!name || /^(plan|name|storage|monthly price)$/i.test(name)) return null;
     const storageGb = sm ? Number(sm[1]) * (sm[2].toUpperCase() === 'TB' ? 1024 : 1) : null;
-    const key = price !== null || storageGb !== null
-      ? name.toLowerCase() + '|' + storageGb + '|' + price
+    const key = price !== null || priceUnread || storageGb !== null
+      ? name.toLowerCase() + '|' + storageGb + '|' + (priceUnread ? written : price)
       : name.toLowerCase() + '|' + text.slice(0, 80).toLowerCase();
     if (rowSeen.has(key)) return null;
     rowSeen.add(key);
@@ -194,10 +220,19 @@ export function extractRowsScript(options: { requireMetric?: boolean } = {}): st
         if ((u.protocol === 'http:' || u.protocol === 'https:') && u.origin === location.origin) href = u.href;
       } catch {}
     }
-    return { key, name, text, price, storageGb, buttonText, href, pageUrl: url, scrollY: Math.max(0, Math.round(scrollY + r.top - 120)), inFeatured };
+    const nodes = key === NODES_OF
+      ? { nodes: [...(window.__browserLab?.nodes ?? [])].filter(([, node]) => el.contains(node)).map(([id]) => id) }
+      : {};
+    return { key, name, text, price, ...(priceUnread ? { priceUnread } : {}), storageGb, buttonText, href, pageUrl: url, scrollY: Math.max(0, Math.round(scrollY + r.top - 120)), inFeatured, ...nodes };
+  };
+  // A row named by one <th> is an item. With two cells it is a name and its value, as in a specification table.
+  const isItemRow = (el) => {
+    const heads = el.querySelectorAll('th, [role="columnheader"]');
+    return !heads.length || (heads.length === 1 && heads[0].tagName === 'TH' && el.cells?.length > 2 && !el.closest('thead, tfoot')
+      && Boolean(el.querySelector('td')) && heads[0].innerText.trim() !== '');
   };
   for (const el of document.querySelectorAll('table tr, [role="row"]')) {
-    if (!el.querySelector('th, [role="columnheader"]')) { const p = parseRow(el, true); if (p) out.push(p); }
+    if (isItemRow(el)) { const p = parseRow(el, true); if (p) out.push(p); }
   }
   if (out.length < 2) {
     for (const el of document.querySelectorAll('article, li, .card, .item, [role="listitem"]')) {

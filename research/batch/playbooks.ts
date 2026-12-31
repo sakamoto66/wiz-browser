@@ -91,14 +91,15 @@ export function computePlaybooksHash(dir: string): string {
  */
 function filesForRun(ctx: PreparePlaybooksContext): { rel: string; full: string }[] {
   const folderOf = (file: { rel: string }) => file.rel.split("/")[0];
-  const files = collectTomlFiles(ctx.playbooks.arm === "dir" ? ctx.playbooks.dir : "");
+  const root = ctx.playbooks.arm === "dir" ? ctx.playbooks.dir : "";
+  const files = collectTomlFiles(root);
   if (ctx.job.kind === "webarena") {
     return files.filter((file) => folderOf(file) === "webarena" || SITES.some((site) => site.id === folderOf(file)));
   }
   const site = ctx.site?.id;
   if (!site) throw new Error(`${ctx.job.task} has no SITE, so its playbooks cannot be chosen`);
   const ofSite = files.filter((file) => folderOf(file) === site);
-  const titleOf = (file: { full: string }) => parsePlaybookFile(file.full, dirname(file.full), "user")?.title;
+  const titleOf = (file: { full: string }) => parsePlaybookFile(file.full, root, "user")?.title;
   const own = ofSite.find((file) => file.rel === `${site}/${ctx.job.task}.toml`);
   const ownTitle = own && titleOf(own);
   if (!ownTitle) return ofSite;

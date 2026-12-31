@@ -8,6 +8,7 @@ import {
   hasObservedRegion,
   normalize,
   notVisible,
+  omitsControls,
   PARAM_PLACEHOLDER_RE,
   PASSWORD_FIELD_RE,
   parseComparison,
@@ -90,6 +91,7 @@ export const fieldContainsHandler: ExpectationHandler = {
   kind: "field-contains",
   parse: (rest, raw) => {
     const { subject, expected } = parseKeyValue("field-contains", rest, raw);
+    if (!expected.trim()) throw new ExpectationError(`field-contains needs the text to look for, got ${quote(raw)}`);
     return { kind: "field-contains", subject, expected: expected.trim(), raw };
   },
   evaluate: (ctx, item) => {
@@ -156,7 +158,8 @@ export const existsHandler: ExpectationHandler = {
         evidence: `found disabled ${disabledHit.role ?? "control"} ${quote(disabledHit.label)}`,
       };
     }
-    if (ctx.whole) return { verdict: "FAIL", evidence: `no control matching ${quote(item.subject)}` };
+    if (ctx.whole && !omitsControls(ctx.page))
+      return { verdict: "FAIL", evidence: `no control matching ${quote(item.subject)}` };
     return notVisible(`control ${quote(item.subject)}`);
   },
 };
@@ -187,7 +190,7 @@ export const enabledHandler: ExpectationHandler = {
         );
     const total = eHits.length + dHits.length;
     if (total === 0) {
-      return ctx.whole
+      return ctx.whole && !omitsControls(ctx.page)
         ? { verdict: "INCONCLUSIVE", reason: "not_found", evidence: `no observed control ${quote(item.subject)}` }
         : notVisible(`control ${quote(item.subject)}`);
     }

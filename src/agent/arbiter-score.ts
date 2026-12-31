@@ -14,6 +14,7 @@ const AVATAR_REMOVE_RE = /^avatar\b[\s\S]*\b(?:close|remove|delete)\s*$/i;
 const ASC_GOAL_RE = /\b(ascending|lowest|cheapest|least expensive)\b|最安/i;
 const DESC_GOAL_RE = /\b(descending|highest|most expensive|most recent|newest|latest)\b|最高|最新/i;
 const SORT_DIR_LABEL_RE = /set (ascending|descending) direction/i;
+const SUBMIT_LABEL_RE = /^(submit|send|送信|送信する)$/i;
 const SUBMIT_CONFIRM_RE = /\b(invite|save|submit|confirm|create|update|add|apply|place order)\b/i;
 
 /** Lightweight state view so arbiter.ts compiles independently of AgentState implementation. */
@@ -103,7 +104,7 @@ function applyVetoes(start: number, one: Scored, ctx: ScoreContext): number {
   if (isUnrequestedMedia(raw, goal)) score -= 2.0;
 
   const dest = perception.destructive.get(candidate.key) ?? 0;
-  if (options.doNotSubmit && (dest >= 0.5 || (kind === "click" && /^(submit|send)$/i.test(label.trim())))) {
+  if (options.doNotSubmit && (dest >= 0.5 || (kind === "click" && SUBMIT_LABEL_RE.test(label.trim())))) {
     score -= 8.0;
   } else if (dest >= 0.6) {
     score -= 5.0;

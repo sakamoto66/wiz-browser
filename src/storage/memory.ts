@@ -54,7 +54,8 @@ export class SiteMemory {
 
   private file(host: string): string {
     const { dir, name } = memoryLocation(host, this.dir);
-    const parts = name.split("/").map((part) => part.replace(/[^a-z0-9.-]/g, "_"));
+    // A name of dots only would lead out of the folder.
+    const parts = name.split("/").map((part) => part.replace(/[^a-z0-9.-]|^\.+$/g, "_"));
     return join(dir, ...parts.slice(0, -1), `${parts.at(-1)}.json`);
   }
 

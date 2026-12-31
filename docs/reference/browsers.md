@@ -87,7 +87,7 @@ wiz-browser runs the command, and a child process of the MCP server holds the co
 | `command` | string | **yes** | | What to run |
 | `args` | string array | no | `[]` | Arguments |
 | `env` | object of strings | no | `{}` | Environment added for the command |
-| `url` | string | no | `http://127.0.0.1:{port}` | CDP address |
+| `url` | string | no | `http://127.0.0.1:{port}` | CDP address. One without `{port}` or `{id}` names a browser already running: every session connects to it and `command` is not run, except for a run with `profile` or `headed` |
 | `stop` | `{command, args}` | no | | Run when the session ends, such as removing a container. `command` is required. Cut off after 30 s; failures are ignored |
 | `profile` | `{args}` | no | | How it is given a saved profile's folder (`{profile}`). Without it, `profile` cannot be used |
 | `headed` | `{args}` | no | | Arguments that make it show a window. Without it, `headed` cannot be used. `[]` for a browser that always shows one |

@@ -55,7 +55,8 @@ export function hostAllowed(url: string, allow: string[]): boolean {
   // URL leaves the default port out.
   const requested = parsed.port || (parsed.protocol === "https:" ? "443" : "80");
   return allow.some((rule) => {
-    const [rawName = "", port] = rule.split(":");
+    // An IPv6 address has colons of its own, in brackets when a port follows.
+    const [, rawName = rule, port] = /^(\[[^\]]*\]|[^:]*)(?::(\d*))?$/.exec(rule) ?? [];
     const name = normalizeHostname(rawName);
     if (!name || (port && requested !== port)) return false;
     return hostname === name || hostname.endsWith(`.${name}`);

@@ -3,8 +3,9 @@
 import type { PlaybookSpec, SiteSpec } from "./format.ts";
 import { type PlaybookOutput, type PlaybookStep, parseSteps, type StopRule, stepToSummary } from "./steps.ts";
 
+/** A JSON string is a TOML string, but for half of a surrogate pair and the DEL character. */
 function tomlString(value: string): string {
-  return JSON.stringify(value);
+  return JSON.stringify(value.replace(/[\ud800-\udfff]/gu, "\ufffd")).replaceAll("\u007f", "\\u007f");
 }
 
 function pushTomlArray(lines: string[], key: string, values: string[], leadingBlank = false): void {

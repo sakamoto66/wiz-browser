@@ -5,8 +5,12 @@ import type { BrowserContext, CDPSession, Page as PlaywrightPage } from "playwri
 import { sleep } from "../core/format.ts";
 import { type Action, type Page, StalePage } from "../core/types.ts";
 import { home as sessionHome, tabPath, tabPathFor } from "../storage/session-paths.ts";
+import { Answers } from "./answers.ts";
 
 const MAX_TAB_TITLE = 60;
+/** How long a tab may take to give its id or its title. */
+const TAB_ANSWER_MS = 1000;
+const TAB_CLOSED = /has been closed|Target closed|Session closed/i;
 /** The longest an observation waits for a new tab that is not listed yet. Tests that only need such a tab shorten it. */
 const newTabLimit = { ms: 5000 };
 
@@ -22,10 +26,16 @@ export class TabManager {
   private readonly ids = new WeakMap<PlaywrightPage, string>();
   /** Unlisted tabs that are not waited for again. */
   private readonly givenUp = new Set<string>();
+  private readonly answers = new Answers<PlaywrightPage>();
   private readonly sessionId?: string;
 
   constructor(sessionId?: string) {
     this.sessionId = sessionId;
+  }
+
+  /** Undefined when the tab's page does not answer: a script of its own can keep it busy for good. */
+  private titleOf(page: PlaywrightPage): Promise<string | undefined> {
+    return this.answers.within(page, TAB_ANSWER_MS, () => page.title().catch(() => ""));
   }
 
   private tabFile(): string {
@@ -68,8 +78,9 @@ export class TabManager {
       // Read after the targets, so a tab listed in between counts as listed.
       const listed = new Set<string>();
       for (const page of this.openTabs(context)) {
-        const id = this.ids.get(page) ?? (await this.tabId(context, page));
-        if (id === null) continue;
+        const id =
+          this.ids.get(page) ?? (await this.answers.within(page, TAB_ANSWER_MS, () => this.tabId(context, page)));
+        if (!id) continue;
         this.ids.set(page, id);
         listed.add(id);
       }
@@ -111,7 +122,10 @@ export class TabManager {
     const file = this.tabFile();
     if (pages.length > 1 && existsSync(file)) {
       const wanted = readFileSync(file, "utf8").trim();
-      for (const page of pages) if ((await this.tabId(context, page)) === wanted) return page;
+      for (const page of pages) {
+        const id = await this.answers.within(page, TAB_ANSWER_MS, () => this.tabId(context, page));
+        if (id === wanted) return page;
+      }
     }
     return pages[0];
   }
@@ -134,11 +148,13 @@ export class TabManager {
     const open = this.openTabs(context);
     if (open.length < 2) return;
     const current = open.indexOf(currentPage);
-    const titles = await Promise.all(open.map((page) => page.title().catch(() => "")));
+    const titles = await Promise.all(open.map((page) => this.titleOf(page)));
     state.tabs = { count: open.length, current: current + 1 };
     open.forEach((_, i) => {
       if (i === current) return;
-      const title = tabTitle(titles[i]);
+      const read = titles[i];
+      if (read === undefined) return; // Switching to it would leave the run on a page that cannot be read.
+      const title = tabTitle(read);
       const control = { id: `tab_${i + 1}`, kind: "tab", label: `Switch to tab ${i + 1}: ${title}`, tab: i + 1, title };
       state.actions.splice(state.actions.length - 1, 0, control); // Before "wait", which stays last.
     });
@@ -161,8 +177,9 @@ export class TabManager {
     }
     const target = open[action.tab - 1];
     if (!target || target === currentPage) throw new StalePage("Tab is gone", ["tab_gone"]);
-    const title = tabTitle(await target.title().catch(() => ""));
-    if (title !== action.title) throw new StalePage("Tab changed since this decision", ["tab_title"]);
+    const title = await this.titleOf(target);
+    if (title === undefined) throw new StalePage("Tab does not answer", ["tab_silent"]);
+    if (tabTitle(title) !== action.title) throw new StalePage("Tab changed since this decision", ["tab_title"]);
     let next: CDPSession;
     try {
       next = await context.newCDPSession(target);
@@ -200,6 +217,28 @@ export class TabManager {
     return { page: nextPage, cdp: nextCdp };
   }
 
+  /**
+   * Reads the run's tab. A popup done with its work can close while it is read: that is a StalePage while another tab
+   * is open, and the next try moves there first. Only the reading starts over, never what was pressed.
+   */
+  async readOpenTab<T>(
+    run: { context: BrowserContext; page: PlaywrightPage },
+    leave: () => Promise<void>,
+    read: () => Promise<T>,
+  ): Promise<T> {
+    const gone = () => run.page.isClosed() && this.openTabs(run.context).length > 0;
+    if (gone()) await leave();
+    try {
+      return await read();
+    } catch (error) {
+      if (!(error instanceof Error) || !TAB_CLOSED.test(error.message)) throw error;
+      // The close is announced a little after the tab's calls fail.
+      for (let i = 0; i < 10 && !run.page.isClosed(); i++) await sleep(25);
+      if (gone()) throw new StalePage("Tab closed while it was read", ["tab_gone"]);
+      throw error;
+    }
+  }
+
   /** Lists open tabs with 1-based index and marks the active tab. */
   async listTabs(
     context: BrowserContext,
@@ -209,7 +248,7 @@ export class TabManager {
     const out: { index: number; active: boolean; url: string; title: string }[] = [];
     for (let i = 0; i < pages.length; i++) {
       const p = pages[i];
-      out.push({ index: i + 1, active: p === currentPage, url: p.url(), title: await p.title().catch(() => "") });
+      out.push({ index: i + 1, active: p === currentPage, url: p.url(), title: (await this.titleOf(p)) ?? "" });
     }
     return out;
   }

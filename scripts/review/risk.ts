@@ -72,7 +72,7 @@ const HIGH_RISK_PREFIXES = [
   // The review rules and the reviewer itself: a change here must not approve itself.
   ".github/review/",
   "scripts/review/",
-  ".husky/",
+  ".githooks/",
   "tests/golden/",
 ];
 

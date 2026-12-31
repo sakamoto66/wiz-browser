@@ -6,7 +6,7 @@ import * as agent from "../agent/index.ts";
 import { resolveViewport } from "../browser/index.ts";
 import { parseViewport } from "../browser/viewport.ts";
 import { CliExit, deps, type Hooks } from "../commands/context.ts";
-import type { Mask } from "../core/mask.ts";
+import { type Mask, maskStopRules } from "../core/mask.ts";
 import { pageEvent, Recorder, safeUrl } from "../core/metrics.ts";
 import type { Plan } from "../core/types.ts";
 import * as authStore from "../storage/auth.ts";
@@ -118,7 +118,7 @@ async function recordRunStart(
       task: state.task,
       playbook: state.playbook,
       mode,
-      ...(plan.stop_if?.length ? { stop_if: plan.stop_if } : {}),
+      ...(plan.stop_if?.length ? { stop_if: maskStopRules(plan.stop_if, mask) } : {}),
     });
     const page = state.page as NonNullable<session.State["page"]>;
     recorder.event("page", pageEvent(page, 1));

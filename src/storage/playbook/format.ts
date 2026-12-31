@@ -21,6 +21,7 @@ import {
   type StopRule,
   stepParamTexts,
   stepToSummary,
+  stringList,
 } from "./steps.ts";
 
 export type {
@@ -33,7 +34,10 @@ export type {
   StopRuleInput,
 } from "./steps.ts";
 export { parseFallback, parseSteps, parseStopIf, parseWaitMs, stepToSummary } from "./steps.ts";
-export { validatePlaybookRules } from "./validate.ts";
+
+import { assertIdMatchesPath, parseMode, parseViewportText } from "./validate.ts";
+
+export { parseMode, validatePlaybookRules } from "./validate.ts";
 
 type PlaybookStatus = "draft" | "approved";
 export type PlaybookMode = "normal" | "read_only";
@@ -216,22 +220,18 @@ export function assertScopeAllowsLocations(scope: PlaybookScope, urls: string[],
 
 /** Returns unique `{param}` keys referenced in a playbook's title, start_url, steps. */
 export function requiredParams(
-  pb: Pick<Playbook, "title" | "start_url" | "steps"> & { step_specs?: PlaybookStep[] },
+  pb: Pick<Playbook, "title" | "start_url" | "steps"> & { step_specs?: PlaybookStep[]; stop_if?: StopRule[] },
 ): string[] {
   const keys = new Set<string>();
   const stepTexts = pb.step_specs?.length ? pb.step_specs.flatMap(stepParamTexts) : pb.steps;
-  for (const text of [pb.start_url, pb.title, ...stepTexts]) {
+  const stopTexts = (pb.stop_if ?? []).flatMap((rule) => [...rule.when, rule.reason]);
+  for (const text of [pb.start_url, pb.title, ...stepTexts, ...stopTexts]) {
     if (!text) continue;
     for (const match of text.matchAll(PARAM_PLACEHOLDER)) {
       if (match[1]) keys.add(match[1]);
     }
   }
   return [...keys];
-}
-
-function stringArray(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-  return value.map((v) => String(v).trim()).filter(Boolean);
 }
 
 function stringMap(value: unknown): Record<string, string> {
@@ -280,15 +280,17 @@ export function parsePlaybookFile(
     const inferredId = relative(root, filePath)
       .replace(/\\/g, "/")
       .replace(/\.toml$/, "");
-    const id = typeof parsed.id === "string" && parsed.id.trim() ? parsed.id.trim() : inferredId;
+    assertIdMatchesPath("id", parsed.id, inferredId);
+    const id = inferredId;
     const status: PlaybookStatus = parsed.status === "approved" ? "approved" : "draft";
-    const mode: PlaybookMode = parsed.mode === "read_only" ? "read_only" : "normal";
+    const mode: PlaybookMode = parseMode(parsed.mode);
+    const viewport = parseViewportText(parsed.viewport);
     const start_url = typeof parsed.start_url === "string" ? parsed.start_url.trim() : "";
-    const explicitDomains = stringArray(parsed.domains);
+    const explicitDomains = stringList(parsed.domains);
     const domains = explicitDomains.length ? explicitDomains : inferHostsFromUrls([start_url]);
-    const allowed_domains = stringArray(parsed.allowed_domains);
-    const focus = stringArray(parsed.focus);
-    const skip = stringArray(parsed.skip);
+    const allowed_domains = stringList(parsed.allowed_domains);
+    const focus = stringList(parsed.focus);
+    const skip = stringList(parsed.skip);
     if (parsed.checks !== undefined) return null;
     const step_specs = parseSteps(parsed.steps);
     const stop_if = parseStopIf(parsed.stop_if);
@@ -306,7 +308,7 @@ export function parsePlaybookFile(
       allowed_domains,
       start_url,
       mode,
-      facts: stringArray(parsed.facts),
+      facts: stringList(parsed.facts),
       params: stringMap(parsed.params),
       steps: step_specs.map(stepToSummary),
       step_specs,
@@ -315,7 +317,7 @@ export function parsePlaybookFile(
       ...(wait_ms !== undefined ? { wait_ms } : {}),
       ...(no_checkpoint_reason ? { no_checkpoint_reason } : {}),
       ...(output ? { output } : {}),
-      ...(typeof parsed.viewport === "string" && parsed.viewport.trim() ? { viewport: parsed.viewport.trim() } : {}),
+      ...(viewport ? { viewport } : {}),
       ...(focus.length ? { focus } : {}),
       ...(skip.length ? { skip } : {}),
       scope,
@@ -337,17 +339,19 @@ export function parseSiteFile(
   try {
     const raw = readFileSync(filePath, "utf8");
     const parsed = parseToml(raw) as Record<string, unknown>;
-    const site = typeof parsed.site === "string" && parsed.site.trim() ? parsed.site.trim() : siteName;
+    assertIdMatchesPath("site", parsed.site, siteName);
+    const site = siteName;
+    const viewport = parseViewportText(parsed.viewport);
     const status: PlaybookStatus = parsed.status === "approved" ? "approved" : "draft";
     const base_url = typeof parsed.base_url === "string" ? parsed.base_url.trim() : "";
     const pages = parsePages(parsed.pages);
-    const explicitDomains = stringArray(parsed.domains);
+    const explicitDomains = stringList(parsed.domains);
     const domains = explicitDomains.length
       ? explicitDomains
       : inferHostsFromUrls([base_url, ...pages.map((p) => p.url)]);
-    const allowed_domains = stringArray(parsed.allowed_domains);
-    const focus = stringArray(parsed.focus);
-    const skip = stringArray(parsed.skip);
+    const allowed_domains = stringList(parsed.allowed_domains);
+    const focus = stringList(parsed.focus);
+    const skip = stringList(parsed.skip);
     const login = parseLogin(parsed.login);
     return {
       site,
@@ -357,12 +361,12 @@ export function parseSiteFile(
       base_url,
       domains,
       allowed_domains,
-      ...(typeof parsed.viewport === "string" && parsed.viewport.trim() ? { viewport: parsed.viewport.trim() } : {}),
+      ...(viewport ? { viewport } : {}),
       ...(focus.length ? { focus } : {}),
       ...(skip.length ? { skip } : {}),
       ...(login ? { login } : {}),
       pages,
-      facts: stringArray(parsed.facts),
+      facts: stringList(parsed.facts),
       scope,
       path: filePath,
       baseDir,

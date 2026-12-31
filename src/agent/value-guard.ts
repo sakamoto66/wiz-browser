@@ -85,10 +85,17 @@ export function findUnfilledFormField(
   if (!emptyFields.length) return null;
 
   // 1. Unused plan value whose label matches an empty field in this form/region.
-  const enteredValues = new Set(actions.filter((a) => a.kind === "fill").map((a) => String(a.value ?? "").trim()));
+  const enteredValues = new Set(
+    actions
+      .filter((a) => a.kind === "fill" || a.kind === "select")
+      .map((a) => String((a.kind === "select" ? a.current_value : a.value) ?? "").trim()),
+  );
   for (const v of values) {
     const val = v.value.trim();
     if (!val || enteredValues.has(val)) continue;
+    // The page may show the value in its own format ("08/01/2026"): a filled field of that very name has it.
+    const own = shownUnder(page, labelKey(v.label));
+    if (own.source === "field" && own.values.length > 0 && own.values.every((shown) => shown.trim())) continue;
     const match = emptyFields.find((f) => valueLabelMatchesField(v.label, f));
     if (match) {
       return {

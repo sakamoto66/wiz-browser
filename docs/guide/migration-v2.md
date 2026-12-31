@@ -18,16 +18,16 @@ Playbooks, site profiles, saved Chrome profiles, saved logins and site memory un
 
 | 1.0 | 2.0 |
 | --- | --- |
-| `wiz-browser do`, `read`, `act`, `verify`, `inspect`, `playbook`, `session` | The MCP tools of the same names (`browser_do` and so on). The CLI has `mcp` and `doctor` |
-| `playbook run --input rows.csv` | Gone. Have the agent run the playbook once per row |
+| `wiz-browser do`, `read`, `act`, `verify`, `inspect`, `playbook`, `session` | The MCP tools `browser_do`, `browser_verify`, `browser_playbook` and `browser_session`. `browser_read`, `browser_act` and `browser_inspect` are gone: `browser_do` reads and acts, and `browser_session(action: "diagnostics")` shows console and network logs. The CLI has `mcp` and `doctor` |
+| `playbook run --input rows.csv` | `browser_playbook(action: "run_batch", id, items)`, one item per row |
 | `doctor --engine NAME` | `doctor --browser NAME` |
 
 ## `browser_do` and the other tools
 
 | 1.0 | 2.0 |
 | --- | --- |
-| `items`, `item_edits` | `checklist`, `checklist_edits` (the old names fail with the new names) |
-| `mode: "explore"`, `browser_inspect(what: "findings")` | Gone. `allow_domains`, `console` and `network` remain |
+| `items`, `item_edits` | Gone, and so are `checklist` and `checklist_edits` of early 2.x. Use `goal`, `values` and `checkpoints` |
+| `mode: "explore"`, `browser_inspect(what: "findings")` | Gone. `allow_domains` remains |
 | `browser_playbook(action: "migrate")` | Gone. 0.x `services/` folders are no longer detected; migrate them with a 1.0 version first |
 | Browser by `WIZ_BROWSER_ENGINE` only | Also `browser_do(browser: NAME)` |
 

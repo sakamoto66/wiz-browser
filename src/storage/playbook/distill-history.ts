@@ -1,5 +1,6 @@
 /** Distills an executed session history into a secret-redacted draft Playbook spec. */
 
+import { maskStopRules } from "../../core/mask.ts";
 import type { Checkpoint, HistoryEntry, StopRule } from "../../core/types.ts";
 import { type PlaybookMode, type PlaybookSpec, validatePlaybookId } from "./format.ts";
 import { inferStructuredSteps, type PlaybookStep, stepToSummary } from "./steps.ts";
@@ -7,7 +8,7 @@ import { inferStructuredSteps, type PlaybookStep, stepToSummary } from "./steps.
 const NOOP_CHECK_KINDS = new Set(["click", "click_box", "hover", "press"]);
 const SKIP_KINDS = new Set(["missing", "stale", "wait", "answer"]);
 
-export function slugParamKey(label: string): string {
+function slugParamKey(label: string): string {
   return label
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "_")
@@ -16,10 +17,44 @@ export function slugParamKey(label: string): string {
 }
 
 export function cleanLabel(raw: unknown): string {
-  return String(raw ?? "")
+  const label = String(raw ?? "")
     .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 60);
+    .trim();
+  return [...label].slice(0, 60).join("");
+}
+
+/** Gives each field label its own param key: two labels may shorten to the same one. A field without a label gets a new key each time. */
+export function paramKeys(): { fill: (label: string) => string; value: (label: string) => string } {
+  const byLabel = new Map<string, string>();
+  const used = new Set<string>();
+  const unclaimed = new Map<string, string>();
+  let unnamed = 1;
+  const add = (label: string): string => {
+    const base = slugParamKey(label) || `value_${unnamed++}`;
+    let key = base;
+    for (let n = 2; used.has(key); n += 1) key = `${base}_${n}`;
+    used.add(key);
+    if (label) byLabel.set(label, key);
+    return key;
+  };
+  return {
+    fill: (label) => {
+      const known = byLabel.get(label);
+      if (known) return known;
+      const key = add(label);
+      const slug = slugParamKey(label);
+      if (slug && !unclaimed.has(slug)) unclaimed.set(slug, key);
+      return key;
+    },
+    // The host may name a field a little differently from the page ("Name" for "Name *"): same slug, same param.
+    value: (label) => {
+      const slug = slugParamKey(label);
+      const key = byLabel.get(label) ?? unclaimed.get(slug) ?? add(label);
+      byLabel.set(label, key);
+      if (unclaimed.get(slug) === key) unclaimed.delete(slug);
+      return key;
+    },
+  };
 }
 
 export function stripUrlSecrets(rawUrl: string): { cleanUrl: string; domains: string[] } {
@@ -86,24 +121,23 @@ function checkpointSteps(checkpoints: Checkpoint[]): PlaybookStep[] {
 }
 
 /**
- * A masked title and masked checkpoint conditions name their value as `{label}`. Renames each to the key the fill
- * steps use and declares it as a param. Returns the title.
+ * A masked title and masked conditions name their value as `{label}`. Renames each to the key the fill steps use and
+ * declares it as a param. Returns the title and the stop rules.
  */
 function declareMaskedParams(
   title: string,
   specs: PlaybookStep[],
+  stopIf: StopRule[],
   params: Record<string, string>,
-  valueLabels: string[],
-): string {
-  // A label with no ASCII letters or digits has no slug, and `fillParams` cannot substitute the label itself.
-  const keys = new Map(valueLabels.map((label, n) => [label, slugParamKey(label) || `checked_${n + 1}`]));
+  keys: Map<string, string>,
+): { title: string; stop_if: StopRule[] } {
   const rename = (text: string): string => {
-    let out = text;
-    for (const [label, key] of keys) {
-      if (!out.includes(`{${label}}`)) continue;
-      out = out.replaceAll(`{${label}}`, `{${key}}`);
+    const out = text.replace(/\{([^{}]+)\}/g, (whole, label: string) => {
+      const key = keys.get(label);
+      if (!key) return whole;
       params[key] ??= `Value for ${label}`;
-    }
+      return `{${key}}`;
+    });
     for (const [, key] of out.matchAll(/\{([A-Za-z_][A-Za-z0-9_-]*)\}/g)) params[key] ??= `Value for ${key}`;
     return out;
   };
@@ -113,7 +147,7 @@ function declareMaskedParams(
     if (spec.reason) spec.reason = rename(spec.reason);
     spec.what = rename(spec.what);
   }
-  return rename(title);
+  return { title: rename(title), stop_if: maskStopRules(stopIf, rename) };
 }
 
 /** Distills a session's executed history into a safe, secret-redacted draft playbook. */
@@ -135,7 +169,7 @@ export function distillFromHistory(options: {
   const params: Record<string, string> = {};
   const steps: string[] = [];
   const stepSpecs: PlaybookStep[] = [];
-  let paramCounter = 1;
+  const keyOf = paramKeys();
   let lastFillLabel: string | null = null;
   let pressed: string | null = null;
   // The page the steps so far lead to when it was opened by URL. A restart opens the start page, which needs no step.
@@ -170,7 +204,7 @@ export function distillFromHistory(options: {
 
     if (kind === "fill" || kind === "fill_box") {
       if (lastFillLabel !== null && lastFillLabel === label && label) continue;
-      const paramKey = slugParamKey(label) || `value_${paramCounter++}`;
+      const paramKey = keyOf.fill(label);
       params[paramKey] = `Value for ${label || paramKey}`;
       const line = `Fill "${label || paramKey}" with {${paramKey}}`;
       steps.push(line);
@@ -214,10 +248,10 @@ export function distillFromHistory(options: {
     steps.push(step.what);
     stepSpecs.push(step);
   }
-  for (const label of options.valueLabels ?? []) {
-    const key = slugParamKey(label);
-    if (key && !(key in params)) params[key] = `Value for ${label}`;
+  const valueKeys = new Map((options.valueLabels ?? []).map((label) => [label, keyOf.value(label)]));
+  for (const [label, key] of valueKeys) {
+    if (slugParamKey(label)) params[key] ??= `Value for ${label}`;
   }
-  const title = declareMaskedParams(options.title ?? "", stepSpecs, params, options.valueLabels ?? []);
-  return buildDraftSpec(id, { ...options, title }, { params, steps, step_specs: stepSpecs });
+  const masked = declareMaskedParams(options.title ?? "", stepSpecs, options.stop_if ?? [], params, valueKeys);
+  return buildDraftSpec(id, { ...options, ...masked }, { params, steps, step_specs: stepSpecs });
 }

@@ -181,7 +181,7 @@ export async function runAuxAutoDrilldown(
   run.throwIfAborted();
 
   const applied = resolved?.found
-    ? await applyResolved(run, state, options, ddPlan.after, resolved, res, summary)
+    ? await applyResolved(run, state, options, ddPlan.after, resolved, res, tsvText, summary)
     : null;
   if (applied) return applied;
 
@@ -211,11 +211,13 @@ async function applyResolved(
   after: DrilldownPlan["after"],
   resolved: Record<string, unknown>,
   res: DrilldownResult,
+  tsvText: string,
   summary: string,
 ): Promise<DrilldownOutcome | null> {
   const { browser, plan } = run;
   if (after === "answer" && typeof resolved.answer === "string" && resolved.answer.trim()) {
-    const extracted = `[drilldown: ${summary}; truncated=${res.truncated}]\n\n${resolved.answer.trim()}`;
+    const truncated = res.truncated || Boolean(res.next_control) || tsvText.length > MAX_TSV_CHARS;
+    const extracted = `[drilldown: ${summary}; truncated=${truncated}]\n\n${resolved.answer.trim()}`;
     run.pushNote("recovery", "AUX_DRILLDOWN_ANSWER", summary);
     return finishOrReobserve(run, state, options, summary, { drilldown: res, extracted });
   }

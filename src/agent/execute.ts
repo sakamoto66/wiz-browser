@@ -8,7 +8,7 @@ import { validateUploadPath } from "../service/upload-path.ts";
 import { classifyActionRisk } from "./action-risk.ts";
 import type { Attempt } from "./attempt.ts";
 import { blurVerifyAfterFill } from "./blur-verify.ts";
-import { addedOffscreenText, computeLastActionDiff } from "./facts/diff.ts";
+import { actionSig, addedOffscreenText, computeLastActionDiff } from "./facts/diff.ts";
 import { actionsIn, samePage } from "./guards.ts";
 import { type Actor, type AgentOptions, type AgentResult, STALE } from "./outcomes.ts";
 import { refusal } from "./readonly.ts";
@@ -209,6 +209,51 @@ export function noteRefused(
   });
 }
 
+/** A dismissed alert is often the only trace of why a press did nothing. */
+function noteDialogs(run: Attempt, step: number): void {
+  for (const dialog of run.browser.takeDialogs?.() ?? []) {
+    run.pushNote("dialog", "DIALOG", dialog, false);
+    run.recorder.event("dialog", { attempt: run.number, step, message: dialog });
+  }
+}
+
+/** Remembers what the last executed action did (mutation, silent request, diff). Returns whether it moved the page. */
+function noteActed(run: Attempt, state: AgentState, act: Action, sig: string, before: Page, after: Page): boolean {
+  const ran = run.history[run.history.length - 1];
+  const kind = String(act.kind ?? "");
+  const pageUrl = String(before.url ?? "");
+  const rawDiff = computeLastActionDiff(before, after);
+  const ranMutated =
+    Boolean(ran?.sent_request) ||
+    ["fill", "fill_box", "select", "upload"].includes(kind) ||
+    (Boolean(ran?.page_changed) && classifyActionRisk(act) === 2);
+  if (ranMutated) state.mutationsExecuted += 1;
+  // A press Vision made is remembered as a press of the control it landed on, as in `AgentState.noteStepDiff`.
+  const pressSig = sig.replace(/^click_box:/, "click:");
+  const clickKey = `${pageUrl}|${pressSig}`;
+  // Background POSTs (e.g. GraphQL) without visible DOM change must never be clicked a second time on the same URL.
+  const silentMutationClick =
+    (kind === "click" || kind === "click_box") && Boolean(ran?.page_changed) && !rawDiff.pageChanged;
+  if (silentMutationClick) state.noteSilentMutationClick(pageUrl, pressSig);
+  const repeatSilentClick = silentMutationClick && (state.clickedOnce.get(clickKey) ?? 0) >= 1;
+  if (repeatSilentClick && ran) ran.page_changed = false;
+  const added = ran?.page_changed && MUTATING_ACTION_KINDS.has(kind) ? addedOffscreenText(before, after) : null;
+  if (added) run.pushNote("recovery", "OFFSCREEN_UPDATE", added);
+  const scrollDelta = typeof act.delta === "number" ? act.delta : undefined;
+  const postDiff =
+    ran?.page_changed && !rawDiff.pageChanged
+      ? { ...rawDiff, pageChanged: true, domChanged: false, scrollDelta }
+      : { ...rawDiff, domChanged: rawDiff.pageChanged && !added, scrollDelta };
+  state.noteStepDiff(pageUrl, sig, kind, postDiff);
+  return postDiff.pageChanged || postDiff.newlyAppearedSigs.length > 0;
+}
+
+/** The same memory for an action the Vision fallback ran on `run.page`'s predecessor. */
+export function noteVisionActed(run: Attempt, state: AgentState, act: Action, before: Page): void {
+  noteDialogs(run, run.history.length);
+  noteActed(run, state, act, actionSig(act), before, run.page);
+}
+
 export async function runStepExecution(
   run: Attempt,
   state: AgentState,
@@ -251,11 +296,7 @@ export async function runStepExecution(
   run.throwIfAborted();
   state.cycles.pressed(sig, choice.action);
   const [ran, act, pageUrl] = [run.history[run.history.length - 1], choice.action, String(before.url ?? "")];
-  // A dismissed alert is often the only trace of why a press did nothing.
-  for (const dialog of run.browser.takeDialogs?.() ?? []) {
-    run.pushNote("dialog", "DIALOG", dialog, false);
-    run.recorder.event("dialog", { attempt: run.number, step, message: dialog });
-  }
+  noteDialogs(run, step);
   if (act.kind === "fill" && choice.text !== null && choice.text !== undefined) {
     const blur = await blurVerifyAfterFill(run.browser, act, choice.text, step);
     run.throwIfAborted();
@@ -271,30 +312,6 @@ export async function runStepExecution(
     }
     state.noteFill(act, choice.text, pageUrl);
   } else if (act.kind === "click") state.noteClick(act, pageUrl);
-  const rawDiff = computeLastActionDiff(before, nextPage);
-  const ranMutated =
-    Boolean(ran?.sent_request) ||
-    act.kind === "fill" ||
-    act.kind === "select" ||
-    act.kind === "upload" ||
-    (Boolean(ran?.page_changed) && classifyActionRisk(act) === 2);
-  if (ranMutated) state.mutationsExecuted += 1;
-  const clickKey = `${pageUrl}|${sig}`;
-  // Background POSTs (e.g. GraphQL) without visible DOM change must never be clicked a second time on the same URL.
-  const silentMutationClick = act.kind === "click" && Boolean(ran?.page_changed) && !rawDiff.pageChanged;
-  if (silentMutationClick) state.noteSilentMutationClick(pageUrl, sig);
-  const repeatSilentClick = silentMutationClick && (state.clickedOnce.get(clickKey) ?? 0) >= 1;
-  if (repeatSilentClick && ran) ran.page_changed = false;
-  const added =
-    ran?.page_changed && MUTATING_ACTION_KINDS.has(String(act.kind ?? ""))
-      ? addedOffscreenText(before, nextPage)
-      : null;
-  if (added) run.pushNote("recovery", "OFFSCREEN_UPDATE", added);
-  const scrollDelta = typeof act.delta === "number" ? act.delta : undefined;
-  const postDiff =
-    ran?.page_changed && !rawDiff.pageChanged
-      ? { ...rawDiff, pageChanged: true, domChanged: false, scrollDelta }
-      : { ...rawDiff, domChanged: rawDiff.pageChanged && !added, scrollDelta };
-  state.noteStepDiff(pageUrl, sig, String(act.kind ?? ""), postDiff);
-  return { page: nextPage, before, progressed: postDiff.pageChanged || postDiff.newlyAppearedSigs.length > 0 };
+  const progressed = noteActed(run, state, act, sig, before, nextPage);
+  return { page: nextPage, before, progressed };
 }

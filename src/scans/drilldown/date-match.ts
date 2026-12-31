@@ -34,38 +34,32 @@ function validDate(year: number, month: number, day: number): ParsedDate | null 
   return { year, month, day };
 }
 
-/** Extracts an explicit single calendar date from a drilldown criterion, if present. */
+/** Words that make a date the end of a range rather than the day asked for. */
+const RANGE_RE =
+  /\b(?:before|after|since|until|till|between|through|thru|earlier|later|older|newer)\b|以降|以後|以前|より|から|まで|[<>]/i;
+
+/** The one calendar date a drilldown criterion names, in any number of formats. Null for none, several or a range. */
 function parseCriterionDate(criterion: string): ParsedDate | null {
-  const iso = /\b(\d{4})[-/](\d{1,2})[-/](\d{1,2})\b/.exec(criterion);
-  if (iso) {
-    const parsed = validDate(Number(iso[1]), Number(iso[2]), Number(iso[3]));
-    if (parsed) return parsed;
+  if (RANGE_RE.test(criterion)) return null;
+  const found: (ParsedDate | null)[] = [];
+  for (const m of criterion.matchAll(/\b(\d{4})[-/](\d{1,2})[-/](\d{1,2})\b/g)) {
+    found.push(validDate(Number(m[1]), Number(m[2]), Number(m[3])));
   }
-  const mdyWords = /\b([A-Za-z]+)\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b/i.exec(criterion);
-  if (mdyWords) {
-    const month = monthFromName(mdyWords[1]);
-    if (month) {
-      const parsed = validDate(Number(mdyWords[3]), month, Number(mdyWords[2]));
-      if (parsed) return parsed;
-    }
+  for (const m of criterion.matchAll(/\b([A-Za-z]+)\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b/g)) {
+    const month = monthFromName(m[1]);
+    if (month) found.push(validDate(Number(m[3]), month, Number(m[2])));
   }
-  const dmyWords = /\b(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]+)\.?,?\s+(\d{4})\b/i.exec(criterion);
-  if (dmyWords) {
-    const month = monthFromName(dmyWords[2]);
-    if (month) {
-      const parsed = validDate(Number(dmyWords[3]), month, Number(dmyWords[1]));
-      if (parsed) return parsed;
-    }
+  for (const m of criterion.matchAll(/\b(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]+)\.?,?\s+(\d{4})\b/g)) {
+    const month = monthFromName(m[2]);
+    if (month) found.push(validDate(Number(m[3]), month, Number(m[1])));
   }
-  const slash = /\b(\d{1,2})[/-](\d{1,2})[/-](\d{2}|\d{4})\b/.exec(criterion);
-  if (slash) {
-    const year = slash[3].length === 2 ? 2000 + Number(slash[3]) : Number(slash[3]);
-    const a = Number(slash[1]);
-    const b = Number(slash[2]);
-    const parsed = a > 12 ? validDate(year, b, a) : validDate(year, a, b);
-    if (parsed) return parsed;
+  for (const m of criterion.matchAll(/\b(\d{1,2})[/-](\d{1,2})[/-](\d{4}|\d{2})\b/g)) {
+    const year = m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3]);
+    const [a, b] = [Number(m[1]), Number(m[2])];
+    found.push(a > 12 ? validDate(year, b, a) : validDate(year, a, b));
   }
-  return null;
+  const dates = new Map(found.filter((d) => d !== null).map((d) => [`${d.year}-${d.month}-${d.day}`, d]));
+  return dates.size === 1 ? [...dates.values()][0] : null;
 }
 
 /** True when `rowText` contains the exact calendar date `d` in any standard numeric or named-month format. */
@@ -90,7 +84,7 @@ function rowMatchesDate(rowText: string, d: ParsedDate): boolean {
   return patterns.some((re) => re.test(rowText));
 }
 
-/** Returns rows matching an explicit calendar date in `criterion` (empty if `criterion` has no single date). */
+/** Returns rows matching an explicit calendar date in `criterion` (empty if `criterion` has no single date, or a range). */
 export function fallbackDateMatchedRows<T extends { row: string }>(criterion: string, rows: T[]): T[] {
   const date = parseCriterionDate(criterion);
   if (!date) return [];

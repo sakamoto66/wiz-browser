@@ -1,7 +1,7 @@
 /** Where playbooks and site profiles live, and reading them. */
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { parse as parseToml } from "smol-toml";
 import { home, projectRoot, projectWriteRoot } from "../../core/workspace.ts";
 import {
@@ -14,7 +14,7 @@ import {
   validatePlaybookId,
   validateSiteId,
 } from "./format.ts";
-import { parseFallback, parseWaitMs } from "./validate.ts";
+import { assertIdMatchesPath, parseFallback, parseMode, parseViewportText, parseWaitMs } from "./validate.ts";
 
 export interface PlaybooksRoot {
   dir: string;
@@ -71,10 +71,17 @@ export function listPlaybooks(cwd = process.cwd()): Playbook[] {
   return [...byId.values()].sort((a, b) => a.id.localeCompare(b.id));
 }
 
-/** Why a file cannot be used, or null. The first line only: what follows quotes the file. */
-function tomlError(file: string): string | null {
+/**
+ * Why the text of a file cannot be used, or null. The first line only: what follows quotes the file. `id` is what the
+ * path says: a playbook's id, or a site's.
+ */
+export function tomlError(text: string, key: "id" | "site", id: string): string | null {
   try {
-    const parsed = parseToml(readFileSync(file, "utf8")) as Record<string, unknown>;
+    const parsed = parseToml(text) as Record<string, unknown>;
+    assertIdMatchesPath(key, parsed[key], id);
+    parseViewportText(parsed.viewport);
+    if (key === "site") return null;
+    parseMode(parsed.mode);
     if (parsed.checks !== undefined) return '`checks` was removed: use an `action = "checkpoint"` step';
     parseSteps(parsed.steps);
     if (parsed.fallback !== undefined) parseFallback(parsed.fallback);
@@ -96,7 +103,10 @@ export function brokenPlaybooks(cwd = process.cwd()): string[] {
       .map((entry) => join(dir, entry.name, "_site.toml"))
       .filter((file) => existsSync(file));
     return [...collectTomlFiles(dir), ...sites].flatMap((file) => {
-      const reason = tomlError(file);
+      const path = relative(dir, file).replace(/\\/g, "/");
+      const isSite = path.endsWith("/_site.toml");
+      const id = path.replace(isSite ? /\/_site\.toml$/ : /\.toml$/, "");
+      const reason = tomlError(readFileSync(file, "utf8"), isSite ? "site" : "id", id);
       return reason ? [`${file} (${reason})`] : [];
     });
   });

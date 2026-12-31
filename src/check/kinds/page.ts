@@ -7,9 +7,11 @@
 import { quote } from "../../core/format.ts";
 import type { ExpectationHandler } from "../types.ts";
 
-function pathOf(url: string): string {
+/** The path, with the query and the fragment when the expected address gives them. */
+function pathOf(url: string, expected: string): string {
   try {
-    return new URL(url).pathname;
+    const { pathname, search, hash } = new URL(url);
+    return pathname + (expected.includes("?") ? search : "") + (expected.includes("#") ? hash : "");
   } catch {
     return url;
   }
@@ -19,7 +21,7 @@ export const urlHandler: ExpectationHandler = {
   kind: "url",
   parse: (rest, raw) => ({ kind: "url", subject: rest.trim(), expected: null, raw }),
   evaluate: ({ page }, item) => {
-    const target = item.subject.startsWith("/") ? pathOf(String(page.url)) : String(page.url);
+    const target = item.subject.startsWith("/") ? pathOf(String(page.url), item.subject) : String(page.url);
     const same = target === item.subject;
     return {
       verdict: same ? "PASS" : "FAIL",

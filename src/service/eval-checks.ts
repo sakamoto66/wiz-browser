@@ -52,11 +52,15 @@ export interface UnifiedEvalResult {
 
 function markerKey(page: Page): string {
   try {
-    return `${String(page.url ?? "")}|${JSON.stringify(page.marker ?? page.doc_text_sig ?? "")}`;
+    // The marker covers the viewport only; the signature also changes with text beyond it.
+    return `${String(page.url ?? "")}|${JSON.stringify([page.marker ?? "", page.doc_text_sig ?? ""])}`;
   } catch {
     return String(page.url ?? "");
   }
 }
+
+/** The full-text layers read in a run, by page marker, so that a later look at the same page has them too. */
+const fullReads = new WeakMap<Set<string>, Map<string, unknown>>();
 
 function combineVerdicts(items: CheckItemRecord[]): CheckVerdict {
   if (items.some((i) => i.verdict === "FAIL")) return "FAIL";
@@ -254,6 +258,8 @@ export async function evaluateUnifiedChecks(
   const now = opts.now ?? (() => Date.now());
   const doSleep = opts.sleep ?? sleepAbortable;
   const autoReadMarkers = opts.autoReadMarkers ?? new Set<string>();
+  const reads = fullReads.get(autoReadMarkers) ?? new Map<string, unknown>();
+  fullReads.set(autoReadMarkers, reads);
   const { dom, visual, aux, auxVisual, parseErrors } = partitionChecks(rawChecks);
   const waitMs = Math.max(0, Math.min(10_000, opts.waitMs ?? 0));
   const deadline = waitMs > 0 ? now() + waitMs : 0;
@@ -266,10 +272,14 @@ export async function evaluateUnifiedChecks(
     if (!domItems.some((i) => i.verdict === "INCONCLUSIVE" && i.reason === "not_visible")) return;
     if (check.seenWhole(page)) return;
     const key = markerKey(page);
-    if (autoReadMarkers.has(key)) return;
+    if (autoReadMarkers.has(key)) {
+      if (reads.has(key)) domItems = evaluateDomList({ ...page, read: reads.get(key) }, dom, driver, opts);
+      return;
+    }
     autoReadMarkers.add(key);
     if (opts.signal?.aborted) return;
     page = await observeWithFullText(driver);
+    if (page.read && markerKey(page) === key) reads.set(key, page.read);
     domItems = evaluateDomList(page, dom, driver, opts);
   };
 

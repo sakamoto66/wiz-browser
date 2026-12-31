@@ -25,6 +25,10 @@ const blockAcpx = () => {
   throw new Error("Tests never start acpx. Give batch() a fake deps.acpx");
 };
 
+const blockCloud = () => {
+  throw new Error("Tests never start claude --cloud or cloudflared. Give batch() fake deps");
+};
+
 // A git hook in a linked worktree sets these, and git then takes any temporary folder for a repository.
 for (const name of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"]) delete process.env[name];
 
@@ -33,6 +37,8 @@ deps.policy = blockJev;
 defaults.acpx = blockAcpx;
 defaults.acpxVersion = blockAcpx;
 defaults.warm = blockAcpx;
+defaults.launchCloud = blockCloud;
+defaults.openCollector = blockCloud;
 
 const original = { ...deps };
 

@@ -185,9 +185,13 @@ export function createMcpServer(options?: {
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         if (message.includes("browser process died")) ownedSessions.clear();
+        // The host does not know the id made for it, and cannot close a session it cannot name.
+        const opened = name === "browser_do" && !hasText(rawArgs?.session) ? String(args.session) : null;
+        const left = opened && (await import("../storage/session.ts")).load(opened) ? opened : null;
+        if (left) ownedSessions.add(left);
         return {
           isError: true,
-          content: [{ type: "text", text: JSON.stringify({ error: message }) }],
+          content: [{ type: "text", text: JSON.stringify({ error: message, ...(left ? { session: left } : {}) }) }],
         };
       }
     })();

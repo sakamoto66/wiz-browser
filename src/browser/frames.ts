@@ -6,13 +6,17 @@
 
 import type { Frame, Page as PlaywrightPage } from "playwright-core";
 import { type Action, type Page, StalePage } from "../core/types.ts";
+import { Answers } from "./answers.ts";
 import { COMPAT, MIN_FRAME_SIDE } from "./scripts/index.ts";
 import { readState, type ViewChoice } from "./snapshot.ts";
 
 const FRAME_BASE = 1_000_000;
 const MAX_FRAMES = 8;
 const FRAME_TEXT_LIMIT = 1500;
-const FRAME_NO_TIMEOUT_MS = 1000;
+/** How long a frame may take to say its number. Its page has already been given time to load by then. */
+const FRAME_ANSWER_MS = 3000;
+/** How long one evaluation, or the whole reading of a frame, may take. */
+const FRAME_WORK_MS = 10_000;
 const READ_FRAME_NO = "window.__browserLab?.frameNo ?? null";
 
 export function frameOf(node: unknown): number {
@@ -23,16 +27,8 @@ const seedFrame = (no: number) =>
   `(() => { const c = (window.__browserLab ||= {ids: new WeakMap(), nodes: new Map(), next: 1}); ` +
   `c.frameNo = ${no}; if (c.next < ${no * FRAME_BASE}) c.next = ${no * FRAME_BASE}; })()`;
 
-/** The number the frame's document holds; null when it has none or does not answer. */
-async function documentNo(frame: Frame): Promise<number | null> {
-  let timer: NodeJS.Timeout | undefined;
-  const timeout = new Promise<null>((resolve) => {
-    timer = setTimeout(resolve, FRAME_NO_TIMEOUT_MS, null);
-  });
-  const no = await Promise.race([frame.evaluate(READ_FRAME_NO).catch(() => null), timeout]);
-  clearTimeout(timer);
-  return Number.isInteger(no) && (no as number) > 0 ? (no as number) : null;
-}
+/** A point of a frame's viewport in the main page's viewport, or why it cannot be clicked there. */
+export type FramePoint = { x: number; y: number } | { reason: "hidden" | "outside" | "covered"; cover?: string };
 
 const childFrames = (page: PlaywrightPage) => {
   const main = page.mainFrame();
@@ -42,6 +38,14 @@ const childFrames = (page: PlaywrightPage) => {
 export class FrameRegistry {
   private readonly frameNos = new Map<Frame, number>();
   private readonly framesByNo = new Map<number, Frame>();
+  private readonly answers = new Answers<Frame>();
+
+  /** The number the frame's document holds; null when it has none, undefined when it does not answer. */
+  private async documentNo(frame: Frame): Promise<number | null | undefined> {
+    const no = await this.answers.within(frame, FRAME_ANSWER_MS, () => frame.evaluate(READ_FRAME_NO).catch(() => null));
+    if (no === undefined) return undefined;
+    return Number.isInteger(no) && (no as number) > 0 ? (no as number) : null;
+  }
 
   private remember(frame: Frame, no: number): number {
     this.frameNos.set(frame, no);
@@ -53,7 +57,7 @@ export class FrameRegistry {
    * The frame's number: the one its document holds, else the one this process gave the frame, else the smallest
    * that no frame's document holds and this process has not given out.
    */
-  private frameNo(frame: Frame, held: Map<Frame, number | null>): number {
+  private frameNo(frame: Frame, held: Map<Frame, number | null | undefined>): number {
     const taken = new Set(held.values());
     const own = held.get(frame) ?? this.frameNos.get(frame);
     if (own !== undefined && (held.get(frame) === own || !taken.has(own))) return this.remember(frame, own);
@@ -68,7 +72,7 @@ export class FrameRegistry {
     const known = this.framesByNo.get(no);
     if (known && !known.isDetached() && known.page() === page) return known;
     const frames = childFrames(page);
-    const held = await Promise.all(frames.map(documentNo));
+    const held = await Promise.all(frames.map((frame) => this.documentNo(frame)));
     const matches = frames.filter((_, i) => held[i] === no);
     // Two documents with one number cannot be told apart: neither is used.
     const [match] = matches;
@@ -95,11 +99,14 @@ export class FrameRegistry {
     if (no === 0) return evalMain(expression);
     const frame = await this.find(page, no);
     if (!frame) return null;
+    let value: unknown;
     try {
-      return (await frame.evaluate(expression)) ?? null;
+      value = await this.answers.within(frame, FRAME_WORK_MS, async () => (await frame.evaluate(expression)) ?? null);
     } catch {
       throw new StalePage("Document changed during evaluation");
     }
+    if (value === undefined) throw new StalePage("Frame does not answer", ["frame_silent"]);
+    return value;
   }
 
   /** Where a frame's own viewport starts, in the main page's viewport; null when it has no size. */
@@ -157,13 +164,55 @@ export class FrameRegistry {
     }
   }
 
+  /**
+   * Where a point of the frame's viewport is in the main page, checked at each level: the frame must be what is there,
+   * not something of its parent page lying over it or a part its parent clips.
+   */
+  async toPage(frame: Frame, point: { x: number; y: number }): Promise<FramePoint> {
+    let at = point;
+    for (let current: Frame | null = frame; current?.parentFrame(); current = current.parentFrame()) {
+      const element = await current.frameElement().catch(() => null);
+      if (!element) {
+        // An engine that cannot name the frame's element: only the place is known.
+        const offset = await this.offset(current);
+        if (!offset) return { reason: "hidden" };
+        at = { x: at.x + offset.x, y: at.y + offset.y };
+        continue;
+      }
+      let found: FramePoint;
+      try {
+        found = await element.evaluate((node, inner): FramePoint => {
+          const e = node as HTMLElement;
+          const r = e.getBoundingClientRect();
+          if (!r.width || !r.height || !e.offsetWidth || !e.offsetHeight) return { reason: "hidden" };
+          const style = getComputedStyle(e);
+          // A transform or zoom changes the drawn size, and the frame's content is drawn inside its border and padding.
+          const x = r.x + ((e.clientLeft + Number.parseFloat(style.paddingLeft) + inner.x) * r.width) / e.offsetWidth;
+          const y = r.y + ((e.clientTop + Number.parseFloat(style.paddingTop) + inner.y) * r.height) / e.offsetHeight;
+          const top = (e.getRootNode() as Document | ShadowRoot).elementFromPoint(x, y);
+          if (top === e) return { x, y };
+          if (!top) return { reason: "outside" };
+          const lab = (window as { __browserLab?: { cover?(x: number, y: number): string } }).__browserLab;
+          return { reason: "covered", cover: lab?.cover?.(x, y) ?? `a ${top.tagName.toLowerCase()}` };
+        }, at);
+      } catch {
+        return { reason: "hidden" };
+      } finally {
+        await element.dispose().catch(() => {});
+      }
+      if ("reason" in found) return found;
+      at = found;
+    }
+    return at;
+  }
+
   /** Reads one frame: seeds it, observes it, and says whether it sits directly in the main frame. */
   private async readFrame(
     frame: Frame,
     main: Frame,
     view: ViewChoice | null,
     compat: boolean,
-    held: Map<Frame, number | null>,
+    held: Map<Frame, number | null | undefined>,
   ): Promise<{ no: number; inner: Page; direct: boolean } | { skip: string }> {
     try {
       if (!(await this.offset(frame))) return { skip: "no_size" };
@@ -183,7 +232,7 @@ export class FrameRegistry {
     const main = page.mainFrame();
     const frames = childFrames(page);
     // Every number already in use is read first, so a frame earlier in the page does not take a later one's.
-    const held = new Map(await Promise.all(frames.map(async (f) => [f, await documentNo(f)] as const)));
+    const held = new Map(await Promise.all(frames.map(async (f) => [f, await this.documentNo(f)] as const)));
     const added: Action[] = [];
     const keys: Record<string, unknown> = {};
     const markers: Record<string, unknown> = {};
@@ -197,7 +246,13 @@ export class FrameRegistry {
         skip("over_limit");
         continue;
       }
-      const read = await this.readFrame(frame, main, view, compat, held);
+      const read = await this.answers.within(frame, FRAME_WORK_MS, () =>
+        this.readFrame(frame, main, view, compat, held),
+      );
+      if (!read) {
+        skip("no_answer");
+        continue;
+      }
       if ("skip" in read) {
         skip(read.skip);
         continue;

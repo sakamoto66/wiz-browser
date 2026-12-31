@@ -323,7 +323,7 @@ export class Browser {
 
   async observe(): Promise<Page> {
     await this.ensureOpenTab();
-    return observeWithRetry(async () => {
+    const read = async () => {
       await settlePage(this.page, this.pending, (expr, opts) => this.evaluate(expr, opts));
       if (!this.tracksWindows && (await this.tabs.awaitNewTabs(this.context))) {
         await settlePage(this.page, this.pending, (expr, opts) => this.evaluate(expr, opts));
@@ -337,7 +337,8 @@ export class Browser {
         await this.tabs.offerTabs(this.context, this.page, state);
       }
       return state;
-    });
+    };
+    return observeWithRetry(() => this.tabs.readOpenTab(this, () => this.ensureOpenTab(), read));
   }
 
   async fresh(page: Page, action: Action | null = null): Promise<boolean> {

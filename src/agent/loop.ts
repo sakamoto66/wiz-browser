@@ -40,16 +40,16 @@ export async function runAgent(
     if (performance.now() - started >= MAX_WALL_MS) return run.finish(ATTEMPT_BUDGET, "wall-clock budget exceeded");
     ctx.step += 1;
 
-    const stop = stopReason(run.history, run.page, run.number, budget, run.decisions);
-    if (stop) {
-      if (stop[0] !== STUCK) return run.finish(stop[0], stop[1]);
-      const rec = await recoverStuck(ctx, stop[1]);
-      if (rec !== "next") return rec;
-      continue;
-    }
-
     ctx.attempted = null;
     try {
+      const stop = stopReason(run.history, run.page, run.number, budget, run.decisions);
+      if (stop) {
+        if (stop[0] !== STUCK) return run.finish(stop[0], stop[1]);
+        // Recovery may press a control through Vision, so its errors end the run like those of a step.
+        const rec = await recoverStuck(ctx, stop[1]);
+        if (rec !== "next") return rec;
+        continue;
+      }
       const signal = await runStep(ctx, deadEnd);
       if (signal && signal !== "next") return signal;
     } catch (error) {

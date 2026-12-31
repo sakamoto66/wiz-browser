@@ -79,8 +79,9 @@ export function runSummaries(key: string, root = runsDir()): RunSummary[] {
   }
   const matches = (event: Event) => {
     if (event.playbook === key) return true;
-    const host = parsed(event.url)?.hostname ?? "";
-    return host === key || host.endsWith(`.${key}`);
+    const url = parsed(event.url);
+    const host = url?.hostname ?? "";
+    return host === key || url?.host === key || host.endsWith(`.${key}`);
   };
   const found: RunSummary[] = [];
   // A run folder is named by its start time, so the names sort by age.

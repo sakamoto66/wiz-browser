@@ -85,11 +85,13 @@ export const IS_FOCUSED = `(node => {
 export const SELECT_OPTION = `(action => {
   const e=window.__browserLab.nodes.get(action.node);
   if (e.tagName!=='SELECT') return false;
-  const opt=[...e.options].find(o=>o.value===action.value &&
+  const same=[...e.options].filter(o=>o.value===action.value &&
       !o.disabled && !o.closest('optgroup[disabled]'));
+  // Options can share a value: the label says which one was offered.
+  const opt=same.find(o=>String(action.label).endsWith('→ '+(action.deselect ? 'deselect ' : '')+o.label)) ?? same[0];
   if (!opt) return false;
   if (e.multiple) opt.selected=!action.deselect;
-  else e.value=action.value;
+  else { e.value=action.value; if (!opt.selected) opt.selected=true; }
   e.dispatchEvent(new Event('input',{bubbles:true}));
   e.dispatchEvent(new Event('change',{bubbles:true}));
   return true;

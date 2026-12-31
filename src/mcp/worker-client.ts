@@ -22,10 +22,11 @@ interface Waiting {
 }
 
 /** A dead process could not stop its browsers: the saved state of each session says what to stop. */
-async function cleanUp(sessions: Set<string>): Promise<void> {
-  if (sessions.size === 0) return;
+async function cleanUp(sessions: Set<string>, pid: number | undefined): Promise<void> {
   const session = await import("../storage/session.ts");
-  for (const sid of sessions) {
+  // run_batch names its sessions in the process, so the server only knows them by its pid.
+  const batch = session.active().flatMap(([sid]) => (sid.startsWith(`batch-${pid}-`) ? [sid] : []));
+  for (const sid of new Set([...sessions, ...batch])) {
     const state = session.load(sid);
     if (!state) continue;
     await session.stopChrome(state).catch(() => {});
@@ -42,10 +43,10 @@ export function sessionWorker(spec: WorkerSpec) {
   const pending = new Map<number, Waiting>();
   const sessions = new Set<string>();
 
-  function lost(how: string): void {
+  function lost(how: string, pid: number | undefined): void {
     const waiting = [...pending.values()];
     pending.clear();
-    cleaning = cleanUp(sessions)
+    cleaning = cleanUp(sessions, pid)
       .catch(() => {})
       .then(() => {
         const message = `The session's browser process died (${how}). The session is closed; start a new one`;
@@ -67,7 +68,7 @@ export function sessionWorker(spec: WorkerSpec) {
       if (child !== started) return;
       child = null;
       // An exit of its own after being told to end has closed its sessions.
-      if (!closing || pending.size > 0) lost(how);
+      if (!closing || pending.size > 0) lost(how, started.pid);
     };
     started.on("exit", (code, signal) => ended(signal ?? `exit ${code}`));
     started.on("error", (error) => ended(error.message));

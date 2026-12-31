@@ -1,6 +1,6 @@
 /** Value masking for run logs and distilled Playbooks: replaces typed values with `{label}`. */
 
-import type { Checkpoint, Value } from "./types.ts";
+import type { Checkpoint, StopRule, Value } from "./types.ts";
 
 /** Shorter values would rewrite ordinary text ("2" in "2 guests"). */
 const MIN_MASKED_CHARS = 2;
@@ -41,6 +41,14 @@ export function masked(value: unknown, mask: Mask): unknown {
   if (Array.isArray(value)) return value.map((entry) => masked(entry, mask));
   if (value === null || typeof value !== "object") return value;
   return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, masked(entry, mask)]));
+}
+
+export function maskStopRules(rules: StopRule[], mask: Mask): StopRule[] {
+  return rules.map((rule) => ({
+    ...rule,
+    when: rule.when.map(mask),
+    ...(rule.reason ? { reason: mask(rule.reason) } : {}),
+  }));
 }
 
 export function maskCheckpoints(checkpoints: Checkpoint[], mask: Mask): Checkpoint[] {

@@ -68,6 +68,7 @@ async function detailTables(browser: Driver, options: TableOptions): Promise<Det
   const built = extract.build("table", raw, { ...options, expectCount: null });
   return {
     result: built.result,
+    ...(built.reason === "stale" ? { stale: true as const } : {}),
     records: built.records.map((record) => record.values),
     ...(built.missingColumns.length ? { missing_columns: built.missingColumns } : {}),
     ...(built.notes.length ? { notes: built.notes } : {}),

@@ -28,10 +28,9 @@ function classifyRegression(
 ): CheckItemResult["regression"] {
   if (!previous) return now === "FAIL" ? "NEW FAIL" : now;
   if (!sameDigest) return "CHANGED";
-  if (now === "FAIL" && previous === "PASS") return "NEW FAIL";
-  if (now === "FAIL" && previous === "FAIL") return "STILL FAILING";
+  if (now === "FAIL") return previous === "FAIL" ? "STILL FAILING" : "NEW FAIL";
   if (now === "PASS" && previous === "FAIL") return "RECOVERED";
-  return now === "FAIL" ? "STILL FAILING" : now;
+  return now;
 }
 
 /** Builds a stable regression record key (step-scoped when `step_id` or `step_index` is present). */
@@ -60,7 +59,8 @@ export function applyRegression(pb: Playbook, items: CheckItemResult[]): VerifyR
     if (isDeterministic) {
       item.regression = classifyRegression(item.verdict, prevVerdict, sameDigest);
       if (item.regression === "NEW FAIL") hasDeterministicRegression = true;
-      nextResults[key] = item.verdict;
+      // A check that could not be judged says nothing: the next FAIL is compared with the last known verdict.
+      if (item.verdict !== "INCONCLUSIVE" || !nextResults[key]) nextResults[key] = item.verdict;
     } else if (item.verdict === "PASS" || item.verdict === "INCONCLUSIVE") {
       item.regression = item.verdict;
     }

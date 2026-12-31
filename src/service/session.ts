@@ -6,6 +6,7 @@ import * as agent from "../agent/index.ts";
 import { recordedEntries } from "../browser/har.ts";
 import { Browser } from "../browser/index.ts";
 import { CliExit, type Hooks } from "../commands/context.ts";
+import { masker } from "../core/mask.ts";
 import { Recorder, safeUrl } from "../core/metrics.ts";
 import { memoryEnabled, memoryUseEnabled, SiteMemory } from "../storage/memory.ts";
 import * as session from "../storage/session.ts";
@@ -128,7 +129,7 @@ async function performClose(
       try {
         recorder.event("run_end", {
           status,
-          reason,
+          reason: masker(state.plan?.values ?? [])(reason),
           attempts: state.plan?.attempt ?? 1,
           actions: actionsCount,
           decisions: state.decisions ?? 0,

@@ -12,6 +12,7 @@ import { decideStage1Outcome } from "./outcome.ts";
 import { classifyPrRisk, type FileDiff, maxRisk, type RiskResult } from "./risk.ts";
 import {
   canStartStage1,
+  collectDismissedFingerprints,
   createInitialState,
   deduplicateFindings,
   LABEL_APPROVED,
@@ -36,6 +37,7 @@ interface GhPrView {
 interface GhComment {
   id: number;
   body: string;
+  author_association?: string;
 }
 
 /** Left out of what the model reads. */
@@ -93,17 +95,6 @@ function collectFiles(range: string): FileDiff[] {
     files.push({ path: filePath, status, additions: c.additions, deletions: c.deletions, patch });
   }
   return files;
-}
-
-function collectDismissedFingerprints(comments: GhComment[]): string[] {
-  const dismissed = new Set<string>();
-  for (const comment of comments) {
-    if (comment.body.includes(REVIEW_COMMENT_MARKER)) continue;
-    for (const match of comment.body.matchAll(/\[wontfix\]\s+([a-zA-Z0-9_.:/-]+)/gi)) {
-      dismissed.add(match[1]);
-    }
-  }
-  return [...dismissed];
 }
 
 function editLabels(prNumber: number, existing: string[], add: string[], remove: string[]): void {

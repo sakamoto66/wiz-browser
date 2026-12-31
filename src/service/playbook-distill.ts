@@ -4,7 +4,7 @@
  */
 
 import { CliExit } from "../commands/context.ts";
-import { maskCheckpoints, masker } from "../core/mask.ts";
+import { maskCheckpoints, masker, maskStopRules } from "../core/mask.ts";
 import { inferHostsFromUrls } from "../storage/playbook/format.ts";
 import {
   type DistillSummary,
@@ -106,7 +106,7 @@ function saveFromSession(
       valueLabels: (state.plan?.values ?? []).map((v: { label: string }) => v.label),
       facts: f.facts ?? state.plan?.service?.facts ?? [],
       checkpoints: maskCheckpoints(passedCheckpoints(state.plan?.checkpoints ?? [], state.check_items ?? []), mask),
-      stop_if: f.stopIf !== undefined ? parseStopIf(f.stopIf) : sessionStopIf,
+      stop_if: f.stopIf !== undefined ? parseStopIf(f.stopIf) : maskStopRules(sessionStopIf, mask),
       mode: f.mode ?? (state.read_only ? "read_only" : "normal"),
     });
     return saveDraft(spec, f, scope);

@@ -82,17 +82,17 @@ browser_do(
 | `blocked` | 先に進む操作が画面にない（解消できないダイアログなど） | 別の `url` や `restart` でやり直す。または `blocked` で閉じる |
 | `read_only` | `read_only` が操作を拒否した | 報告する。またはユーザーの承認を得て `allow_controls` に入れる |
 | `uncertain` | 変更が起きたかどうか分からない（`MutationUncertain`） | **繰り返さない。** 画面を確かめ、`abandoned` で閉じて報告する。`restart: true` なしでは続けられない。`restart: true` は、変更が起きていないか、繰り返しても安全なときだけ使う |
-| `budget` | この試行で30操作、60回の判断、または180秒に達した | `restart: true`、または `budget` で閉じる |
+| `budget` | この試行で30操作か60回の判断、またはこの呼び出しで180秒に達した | `restart: true`、または `budget` で閉じる |
 | `jev_failed` | Jev から使える答えがなかった。何も実行していない | 呼び直す |
 | `error` | 対応するステータスがない結果 | `needs.why` を読んで閉じる |
 
-`checkpoints` なしの `done` はモデル／Arbiter の申告であり、証拠ではありません。最後のチェックポイントがない Playbook の実行は、`unconfirmed` に完了は未確認と示します。呼び出しの失敗（引数の誤り、ブラウザの切断など）は、ステータスではなく MCP のエラーになります。
+`checkpoints` なしの `done` はモデル／Arbiter の申告であり、証拠ではありません。最後のチェックポイントがない Playbook の実行は、`unconfirmed` に完了は未確認と示します。呼び出しの失敗（引数の誤り、ブラウザの切断など）は、ステータスではなく MCP のエラーになります。その呼び出しで開いた新しいセッションが残っているときは、エラーに `session` が入るので、閉じるか、続きに使ってください。
 
 返答にはほかに、`actions`（この呼び出しで行った操作）、ページの `text`（オプトイン補助 LLM が走査・抽出・視覚回答を生成した場合は `extracted`）と `elements`（`done` のときは省略）、`delta`（このセッションの前回の呼び出しからの変化。変わらない本文は省く）、`drilldown`（自動一覧→詳細巡回時の TSV ファイルパスと先頭プレビュー）、`visual`（視覚 Yes/No 質問への Jev Vision 回答）、`page_extract`（長文省略時・表あり完了時の全文/Markdown 表ファイルとプレビュー）、`matched_playbook` / `matched_site`、停止後は `site_knowledge`（今の URL に合う承認済みの事実）が入ります。
 
 ### 止まる条件
 
-30操作／60判断／180秒の上限に達したときのほか、次の場合に（該当時は Vision フォールバックを試みた上で）`stuck` で止まります。
+上限（試行ごとに30操作か60判断、呼び出しごとに180秒）に達したときのほか、次の場合に（該当時は Vision フォールバックを試みた上で）`stuck` で止まります。
 
 - 直近の回復／回答以降、3回続けて操作しても画面が変わらない。スクロールや同一操作が6手にわたり反復している。または、2操作の交互往復（トグル開閉など）が4手（2往復）続いた
 - 同じ `<select>` を低確信（`< 0.4`）で3回連続選び直した。または、フォーム進捗のない低確信操作（`< 0.5`）が5回連続した
@@ -130,7 +130,7 @@ browser_do(
 | --- | --- |
 | `text:文字` | その文字がページにある（`in:<region>\|` 対応） |
 | `no-text:文字` | `not:text:文字` の互換別名（`in:<region>\|` 対応） |
-| `url:URL`・`url-contains:部分` | アドレス（またはパス）の一致／部分一致 |
+| `url:URL`・`url-contains:部分` | アドレス（またはパス。`URL` に `?` があればクエリも比べる）の一致／部分一致 |
 | `title:タイトル`・`title-contains:部分` | タイトルの一致／部分一致 |
 | `field:ラベル=値`・`field:ラベル<op>N` | 入力欄の完全一致、または数値比較 `<op>`（`=` `!=` `>=` `<=` `>` `<`）。password 欄は `INCONCLUSIVE` |
 | `field-contains:ラベル=部分` | 入力欄値の部分一致 |
@@ -149,12 +149,12 @@ browser_do(
 | `visual:主張` | 画面の JPEG を見た Jev Vision の真偽判定（本文読取や一覧抽出には使用不可） |
 | `aux:主張`・`aux-visual:主張` | オプトイン補助 LLM / Vision LLM の意味判定（未有効時は `INCONCLUSIVE (aux_disabled)`、`deterministic: false`） |
 
-ページの一部を見ていないなど、判定できなかった検査は `FAIL` ではなく `INCONCLUSIVE` です。`not_visible` 発生時は同一ページ状態につき1回だけ読み取り専用の全文観測（`read: ["text"]`）を自動実行してから確定します。
+ページの一部を見ていないなど、判定できなかった検査は `FAIL` ではなく `INCONCLUSIVE` です。`not_visible` 発生時は同一ページ状態につき1回だけ読み取り専用の全文観測（`read: ["text"]`）を自動実行してから確定します。12,000字を超える領域で見つからない文字と、1回の観測に入り切らない数の操作要素があるページで見つからない操作要素も `INCONCLUSIVE` です。
 
 ### 結果
 
 - `expect` の場合: `ACCEPT`、`REJECT`（`FAIL` が1つ以上）、`NOT CONFIRMED`。
-- `playbook` の場合: `NO REGRESSION`、`REGRESSION`、`NOT CONFIRMED`。検査ごとに前回と比べ、`PASS`、`NEW FAIL`、`STILL FAILING`、`RECOVERED`、`INCONCLUSIVE`、間に Playbook を編集していれば `CHANGED` になります。非決定論チェック（`aux:`・`aux-visual:`）は `REGRESSION` を発火させず、途中停止時は未到達の過去履歴を上書きしません。
+- `playbook` の場合: `NO REGRESSION`、`REGRESSION`、`NOT CONFIRMED`。検査ごとに前回と比べ、`PASS`、`NEW FAIL`、`STILL FAILING`、`RECOVERED`、`INCONCLUSIVE`、間に Playbook を編集していれば `CHANGED` になります。非決定論チェック（`aux:`・`aux-visual:`）は `REGRESSION` を発火させず、途中停止時は未到達の過去履歴を上書きしません。`INCONCLUSIVE` は、直前の `PASS`・`FAIL` の記録を上書きしません。
 
 ## `browser_playbook`
 
@@ -197,7 +197,7 @@ browser_do(
 
 Layer 3 は、ページとゴールが条件に合う場合に 0-Jev で自動的に決定論走査を行います。
 
-- **一覧全体走査（`auto-scan`）**: 最安の項目を選ぶゴール（ほかの条件がないもの）か、条件に合う項目をすべて集めて回答を送るゴールかは、Jev が goal を読んで判断します（そういう一覧のあるページで、1 回の実行につき 1 回）。goal の言い回しには依存しません。ただし送信を禁じる goal では走査せず、空の回答は送りません。対象は静的テーブル・ARIA テーブル・カード・仮想スクロールリスト・無限スクロール・`Show more` / `Load more`・`Next page` ページネーション（最大 15 ページ）を走査します。すべてのスクロールとクリックは `observe` → `readOnly` 確認 → `fresh` → `act` を通ります。
+- **一覧全体走査（`auto-scan`）**: 最安の項目を選ぶゴール（ほかの条件がないもの）か、条件に合う項目をすべて集めて回答を送るゴールかは、Jev が goal を読んで判断します（そういう一覧のあるページで、1 回の実行につき 1 回）。goal の言い回しには依存しません。ただし送信を禁じる goal では走査せず、空の回答は送りません。押すのは選んだ行の中だけです。その行が走査を終えたページにないときや、確実に読めない価格（`1.299,00` など）があるときは、何も押さず、送りません。対象は静的テーブル・ARIA テーブル・カード・仮想スクロールリスト・無限スクロール・`Show more` / `Load more`・`Next page` ページネーション（最大 15 ページ）を走査します。すべてのスクロールとクリックは `observe` → `readOnly` 確認 → `fresh` → `act` を通ります。
 - **ページ送り付きセクション走査（`paginated-section`）**: ページ送り付きのカスタマーレビューや注文履歴テーブル（複数ページ走査後に 1 ページ目へ戻る）を `observe` → `readOnly` 確認 → `fresh` → `act` で走査します。汎用の `read_list` より優先して走るため、複数ページのレビューや注文が 1 ページ目で打ち切られません。
 - **自動一覧→詳細巡回（`auto-drilldown`）**: 詳細ページの参照が必要なリンク一覧（検索欄付きルートトップページは除外、最安/最新系でソート未適用時はソート後に先送り）に対し、同一オリジン（または `allow_domains`）の最大 20 件を読み取り専用 `GET` で巡回し、本人専用の一時フォルダへ TSV を書き出して `drilldown`（`file`・`columns`・`lines`・`preview`）を返します。`aux.json`・`WIZ_BROWSER_AUX`・`aux` で補助 LLM を有効にした場合は、`fields` や絞り込みを計画し、TSV から回答集約・訪問済み URL への自動遷移・次工程への事実注入まで完結します。
 - **自動ページ/表抽出（`page_extract`）**: `done` 時に本文が省略されているか構造化 `<table>` がある場合、全文テキスト／Markdown 表をセッション専用の一時フォルダへ保存し `page_extract` を返します（補助 LLM 有効時は `extracted` も生成。`WIZ_BROWSER_PAGE_EXTRACT=0` で無効化可）。

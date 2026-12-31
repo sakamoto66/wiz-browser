@@ -54,6 +54,7 @@ describe("Obscura compatibility", () => {
       const frames = new FrameRegistry();
       vi.spyOn(frames, "get").mockReturnValue({} as Frame);
       vi.spyOn(frames, "offset").mockResolvedValue({ x: 50, y: 100 });
+      vi.spyOn(frames, "toPage").mockResolvedValue({ x: 70, y: 110 });
       const ctx: ActionContext = {
         page: {} as PlaywrightPage,
         frames,
