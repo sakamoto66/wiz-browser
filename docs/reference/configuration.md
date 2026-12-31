@@ -142,7 +142,7 @@ The CLI has two commands. Everything in the browser is done through the MCP tool
 | `1` | `doctor`: not ready, or another error |
 | `2` | Wrong arguments |
 
-Codes `3` to `8` are used inside wiz-browser and by the research runners only. MCP replies do not carry them.
+Codes `4` to `8` are used inside wiz-browser and by the research runners only. MCP replies do not carry them.
 
 ## Logs
 

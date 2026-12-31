@@ -91,7 +91,9 @@ export function isForbiddenAutofixPath(path: string): boolean {
 }
 
 export function isAutofixCommitMessage(message: string): boolean {
-  return /\[ai-autofix\]/i.test(message) || /^AI-Autofix:\s*true$/im.test(message);
+  // The subject only: a body may quote the tag, and a head taken for an autofix is not reviewed.
+  const [subject = ""] = message.split("\n");
+  return /\[ai-autofix\]/i.test(subject) || /^AI-Autofix:\s*true$/im.test(message);
 }
 
 export function parseStateFromComment(body: string): ReviewState | null {

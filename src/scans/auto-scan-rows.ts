@@ -169,6 +169,9 @@ export function extractRowsScript(options: { requireMetric?: boolean } = {}): st
     const price = parsePrice(text);
     const sm = /(\\d+(?:\\.\\d+)?)\\s*(GB|TB)\\b/i.exec(text);
     if (REQUIRE_METRIC && price === null && !sm) return null;
+    // One cell across a table of columns, with nothing to open or buy, is a notice such as a loading row.
+    if (price === null && !sm && el.tagName === 'TR' && el.cells.length === 1 && !el.querySelector('a[href], button')
+      && (el.cells[0].colSpan > 1 || [...(el.closest('table')?.rows ?? [])].some((row) => row.cells.length > 1))) return null;
     if (!REQUIRE_METRIC && price === null && !sm) {
       if (text.length < 12 || !el.querySelector('a[href], h1, h2, h3, h4, td, [role="cell"]')) return null;
     }

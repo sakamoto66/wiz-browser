@@ -14,6 +14,7 @@ import {
   validatePlaybookId,
   validateSiteId,
 } from "./format.ts";
+import { parseFallback, parseWaitMs } from "./validate.ts";
 
 export interface PlaybooksRoot {
   dir: string;
@@ -76,6 +77,8 @@ function tomlError(file: string): string | null {
     const parsed = parseToml(readFileSync(file, "utf8")) as Record<string, unknown>;
     if (parsed.checks !== undefined) return '`checks` was removed: use an `action = "checkpoint"` step';
     parseSteps(parsed.steps);
+    if (parsed.fallback !== undefined) parseFallback(parsed.fallback);
+    if (parsed.wait_ms !== undefined) parseWaitMs(parsed.wait_ms);
     return null;
   } catch (error) {
     const reason = (error instanceof Error ? error.message : String(error)).split("\n")[0];

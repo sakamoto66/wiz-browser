@@ -149,6 +149,7 @@ export function remoteEngine(name: string, def: RemoteDef): Engine {
         downloadStaging: stagingOf(def, state),
         sessionId,
         onStuckTabsClosed,
+        onPageClosed,
       });
     },
   };

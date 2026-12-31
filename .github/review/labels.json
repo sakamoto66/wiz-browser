@@ -35,6 +35,11 @@
     "description": "Circuit breaker: pause all automated AI reviews and auto-fixes on this PR"
   },
   {
+    "name": "do-not-merge",
+    "color": "b60205",
+    "description": "Never auto-merge this PR"
+  },
+  {
     "name": "ai-review:gha",
     "color": "006b75",
     "description": "Trigger full 5-perspective AI review on GitHub Actions (OpenRouter fallback)"

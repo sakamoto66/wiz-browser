@@ -43,6 +43,8 @@ function main(): void {
     repo,
     "--state",
     "open",
+    "--limit",
+    "1000",
     "--json",
     "number,title,headRefOid,isDraft,updatedAt,labels",
   ]);

@@ -51,7 +51,7 @@ function selectActionsForTarget(actions: Action[], step: PlanStep): Action[] {
     const rawLabel = String(a.label ?? "");
     const { field } = splitSelectLabel(rawLabel);
     const f = norm(field);
-    return f.includes(target) || target.includes(f);
+    return f !== "" && (f.includes(target) || target.includes(f));
   });
 }
 
@@ -84,7 +84,7 @@ export function findStepTargets(actions: Action[], step: PlanStep): Action[] {
   if (exact.length) return exact;
   return byKind.filter((a) => {
     const label = norm(a.label);
-    return label.includes(target) || target.includes(label);
+    return label !== "" && (label.includes(target) || target.includes(label));
   });
 }
 

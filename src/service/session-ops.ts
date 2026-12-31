@@ -66,7 +66,6 @@ export function registerPendingOpening(
 
 /** Resolves once every operation in `ahead` has ended, or throws as soon as `op` is aborted. */
 async function waitForTurn(op: ActiveSessionOp, ahead: ActiveSessionOp[]): Promise<void> {
-  if (ahead.length === 0) return;
   const { signal } = op.controller;
   op.waiting = true;
   let onAbort = () => {};
@@ -113,7 +112,9 @@ export async function runSessionOp<T>(
   const ahead = [...set];
   set.add(op);
   try {
-    await waitForTurn(op, ahead);
+    // Without a wait it starts at once: an abort in between would find an operation that is neither waiting nor running.
+    if (ahead.length) await waitForTurn(op, ahead);
+    throwIfOpAborted(controller.signal);
     return await fn({
       signal: controller.signal,
       markClosing: () => {

@@ -97,17 +97,15 @@ function saveFromSession(
     throwIfOpAborted(signal);
     const state = requireActiveSession(sid);
     const sessionStopIf = Array.isArray(state.plan?.stop_if) ? state.plan.stop_if : [];
+    const mask = masker(state.plan?.values ?? []);
     const spec = distillFromHistory({
       id,
-      title: f.title || state.plan?.goal || id,
+      title: f.title || mask(state.plan?.goal ?? "") || id,
       startUrl: f.startUrl || state.start_url || state.page?.url || "",
       history: state.history ?? [],
       valueLabels: (state.plan?.values ?? []).map((v: { label: string }) => v.label),
       facts: f.facts ?? state.plan?.service?.facts ?? [],
-      checkpoints: maskCheckpoints(
-        passedCheckpoints(state.plan?.checkpoints ?? [], state.check_items ?? []),
-        masker(state.plan?.values ?? []),
-      ),
+      checkpoints: maskCheckpoints(passedCheckpoints(state.plan?.checkpoints ?? [], state.check_items ?? []), mask),
       stop_if: f.stopIf !== undefined ? parseStopIf(f.stopIf) : sessionStopIf,
       mode: f.mode ?? (state.read_only ? "read_only" : "normal"),
     });

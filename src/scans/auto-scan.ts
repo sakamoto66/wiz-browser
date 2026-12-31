@@ -8,6 +8,7 @@ import { type Actor, READ_ONLY } from "../agent/outcomes.ts";
 import { sleep } from "../core/format.ts";
 import type { Action, Page, ScannedListSummary } from "../core/types.ts";
 import { StalePage } from "../core/types.ts";
+import { isMarkedOff, readListPage, waitForPageTurn } from "./auto-scan-pages.ts";
 import {
   extractRowsScript,
   filterCollectMatches,
@@ -167,7 +168,6 @@ export async function scanEntireList(
   });
   const finishRes = (r: ActStepResult) =>
     finish(r.ok || r.outcome !== READ_ONLY ? undefined : READ_ONLY, r.ok ? undefined : r.detail);
-  const sigOf = (p: Page) => `${String(p.url ?? "")}|${String(p.text ?? "").slice(0, 120)}`;
   const extractJs = extractRowsScript({ requireMetric: options.requireMetric ?? true });
   const AFTER_WAIT_JS = `({ h: Math.max(document.documentElement.scrollHeight, document.body.scrollHeight), rows: document.querySelectorAll('table tr, [role="row"], article, .card, .item, [role="listitem"], main li').length })`;
 
@@ -176,6 +176,13 @@ export async function scanEntireList(
     pagesVisited += 1;
     const topRes = await scrollToTargetY(browser, 0, refuse);
     if (!topRes.ok && topRes.outcome === READ_ONLY) return finishRes(topRes);
+    const { sig } = await readListPage(browser, extractJs);
+    if (visitedPageSignatures.has(sig)) {
+      complete = true; // Next went round to a page already read.
+      pagesVisited -= 1;
+      break;
+    }
+    visitedPageSignatures.add(sig);
 
     let sameBottomCount = 0;
     let reachedEnd = false;
@@ -230,18 +237,23 @@ export async function scanEntireList(
 
     if (!reachedEnd) break;
     const pageNow = await browser.observe();
-    visitedPageSignatures.add(sigOf(pageNow));
     const nextAction = findAct(
       pageNow,
       (a) => a.kind === "click" && /^(?:page\s+)?next(\s+page)?(\s*[→>»›])?$/i.test(String(a.label ?? "").trim()),
     );
     complete = !nextAction;
     if (!nextAction || (options.maxRows !== undefined && rowsByKey.size >= options.maxRows)) break;
+    const before = await readListPage(browser, extractJs);
+    const offBefore = await isMarkedOff(browser, nextAction);
     const nextRes = await safeAct(browser, pageNow, nextAction, null, refuse);
     if (!nextRes.ok) return finishRes(nextRes);
-    await sleep(120);
-    complete = visitedPageSignatures.has(sigOf(await browser.observe()));
-    if (complete) break;
+    // A list that never changes was not read to its end. Next is not pressed again.
+    if (!(await waitForPageTurn(browser, extractJs, before))) {
+      // Marked off before the press and still so: this was the last page. Marked off only after the press is how a
+      // page that is still loading looks.
+      complete = offBefore && (await isMarkedOff(browser, nextAction));
+      break;
+    }
   }
   return finish();
 }

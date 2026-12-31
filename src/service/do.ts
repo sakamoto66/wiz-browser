@@ -159,7 +159,7 @@ async function runAttempt(
       // Distilling a playbook keeps only the checkpoints that held, with typed values masked.
       const passed = maskCheckpoints(passedCheckpoints(state.plan.checkpoints, checkItems), mask);
       recorder.event("checkpoints", { attempt: state.plan.attempt ?? 1, passed });
-      if (res.outcome === agent.GOAL_REPORTED) state.checks_passed = true;
+      if (res.outcome === agent.GOAL_REPORTED && checkItems) state.checks_passed = true;
     } else if (
       res.outcome === agent.GOAL_REPORTED &&
       checkItems &&

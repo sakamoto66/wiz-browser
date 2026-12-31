@@ -46,7 +46,9 @@ function entryMatchesTarget(
   targetHost: string,
   targetFile: string | null,
 ): boolean {
-  if (targetHost && domains.some((d) => d.toLowerCase() === targetHost)) return true;
+  // URL leaves the default port out; a rule may spell it.
+  const names = (d: string) => [d.toLowerCase(), d.toLowerCase().replace(/:(?:443|80)$/, "")];
+  if (targetHost && domains.some((d) => names(d).includes(targetHost))) return true;
   if (targetFile) {
     for (const u of urls) {
       if (normalizeLocalFilePath(u, baseDir) === targetFile) return true;
