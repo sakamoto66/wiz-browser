@@ -77,6 +77,19 @@ export interface Plan {
   later: Queued[];
 }
 
+/**
+ * Refuses a run of a task whose one output folder already holds a run (of another model or profile): the new answer and
+ * score would replace the old ones, and both lines would then count the new run's verdict.
+ */
+function refuseSecondRun(job: Job, existing: Json[]): void {
+  if (sourceFor(job.kind).repeatable) return;
+  const other = existing.find((row) => row.task === job.task);
+  if (!other) return;
+  throw new Error(
+    `--out has a run of ${job.spec} by ${other.agent ?? DEFAULT_AGENT}, model ${other.model ?? "none"} (${other.profile}), and the task's output folder holds one run. Use a new --out.`,
+  );
+}
+
 /** Splits the runs into done, parallel-safe, exclusive non-serial, and --serial runs. */
 export function planRuns(
   all: Job[],
@@ -106,6 +119,7 @@ export function planRuns(
       const row = existing.find((one) =>
         Object.entries(key).every(([k, v]) => (k === "agent" ? (one.agent ?? DEFAULT_AGENT) : one[k]) === v),
       );
+      if (!row) refuseSecondRun(job, existing);
       if (row) rows.push(row);
       else if (serial.has(job.spec)) later.push({ job, key });
       else if (sourceFor(job.kind).mustRunExclusively?.(job, deps)) exclusiveQueued.push({ job, key });

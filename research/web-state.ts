@@ -6,6 +6,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { lockAbandoned } from "./lib/lock.ts";
 
 export const HEALTH_PATH = "/__wiz-browser/health";
 
@@ -74,22 +75,7 @@ export async function withStateLock<T>(root: string, action: () => Promise<T>): 
       break;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      let holder: number | null = null;
-      try {
-        holder = Number(readFileSync(lock, "utf8"));
-      } catch {
-        // The holder removed the lock between the failed create and this read.
-      }
-      let holderAlive = false;
-      if (holder !== null && Number.isInteger(holder) && holder > 0) {
-        try {
-          process.kill(holder, 0);
-          holderAlive = true;
-        } catch (error) {
-          holderAlive = (error as NodeJS.ErrnoException).code !== "ESRCH";
-        }
-      }
-      if (!holderAlive) rmSync(lock, { force: true });
+      if (lockAbandoned(lock)) rmSync(lock, { force: true });
       if (Date.now() > deadline) throw new Error("Timed out waiting for the research web server lock");
       await delay(25);
     }

@@ -24,10 +24,25 @@ function browserPath(folder: string, name: string): string {
   return `${folder.replace(/[\\/]+$/, "")}${separator}${name}`;
 }
 
+/** Whether a page of the context has this frame. A frame of another site has a session and a frame tree of its own. */
+async function hasFrame(context: BrowserContext, frameId: string): Promise<boolean> {
+  type Tree = { frame: { id: string }; childFrames?: Tree[] };
+  const within = (tree: Tree): boolean => tree.frame.id === frameId || (tree.childFrames ?? []).some(within);
+  for (const part of context.pages().flatMap((page) => [page, ...page.frames().slice(1)])) {
+    const session = await context.newCDPSession(part).catch(() => null); // None for a frame of the page's own site.
+    const tree = await session?.send("Page.getFrameTree").catch(() => null);
+    await session?.detach().catch(() => {});
+    if (tree && within(tree.frameTree)) return true;
+  }
+  return false;
+}
+
 export class DownloadTracker {
   private readonly dir: string | null;
   private downloaded: Downloaded[] = [];
   private readonly saving: Promise<unknown>[] = [];
+  /** Those that began before the action running now. */
+  private readonly earlier: Promise<unknown>[] = [];
   /** Names being written: the file is not there until its download ends. */
   private readonly claimed = new Set<string>();
 
@@ -66,8 +81,28 @@ export class DownloadTracker {
     const session = await browser.newBrowserCDPSession();
     const running = new Map<string, (end: { state: string; receivedBytes: number }) => void>();
     let queue: Promise<unknown> = Promise.resolve(); // One at a time: two files of one name must not take one place.
-    session.on("Browser.downloadWillBegin", ({ guid, suggestedFilename }) => {
+    // The browser reports the downloads of every context, so a shared one also those of other sessions. The targets are
+    // remembered: a tab opened only for a download is gone at once.
+    const contexts = new Map<string, string | undefined>();
+    let shared = Boolean(browserContextId);
+    if (shared) {
+      session.on("Target.targetCreated", ({ targetInfo }) => {
+        contexts.set(targetInfo.targetId, targetInfo.browserContextId);
+      });
+      // A browser that cannot tell its targets cannot tell whose a download is either: every one is taken.
+      shared = await session.send("Target.setDiscoverTargets", { discover: true }).then(
+        () => true,
+        () => false,
+      );
+    }
+    const isOurs = async (frameId: string) =>
+      !shared ||
+      (contexts.has(frameId)
+        ? contexts.get(frameId) === browserContextId
+        : await hasFrame(page().context(), frameId).catch(() => false));
+    session.on("Browser.downloadWillBegin", async ({ frameId, guid, suggestedFilename }) => {
       const ended = new Promise<{ state: string; receivedBytes: number }>((done) => running.set(guid, done));
+      if (!(await isOurs(frameId))) return void running.delete(guid);
       const save = Promise.all([ended, queue]).then(([end]) => this.fetch(staging, guid, suggestedFilename, end, page));
       queue = save.catch(() => null);
       this.saving.push(queue);
@@ -135,12 +170,17 @@ export class DownloadTracker {
     return found;
   }
 
+  /** A download an earlier action started late is not the one `collect` waits for. */
+  beginAction(): void {
+    this.earlier.push(...this.saving.splice(0));
+  }
+
   /** After an input that may start a download: waits for one to begin, then for every one to be saved. */
   async collect(): Promise<void> {
     if (!this.dir) return;
     const started = Date.now();
     while (Date.now() - started < DOWNLOAD_START_MS && this.saving.length === 0) await sleep(100);
-    const saving = this.saving.splice(0);
+    const saving = [...this.earlier.splice(0), ...this.saving.splice(0)];
     if (!saving.length) return;
     await Promise.race([Promise.all(saving), sleep(DOWNLOAD_DONE_MS)]);
   }

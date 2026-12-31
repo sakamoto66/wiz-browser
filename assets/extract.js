@@ -38,6 +38,21 @@
     (element.closest('label') && element.closest('label').textContent) ||
     element.getAttribute('placeholder') || element.getAttribute('name') || '');
 
+  // A grid may wrap its cells, so they are not always the row's children. A cell inside a cell is part of its text.
+  const CELL = 'th,td,[role="cell"],[role="gridcell"],[role="columnheader"],[role="rowheader"]';
+  const cellsOf = row => [...row.querySelectorAll(CELL)].filter(cell =>
+    cell.closest('tr,[role="row"]') === row && !row.contains(cell.parentElement.closest(CELL)));
+  const isHead = cell => cell.tagName === 'TH' || cell.getAttribute('role') === 'columnheader';
+  // A dropdown shows its chosen option only, but its text holds them all.
+  const cellText = cell => {
+    let text = cell.innerText;
+    for (const select of cell.querySelectorAll('select')) {
+      const all = select.innerText;
+      if (all) text = text.replace(all, () => [...select.selectedOptions].map(option => option.label).join(', '));
+    }
+    return squash(text);
+  };
+
   const items = [];
   const notes = [];
   const reader = {
@@ -50,11 +65,17 @@
           .filter(row => row.closest('table,[role="table"],[role="grid"]') === table);
         const grid = [];
         let spans = false;
-        const carry = [];
+        let carry = [];
+        let section = null;
+        // A hidden cell under a header without a hidden one (a record's id) has no column: it would shift the others.
+        const heads = rowElements.map(cellsOf).find(cells => cells.length && cells.every(isHead)) || [];
+        const dropsHidden = heads.length > 0 && heads.every(cell => getComputedStyle(cell).display !== 'none');
         const hiddenRows = rowElements.filter(row => !shown(row)).length;
         rowElements.filter(row => shown(row)).forEach((row, y) => {
-          const cells = [...row.children].filter(cell => /^(TH|TD)$/.test(cell.tagName) ||
-            ['cell', 'gridcell', 'columnheader', 'rowheader'].includes(cell.getAttribute('role')));
+          // A cell never reaches past its own thead, tbody or tfoot, whatever its rowspan says.
+          if (row.parentElement !== section) carry = [];
+          section = row.parentElement;
+          const cells = cellsOf(row).filter(cell => !dropsHidden || getComputedStyle(cell).display !== 'none');
           const out = [];
           let x = 0;
           const take = () => {
@@ -62,7 +83,7 @@
           };
           take();
           for (const cell of cells) {
-            const text = squash(cell.innerText);
+            const text = cellText(cell);
             const colspan = Math.max(1, Number(cell.getAttribute('colspan')) || 1);
             const rowspan = Math.max(1, Number(cell.getAttribute('rowspan')) || 1);
             if (colspan > 1 || rowspan > 1) spans = true;
@@ -75,7 +96,7 @@
           }
           const lone = cells.length === 1 && (Number(cells[0].getAttribute('colspan')) || 1) > 1;
           grid.push({cells: out.map(value => value === undefined ? '' : value), lone, th: !lone && cells.length > 0 &&
-            cells.every(cell => cell.tagName === 'TH' || cell.getAttribute('role') === 'columnheader'), y});
+            cells.every(isHead), y});
         });
         const width = Math.max(0, ...grid.map(row => row.cells.length));
         // A row with one cell that spans the whole table: a note, a section title or a total, not a record.

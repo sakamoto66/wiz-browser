@@ -102,7 +102,7 @@ function indexHtml(root: string, directory: string): string {
           const folder = join(root, base);
           return existsSync(folder) ? htmlFiles(folder, folder).map((path) => `${base}/${path}`) : [];
         })
-      : htmlFiles(directory, directory);
+      : htmlFiles(root, directory);
   const links = paths.map((path) => `      <li><a href="/${escapeHtml(href(path))}">${escapeHtml(path)}</a></li>`);
   return `<!doctype html>
 <html lang="en">

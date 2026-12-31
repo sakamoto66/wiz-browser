@@ -3,7 +3,7 @@
  * the session's browser, which is handed to the engine the state names (see engines/).
  */
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { resolveViewport, type Viewport } from "../browser/index.ts";
 import { SessionError } from "../core/errors.ts";
@@ -18,6 +18,9 @@ import type { State } from "./state.ts";
 
 /** How long a browser may take to start. Tests set WIZ_BROWSER_STARTUP_MS higher: several suites at once load the machine. */
 const STARTUP_MS = Number(process.env.WIZ_BROWSER_STARTUP_MS) || 15_000;
+
+/** A command writes its pid right after it creates the lock; a lock empty for longer than this was left in between. */
+const EMPTY_LOCK_MS = 2_000;
 
 export type { State };
 export { DEFAULT_ID, home, id, SessionError, tabPath, use };
@@ -77,16 +80,18 @@ export function lock(sid?: string): () => void {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
       let holderText: string;
+      let taking = false;
       try {
         holderText = readFileSync(target, "utf8");
+        taking = holderText === "" && Date.now() - statSync(target).mtimeMs < EMPTY_LOCK_MS;
       } catch (readError) {
         if ((readError as NodeJS.ErrnoException).code === "ENOENT") continue;
         throw readError;
       }
       const holder = Number.parseInt(holderText, 10);
-      if (attempt > 0 || (Number.isInteger(holder) && holder !== process.pid && alive(holder))) {
+      if (attempt > 0 || taking || (Number.isInteger(holder) && holder !== process.pid && alive(holder))) {
         throw new SessionError(
-          `Session ${quote(targetId)} is busy: another wiz-browser command is using it (pid ${holder}). Wait for it, or use another --id`,
+          `Session ${quote(targetId)} is busy: another wiz-browser command is using it (pid ${taking ? "not written yet" : holder}). Wait for it, or use another --id`,
         );
       }
       rmSync(target, { force: true });

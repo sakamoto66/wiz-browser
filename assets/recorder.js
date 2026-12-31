@@ -98,6 +98,8 @@
     if (!event.isTrusted) return;
     const found = describe(origin(event));
     if (!found || textField(found.element) || ['checkbox', 'radio'].includes(found.element.type)) return;
+    // Enter in a form presses its button, also one that is hidden: no step can press that, the key did.
+    if (event.detail === 0 && window.__browserLab.guard?.(found.element) === null) return;
     action({operation: 'click', role: found.role, label: found.label, region: found.region});
   }, true);
   const onChange = event => {

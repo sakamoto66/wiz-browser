@@ -37,7 +37,7 @@ browser_do(auth: "work", goal: "...", url: "https://example.com/")
 - A person types credentials into the window. wiz-browser does not accept them and never reads password fields.
 - `auth` starts a new session only, and not together with `profile`. A saved login is the sign-in itself: do not print, share or commit it.
 - wiz-browser never connects to your everyday Chrome profile.
-- Saved profiles are in `~/.wiz-browser/state/profiles/`, on Windows in `%LOCALAPPDATA%\wiz-browser\profiles\`, and for browsers from `browsers.json` in `~/.wiz-browser/state/browser-profiles/<browser>/`.
+- Saved profiles are in `~/.wiz-browser/state/profiles/`, on Windows in `%LOCALAPPDATA%\wiz-browser\profiles\`, and for browsers from `browsers.json` in `~/.wiz-browser/state/browser-profiles/<browser>/`. `profile_delete` refuses a profile that an open session is running on.
 
 ### Several sessions
 

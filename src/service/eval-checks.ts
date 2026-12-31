@@ -1,10 +1,8 @@
 /**
  * Unified predicate evaluator service used by `browser_verify`, `browser_do` (`checkpoints`,
  * `stop_if`, `phases`), and Playbook steps (`when`, `expect`).
- *
  * Handles:
- * - Single parser/evaluator (`src/check/index.ts`)
- * - 3-value AND aggregation (`PASS` / `FAIL` / `INCONCLUSIVE`)
+ * - Single parser/evaluator (`src/check/index.ts`), 3-value AND (`PASS` / `FAIL` / `INCONCLUSIVE`)
  * - One-shot automatic full-text observation (`read: ["text"]`) on `not_visible` per page marker
  * - Read-only `wait_ms` polling without re-executing mutations or repeating model checks
  * - Short-circuiting model calls on DOM `FAIL` when requested (`when` / `stop_if`)
@@ -15,6 +13,7 @@ import { evaluateAuxChecks, evaluateAuxVisualChecks } from "../agent/aux-check.t
 import type { AuxSelection } from "../agent/aux-config.ts";
 import type { Driver } from "../browser/driver.ts";
 import * as check from "../check/index.ts";
+import { takeLateDownloads, withWholeText } from "../check/late.ts";
 import { sleepAbortable } from "../core/format.ts";
 import type { Recorder } from "../core/metrics.ts";
 import type { CheckItemRecord, CheckVerdict, Downloaded, Page, Policy } from "../core/types.ts";
@@ -266,6 +265,7 @@ export async function evaluateUnifiedChecks(
   const wallDeadline = opts.startedAt !== undefined ? opts.startedAt + MAX_WALL_MS : Number.POSITIVE_INFINITY;
 
   let page = initialPage;
+  await takeLateDownloads(driver, dom, opts.downloads);
   let domItems = evaluateDomList(page, dom, driver, opts);
 
   const tryAutoFullText = async (): Promise<void> => {
@@ -297,6 +297,7 @@ export async function evaluateUnifiedChecks(
     await doSleep(remaining, opts.signal);
     if (opts.signal?.aborted) break;
     page = await driver.observe();
+    await takeLateDownloads(driver, dom, opts.downloads);
     domItems = evaluateDomList(page, dom, driver, opts);
     await tryAutoFullText();
   }
@@ -313,7 +314,7 @@ export async function evaluateUnifiedChecks(
     }
     if (aux.length && recorder) {
       const auxRes = await evaluateAuxChecks(
-        page,
+        withWholeText(page),
         aux.map((e) => e.subject),
         recorder,
         auxOpts,

@@ -6,7 +6,7 @@
 
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { UsageError } from "../src/args.ts";
 import type { IO } from "../src/cli.ts";
 import { CliExit, OK } from "../src/commands/context.ts";
@@ -193,7 +193,7 @@ export async function run(argv: string[], io?: IO): Promise<number> {
   return COMMANDS.do(["--task-id", id, "--out-dir", out, ...argv.slice(1)], quiet);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   let code: number;
   try {
     code = await run(process.argv.slice(2));

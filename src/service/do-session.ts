@@ -216,6 +216,7 @@ export async function openNewSession(
       history: [],
       step_traces: [],
       check_items: [],
+      phase_stop_if: spec.phaseStopIf,
       downloads: [],
       decisions: 0,
       ran: false,
@@ -252,6 +253,7 @@ export async function openNewSession(
     await detachPersistentDriver(sid).catch(() => {});
     forgetAllPagesClosed(sid);
     await stopChromeOnce();
+    session.clear(sid); // The driver has already noted its tab.
     throw error;
   } finally {
     pending.finish();

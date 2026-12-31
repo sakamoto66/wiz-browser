@@ -31,6 +31,19 @@ export function isAutoPageExtractEnabled(env: NodeJS.ProcessEnv = process.env): 
   return flag !== "0" && flag !== "false";
 }
 
+/** What the observation holds and the text does not: a page's own text has no shadow roots or frames in it. */
+function textLeftOut(page: Page, fullText: string): string[] {
+  const squash = (text: string) => text.replace(/\s+/g, " ").trim().toLowerCase();
+  const known = squash(fullText);
+  const regions = Object.values((page.region_texts ?? {}) as Record<string, string>).flatMap((text) =>
+    text.split("\n"),
+  );
+  const frames = String(page.text ?? "")
+    .split(/(?:^|\n)(?=\[frame \d+\] )/)
+    .filter((block) => /^\[frame \d+\] /.test(block));
+  return [...regions, ...frames].filter((part) => !known.includes(squash(part)));
+}
+
 function ensureResultDir(sid: string, state: session.State): string {
   if (!state.result_dir) sweepResultDirs(session.active().map(([, open]) => open));
   const dir = resultDir(state);
@@ -136,6 +149,7 @@ export async function buildDeterministicPageExtract(
     } catch {
       // Keep rawText.
     }
+    fullText = [fullText, ...textLeftOut(page, fullText)].join("\n");
   }
 
   const dir = ensureResultDir(sid, state);

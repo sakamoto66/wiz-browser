@@ -42,6 +42,7 @@ export function runEnv(job: Job, home: string, options: Options, task: TaskSourc
   const env: Record<string, string> = { WIZ_BROWSER_HOME: home, CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" };
   // A run's child does not get the caller's environment, so what the caller set is named here.
   for (const name of [
+    "TYPESAFE_MODEL",
     "WIZ_BROWSER_SCREENSHOTS",
     "WIZ_BROWSER_HAR",
     "WIZ_BROWSER_ENGINE",
@@ -65,10 +66,16 @@ export function runEnv(job: Job, home: string, options: Options, task: TaskSourc
 }
 
 // A domain ends in letters, so `package@0.95.0` is not taken for an address.
-const EMAIL = /[\w.+-]+@[\w-]+(\.[\w-]+)*\.[A-Za-z]{2,}\b/g;
+const EMAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}\b/;
 
 // What an API key looks like in text: a vendor prefix and a long run of key characters (sk-..., sk-ant-..., AIza...).
-const API_KEY_TEXT = /\b(?:sk-[A-Za-z0-9_-]{20,}|AIza[A-Za-z0-9_-]{30,})/g;
+const API_KEY_TEXT = /(?:sk-[A-Za-z0-9_-]{20,}|AIza[A-Za-z0-9_-]{30,})/;
+
+// A line is JSON text: the `n` of an escaped line break is not part of the address or key after it, and taking it
+// would leave a line that no longer parses, or a key that is not recognized.
+const JSON_ESCAPE = /\\(?:u[0-9a-fA-F]{4}|.)/;
+const EMAILS = new RegExp(`(${JSON_ESCAPE.source})|${EMAIL.source}`, "g");
+const API_KEYS = new RegExp(`(${JSON_ESCAPE.source}|\\b)${API_KEY_TEXT.source}`, "g");
 
 /**
  * A line of acpx's JSON output as it may be stored: the host's account line, which names the account's email and
@@ -76,7 +83,7 @@ const API_KEY_TEXT = /\b(?:sk-[A-Za-z0-9_-]{20,}|AIza[A-Za-z0-9_-]{30,})/g;
  */
 export function redactLine(line: string): string | null {
   if (line.includes('"_auth/status_update"')) return null;
-  return line.replace(EMAIL, "[email]").replace(API_KEY_TEXT, "[key]");
+  return line.replace(EMAILS, (_found, escaped?: string) => escaped ?? "[email]").replace(API_KEYS, "$1[key]");
 }
 
 /** What a run's acpx log says. */
@@ -159,7 +166,7 @@ const isEnvFile = (name: string) => name === ".env" || name.startsWith(".env.");
 const NOT_COPIED = new Set([
   ".git",
   ".github",
-  ".husky",
+  ".githooks",
   ".mcp.json",
   ".serena",
   "AGENTS.md",

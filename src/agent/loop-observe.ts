@@ -65,7 +65,11 @@ export async function runShortcuts(ctx: LoopContext, seen: Observation): Promise
     refuse,
     options,
     reobserve: () => reobserve(ctx),
-    execStep: (c: Parameters<typeof execStep>[1], sig: string, by: string) => execStep(ctx, c, sig, by),
+    execStep: (c: Parameters<typeof execStep>[1], sig: string, by: string) => {
+      // A playbook step can be followed by a tab switch: a refused switch is not the step that ran.
+      ctx.attempted = c;
+      return execStep(ctx, c, sig, by);
+    },
     onAttemptedChoice: (c: Parameters<typeof execStep>[1]) => {
       ctx.attempted = c;
     },
@@ -86,11 +90,13 @@ export async function runShortcuts(ctx: LoopContext, seen: Observation): Promise
   const playbook = shortcutSignal(ctx, await runPlaybookStepIfReady(shared));
   if (playbook) return playbook;
 
+  const observed = run.page;
   const scan = await runPrePerceptionScans(run, state, ctx.step, options, refuse);
   if (scan && "done" in scan) return scan.done;
   if (scan?.reobserve) {
     await reobserve(ctx);
     return "next";
   }
-  return null;
+  // A scan that gave up may have left the browser on another page, where the node of a candidate is another control.
+  return run.page === observed ? null : "next";
 }

@@ -34,7 +34,13 @@ export async function inspectPoint(
     if (!el) return null;
     const tag = (el.tagName || "").toLowerCase();
     const role = (el.getAttribute && el.getAttribute("role")) || "";
-    const label = ((el.getAttribute && (el.getAttribute("aria-label") || el.getAttribute("title"))) || el.textContent || "").replace(/\\s+/g, " ").trim().slice(0, 80);
+    // An icon or a word inside a button is that button, by the name the observation gives it.
+    const lab = el.ownerDocument.defaultView.__browserLab;
+    const control = lab && lab.describe ? lab.describe(el) : null;
+    const ownLabel = ((el.getAttribute && (el.getAttribute("aria-label") || el.getAttribute("title"))) || el.textContent || "").replace(/\\s+/g, " ").trim().slice(0, 80);
+    // Without a name it is called after its role, which says less than what was asked for.
+    const named = control && control.role !== "clickable" && control.label !== control.role;
+    const label = (named && control.label) || ownLabel;
     const form = el.closest && el.closest("form");
     const rawMethod = form ? (el.getAttribute && el.getAttribute("formmethod")) || form.getAttribute("method") : null;
     const type = String(el.getAttribute && el.getAttribute("type") || "").toLowerCase();

@@ -4,7 +4,7 @@ import type { AuxSelection } from "../agent/aux-config.ts";
 import type { Driver } from "../browser/driver.ts";
 import { CliExit } from "../commands/context.ts";
 import type { Recorder } from "../core/metrics.ts";
-import type { Page, PlanStep, Policy, Value } from "../core/types.ts";
+import type { Page, Plan, PlanStep, Policy, Value } from "../core/types.ts";
 import { splitFinalCheckpoints } from "../storage/playbook/steps.ts";
 import {
   fillParams,
@@ -18,7 +18,7 @@ import {
 import type * as session from "../storage/session.ts";
 import { expandPlaybookSteps, validateCheckpoints, validateChecks } from "./do-receipt.ts";
 import { evaluateUnifiedChecks, type UnifiedEvalOptions } from "./eval-checks.ts";
-import type { DoInput, DoPhaseInput, SessionMode } from "./types.ts";
+import type { CheckItemResult, DoInput, DoPhaseInput, SessionMode } from "./types.ts";
 
 export const valuesFromRecord = (record?: Record<string, string>): Value[] =>
   record ? Object.entries(record).map(([label, value]) => ({ label, value: String(value) })) : [];
@@ -100,6 +100,7 @@ export function resolveSessionSpec(input: DoInput, matchedPb: Playbook | null, d
   let fallback: "jev" | "none" | undefined;
   let waitMs: number | undefined;
   const rawStopIf: StopRule[] = [];
+  let phaseStopIf: StopRule[] = [];
   let mode: SessionMode = parseMode(input.mode);
 
   if (matchedPb) {
@@ -136,7 +137,8 @@ export function resolveSessionSpec(input: DoInput, matchedPb: Playbook | null, d
   if (input.phases?.length) {
     const compiled = compilePhases(input.phases);
     steps = compiled.steps;
-    rawStopIf.push(...compiled.stopIf);
+    phaseStopIf = compiled.stopIf;
+    rawStopIf.push(...phaseStopIf);
     if (!goal) goal = input.phases.map((p) => p.goal.trim()).join(" -> ");
   }
   if (input.stop_if?.length) {
@@ -176,13 +178,30 @@ export function resolveSessionSpec(input: DoInput, matchedPb: Playbook | null, d
     waitMs,
     mode,
     stopIf: rawStopIf,
+    phaseStopIf,
   };
+}
+
+/** Drops the verdicts of conditions that are no longer asked, or not judged since: they would decide this call's result. */
+export function dropVerdicts(state: session.State, isStale: (item: CheckItemResult) => boolean): void {
+  if (Array.isArray(state.check_items)) {
+    state.check_items = state.check_items.filter((item: CheckItemResult) => !isStale(item));
+  }
+}
+
+/** The verdicts of conditions that belong to no step: final checkpoints and `stop_if`. */
+export function dropVerdictsOf(state: session.State, checks: string[]): void {
+  dropVerdicts(state, (item) => item.step_index === undefined && checks.includes(item.check));
 }
 
 /** Replaces the completion conditions a later call gives anew. */
 export function applyConditionUpdates(state: session.State, input: DoInput): void {
-  const { plan } = state;
+  const plan: Plan = state.plan;
   if (input.checkpoints !== undefined) {
+    dropVerdictsOf(
+      state,
+      (plan.checkpoints ?? []).flatMap((c) => c.expect),
+    );
     plan.checkpoints = input.checkpoints.length ? validateCheckpoints(input.checkpoints) : undefined;
     delete plan.checkpoint_warnings;
     state.checks_passed = false;

@@ -12,6 +12,8 @@ import { addHint, type PlaybookRunParams, type PlaybookStepResult, stepHint } fr
 import { advanceCompletedSteps } from "./playbook-step-helpers.ts";
 import { runWhenGuard } from "./playbook-when.ts";
 
+const CONTROL = new Set(["stop", "branch", "checkpoint"]);
+
 /** High-level loop integration: runs one structured Playbook / phase step if active. */
 export async function runPlaybookStepIfReady(params: PlaybookRunParams): Promise<PlaybookStepResult> {
   const { run, state, options } = params;
@@ -30,6 +32,10 @@ export async function runPlaybookStepIfReady(params: PlaybookRunParams): Promise
   }
 
   const step = steps[cursor];
+  // This step ran and stopped by its `next`: without `resume_stop` it stops again, and what it pressed is not repeated.
+  if (run.plan.awaiting_stop_cursor === cursor && !CONTROL.has(step.action ?? "")) {
+    return { done: stopForStep(run, cursor, step) };
+  }
   // A checkpoint judges what the acting step before it did, so it keeps that step's start.
   if (step.action !== "checkpoint") run.plan.step_started_ts = Date.now();
 

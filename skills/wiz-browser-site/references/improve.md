@@ -36,4 +36,4 @@ Stop when a round brings no saving. Show only a version that kept succeeding and
 - Do not compare call counts alone. Every stop returns another `browser_do` reply (about 8k characters on one site).
 - A field that sticks out below the window is not offered to Jev. A taller `viewport` can fix it, but one too tall can make Jev answer HTTP 400.
 - `skip` removes elements as well as text; `focus` only reads a region first. A deeper `skip` or `focus` entry wins.
-- A `url:` check that starts with `/` compares the path, otherwise the whole URL, both exactly. No partial match.
+- A `url:` check that starts with `/` compares the path (with the query or the fragment when the check has one), otherwise the whole URL, both exactly. No partial match.

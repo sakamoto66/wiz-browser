@@ -51,6 +51,11 @@ function readWizBrowserRunEnd(logPath: string): { status: string | null; attempt
   let attempts: number | null = null;
   try {
     for (const entry of readJsonLines(readFileSync(logPath, "utf8"))) {
+      // A rerun appends to the same log: an end before it is not this run's.
+      if (entry.type === "run_start") {
+        status = null;
+        attempts = null;
+      }
       if (entry.type === "run_end") {
         status = typeof entry.status === "string" ? entry.status : null;
         attempts = typeof entry.attempts === "number" ? entry.attempts : null;

@@ -15,6 +15,7 @@ import { chromium } from "playwright-core";
 import { SNAPSHOT } from "../src/browser/snapshot.ts";
 import { sleep } from "../src/core/format.ts";
 import { shellProbe } from "../src/engines/headless-shell.ts";
+import { which } from "../src/engines/process.ts";
 import { cliOption, pssMb, startFixtureServer } from "./lib/bench.ts";
 
 const FIXTURES = [
@@ -48,6 +49,7 @@ const OBSCURA = process.env.OBSCURA ?? join(homedir(), ".local", "share", "obscu
 
 function engines(): Engine[] {
   const shell = shellProbe.binary();
+  const lightpanda = which("lightpanda");
   const all: (Engine | null)[] = [
     {
       name: "chrome-new-headless",
@@ -65,13 +67,15 @@ function engines(): Engine[] {
           multiPage: true,
         }
       : null,
-    {
-      name: "lightpanda",
-      start: (port) => ["lightpanda", ["serve", "--host", "127.0.0.1", "--port", String(port)]],
-      snapshot: STOCK,
-      ownPort: false,
-      multiPage: false,
-    },
+    lightpanda
+      ? {
+          name: "lightpanda",
+          start: (port) => [lightpanda, ["serve", "--host", "127.0.0.1", "--port", String(port)]],
+          snapshot: STOCK,
+          ownPort: false,
+          multiPage: false,
+        }
+      : null,
     existsSync(OBSCURA)
       ? {
           name: "obscura",

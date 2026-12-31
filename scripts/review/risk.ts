@@ -163,7 +163,8 @@ function inspectPackageJsonRisk(
   let level: RiskLevel = "low";
   const reasons: string[] = [];
 
-  for (const field of ["files", "bin", "exports", "scripts", "engines", "main", "type"]) {
+  // The version: scripts/release.ts asks a person before it merges a release, so auto-merge must not do it first.
+  for (const field of ["version", "files", "bin", "exports", "scripts", "engines", "main", "type"]) {
     if (JSON.stringify(before[field]) !== JSON.stringify(after[field])) {
       level = maxRisk(level, "high");
       reasons.push(`package.json field "${field}" changed`);

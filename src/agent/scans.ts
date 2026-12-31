@@ -56,7 +56,7 @@ async function executeListScanMode(
   plan.scanned = [...(plan.scanned ?? []), key]; // Before pressing: an uncertain press is never made again.
   const res =
     mode === "lowest_price"
-      ? await solveLowestPrice(browser, refuse)
+      ? await solveLowestPrice(browser, refuse, plan.goal)
       : mode === "collect"
         ? await solveCollectList(browser, plan.goal, refuse)
         : await readEntireList(browser, refuse);
@@ -89,7 +89,7 @@ async function executeListScanMode(
     list.items,
     recorder,
     { ...run.aux, signal: run.signal },
-    list.complete,
+    list.complete && !list.truncated,
   );
   run.throwIfAborted();
   run.pushNote("recovery", `AUTO_SCAN_${mode.toUpperCase()}`, out.detail);

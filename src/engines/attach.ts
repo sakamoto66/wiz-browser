@@ -26,6 +26,24 @@ export interface Served {
   downloadStaging?: DownloadStaging | null;
 }
 
+/** One connection, given up at once when aborted: a browser that accepts and never answers would hold a shutdown up. */
+async function connectOnce(address: Address, timeout: number, signal?: AbortSignal): Promise<void> {
+  // A tab that never loads blocks a plain connection: let connectCdp close it and connect once more.
+  const connected = connectCdp({ url: address.url, headers: address.headers, timeout }, () => {}).then((browser) =>
+    browser.close(),
+  );
+  let giveUp = () => {};
+  const aborted = new Promise<never>((_resolve, reject) => {
+    giveUp = () => reject(new Error("aborted"));
+    signal?.addEventListener("abort", giveUp, { once: true });
+  });
+  try {
+    await Promise.race([connected, aborted]);
+  } finally {
+    signal?.removeEventListener("abort", giveUp);
+  }
+}
+
 /**
  * Waits until the address accepts a CDP connection, then ends that connection: the session's own comes later, and no
  * page exists yet for a browser to drop. No message here carries the address or a header: they may hold a key.
@@ -41,9 +59,7 @@ export async function untilServing(
     const remaining = Math.ceil(deadline - performance.now());
     try {
       const timeout = Math.min(5000, Math.max(500, remaining));
-      // A tab that never loads blocks a plain connection: let connectCdp close it and connect once more.
-      const browser = await connectCdp({ url: address.url, headers: address.headers, timeout }, () => {});
-      await browser.close();
+      await connectOnce(address, timeout, options.signal);
       return;
     } catch {
       if (options.dead?.() || performance.now() > deadline) throw new SessionError(`${label} did not start`);

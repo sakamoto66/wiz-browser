@@ -37,7 +37,7 @@ browser_do(auth: "work", goal: "...", url: "https://example.com/")
 - 資格情報は人が窓に直接入力します。wiz-browser は受け取らず、パスワード欄の値も読みません。
 - `auth` は新しいセッションでだけ使え、`profile` とは併用できません。保存ログインはログインそのものです。表示、共有、コミットをしないでください。
 - 普段使いの Chrome のプロファイルには接続しません。
-- 保存プロファイルの場所は `~/.wiz-browser/state/profiles/`、Windows では `%LOCALAPPDATA%\wiz-browser\profiles\`、`browsers.json` のブラウザでは `~/.wiz-browser/state/browser-profiles/<ブラウザ名>/` です。
+- 保存プロファイルの場所は `~/.wiz-browser/state/profiles/`、Windows では `%LOCALAPPDATA%\wiz-browser\profiles\`、`browsers.json` のブラウザでは `~/.wiz-browser/state/browser-profiles/<ブラウザ名>/` です。開いているセッションが使用中のプロファイルは、`profile_delete` で削除できません。
 
 ### 複数のセッション
 

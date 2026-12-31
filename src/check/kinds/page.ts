@@ -17,12 +17,21 @@ function pathOf(url: string, expected: string): string {
   }
 }
 
+/** An address is observed percent-encoded, but expected as people write it, such as /検索. */
+function decoded(url: string): string {
+  try {
+    return decodeURI(url);
+  } catch {
+    return url;
+  }
+}
+
 export const urlHandler: ExpectationHandler = {
   kind: "url",
   parse: (rest, raw) => ({ kind: "url", subject: rest.trim(), expected: null, raw }),
   evaluate: ({ page }, item) => {
     const target = item.subject.startsWith("/") ? pathOf(String(page.url), item.subject) : String(page.url);
-    const same = target === item.subject;
+    const same = target === item.subject || decoded(target) === decoded(item.subject);
     return {
       verdict: same ? "PASS" : "FAIL",
       evidence: `${same ? "" : `expected ${quote(item.subject)} `}observed ${quote(target)}`,
@@ -35,7 +44,7 @@ export const urlContainsHandler: ExpectationHandler = {
   parse: (rest, raw) => ({ kind: "url-contains", subject: rest.trim(), expected: null, raw }),
   evaluate: ({ page }, item) => {
     const observed = String(page.url ?? "");
-    const ok = observed.includes(item.subject);
+    const ok = observed.includes(item.subject) || decoded(observed).includes(decoded(item.subject));
     return {
       verdict: ok ? "PASS" : "FAIL",
       evidence: `${ok ? "" : `expected URL containing ${quote(item.subject)} `}observed ${quote(observed)}`,

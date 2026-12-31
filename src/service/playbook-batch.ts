@@ -8,6 +8,7 @@ import { randomBytes } from "node:crypto";
 import { CliExit } from "../commands/context.ts";
 import { listPlaybooks, loadPlaybook } from "../storage/playbook.ts";
 import { executeDo } from "./do.ts";
+import { registerInteractiveAbort } from "./runtime.ts";
 import { executeSession } from "./session.ts";
 import type {
   DoResult,
@@ -175,6 +176,12 @@ export async function handleRunBatch(input: PlaybookInput): Promise<PlaybookResu
   };
   let stoppedEarly: string | undefined;
 
+  // A shutdown ends only the sessions that are open: the loop must not open the next one behind it.
+  let shuttingDown = false;
+  const unregisterAbort = registerInteractiveAbort(() => {
+    shuttingDown = true;
+  });
+
   for (let i = 0; i < targets.length; i += 1) {
     const target = targets[i];
     const sid = `batch-${process.pid}-${batchTag}-${i + 1}`;
@@ -191,8 +198,10 @@ export async function handleRunBatch(input: PlaybookInput): Promise<PlaybookResu
       results.push({ index: i, playbook: target.id, status: "error", why });
       if (input.stop_on_error) stoppedEarly = "error";
     }
+    if (shuttingDown && i + 1 < targets.length) stoppedEarly ??= "shutdown";
     if (stoppedEarly) break;
   }
+  unregisterAbort();
 
   const batch: PlaybookBatchSummary = {
     total: targets.length,

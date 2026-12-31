@@ -138,8 +138,8 @@ async function chosenPort(folder: string, pid: number, startupMs: number, signal
   return 0;
 }
 
-/** The command's executable. {headless-shell} and {windows-chrome} stand for the ones found on this machine. */
-function executable(command: string, env: NodeJS.ProcessEnv): string {
+/** The command's executable, `filled` in. {headless-shell} and {windows-chrome} stand for the ones found on this machine. */
+function executable(command: string, filled: string): string {
   if (command === "{headless-shell}") {
     const found = shellProbe.binary();
     if (!found) throw new SessionError("chrome-headless-shell was not found (set WIZ_BROWSER_HEADLESS_SHELL)");
@@ -150,7 +150,6 @@ function executable(command: string, env: NodeJS.ProcessEnv): string {
     if (!found) throw new SessionError("chrome.exe was not found on Windows");
     return found;
   }
-  const filled = expand(command, env);
   if (!isFile(filled) && !which(filled)) throw new SessionError(`${command} was not found on PATH`);
   return filled;
 }
@@ -161,9 +160,14 @@ function instanceOf(state: State): Instance {
 }
 
 /** Where the session's browser answers: the definition's `url`, or the Chrome-style debugging port. */
-function addressOf(def: LocalDef, instance: Instance): Address {
-  const url = def.url ? fill(def.url, browserEnv(def), instance, {}) : `http://127.0.0.1:${instance.port}`;
+function addressOf(def: LocalDef, instance: Instance, asked: Asked): Address {
+  const url = def.url ? fill(def.url, browserEnv(def), instance, asked) : `http://127.0.0.1:${instance.port}`;
   return { url, headers: {} };
+}
+
+/** The same, for a session that has started. */
+function addressOfSession(def: LocalDef, state: State): Address {
+  return addressOf(def, instanceOf(state), { viewport: state.viewport, dataDir: state.profile });
 }
 
 /** Lets the browser write its profile out before it is killed. A browser that is gone already is not an error. */
@@ -250,7 +254,7 @@ export function localEngine(name: string, def: LocalDef, label?: string): Engine
       if (servedElsewhere(def) && !options.profile && !options.headed) {
         // A Chrome started elsewhere, serving every session: they share it, each in its own context.
         const sharedViewport = options.viewport ?? DEFAULT_VIEWPORT;
-        await untilServing(label ?? name, addressOf(def, { port: 0, id: "" }), {
+        await untilServing(label ?? name, addressOf(def, { port: 0, id: "" }, { viewport: sharedViewport }), {
           startupMs: Math.max(options.startupMs, def.startup_ms ?? 0),
           signal: options.signal,
         });
@@ -281,8 +285,8 @@ export function localEngine(name: string, def: LocalDef, label?: string): Engine
       if (windows) rmSync(join(dataDir, PORT_FILE), { force: true }); // A saved profile keeps the last one.
       let pid: number;
       try {
-        const { args, env } = localCommand(def, instance, asked);
-        const child = spawn(executable(def.command, env), args, {
+        const { command, args, env } = localCommand(def, instance, asked);
+        const child = spawn(executable(def.command, command), args, {
           detached: true, // Its own process group, so it stops as a group.
           stdio: "ignore",
           env,
@@ -301,7 +305,7 @@ export function localEngine(name: string, def: LocalDef, label?: string): Engine
       try {
         const startupMs = Math.max(options.startupMs, def.startup_ms ?? 0);
         if (windows) instance.port = await chosenPort(dataDir, pid, startupMs, options.signal);
-        await untilServing(label ?? name, addressOf(def, instance), {
+        await untilServing(label ?? name, addressOf(def, instance, asked), {
           // A Windows browser that gave no port is not waited for a second time.
           startupMs: windows && !instance.port ? 0 : startupMs,
           signal: options.signal,
@@ -309,7 +313,7 @@ export function localEngine(name: string, def: LocalDef, label?: string): Engine
         });
       } catch (error) {
         const exitedAtOnce = childExited(pid) === true;
-        if (windows) await closeBrowser(addressOf(def, instance), pid);
+        if (windows) await closeBrowser(addressOf(def, instance, asked), pid);
         await terminateProcessGroup(pid);
         await runStop(def, instance, asked);
         discard();
@@ -338,7 +342,7 @@ export function localEngine(name: string, def: LocalDef, label?: string): Engine
       // The pid of a Windows browser is only the WSL proxy: it closes over CDP.
       if (state.saved_profile || windows) {
         try {
-          await closeBrowser(addressOf(def, instanceOf(state)), state.pid);
+          await closeBrowser(addressOfSession(def, state), state.pid);
         } catch {
           // A variable the address needs is not set here: the process is still ended below.
         }
@@ -350,7 +354,7 @@ export function localEngine(name: string, def: LocalDef, label?: string): Engine
     attach: (state, url, view, onStuckTabsClosed, onPageClosed, sessionId, rememberTab, sharedContext) =>
       attachServed(
         {
-          address: addressOf(def, instanceOf(state)),
+          address: addressOfSession(def, state),
           ...(def.url && !state.pid ? { shared: true } : {}),
           compat: def.compat ?? false,
           dedupe: def.dedupe_targets ?? false,

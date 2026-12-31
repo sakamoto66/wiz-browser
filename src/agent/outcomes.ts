@@ -92,6 +92,8 @@ export interface Actor {
 
 export interface AgentOptions {
   history?: HistoryEntry[];
+  /** The host called again after an earlier call stopped, so the stuck guards count from here. */
+  resumed?: boolean;
   page?: Page | null;
   decisions?: number;
   onChange?: (page: Page) => void;

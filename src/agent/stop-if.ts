@@ -73,6 +73,7 @@ export async function evaluateGlobalStopIf(
           : "PASS";
     }
 
+    if (verdict !== "INCONCLUSIVE" || rule.on_inconclusive !== "stop") run.settleChecks(rule.when);
     if (verdict === "PASS") {
       const reason = rule.reason ?? `stop_if matched: ${rule.when.join(" && ")}`;
       run.stoppedBy = {

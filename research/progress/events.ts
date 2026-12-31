@@ -89,7 +89,10 @@ class Follower {
   }
 
   private take(entry: Followed, event: Event, live: boolean): void {
-    if (event.type === "run_start" && typeof event.started_at === "string") {
+    if (event.type === "run_start") {
+      // A rerun of a WebArena task appends to the same log: the end before it is not this run's.
+      entry.done = false;
+      entry.doneAt = null;
       const at = Date.parse(event.started_at);
       if (Number.isFinite(at)) entry.started = at;
     }
@@ -200,7 +203,8 @@ function startSessions(watch: Follower, roots: string[], once: boolean, io: IO):
   io.out(`No open session under: ${roots.join(", ")}\n`);
   if (last) {
     const { events } = readNew(last, 0);
-    const end = [...events].reverse().find((e) => e.type === "run_end" || e.type === "start_failed");
+    const latest = events.slice(Math.max(0, events.map((e) => e.type).lastIndexOf("run_start")));
+    const end = latest.reverse().find((e) => e.type === "run_end" || e.type === "start_failed");
     io.out(
       `Last run log: ${last}\n${end ? `        ${describe(end)}\n` : "        (no run_end: the run did not finish)\n"}`,
     );

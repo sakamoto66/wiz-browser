@@ -1,13 +1,21 @@
 /** In-place plan and state updates a `browser_do` call makes on a session that is already open. */
 
+import { clearWarning } from "../agent/checkpoint-warnings.ts";
 import { CliExit } from "../commands/context.ts";
 import type { Plan } from "../core/types.ts";
 import { engineFor } from "../engines/index.ts";
 import { memoryEnabled, memoryUseEnabled, SiteMemory } from "../storage/memory.ts";
-import { parseStopIf, parseWaitMs } from "../storage/playbook.ts";
+import { parseStopIf, parseWaitMs, type StopRule } from "../storage/playbook.ts";
 import type * as session from "../storage/session.ts";
 import { NO_FILES, validateChecks } from "./do-receipt.ts";
-import { applyConditionUpdates, compilePhases, mergeValues, valuesFromRecord } from "./do-spec.ts";
+import {
+  applyConditionUpdates,
+  compilePhases,
+  dropVerdicts,
+  dropVerdictsOf,
+  mergeValues,
+  valuesFromRecord,
+} from "./do-spec.ts";
 import { validateUploadPath } from "./runtime.ts";
 import type { DoInput, SessionMode } from "./types.ts";
 import { buildView } from "./view.ts";
@@ -30,6 +38,16 @@ function assertSameMode(state: session.State, input: DoInput): void {
   }
 }
 
+/** The final conditions are judged again when the run next completes. */
+function forgetFinalVerdicts(state: session.State): void {
+  const plan: Plan = state.plan;
+  state.checks_passed = false;
+  dropVerdictsOf(
+    state,
+    (plan.checkpoints ?? []).flatMap((c) => c.expect),
+  );
+}
+
 /** New values, files, goal and URL. A changed goal or URL makes earlier passed checks stale. */
 function updateInputs(state: session.State, input: DoInput): void {
   const plan: Plan = state.plan;
@@ -41,10 +59,10 @@ function updateInputs(state: session.State, input: DoInput): void {
   }
   if (input.goal && input.goal.trim() !== plan.goal) {
     plan.goal = input.goal.trim();
-    state.checks_passed = false;
+    forgetFinalVerdicts(state);
   }
   if (input.url && input.url !== state.page?.url) {
-    state.checks_passed = false;
+    forgetFinalVerdicts(state);
     delete plan.scanned;
   }
 }
@@ -56,6 +74,18 @@ function resetStepProgress(plan: Plan): void {
   plan.awaiting_stop_cursor = undefined;
 }
 
+/** Takes the `old` stop rules out of the plan, with what they left in the results, and adds the new ones. */
+function replaceStopRules(state: session.State, old: StopRule[], added: StopRule[]): void {
+  const plan: Plan = state.plan;
+  const gone = new Set(old.map((rule) => JSON.stringify(rule)));
+  dropVerdictsOf(
+    state,
+    old.flatMap((rule) => rule.when),
+  );
+  const rules = [...(plan.stop_if ?? []).filter((rule) => !gone.has(JSON.stringify(rule))), ...added];
+  plan.stop_if = rules.length ? rules : undefined;
+}
+
 /** Checks, stop rules, waits and phases. */
 function updateConditions(state: session.State, input: DoInput): void {
   const plan: Plan = state.plan;
@@ -63,7 +93,7 @@ function updateConditions(state: session.State, input: DoInput): void {
   if (input.stop_if !== undefined) {
     const rules = parseStopIf(input.stop_if);
     for (const r of rules) validateChecks(r.when, { forbidModel: true });
-    plan.stop_if = rules.length ? rules : undefined;
+    replaceStopRules(state, plan.stop_if ?? [], rules);
   }
   if (input.wait_ms !== undefined) {
     plan.wait_ms = parseWaitMs(input.wait_ms);
@@ -73,7 +103,11 @@ function updateConditions(state: session.State, input: DoInput): void {
     const compiled = compilePhases(input.phases);
     plan.steps = compiled.steps;
     resetStepProgress(plan);
-    if (compiled.stopIf.length) plan.stop_if = [...(plan.stop_if ?? []), ...compiled.stopIf];
+    // The earlier phases are gone, with their stop rules, verdicts and unmet `warn` checkpoints.
+    replaceStopRules(state, input.stop_if === undefined ? (state.phase_stop_if ?? []) : [], compiled.stopIf);
+    state.phase_stop_if = compiled.stopIf;
+    dropVerdicts(state, (item) => item.step_index !== undefined);
+    for (const key of Object.keys(plan.checkpoint_warnings ?? {})) if (key.startsWith("step:")) clearWarning(plan, key);
   }
 }
 

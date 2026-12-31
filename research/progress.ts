@@ -22,6 +22,7 @@
  */
 
 import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { dashboardRuns, registryFile } from "./batch/registry.ts";
 import { collect, type Options, type Plan, parseTaskList } from "./progress/board.ts";
 import { manualRoots, newKept, screen } from "./progress/dashboard.ts";
@@ -224,7 +225,7 @@ export async function progress(argv: string[], io: IO, deps: Deps = realDeps): P
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   process.exitCode = await progress(process.argv.slice(2), {
     out: (text) => process.stdout.write(text),
     tty: process.stdout.isTTY,

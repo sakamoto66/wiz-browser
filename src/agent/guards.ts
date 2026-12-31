@@ -23,7 +23,8 @@ function stuck(history: HistoryEntry[], attempt = 1): boolean {
 
 /** Entries of this attempt after Claude's last answer or a dead-end recovery: restarts the count so Jev can act again. */
 function sinceAnswer(history: HistoryEntry[], attempt: number): HistoryEntry[] {
-  const own = history.filter((h) => (h.attempt ?? 1) === attempt && h.kind !== "human" && h.kind !== "dialog");
+  const notes = ["human", "dialog", "stop_if"];
+  const own = history.filter((h) => (h.attempt ?? 1) === attempt && !notes.includes(h.kind));
   let last = -1;
   for (let i = own.length - 1; i >= 0; i--) {
     if (own[i].kind === "answer" || own[i].kind === "recovery") {
@@ -182,24 +183,51 @@ export function revealedNewContent(
   return false;
 }
 
-/** Why the attempt stops before Jev is asked again: [outcome, detail], or null to go on. */
+/** Why the stuck guards stop the attempt on these entries, or null. */
+function stuckReason(history: HistoryEntry[], page: Page, attempt: number): string | null {
+  if (stuck(history, attempt)) return "three actions without a page change";
+  if (looping(history, attempt)) return "scrolled up and down three times with nothing else done";
+  if (actionLooping(history, attempt)) return "repeated the same actions in a loop with nothing else done";
+  if (lowConfidenceDrift(history, attempt)) return "five consecutive low-confidence actions without form progress";
+  if (repeatedNoEffect(history, attempt)) return "repeated the same action twice without a page change";
+  if (missingInUnseen(history, page, attempt)) {
+    return "the needed element was not offered twice, and the page has parts wiz-browser cannot see";
+  }
+  return null;
+}
+
+/** What the same call notes after a recovery, or with the action itself before the guards look: it did not end there. */
+const SAME_CALL_NOTES = new Set(["AUX_VISUAL_HINT", "AUX_VISUAL_ANSWER", "OFFSCREEN_UPDATE"]);
+const wentOn = (h: HistoryEntry | undefined): boolean =>
+  String(h?.decided_by ?? "").endsWith(":vision") || SAME_CALL_NOTES.has(String(h?.operation ?? ""));
+
+/**
+ * The clicks of this attempt that sent a request, once a stuck guard has ended one of its calls; else none. The
+ * history does not say whether such a click showed anything, so after a stop none of them is made again.
+ */
+export function sentBeforeStop(history: HistoryEntry[], page: Page, attempt: number): HistoryEntry[] {
+  const own = history.filter((h) => (h.attempt ?? 1) === attempt);
+  const sent = own.filter((h) => h.sent_request === true && (h.kind === "click" || h.kind === "click_box"));
+  if (!sent.length) return [];
+  const stopped = own.some((_, i) => !wentOn(own[i + 1]) && stuckReason(own.slice(0, i + 1), page, attempt) !== null);
+  return stopped ? sent : [];
+}
+
+/**
+ * Why the attempt stops before Jev is asked again: [outcome, detail], or null to go on. Entries before `answered` are
+ * from calls the host has answered since: they count against the budget only.
+ */
 export function stopReason(
-  history: HistoryEntry[],
+  all: HistoryEntry[],
   page: Page,
   attempt: number,
   budget: Budget,
   decisions: number,
+  answered = 0,
 ): [string, string] | null {
-  if (stuck(history, attempt)) return [STUCK, "three actions without a page change"];
-  if (looping(history, attempt)) return [STUCK, "scrolled up and down three times with nothing else done"];
-  if (actionLooping(history, attempt)) return [STUCK, "repeated the same actions in a loop with nothing else done"];
-  if (lowConfidenceDrift(history, attempt))
-    return [STUCK, "five consecutive low-confidence actions without form progress"];
-  if (repeatedNoEffect(history, attempt)) return [STUCK, "repeated the same action twice without a page change"];
-  if (missingInUnseen(history, page, attempt)) {
-    return [STUCK, "the needed element was not offered twice, and the page has parts wiz-browser cannot see"];
-  }
-  const done = actionsIn(history, attempt).length;
+  const reason = stuckReason(all.slice(answered), page, attempt);
+  if (reason) return [STUCK, reason];
+  const done = actionsIn(all, attempt).length;
   if (done >= budget.maxActions || decisions >= budget.maxDecisions) {
     return [ATTEMPT_BUDGET, `${done} actions, ${decisions} decisions; pass restart: true to start a new attempt`];
   }

@@ -114,10 +114,11 @@ export async function executeVerify(input: VerifyInput): Promise<VerifyResult> {
       const currentPage = await driver.observe();
       state.page = currentPage;
       throwIfOpAborted(signal);
+      if (!Array.isArray(state.downloads)) state.downloads = [];
       const evalOpts = {
         sinceTs: state.plan?.attempt_started_ts,
         allowedDomains: state.allowed_domains ?? null,
-        downloads: Array.isArray(state.downloads) ? state.downloads : [],
+        downloads: state.downloads,
         downloadDirSet: Boolean(state.download_dir),
         aux: { aux: input.aux, auxVision: input.aux_vision },
         signal,

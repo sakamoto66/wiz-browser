@@ -3,7 +3,7 @@
 import { sleep } from "../../core/format.ts";
 import { type Action, MutationUncertain, type Page, PolicyError, StalePage } from "../../core/types.ts";
 import { frameOf } from "../frames.ts";
-import { IS_FOCUSED, REVEAL, SELECT_OPTION } from "../scripts/index.ts";
+import { IS_FOCUSED, REVEAL, SELECT_OPTION, SELECT_TEXT } from "../scripts/index.ts";
 import { scrollElementExpression } from "../scroll-element.ts";
 import type { ActionContext } from "./context.ts";
 import { frameClick, frameFill, frameHover } from "./in-frame.ts";
@@ -25,6 +25,24 @@ interface ActionHandler {
 const SCROLL_WAIT_MS = 500;
 const SCROLL_POLL_MS = 25;
 const SCROLL_FALLBACK = { x: 550, y: 650 };
+
+// A map or a drawing area in the middle of the page takes the wheel for itself, so the page would never scroll past it.
+// A list that scrolls itself takes the wheel too, and moves a scroll position under it.
+const NOTE_WHEEL = `(() => {
+  const c=window.__browserLab;
+  if (!c) return;
+  c.wheel=null;
+  addEventListener('wheel', event=>{
+    c.wheel={event, tops:event.composedPath().filter(e=>e instanceof Element).map(e=>[e, e.scrollTop])};
+  }, {capture:true, once:true, passive:true});
+})()`;
+// Not where the page itself is locked, as behind a dialog.
+const SCROLL_PAST_WHEEL = `(delta => {
+  const wheel=window.__browserLab?.wheel;
+  if (!wheel?.event.defaultPrevented || wheel.tops.some(([e, top])=>e.scrollTop!==top)) return;
+  if ([document.documentElement, document.body].some(e=>/hidden|clip/.test(getComputedStyle(e).overflowY))) return;
+  scrollBy({top:delta, behavior:'instant'});
+})`;
 
 async function scrollCenter(ctx: ActionContext): Promise<{ x: number; y: number }> {
   try {
@@ -55,12 +73,13 @@ async function click(ctx: ActionContext, x: number, y: number): Promise<void> {
   }
 }
 
-async function replaceText(ctx: ActionContext, text: string | null): Promise<void> {
+async function replaceText(ctx: ActionContext, text: string | null, field: unknown = null): Promise<void> {
   if (text === null) throw new MutationUncertain("Field was focused without text");
   const modifiers = process.platform === "darwin" ? 4 : 2;
   const key = { key: "a", code: "KeyA", modifiers };
   await ctx.call("Input.dispatchKeyEvent", { type: "keyDown", commands: ["selectAll"], ...key });
   await ctx.call("Input.dispatchKeyEvent", { type: "keyUp", ...key });
+  if (field !== null) await ctx.evaluateFor(field, `${SELECT_TEXT}(${JSON.stringify(field)})`).catch(() => {});
   await ctx.call("Input.insertText", { text });
 }
 
@@ -114,6 +133,7 @@ const ACTION_HANDLERS: Record<string, ActionHandler> = {
       }
       // The wheel goes to the middle of the visible viewport: a fixed point can fall outside a small one.
       const { x, y } = await scrollCenter(ctx);
+      await ctx.evaluate(NOTE_WHEEL).catch(() => {});
       await ctx.call("Input.dispatchMouseEvent", {
         type: "mouseWheel",
         x,
@@ -133,6 +153,7 @@ const ACTION_HANDLERS: Record<string, ActionHandler> = {
         }
         if (now !== before) return;
       }
+      await ctx.evaluate(`${SCROLL_PAST_WHEEL}(${JSON.stringify(action.delta)})`).catch(() => {});
     },
   },
   scroll_element: {
@@ -205,7 +226,7 @@ const ACTION_HANDLERS: Record<string, ActionHandler> = {
         }
         if (!focused) throw new MutationUncertain("Editor did not receive focus after click");
       }
-      await replaceText(ctx, text);
+      await replaceText(ctx, text, widget || action.code_editor ? null : action.node);
     },
   },
   click_box: {

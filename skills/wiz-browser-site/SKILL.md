@@ -31,7 +31,7 @@ The goal is saved knowledge that is true today and that the user has agreed to. 
 2. Choose one source: the current session (`action: "save", from_session: true`), a finished log (`from_log`), a demonstration by the user (`record_start`, they operate the window, `record_stop`), or the service's source code (use the labels a user sees). From a session or a log, only `checkpoints` that passed are kept; `browser_verify` results are not.
 3. Facts and login that hold for the whole site go in the profile (`target_type: "site"`), one task in a playbook. Express assertions, stop guards, and branches structurally (`stop_if`, `when`, `action: "checkpoint"|"stop"|"branch"`, `next`) — never as prose inside `goal` or step descriptions. Values that change become `params`. No passwords, tokens or personal data. Sign-in and anything a person must do are `[person]` steps.
 4. Set `allowed_domains` only when the user wants navigation limited; it must then list every sign-in host.
-5. See whether a large area the task never uses, such as a long result list, can go in `skip`: it makes replies smaller and leaves Jev fewer elements to choose from. The run log's `page` events name the regions. Pass it to `save` as `skip: ["<region>"]`, and say in `facts` what it leaves out and why.
+5. See whether a large area the task never uses, such as a long result list, can go in `skip`: it makes replies smaller and leaves Jev fewer elements to choose from. The run log's `page` events name the regions. Pass it to `save` as `spec: { skip: ["<region>"] }`, and say in `facts` what it leaves out and why.
 6. Try it with `browser_do(playbook: ID, params: ..., allow_draft: true, close: true)`. `checkpoint` steps (`expect`, `on_fail`, `reason`) are judged automatically inside `browser_do`, and `trial_diagnostics` reports per-step Fast-Path vs Jev fallback and `skip_candidates`. End the playbook with a `checkpoint` step: `approve` refuses one without it, and it cannot be regression-checked. Only when a `workflow` shows nothing to check, give `no_checkpoint_reason` instead and tell the user its runs report `unconfirmed`.
 7. If `trial_diagnostics` shows Jev fallbacks or unused large regions, refine `steps` / `facts` / `skip` / checkpoints (see [references/improve.md](references/improve.md)) and try again.
 8. Show the user the file and the trial result, with Fast-Path rate and Jev call counts. `approve` only after they say so. For bulk runs or E2E suites of approved playbooks, use `browser_playbook(action: "run_batch", ...)`.
@@ -42,9 +42,9 @@ When asked to make a saved playbook cheaper to run, follow [references/improve.m
 
 ## Check
 
-For each playbook asked about, run it, then `browser_verify(playbook: ID, params: ...)`, then close the session.
+For each playbook asked about, run it with `browser_do(playbook: ID, params: ...)`, read `regression` and `checks` in the reply, then close the session. The run itself is compared with the last result and stored, so a `browser_verify(playbook: ID)` after it is compared with this run: it answers `NO REGRESSION` with `STILL FAILING` for a check that has just broken.
 
-- Running a playbook does what its steps say. Unless it is `mode: "read_only"`, ask before running one that books, buys, sends or deletes on a real service; `production: true` on `browser_verify` refuses those.
+- Running a playbook does what its steps say. Unless it is `mode: "read_only"`, ask before running one that books, buys, sends or deletes on a real service; `mode` in `browser_playbook(action: "list")` shows which it is.
 - `REGRESSION`: a check that passed now fails. `NOT CONFIRMED`: a check could not be judged, or the file changed since the last run. Neither means the playbook was fixed or broken on its own: look at the page.
 - Report per playbook: the result, what differs on the site, and the change you propose. Do not edit while checking.
 

@@ -1,6 +1,6 @@
 # 一括検証の前提（acpx 経由）
 
-`research/batch.ts` で `tasks/` の研究タスクを一括実行するときの前提と、ホストエージェント（claude・codex・agy・opencode・pi）を **acpx** で起動して同じ検証をするための仕様・制約をまとめる。使い方は [DEVELOPMENT.ja.md](../../DEVELOPMENT.ja.md)、規則の正は [AGENTS.md](../../AGENTS.md)。
+`research/batch.ts` で `tasks/` の研究タスクを一括実行するときの前提と、ホストエージェント（claude・codex・agy・opencode・pi）を **acpx** で起動して同じ検証をするための仕様・制約をまとめる。使い方は [研究ツール](tools.md)、規則の正は [AGENTS.md](../../AGENTS.md)。
 
 2026-12-12 時点。acpx 0.24.0 の実機調査（claude・agy・opencode）をもとにした仕様で、実装後の実機確認は §4 の未確認項目に残す。2026-11 までの端末ペイン経由の実行（対話 CLI の起動、`research/auto-answer.ts`、`blocked`）は廃止した。その `results.jsonl` とは項目が非互換なので、比較せず新しい `--out` を使う。
 
@@ -9,7 +9,7 @@
 | 前提 | 現状 |
 | --- | --- |
 | 成功は `verify()` のみ（`DONE`・`status` は申告） | 満たす。`VERIFIED` は記録されたタスクセッションのいずれかで `verify()` が成功した run を数える。`RUN_CLEAN` はすべてのセッションが `done` かつ `verify()` 成功の場合だけ数える。なお `batch` 実行時の `WIZ_BROWSER_TASK` では、ホストへの `browser_session(close)` 応答から `verified` を隠し、ログの `run_end` にだけ記録する |
-| 1 タスク 1 新規セッション | **複数セッションを記録する**。タスク達成とセッション全体の健全性を分け、追加セッションの成功で最初の結果行を上書きしない。並列数は `--parallel`（固定）か既定の自動調整（[tools.md](tools.md) の「並列と出力」）、`--serial` のタスクは最後に 1 件ずつ。batch はマシンで起動順に1つずつ実行する（限界は DEVELOPMENT.ja.md）。並列数は行にないので、比較する回ではそろえる |
+| 1 タスク 1 新規セッション | **複数セッションを記録する**。タスク達成とセッション全体の健全性を分け、追加セッションの成功で最初の結果行を上書きしない。並列数は `--parallel`（固定）か既定の自動調整（[tools.md](tools.md) の「並列と出力」）、`--serial` のタスクは最後に 1 件ずつ。batch はマシンで起動順に1つずつ実行する（限界は [tools.md](tools.md) の「順番待ち」）。並列数は行にないので、比較する回ではそろえる |
 | `session: new`（使い捨てプロファイル） | 起動文で指定。実際の値（ログの `run_start.session`）は batch が照合しない。acpx は `exec`（保存セッションを作らない1ターン）で起動する |
 | 質問・権限確認の扱い | 権限は `--approve-all` で全許可。質問に答える仕組みはない（固定文を送る追加ターンも実装しない）。`run_end` がなく、`end_turn` で止まり、最後の発言が `?` か `？` で終わる実行は `needs_input`（コードの判定。実機で質問を起こしていない）とし、成功に数えない。判定は `run_end` の有無で足り、最終判断は `verify()` |
 | 失敗も記録し、自動再試行しない | 時間切れ（acpx の終了コード 3、または上限の 2 分後に batch が kill）・起動失敗も 1 行になる。ただし batch 自体が中断された実行は行が残らず、再実行でやり直される（セッション内の再計画は wiz-browser の試行上限に従う） |
@@ -21,7 +21,7 @@
 
 ### 記録する項目
 
-`DIR/results.jsonl` の 1 行と、行の `log` が指す実行ログに分かれる。`log` とトップレベルの結果フィールドは、結果行を書いたセッションをそのまま保持する。`tasks/` の行は全セッションを `sessions`、実行の場所を `home` に持つ。論理タスクの `VERIFIED` はトップレベルまたはいずれかの記録セッションで `verify()` が成功したかを示す。`RUN_CLEAN` は全セッションで `run_end`・`status=done`・`verified=true` を要求し、未達のタスクは `RUN_NOT_CLEAN`、セッション記録が読めない run は `RUN_CLEAN_UNCHECKED` に分ける。生ログとトップレベルの結果は変更せず、`MULTI_SESSION n/N` と後からの読み直し（`research/batch-sessions.ts`）は [DEVELOPMENT.ja.md](../../DEVELOPMENT.ja.md) を参照。
+`DIR/results.jsonl` の 1 行と、行の `log` が指す実行ログに分かれる。`log` とトップレベルの結果フィールドは、結果行を書いたセッションをそのまま保持する。`tasks/` の行は全セッションを `sessions`、実行の場所を `home` に持つ。論理タスクの `VERIFIED` はトップレベルまたはいずれかの記録セッションで `verify()` が成功したかを示す。`RUN_CLEAN` は全セッションで `run_end`・`status=done`・`verified=true` を要求し、未達のタスクは `RUN_NOT_CLEAN`、セッション記録が読めない run は `RUN_CLEAN_UNCHECKED` に分ける。生ログとトップレベルの結果は変更せず、`MULTI_SESSION n/N` と後からの読み直し（`research/batch-sessions.ts`）は [研究ツール](tools.md) を参照。
 
 | 項目 | 場所と注意 |
 | --- | --- |
@@ -62,7 +62,7 @@ acpx の `--format json` の出力には、claude のアカウントのメール
 
 `--out` はリポジトリ外か git の無視対象でなければ拒否する。実行に持ち込まれるファイルの未コミット変更・未追跡ファイルは拒否する（docs など持ち込まれないものは対象外）ので、専用の worktree から実行する。無視対象のファイルと、実行中に変えて戻したファイルは検出しない。
 
-比較する回では `TYPESAFE_MODEL` で Jev のモデルを固定する。acpx は親の環境を子へ継承するので、batch を起動するシェルで指定すれば届く見込みだが、wiz-browser までの到達は実機で未確認なので、実行後に各ログの `call` の `model` を確かめる。モデルは行にも再実行の判定にも含まれないので、変えるときは新しい `--out` を使う。
+比較する回では `TYPESAFE_MODEL` で Jev のモデルを固定する。batch を起動するシェルで指定すると、各実行の wiz-browser に渡る（許可リストの対象）。実機では未確認なので、実行後に各ログの `call` の `model` を確かめる。モデルは行にも再実行の判定にも含まれないので、変えるときは新しい `--out` を使う。
 
 ## 3. エージェントごとの差
 

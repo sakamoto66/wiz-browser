@@ -14,6 +14,10 @@ export const RESOLVE_TARGET = `(action => {
   const labels=[...(e.labels || [])].filter(l=>l.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}));
   const editorVisible=Boolean(editor && !hiddenByAria && editor.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}));
   if (!ownVisible && !(toggle && !hiddenByAria && labels.length) && !editorVisible) return {reason:'hidden'};
+  // Another option may have taken the value since: the label says which one was chosen.
+  if (action.kind==='select' && e.tagName==='SELECT' &&
+      ![...e.options].some(o=>o.value===action.value && String(action.label).endsWith('→ '+(action.deselect ? 'deselect ' : '')+o.label)))
+    return {reason:'gone'};
   if (action.kind==='fill' && (e.readOnly || e.getAttribute('aria-readonly')==='true')) return {reason:'read_only'};
   const tryPoint=(x,y)=>{
     if (x<0 || y<0 || x>=innerWidth || y>=innerHeight) return null;
@@ -21,13 +25,27 @@ export const RESOLVE_TARGET = `(action => {
     covered ??= c.cover(x,y);
     return null;
   };
-  let covered=null;
+  // A link can hold a control of its own, such as "Add to cart" on a product card: that one takes the click there.
+  const inner=({x,y})=>{
+    if (action.kind!=='click' || !e.matches('a[href],summary')) return false;
+    const found=c.describe(c.top(x,y));
+    return Boolean(found && found.element!==e && e.contains(found.element) && found.label!==action.label);
+  };
+  let covered=null, onInner=null;
   if (ownVisible && !(editorVisible && editor)) {
-    for (const r of [e.getBoundingClientRect(), ...e.getClientRects()]) {
-      if (!r.width || !r.height) continue;
+    const rects=[e.getBoundingClientRect(), ...e.getClientRects()].filter(r=>r.width && r.height);
+    for (const r of rects) {
       const hit=tryPoint(r.x+r.width/2, r.y+r.height/2);
-      if (hit) return hit;
+      if (hit && !inner(hit)) return hit;
+      onInner ??= hit;
     }
+    for (const r of onInner ? rects : []) {
+      for (const [fx,fy] of [[.5,.25],[.5,.75],[.25,.5],[.75,.5],[.1,.1],[.9,.1],[.1,.9],[.9,.9]]) {
+        const hit=tryPoint(r.x+r.width*fx, r.y+r.height*fy);
+        if (hit && !inner(hit)) return hit;
+      }
+    }
+    if (onInner) return onInner;
   }
   for (const label of labels) {
     const r=label.getBoundingClientRect();
@@ -80,6 +98,13 @@ export const IS_FOCUSED = `(node => {
   if (!e?.isConnected) return false;
   const root=e.getRootNode();
   return root.activeElement===e || document.activeElement===e;
+})`;
+
+// Selects what an observed text field holds, for a page that keeps Ctrl+A from doing it (a digits-only key filter).
+export const SELECT_TEXT = `(node => {
+  const e=window.__browserLab?.nodes.get(node);
+  if (!e?.isConnected || !/^(INPUT|TEXTAREA)$/.test(e.tagName) || e.getRootNode().activeElement!==e) return;
+  if (e.value && !(e.selectionStart===0 && e.selectionEnd===e.value.length)) e.select();
 })`;
 
 export const SELECT_OPTION = `(action => {

@@ -133,6 +133,7 @@ export class Browser {
       instance.page = opened.page;
       instance.cdp = opened.cdp;
       instance.ownContext = opened.ownContext;
+      if (attached) instance.viewport = options.viewport ?? null; // The first tab has it: later ones are given it too.
       instance.guards.adopt(opened.contextGuard, opened.browserCdp);
       instance.endpoint =
         options.endpoint ?? (options.port != null ? { url: `http://127.0.0.1:${options.port}`, headers: {} } : null);
@@ -391,9 +392,10 @@ export class Browser {
 
   /** Execute once. StalePage means nothing happened; MutationUncertain means do not retry. */
   async act(action: Action, page: Page, text: string | null = null): Promise<void> {
-    const changed = await this.staleParts(page, action);
+    const changed = await this.tabs.readOpenTab(this, null, () => this.staleParts(page, action));
     if (changed.length) throw new StalePage("Page changed since this decision", changed);
     this.sending.reset();
+    this.downloads.beginAction();
     await dispatchAction(
       {
         page: this.page,

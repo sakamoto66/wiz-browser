@@ -56,7 +56,7 @@ export interface Engine {
     /** false: the tab the run ends on is not remembered for the session. */
     rememberTab?: boolean,
     /**
-     * true (a persistent runtime only): take a fresh context of the shared endpoint for this session instead of
+     * true (a persistent runtime, and doctor): take a fresh context of the shared endpoint for this session instead of
      * its default one, so parallel sessions on one CDP do not share pages or storage.
      */
     sharedContext?: boolean,

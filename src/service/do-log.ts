@@ -5,7 +5,7 @@
 
 import type { AgentResult } from "../agent/index.ts";
 import { type Mask, masked, masker } from "../core/mask.ts";
-import { type Recorder, safeUrl } from "../core/metrics.ts";
+import { maskUrls, type Recorder, safeUrl } from "../core/metrics.ts";
 import type { Value } from "../core/types.ts";
 import type { DoInput } from "./types.ts";
 
@@ -57,4 +57,15 @@ export function recordHostReply(
     detail: masked(result.detail, maskFor(input, planValues)),
     actions: result.actions,
   });
+}
+
+/** A navigation error repeats the whole address it was given. */
+export function recordFailure(
+  recorder: Recorder,
+  input: DoInput,
+  planValues: Value[],
+  message: string,
+  extra: Record<string, unknown>,
+): void {
+  recorder.event("error", { message: maskFor(input, planValues)(maskUrls(message)), ...extra });
 }

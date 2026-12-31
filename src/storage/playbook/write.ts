@@ -20,7 +20,7 @@ import {
   validatePlaybookRules,
   validateSiteId,
 } from "./format.ts";
-import { removeCheckRecord } from "./records.ts";
+import { loadCheckRecord, removeCheckRecord, saveCheckRecord } from "./records.ts";
 import { serializePlaybook, serializeSite } from "./serialize.ts";
 import { requireFinalCheckpoint } from "./validate.ts";
 
@@ -71,7 +71,8 @@ export function approvePlaybook(id: string, cwd = process.cwd()): Playbook {
   const pb = loadPlaybook(id, cwd);
   if (!pb) throw new PlaybookError(`Playbook not found: ${id}`);
   requireFinalCheckpoint(pb);
-  return savePlaybook(
+  const record = loadCheckRecord(pb);
+  const approved = savePlaybook(
     {
       id: pb.id,
       title: pb.title,
@@ -97,6 +98,9 @@ export function approvePlaybook(id: string, cwd = process.cwd()): Playbook {
     pb.scope,
     cwd,
   );
+  // Approving does not change what is checked: the next run is compared with the trial, not taken for an edited playbook.
+  if (record?.digest === pb.digest) saveCheckRecord({ ...record, digest: approved.digest }, approved);
+  return approved;
 }
 
 /** Transitions an existing site profile's status from `draft` to `approved`. */

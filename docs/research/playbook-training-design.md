@@ -86,7 +86,7 @@ research/
     checkpoints.ts                # [新規] 学習データに残すチェックポイントと確認実行の未達判定
     trial.ts                      # [新規] 確認実行に渡す一時フォルダ
     oracle.ts                     # [新規] NG 時の答え抽出・リトライプロンプト構築（untrusted 隔離付き）
-    distill.ts                    # [新規] 成功ログの蒸留（checks/assert/stop_if 除外＋検証）・URL 正規化・隔離保存
+    distill.ts                    # [新規] 成功ログの蒸留（checkpoint の条件は残し、stop_if を除外＋検証）・URL 正規化・隔離保存
     facts.ts                      # [新規] Stage 2: 失敗→成功の差分から facts 抽出（acpx 経由・untrusted 隔離付き）
   batch/
     cli.ts                        # [変更] memory オプション引き回しを削除

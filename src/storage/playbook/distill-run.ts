@@ -27,6 +27,39 @@ function losesQuery(url: string): boolean {
   return Boolean(parsed && (parsed.search || parsed.hash.includes("redacted")));
 }
 
+/**
+ * A session's history with what only its log has: the pages the host opened by URL and the step checkpoints that held,
+ * each after the action it followed. `lost` names the opened pages whose query values are not known.
+ */
+export function withLoggedEvents(
+  history: HistoryEntry[],
+  events: LogEvent[],
+): { history: HistoryEntry[]; lost: string[] } {
+  const starts = events.filter((e) => e.type === "run_start");
+  // Several runs in one file cannot be told apart.
+  if (starts.length !== 1) return { history, lost: [] };
+  const lastAttempt = Math.max(1, ...history.map((h) => h.attempt ?? 1));
+  const after = new Map<number, HistoryEntry[]>();
+  const lost: string[] = [];
+  let step = 0;
+  for (const ev of events) {
+    if (ev.type === "step" && typeof ev.step === "number") step = ev.step;
+    // An attempt without an action has no steps to save, and would hide those of the one before.
+    if (Number(ev.attempt ?? 1) > lastAttempt) continue;
+    let entry: HistoryEntry | null = null;
+    if (ev.type === "host_input" && typeof ev.url === "string") {
+      if (ev.url === starts[0].url || !losesQuery(ev.url)) entry = { attempt: ev.attempt, kind: "goto", url: ev.url };
+      else pushUnique(lost, stripUrlSecrets(ev.url).cleanUrl);
+    } else if (ev.type === "checkpoint" && ev.verdict === "PASS" && Array.isArray(ev.expect)) {
+      entry = { attempt: ev.attempt, kind: "checkpoint", expect: ev.expect };
+    }
+    if (entry) after.set(step, [...(after.get(step) ?? []), entry]);
+  }
+  const merged = [...(after.get(0) ?? [])];
+  for (const entry of history) merged.push(entry, ...(after.get(Number(entry.step)) ?? []));
+  return { history: merged, lost };
+}
+
 interface Run {
   readOnly: boolean;
   startUrl: string;
@@ -81,6 +114,7 @@ function addStep(run: Run, ev: LogEvent): void {
     action: ev.action,
     url: ev.url,
     page_changed: typeof ev.page_changed === "boolean" ? ev.page_changed : changed,
+    ...(Array.isArray(ev.downloads) ? { downloads: ev.downloads } : {}),
   });
 }
 

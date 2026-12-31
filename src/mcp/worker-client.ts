@@ -27,10 +27,20 @@ async function cleanUp(sessions: Set<string>, pid: number | undefined): Promise<
   // run_batch names its sessions in the process, so the server only knows them by its pid.
   const batch = session.active().flatMap(([sid]) => (sid.startsWith(`batch-${pid}-`) ? [sid] : []));
   for (const sid of new Set([...sessions, ...batch])) {
-    const state = session.load(sid);
-    if (!state) continue;
-    await session.stopChrome(state).catch(() => {});
-    session.clear(sid);
+    let release: () => void;
+    try {
+      release = session.lock(sid);
+    } catch {
+      continue; // Closed here, and since opened under the same name by another server: that one's to close.
+    }
+    try {
+      const state = session.load(sid);
+      if (!state) continue;
+      await session.stopChrome(state).catch(() => {});
+      session.clear(sid);
+    } finally {
+      release();
+    }
   }
   sessions.clear();
 }
@@ -67,8 +77,8 @@ export function sessionWorker(spec: WorkerSpec) {
     const ended = (how: string) => {
       if (child !== started) return;
       child = null;
-      // An exit of its own after being told to end has closed its sessions.
-      if (!closing || pending.size > 0) lost(how, started.pid);
+      // An exit of its own after being told to end has closed its sessions. A crash or a kill has not.
+      if (!closing || pending.size > 0 || how !== "exit 0") lost(how, started.pid);
     };
     started.on("exit", (code, signal) => ended(signal ?? `exit ${code}`));
     started.on("error", (error) => ended(error.message));

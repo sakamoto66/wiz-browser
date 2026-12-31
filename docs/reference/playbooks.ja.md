@@ -105,8 +105,9 @@ nights = "Number of nights"
 | `status`・`domains`・`allowed_domains`・`viewport`・`facts` | サイトプロファイルと同じ（サイトプロファイルにも `focus`・`skip` を設定可） |
 | `start_url` | 開始ページ。相対パスは、`.wiz-browser/` があるフォルダから解決する |
 | `mode` | `normal` または `read_only` |
-| `steps` / `[[steps]]` | 順番に並べた手順。文字列配列（`[person] ` で始まる手順は必ず `needs_human` 停止）または構造化テーブル（`id`・`what`・`actor`・`action`・`target`・`role`・`within`・`value`）。確認のステップは `action = "checkpoint"` で、条件を `expect`、NG の時の対応を `on_fail`（`stop`（既定）・`continue_work`・`human`・`warn`）、返す文を `reason` に書く。`continue_work` は確定ボタンを押した後は `stop` になり、`e2e` では指定できない。`action`＋`target` が一意に一致するステップは Layer 3 Fast-Path が 0-Jev で実行し、UI 変化時は Layer 2 Jev へ自動フォールバックする |
+| `steps` / `[[steps]]` | 順番に並べた手順。文字列配列（`[person] ` で始まる手順は必ず `needs_human` 停止）または構造化テーブル（`id`・`what`・`actor`・`action`・`target`・`role`・`within`・`value`）。確認のステップは `action = "checkpoint"` で、条件を `expect`、NG の時の対応を `on_fail`（`stop`・`continue_work`・`human`・`warn`）、返す文を `reason` に書く。`on_fail` の既定は `stop`。ただし `workflow` の最後の条件は、文字列の手順があるか、ほかに手順がなければ `continue_work` になる。`continue_work` は確定ボタンを押した後は `stop` になり、`e2e` では指定できない。`action`＋`target` が一意に一致するステップは Layer 3 Fast-Path が 0-Jev で実行し、UI 変化時は Layer 2 Jev へ自動フォールバックする（`fallback` が `none` のときを除く） |
 | `expect` | チェックポイントの条件。[期待の書式](tools.ja.md#期待の書式) または `visual:...`。末尾に並ぶ `checkpoint` ステップが Playbook の最後の条件で、`browser_do(playbook)` の完了時に判定し、回帰状態を記録する（途中のステップの条件も `e2e` では記録する）。末尾でも `id`・`when`・`on_inconclusive`・`wait_ms`・`next` を持つステップは、手順の順番で判定する |
+| `fallback` | ステップの `target` に合う操作対象が1つに決まらないときの動作。`jev`（`workflow` の既定。Jev が引き継ぐ）または `none`（`e2e` の既定。`check_failed` で終わる） |
 | `no_checkpoint_reason` | `workflow` の Playbook に最後のチェックポイントがない理由。なしで承認するには必須。`done` の実行結果には `unconfirmed` が付き、ページ本文も省かない |
 | `[output]` | 任意。成功時の Compact Receipt に含める抽出項目（`fields`・`table`） |
 | `focus`・`skip` | 先に読む領域と、本文から外す領域（その領域の操作も選べなくなる） |
@@ -140,7 +141,7 @@ MCP プロンプト `teach_playbook` と、スキル `wiz-browser-site`（`npx s
 
 ## 回帰の検査
 
-`browser_verify(playbook)` は、検査ごとの前回の結果を保存し、次の実行と比べます。保存先は、ユーザーの Playbook が `~/.wiz-browser/playbooks-state/`、プロジェクトの Playbook がプロジェクトの `.wiz-browser/playbooks-state/`（Git の対象外）です。結果の読み方は [`browser_verify`](tools.ja.md#browser_verify) を参照してください。
+`browser_do(playbook)` と `browser_verify(playbook)` は、検査ごとに前回の結果と比べ、新しい結果を保存します。実行の直後の `browser_verify(playbook)` は、その実行と比べることになります。実行が `NEW FAIL` と報告した検査は、そこでは `STILL FAILING` で、結果は `NO REGRESSION` です。実行の返答の `regression` を見てください。保存先は、ユーザーの Playbook が `~/.wiz-browser/playbooks-state/`、プロジェクトの Playbook がプロジェクトの `.wiz-browser/playbooks-state/`（Git の対象外）です。結果の読み方は [`browser_verify`](tools.ja.md#browser_verify) を参照してください。
 
 ## 教訓の候補
 

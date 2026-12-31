@@ -3,10 +3,11 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { PlaybookError } from "../../core/errors.ts";
+import type { HistoryEntry } from "../../core/types.ts";
 import type { DistillSummary, LogEvent } from "./distill-common.ts";
 import { distillFromHistory } from "./distill-history.ts";
 import { distillRecordEvents } from "./distill-record.ts";
-import { distillRunEvents } from "./distill-run.ts";
+import { distillRunEvents, withLoggedEvents } from "./distill-run.ts";
 import { type PlaybookMode, type PlaybookSpec, validatePlaybookId } from "./format.ts";
 
 export { type DistillSummary, distillFromHistory };
@@ -43,4 +44,15 @@ export function distillFromLog(options: {
   const events = parseLogEvents(options.logPath);
   const isRecord = events.some((e) => e.type === "record_start" || e.type === "action" || e.type === "unsupported");
   return isRecord ? distillRecordEvents(id, events, options) : distillRunEvents(id, events, options);
+}
+
+/** An open session's history completed from its log; the history alone when the log cannot be read. */
+export function sessionHistory(history: HistoryEntry[], logPath: unknown): ReturnType<typeof withLoggedEvents> {
+  let events: LogEvent[];
+  try {
+    events = parseLogEvents(String(logPath));
+  } catch {
+    return { history, lost: [] };
+  }
+  return withLoggedEvents(history, events);
 }

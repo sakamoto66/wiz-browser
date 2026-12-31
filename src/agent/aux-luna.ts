@@ -23,6 +23,9 @@ import type { AgentState } from "./state.ts";
 
 export { type AuxOptions, isAuxEnabled };
 
+/** How much of a section's text is kept for the result when no model extracted from it. */
+const MAX_SECTION_CHARS = 4000;
+
 async function withAuxExtract(
   detail: string,
   goal: string,
@@ -102,10 +105,11 @@ export async function runSectionScansWithAux(
     );
     run.throwIfAborted();
     if (!doneAfter && sec.text?.trim()) {
-      const preserved =
-        out.extracted ?? `[scan: ${summary}; complete=${Boolean(sec.complete)}]\n\n${sec.text.slice(0, 4000)}`;
-      state.scannedSectionData = preserved;
-      run.tacticalHints.push(`Scanned ${kind} data:\n${preserved.slice(0, 1500)}`);
+      const rows = sec.text.slice(0, MAX_SECTION_CHARS);
+      const preserved = (complete: boolean) => out.extracted ?? `[scan: ${summary}; complete=${complete}]\n\n${rows}`;
+      const complete = Boolean(sec.complete);
+      state.scannedSectionData = preserved(complete && rows.length === sec.text.length);
+      run.tacticalHints.push(`Scanned ${kind} data:\n${preserved(complete).slice(0, 1500)}`);
     }
     run.pushNote("recovery", `AUTO_SCAN_${kind.toUpperCase()}`, out.detail);
     return { detail: out.detail, ...(out.extracted ? { extracted: out.extracted } : {}), doneAfter };
