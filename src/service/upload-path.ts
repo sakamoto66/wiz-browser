@@ -4,7 +4,7 @@ import { existsSync, realpathSync, statSync } from "node:fs";
 import { basename, isAbsolute, relative, resolve, sep } from "node:path";
 import { CliExit } from "../commands/context.ts";
 
-const SECRET_FILE = /(^\.env(\.|$)|id_rsa|id_ed25519|\.pem$|\.key$|credentials|secrets?\.json$)/i;
+const SECRET_FILE = /(^\.env|id_rsa|id_ed25519|\.pem$|\.key$|credentials|secrets?\.json$)/i;
 const AUTH_STATE_PATH = /(?:^|[\\/])\.wiz-browser[\\/]state[\\/]auth(?:[\\/]|$)/i;
 
 /** Ensures an upload path exists, is inside the current workspace, and is not a common secret file. */

@@ -6,7 +6,7 @@ import type { HistoryEntry } from "../core/types.ts";
 import type * as session from "../storage/session.ts";
 import { computeVerified } from "./do-receipt.ts";
 import { compactElements, compactPageText, sessionArtifacts } from "./runtime.ts";
-import type { DoDrilldownResult, DoPageExtractResult, DoResult, DoStatus } from "./types.ts";
+import type { CheckItemResult, DoDrilldownResult, DoPageExtractResult, DoResult, DoStatus } from "./types.ts";
 
 const OUTCOME_STATUS: Record<string, DoStatus> = {
   [agent.GOAL_REPORTED]: "done",
@@ -31,6 +31,20 @@ function summarizeActions(history: HistoryEntry[], sinceIndex: number): string[]
     const changed = h.page_changed === false ? " (no change)" : "";
     return `${op}${label ? ` ${label}` : ""}${changed}`;
   });
+}
+
+/**
+ * One verdict per condition of a step: a condition judged again counts by its last verdict, except that only a PASS
+ * takes back a FAIL.
+ */
+export function latestCheckItems(items: CheckItemResult[]): CheckItemResult[] {
+  const latest = new Map<string, CheckItemResult>();
+  for (const item of items) {
+    const key = JSON.stringify([item.step_id, item.step_index, item.check]);
+    if (latest.get(key)?.verdict === "FAIL" && item.verdict === "INCONCLUSIVE") continue;
+    latest.set(key, item);
+  }
+  return [...latest.values()];
 }
 
 export function buildDoResult(

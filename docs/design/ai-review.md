@@ -34,7 +34,7 @@ Stage 1 と Stage 2 は共通の憲章（`.github/review/charter.md`）、リス
 - `MAX_REVIEW_ROUNDS = 2`（Round 1 はフルレビュー、Round 2 は P0/P1 修正とリグレッションのみを見る `verify_only` で新規 P2 禁止、P3 は常時禁止）。
 - `MAX_AUTOFIX_COMMITS = 2`（1 回あたり 5 ファイル・80 行以内、`tests/golden/`・`.github/workflows/`・`src/mcp/schemas.ts`・`src/storage/auth.ts` 等はハード禁止）。
 - 自動修正は `[ai-autofix]` と `AI-Autofix: true` トレーラーを付け、ローカルで `npm run check` と該当テスト全通過後に fast-forward push する。Stage 1 は `AI-Autofix: true` コミットを検知すると AI 再レビューをスキップし、決定論 CI ゲートの通過確認のみを行う。
-- フィンガープリント重複排除、`[wontfix] <fingerprint>` による却下記憶、`ai-review:paused` サーキットブレーカーラベルを備える。
+- フィンガープリント重複排除、`[wontfix] <fingerprint>` による却下記憶（Stage 1 はリポジトリの所有者・メンバー・共同作業者のコメントだけを数える）、`ai-review:paused` サーキットブレーカーラベルを備える。
 
 ### 4. リスク合成と自動マージ
 

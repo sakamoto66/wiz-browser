@@ -8,8 +8,7 @@
 
 import type { Action, NormalizedBox, Page } from "../core/types.ts";
 import { type Attempt, pauseForHumanGate } from "./attempt.ts";
-import { execute } from "./execute.ts";
-import { actionSig, computeLastActionDiff } from "./facts/diff.ts";
+import { execute, noteVisionActed } from "./execute.ts";
 import { DO_NOT_SUBMIT_RE } from "./goal-intent.ts";
 import { crossesHumanBoundary, pendingHumanStep } from "./human-gate.ts";
 import { type AgentOptions, type AgentResult, ESCALATE, NEEDS_HUMAN, READ_ONLY } from "./outcomes.ts";
@@ -176,6 +175,7 @@ export class VisionFallback {
         values: [...plan.values, ...(plan.files ?? [])],
         memory: options.memory,
         screenshots: options.screenshots,
+        downloads: run.downloads,
       },
     );
     run.throwIfAborted();
@@ -201,12 +201,7 @@ export class VisionFallback {
     run.throwIfAborted();
     if (visual.result) return { result: visual.result };
     if (visual.handled && visual.beforePage && visual.action) {
-      state.noteStepDiff(
-        String(visual.beforePage.url ?? ""),
-        actionSig(visual.action),
-        String(visual.action.kind ?? ""),
-        computeLastActionDiff(visual.beforePage, run.page),
-      );
+      noteVisionActed(run, state, visual.action, visual.beforePage);
       return { beforePage: visual.beforePage };
     }
     return null;

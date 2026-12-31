@@ -55,19 +55,28 @@ function trimOrUndefined(value: unknown): string | undefined {
   return trimmed || undefined;
 }
 
-/** One string is a list of one: dropping it would drop the condition its author wrote. */
-function stringList(value: unknown): string[] | undefined {
-  const items = typeof value === "string" ? [value] : value;
-  if (!Array.isArray(items)) return undefined;
-  const list = items.map((v) => String(v).trim()).filter(Boolean);
+/** One string or table is a list of one: dropping it would drop the condition or limit its author wrote. */
+function asList(value: unknown): unknown[] {
+  if (Array.isArray(value)) return value;
+  return typeof value === "string" || (typeof value === "object" && value !== null) ? [value] : [];
+}
+
+/** The texts of a list, or of one string. */
+export function stringList(value: unknown): string[] {
+  return asList(value)
+    .map((v) => String(v).trim())
+    .filter(Boolean);
+}
+
+function optionalList(value: unknown): string[] | undefined {
+  const list = stringList(value);
   return list.length ? list : undefined;
 }
 
 /** Normalizes string shorthand or object entries into canonical StopRule objects. */
 export function parseStopIf(raw: unknown): StopRule[] {
-  if (!Array.isArray(raw)) return [];
   const out: StopRule[] = [];
-  for (const item of raw) {
+  for (const item of asList(raw)) {
     if (typeof item === "string") {
       const cond = item.trim();
       if (cond) out.push({ when: [cond], reason: `stop_if matched: ${cond}` });
@@ -76,7 +85,7 @@ export function parseStopIf(raw: unknown): StopRule[] {
     if (!item || typeof item !== "object" || Array.isArray(item)) continue;
     const rec = item as Record<string, unknown>;
     const when = stringList(rec.when);
-    if (!when?.length) continue;
+    if (!when.length) continue;
     const id = trimOrUndefined(rec.id);
     const reason = trimOrUndefined(rec.reason);
     const onInconclusive =
@@ -117,9 +126,9 @@ function stepFields(rec: Record<string, unknown>) {
       '`checks` and `action = "assert"` were removed: use `action = "checkpoint"` with `expect`.',
     );
   }
-  const expect = action === "checkpoint" ? stringList(rec.expect) : undefined;
+  const expect = action === "checkpoint" ? optionalList(rec.expect) : undefined;
   const on_fail = action === "checkpoint" ? (trimOrUndefined(rec.on_fail) as OnFail | undefined) : undefined;
-  const when = stringList(rec.when);
+  const when = optionalList(rec.when);
   const on_inconclusive: "skip" | "stop" | undefined =
     rec.on_inconclusive === "skip" || rec.on_inconclusive === "stop" ? rec.on_inconclusive : undefined;
   const then_goto = trimOrUndefined(rec.then_goto);
@@ -201,9 +210,8 @@ function normalizeStep(raw: unknown): PlaybookStep | null {
 
 /** Parses either TOML `[[steps]]` table array or a `steps = [...]` string array. */
 export function parseSteps(raw: unknown): PlaybookStep[] {
-  if (!Array.isArray(raw)) return [];
   const out: PlaybookStep[] = [];
-  for (const item of raw) {
+  for (const item of asList(raw)) {
     const step = normalizeStep(item);
     if (step) out.push(step);
   }
@@ -267,7 +275,7 @@ export function stepParamTexts(step: PlaybookStep): string[] {
 export function parseOutput(raw: unknown): PlaybookOutput | undefined {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
   const rec = raw as Record<string, unknown>;
-  const fields = stringList(rec.fields);
+  const fields = optionalList(rec.fields);
   const table = typeof rec.table === "boolean" ? rec.table : undefined;
   if (!fields && table === undefined) return undefined;
   return { ...(fields ? { fields } : {}), ...(table !== undefined ? { table } : {}) };

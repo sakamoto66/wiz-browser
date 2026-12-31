@@ -275,12 +275,17 @@ export async function solveLowestPrice(browser: Actor, refuse: RefuseFn | null =
   const nonFeatured = scan.rows.filter((r) => !r.inFeatured && r.price !== null);
   const pool = nonFeatured.length > 0 ? nonFeatured : scan.rows.filter((r) => r.price !== null);
   if (pool.length === 0) return { ok: false, chosen: null, scan };
+  // A price that could not be read may be the lowest one.
+  if (scan.rows.some((r) => r.priceUnread)) return { ok: false, chosen: null, scan };
   pool.sort((a, b) => (a.price ?? Number.POSITIVE_INFINITY) - (b.price ?? Number.POSITIVE_INFINITY));
   const best = pool[0];
   const scrollRes = await goAndScroll(browser, best.pageUrl, best.scrollY, refuse);
   if (!scrollRes.ok && scrollRes.outcome === READ_ONLY) return { ok: false, chosen: best, scan, ...roExtra(scrollRes) };
   const page = await browser.observe();
-  const target = findLowestAction((page.actions ?? []) as Action[], best);
+  // The browser may be on another list page, or another part of a virtual list: only the row itself is acted in.
+  const shown = (await browser.evaluate?.(extractRowsScript({ nodesOf: best.key }))) as { rows: ScannedRow[] } | null;
+  const row = shown?.rows.find((r) => r.key === best.key);
+  const target = row && findLowestAction((page.actions ?? []) as Action[], row);
   if (!target) return { ok: false, chosen: best, scan };
   const actRes = await safeAct(browser, page, target, null, refuse);
   return actRes.ok ? { ok: true, chosen: best, scan } : { ok: false, chosen: best, scan, ...roExtra(actRes) };
@@ -294,7 +299,7 @@ export async function solveCollectList(
 ): Promise<SolveCollectResult> {
   const scan = await scanEntireList(browser, 15, refuse);
   if (scan.outcome === READ_ONLY) return { ok: false, matches: [], scan, outcome: READ_ONLY, detail: scan.detail };
-  if (!scan.complete) return { ok: false, matches: [], scan };
+  if (!scan.complete || scan.rows.some((r) => r.priceUnread)) return { ok: false, matches: [], scan };
   const nonFeatured = scan.rows.filter((r) => !r.inFeatured);
   const matches = filterCollectMatches(nonFeatured.length ? nonFeatured : scan.rows, goal);
   const topRes = await goAndScroll(browser, scan.startUrl, 0, refuse);

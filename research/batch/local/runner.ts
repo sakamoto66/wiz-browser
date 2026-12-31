@@ -197,7 +197,9 @@ export async function runTask(
   let managedBrowser: Awaited<ReturnType<typeof startManagedBrowser>> | null = null;
   let error: string | undefined;
   let exit: AcpxExit = { code: null, killed: false };
-  let before = 0;
+  // An earlier, interrupted run of a WebArena task leaves its logs in the same folders: they are not this run's.
+  const before = runEnds(job, task, home, options.out).length;
+  let launched = false;
   let dir: ReturnType<Deps["runDir"]> | null = null;
   let prompt: string | null = null;
   try {
@@ -245,8 +247,7 @@ export async function runTask(
     };
     const mcpConfig = workspace && adapter.mcp === "acpx" && (arm?.mcp ?? true) ? join(dir.dir, ACPX_MCP_FILE) : null;
     prompt = arm ? arm.prompt() : task.prompt(job, options.out, run);
-    // An earlier, interrupted run of a WebArena task leaves its log in the same folder.
-    before = runEnds(job, task, home, options.out).length;
+    launched = true;
     exit = await deps.acpx(acpxArgs(launch.args, options.model, prompt, dir.dir, mcpConfig), {
       cwd: dir.dir,
       env: childEnv(deps.env, {
@@ -278,7 +279,7 @@ export async function runTask(
   const firstNew = ends[before] ?? null;
   const end = firstNew ? (ends.filter((one) => one.log === firstNew.log).at(-1) ?? firstNew) : null;
   const untracked = end ? [] : untrackedLogs(job, task, home, options.out);
-  const said = readAcpxLog(acpxLog);
+  const said = readAcpxLog(launched ? acpxLog : "");
   const asked = said.stopReason === "end_turn" && endsWithQuestion(said.lastText) && end?.verified !== true;
   const reason = whyStopped(
     exit.code,
@@ -303,7 +304,7 @@ export async function runTask(
     stop_reason: said.stopReason,
     ...usageAndModel(said.usage, adapter.sessionRecord?.(said.sessionId, deps.env) ?? null),
     acp_session_id: said.sessionId,
-    acpx_log: existsSync(acpxLog) ? acpxLog : null,
+    acpx_log: launched && existsSync(acpxLog) ? acpxLog : null,
     log: end?.log ?? null,
     ...(untracked.length > 0 ? { untracked_logs: untracked } : {}),
     ...(said.error ? { acpx_error: said.error } : {}),

@@ -13,6 +13,8 @@ export interface ClickPoint {
 
 export interface TargetContext {
   frames: FrameRegistry;
+  /** Input at viewport coordinates does not reach frames here: they are acted on by script. */
+  compat?: boolean;
   // biome-ignore lint/suspicious/noExplicitAny: page values are untyped JSON.
   evaluate(expression: string): Promise<any>;
   // biome-ignore lint/suspicious/noExplicitAny: page values are untyped JSON.
@@ -35,14 +37,16 @@ export async function resolveClickTarget(ctx: TargetContext, action: Action): Pr
     if (no === 0 || "reason" in found) return found;
     // A point in a frame is clicked where the frame sits in the page's viewport.
     const frame = ctx.frames.get(no);
-    const offset = frame ? await ctx.frames.offset(frame) : null;
-    if (!offset) return { reason: "hidden" };
-    const [w, h] = await ctx.evaluate("[innerWidth, innerHeight]");
-    const x = found.x + offset.x;
-    const y = found.y + offset.y;
-    return x < 0 || y < 0 || x >= w || y >= h
-      ? { reason: "outside" }
-      : { x, y, ...(found.widget ? { widget: true } : {}) };
+    if (!frame) return { reason: "hidden" };
+    if (ctx.compat) {
+      const offset = await ctx.frames.offset(frame);
+      if (!offset) return { reason: "hidden" };
+      const [w, h] = await ctx.evaluate("[innerWidth, innerHeight]");
+      const [x, y] = [found.x + offset.x, found.y + offset.y];
+      return x < 0 || y < 0 || x >= w || y >= h ? { reason: "outside" } : { x, y };
+    }
+    const at = await ctx.frames.toPage(frame, found);
+    return "reason" in at || !found.widget ? at : { ...at, widget: true };
   };
   let found = await resolve();
   if ("reason" in found && (found.reason === "covered" || found.reason === "outside")) {

@@ -12,7 +12,7 @@ import { PolicyError } from "../core/types.ts";
 import * as workspace from "../core/workspace.ts";
 import { checkWindowsChrome, probes as chromeProbes, listProfiles } from "../engines/chrome.ts";
 import { shellProbe } from "../engines/headless-shell.ts";
-import { defaultChromeEngine } from "../engines/index.ts";
+import { browserNames, defaultChromeEngine } from "../engines/index.ts";
 import { which } from "../engines/process.ts";
 import { JevPolicy } from "../policies/jev.ts";
 import * as auth from "../storage/auth.ts";
@@ -163,6 +163,25 @@ function checkChrome(engine: string): { check: DoctorCheck; resolved: string | n
   return { resolved: null, check: { name: "chrome", status: "FAIL", detail: "google-chrome was not found", fix } };
 }
 
+/** Null when WIZ_BROWSER_ENGINE is unset or names a browser. A browsers.json that cannot be read has a check of its own. */
+function checkEngineName(): DoctorCheck | null {
+  const name = process.env.WIZ_BROWSER_ENGINE;
+  if (!name) return null;
+  let names: string[];
+  try {
+    names = browserNames();
+  } catch {
+    return null;
+  }
+  if (names.includes(name)) return null;
+  return {
+    name: "engine",
+    status: "FAIL",
+    detail: `WIZ_BROWSER_ENGINE names an unknown browser: ${name}. Available: ${names.join(", ")}`,
+    fix: "Set WIZ_BROWSER_ENGINE to one of them, or unset it.",
+  };
+}
+
 function checkHeadlessShell(): DoctorCheck {
   const bin = shellProbe.binary();
   if (bin) {
@@ -262,6 +281,8 @@ async function runDoctor(vision = false): Promise<DoctorReport> {
     checkApiKey(),
     checkWorkspace(chrome.resolved),
   ];
+  const engine = checkEngineName();
+  if (engine) checks.push(engine);
   const legacy = checkLegacy();
   if (legacy) checks.push(legacy);
   const broken = brokenPlaybooks();

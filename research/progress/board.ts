@@ -179,6 +179,8 @@ function engineOf(event: Event): string | null {
 
 function takeEvent(state: LogState, event: Event): void {
   if (event.type === "run_start") {
+    // A rerun of a WebArena task appends to the same log: the end before it is not this run's.
+    state.end = null;
     state.task = typeof event.task === "string" && event.task ? event.task : "adhoc";
     state.git = formatGit(event.git);
     state.engine = engineOf(event);

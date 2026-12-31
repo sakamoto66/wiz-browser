@@ -124,7 +124,7 @@ nights = "Number of nights"
 
 facts は、実行が停止したときに今のページでも探し直して `site_knowledge` に加えます。途中で移ったログイン先や決済先の facts も加わります。`allowed_domains` と `read_only` は、開始時のまま変わりません。
 
-TOML が壊れたファイルと、値が不正なファイル（`wait_ms = 20000` など）は、`allowed_domains` も含めて使われず、実行は続きます。ファイル名と理由は、返答の `broken_files`、`browser_playbook(action: "list")`、`wiz-browser doctor` に出ます。
+TOML が壊れたファイルと、値が不正なファイル（`wait_ms = 20000`、`mode` の誤字、形式の違う `viewport` など）、`id` や `site` がパスと違うファイルは、`allowed_domains` も含めて使われず、実行は続きます。ファイル名と理由は、返答の `broken_files`、`browser_playbook(action: "list")`、`wiz-browser doctor` に出ます。
 
 ## Playbook を教える
 

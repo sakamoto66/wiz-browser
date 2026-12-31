@@ -3,21 +3,38 @@
 import { quote } from "../../core/format.ts";
 import type { ExtractedKind, ExtractRecord, Options, Raw, RawItem } from "../types.ts";
 
+/** A name for every column that holds something: a repeated or missing one would drop its values. */
+function columnNames(header: string[] | null, rows: string[][], spanning: boolean[]): string[] {
+  const filled = rows.map((row, at) => (spanning[at] ? 0 : row.findLastIndex((value) => value !== "") + 1));
+  const width = Math.max(header?.length ?? rows[0]?.length ?? 0, ...filled);
+  const taken = new Set(header ?? []);
+  const used = new Set<string>();
+  return Array.from({ length: width }, (_, at) => {
+    let name = header?.[at] ?? `col${at + 1}`;
+    if (used.has(name) || (header && at >= header.length && taken.has(name))) {
+      const base = name || `col${at + 1}`;
+      name = base;
+      for (let n = 2; used.has(name) || taken.has(name); n += 1) name = `${base} (${n})`;
+    }
+    used.add(name);
+    return name;
+  });
+}
+
 function resolveColumns(
   header: string[] | null,
-  rows: string[][],
+  all: string[],
   wanted: string[] | null,
   missing: string[],
 ): { names: string[]; indices: number[] } | null {
   if (!wanted) {
-    const names = header ?? (rows[0] ?? []).map((_, at) => `col${at + 1}`);
-    return { names, indices: names.map((_, at) => at) };
+    return { names: all, indices: all.map((_, at) => at) };
   }
   if (!header) return null;
   const names: string[] = [];
   const indices: number[] = [];
   for (const name of wanted) {
-    const at = header.indexOf(name);
+    const at = all.indexOf(name);
     if (at < 0) {
       if (!missing.includes(name)) missing.push(name);
     } else {
@@ -78,7 +95,12 @@ export function extractTables(raw: Raw, options: Options): ExtractedKind {
     const kept = allRows.map((_, i) => i).filter((i) => options.rows !== "data" || !spanning[i]);
     const rows = kept.map((i) => allRows[i]);
     notes.push(...collectTableNotes(table, allRows, spanning, options.rows));
-    const resolved = resolveColumns(header, rows, options.columns, missing);
+    const all = columnNames(
+      header,
+      rows,
+      kept.map((i) => spanning[i]),
+    );
+    const resolved = resolveColumns(header, all, options.columns, missing);
     if (!resolved) {
       return {
         records: [],
@@ -98,6 +120,7 @@ export function extractTables(raw: Raw, options: Options): ExtractedKind {
       const place = kept[at] + 1;
       records.push({
         source: `${table.region}, table ${table.at}, row ${place}${spanning[place - 1] ? ", spans the whole table: a note or title, not a record (--rows data leaves it out)" : ""}`,
+        ...(chosen.length > 1 ? { columns: names } : {}),
         values,
       });
     });

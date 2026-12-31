@@ -67,7 +67,7 @@ PR の変更ファイルに応じて必要な観点のみを審査する。
 - **禁止範囲（絶対に変更しない）**:
   - `tests/golden/**`（`test:golden:update` 禁止）
   - `AGENTS.md`, `.github/review/**`, `scripts/review/**`
-  - `.github/workflows/**`, `.husky/**`, `scripts/release.ts`, `package.json`, `package-lock.json`
+  - `.github/workflows/**`, `.githooks/**`, `scripts/release.ts`, `package.json`, `package-lock.json`
   - `src/mcp/schemas.ts`, `src/storage/auth.ts`, `src/browser/request-guard.ts`, `vitest.config.ts`, `tests/setup.ts`
   - 既存テストの削除・アサーション緩和・`.skip`/`.only` 追加
 - **検証手順**:

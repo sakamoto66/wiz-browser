@@ -9,7 +9,7 @@
 | 範囲 | パス | 内容 |
 | --- | --- | --- |
 | ユーザー | `~/.wiz-browser/`（`WIZ_BROWSER_HOME` で変更） | `browsers.json`、`aux.json`、`playbooks/`、`playbooks-state/`、`memory/`、`runs/`（ログ）、`state/`（開いているセッション、保存プロファイル、保存ログイン） |
-| プロジェクト | 作業ディレクトリから上にたどって最も近い `.wiz-browser/`。[探す範囲](browsers.ja.md#browsersjson-の場所) | Git で共有する `browsers.json`、`aux.json`、`playbooks/`。Git の対象外にするプロジェクト分の `memory/` と `playbooks-state/` |
+| プロジェクト | 作業ディレクトリから上にたどって最も近い `.wiz-browser/`。[探す範囲](browsers.ja.md#browsersjson-の場所) | Git で共有する `browsers.json` と `playbooks/`。Git の対象外にするプロジェクト分の `memory/` と `playbooks-state/` |
 
 - 保存プロファイル、保存ログイン、実行ログは、プロジェクトには書きません。
 - API キー（`TYPESAFE_API_KEY`）は環境変数からだけ読みます。保存せず、`.env` も読みません。
@@ -29,7 +29,7 @@ browser_session(action: "profile_login", name: "work", url: "https://example.com
 browser_do(profile: "work", goal: "...", url: "https://example.com/")
 
 # 保存ログイン: ログイン済みのセッションから保存し、どのブラウザでも使う
-browser_session(action: "auth_save", name: "work")
+browser_session(action: "auth_save", session: "<session id>", name: "work")
 browser_do(auth: "work", goal: "...", url: "https://example.com/")
 ```
 
@@ -146,7 +146,7 @@ CLI のコマンドは2つです。ブラウザの操作はすべて MCP ツー�
 
 ## ログ
 
-セッションごとに JSONL を1つ、`~/.wiz-browser/runs/<日時>-<hex>/<名前>.jsonl` に書きます。読めるのは本人だけです。入力した値は残さず、ラベルと長さだけを残します。
+セッションごとに JSONL を1つ、`~/.wiz-browser/runs/<日時>-<hex>/<名前>.jsonl` に書きます。読めるのは本人だけです。入力した値は残さず、ラベルと長さだけを残します。例外は録画（`record_start`）のログで、パスワードなどの秘密の欄を除き、人が入力した値も残ります。
 
 | `type` | 内容 |
 | --- | --- |

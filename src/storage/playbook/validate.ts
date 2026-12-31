@@ -1,5 +1,6 @@
 /** Static predicate, step-id, and DAG forward-jump validation for Playbooks. */
 
+import { parseViewport } from "../../browser/viewport.ts";
 import * as check from "../../check/index.ts";
 import { ExpectationError, PlaybookError } from "../../core/errors.ts";
 import type { StopRule } from "../../core/types-v3.ts";
@@ -31,6 +32,26 @@ export function parseWaitMs(raw: unknown): number | undefined {
     throw new PlaybookError(`wait_ms must be between 0 and ${MAX_WAIT_MS}, got ${String(raw)}`);
   }
   return Math.round(n);
+}
+
+export function parseMode(raw: unknown): "normal" | "read_only" {
+  if (raw === undefined || raw === null) return "normal";
+  // Read as normal, a misspelt read_only would let the run change things.
+  if (raw === "normal" || raw === "read_only") return raw;
+  throw new PlaybookError(`mode must be "normal" or "read_only", got ${JSON.stringify(raw)}`);
+}
+
+export function parseViewportText(raw: unknown): string | undefined {
+  if (raw === undefined || raw === "") return undefined;
+  if (typeof raw !== "string") throw new PlaybookError('viewport must be a string such as "1280x720"');
+  parseViewport(raw, "viewport", (message) => new PlaybookError(message));
+  return raw.trim();
+}
+
+/** A copied file that keeps the id of the original would stand in for it, or be hidden by it. */
+export function assertIdMatchesPath(key: "id" | "site", written: unknown, expected: string): void {
+  if (typeof written !== "string" || !written.trim() || written.trim() === expected) return;
+  throw new PlaybookError(`${key} is "${written.trim()}", but the path says "${expected}"`);
 }
 
 export function parseFallback(raw: unknown): PlaybookFallback | undefined {

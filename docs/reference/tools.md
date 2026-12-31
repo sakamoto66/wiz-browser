@@ -82,17 +82,17 @@ browser_do(
 | `blocked` | Nothing on the page leads further (e.g. an unresolvable blocking dialog) | Replan with another `url` or `restart`, or close as `blocked` |
 | `read_only` | `read_only` refused the action | Report it, or ask the user to approve the button for `allow_controls` |
 | `uncertain` | A change may or may not have happened (`MutationUncertain`) | **Never repeat it.** Look at the page, close as `abandoned`, report. Going on in the session is refused without `restart: true`, which is only for a change that did not happen or is safe to repeat |
-| `budget` | 30 actions, 60 decisions, or 180 seconds in this attempt | `restart: true`, or close as `budget` |
+| `budget` | 30 actions or 60 decisions in this attempt, or 180 seconds in this call | `restart: true`, or close as `budget` |
 | `jev_failed` | Jev gave no usable answer; nothing was executed | Call again |
 | `error` | An outcome without a status of its own | Read `needs.why` and close |
 
-`done` without `checkpoints` is a model/arbiter claim, not proof. A playbook run with no final checkpoint says so in `unconfirmed`. A failed call (a bad argument, a lost browser) is an MCP error, not a status.
+`done` without `checkpoints` is a model/arbiter claim, not proof. A playbook run with no final checkpoint says so in `unconfirmed`. A failed call (a bad argument, a lost browser) is an MCP error, not a status. If it had opened a new session that is still open, the error holds its `session`: close it or go on with it.
 
 The reply also includes `actions` (what ran in this call), `text` (or `extracted` when the opt-in auxiliary LLM synthesized a scan/extract/visual answer), `elements` (omitted when `status` is `done`), `delta` (what changed since the previous call on this session; unchanged page text is omitted), `drilldown` (TSV file path and preview when automatic list-to-detail drilldown ran), `visual` (Jev Vision Yes/No verdict on visual questions), `page_extract` (full text and/or Markdown table files in the session's private temp folder when truncated or tabular), `matched_playbook` / `matched_site`, and after a stop `site_knowledge` (approved facts for the current URL).
 
 ### When a run stops
 
-Besides the 30-action / 60-decision / 180-second budget, an attempt stops as `stuck` (after trying the Vision fallback if applicable) when:
+Besides the budget (30 actions or 60 decisions per attempt, 180 seconds per call), an attempt stops as `stuck` (after trying the Vision fallback if applicable) when:
 
 - three operations in a row since the last recovery/answer did not change the page, scrolling loops across six steps, or two alternating clicks/hovers repeat across four steps (two round trips);
 - the same dropdown (`<select>`) is picked three times in a row at low confidence (`< 0.4`), or five consecutive non-form actions run at low confidence (`< 0.5`);
@@ -130,7 +130,7 @@ Pass `expect`, or `playbook` (with `params`) to judge its final checkpoints. `re
 | --- | --- |
 | `text:WORDS` | The text is on the page (supports `in:<region>\|`) |
 | `no-text:WORDS` | Alias of `not:text:WORDS` (supports `in:<region>\|`) |
-| `url:URL` / `url-contains:SUBSTR` | The address (or path) equals `URL`, or contains `SUBSTR` |
+| `url:URL` / `url-contains:SUBSTR` | The address (or path, compared with its query when `URL` has a `?`) equals `URL`, or contains `SUBSTR` |
 | `title:TITLE` / `title-contains:SUBSTR` | The title equals `TITLE`, or contains `SUBSTR` |
 | `field:LABEL=VALUE` / `field:LABEL<op>N` | The field equals `VALUE`, or satisfies numeric comparison `<op>` (`=`, `!=`, `>=`, `<=`, `>`, `<`). Password fields return `INCONCLUSIVE` |
 | `field-contains:LABEL=SUBSTR` | The field value contains `SUBSTR` |
@@ -149,12 +149,12 @@ Pass `expect`, or `playbook` (with `params`) to judge its final checkpoints. `re
 | `visual:CLAIM` | Jev Vision boolean claim check on a viewport JPEG (never for reading or listing page content) |
 | `aux:CLAIM` / `aux-visual:CLAIM` | Opt-in auxiliary LLM / Vision LLM semantic check (`INCONCLUSIVE (aux_disabled)` when disabled; `deterministic: false`) |
 
-A check that could not be judged, for example because part of the page was not seen, is `INCONCLUSIVE`, not `FAIL`. When `not_visible` occurs on a partial observation, wiz-browser automatically runs one read-only full-text observation (`read: ["text"]`) before returning `INCONCLUSIVE`.
+A check that could not be judged, for example because part of the page was not seen, is `INCONCLUSIVE`, not `FAIL`. When `not_visible` occurs on a partial observation, wiz-browser automatically runs one read-only full-text observation (`read: ["text"]`) before returning `INCONCLUSIVE`. Words not found in a region longer than 12,000 characters, and controls not found on a page with more of them than one observation holds, are also `INCONCLUSIVE`.
 
 ### Result
 
 - With `expect`: `ACCEPT`, `REJECT` (at least one `FAIL`) or `NOT CONFIRMED`.
-- With `playbook`: `NO REGRESSION`, `REGRESSION` or `NOT CONFIRMED`. Each check is compared with its last result: `PASS`, `NEW FAIL`, `STILL FAILING`, `RECOVERED`, `INCONCLUSIVE`, or `CHANGED` when the playbook was edited in between. Non-deterministic checks (`aux:`, `aux-visual:`) do not trigger `REGRESSION`. Partial runs preserve unreached downstream verdicts.
+- With `playbook`: `NO REGRESSION`, `REGRESSION` or `NOT CONFIRMED`. Each check is compared with its last result: `PASS`, `NEW FAIL`, `STILL FAILING`, `RECOVERED`, `INCONCLUSIVE`, or `CHANGED` when the playbook was edited in between. Non-deterministic checks (`aux:`, `aux-visual:`) do not trigger `REGRESSION`. Partial runs preserve unreached downstream verdicts, and an `INCONCLUSIVE` result does not replace the last `PASS` or `FAIL`.
 
 ## `browser_playbook`
 
@@ -197,7 +197,7 @@ One observation holds up to 6,000 characters of visible text, 250 operations (of
 
 Layer 3 runs deterministic 0-Jev scans automatically when the page and goal match:
 
-- **Full-list scan (`auto-scan`)**: Jev reads the goal, once per run and only on a page with such a list, to tell whether it asks to pick the cheapest item (with no other condition) or to collect every matching item and send the answer. The words of the goal do not matter, but a goal not to submit never starts the scan, and an empty answer is never sent. It works on static tables, ARIA tables, cards, virtualized lists, infinite scroll, `Show more` / `Load more`, and `Next page` pagination (up to 15 pages). Every scroll and click runs through `observe` -> `readOnly` check -> `fresh` -> `act`.
+- **Full-list scan (`auto-scan`)**: Jev reads the goal, once per run and only on a page with such a list, to tell whether it asks to pick the cheapest item (with no other condition) or to collect every matching item and send the answer. The words of the goal do not matter, but a goal not to submit never starts the scan, and an empty answer is never sent. It presses only inside the row it chose, and presses or sends nothing when that row is not on the page it ended on or when a price could not be read for certain (such as `1.299,00`). It works on static tables, ARIA tables, cards, virtualized lists, infinite scroll, `Show more` / `Load more`, and `Next page` pagination (up to 15 pages). Every scroll and click runs through `observe` -> `readOnly` check -> `fresh` -> `act`.
 - **Paginated section scan (`paginated-section`)**: Scans paginated customer reviews or order history tables (returning to page 1 after multi-page traversal) through `observe` -> `readOnly` check -> `fresh` -> `act`, running before generic `read_list` so multi-page reviews/orders are not truncated on page 1.
 - **Automatic list-to-detail drilldown (`auto-drilldown`)**: On link-lists where detail pages are needed (skipping root homepages with search bars and deferring unsorted lists when sorting is needed first), visits up to 20 detail pages via read-only `GET` (same origin or `allow_domains`), writes a private TSV file in the session's temp folder, and returns `drilldown` (`file`, `columns`, `lines`, `preview`). When an auxiliary LLM is enabled via `aux.json` / `WIZ_BROWSER_AUX` / `aux`, it plans `fields` / row filter and resolves the TSV directly (answer, grounded `navigate_best`, or facts for the next step).
 - **Automatic page/table extraction (`page_extract`)**: On `done`, if page text was truncated or structured `<table>` data exists, writes full text / Markdown tables to the session's private temp folder and returns `page_extract` (plus concise `extracted` when an auxiliary LLM is enabled; disable with `WIZ_BROWSER_PAGE_EXTRACT=0`).

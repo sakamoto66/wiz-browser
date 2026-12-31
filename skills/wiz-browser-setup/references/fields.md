@@ -20,8 +20,8 @@ A project entry replaces the user's entry of the same name whole. An entry named
 
 | Key | Meaning |
 | --- | --- |
-| `command`, `args`, `env` | What to run. `{port}` is the port to serve on, `{id}` a name unique to the session, `{data_dir}` the saved profile's folder or a temporary one removed with the session, `{width}` / `{height}` / `{height+87}` the page or window size. `{windows_data_dir}` in `args` marks a Chromium browser on the Windows side of WSL: it is that folder as a Windows path, `{port}` is then `0` (the browser picks it), mirrored networking is required, and there is no `download_dir` |
-| `url` | CDP address, default `http://127.0.0.1:{port}` |
+| `command`, `args`, `env` | What to run. `{port}` is the port to serve on, `{id}` a name unique to the session, `{data_dir}` the saved profile's folder or a temporary one removed with the session, `{width}` / `{height}` / `{height+87}` the page or window size. `{windows_data_dir}` in `args` marks a Chromium browser on the Windows side of WSL: it is that folder as a Windows path, `{port}` is then `0` (the browser picks it), and mirrored networking is required |
+| `url` | CDP address, default `http://127.0.0.1:{port}`. Without `{port}` or `{id}` it names a browser already running, and `command` is not run (except with `profile` or `headed`) |
 | `stop` | `{command, args}` run when the session ends, such as removing a container |
 | `profile` | `{args}` passing a saved profile's folder `{profile}`, such as `["--user-data-dir={profile}"]`. Used only when the run asks for `profile` |
 | `headed` | `{args}` that make it show a window. Used only when the run asks for `headed`. A person can sign in to a profile only with both |

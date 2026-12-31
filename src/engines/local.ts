@@ -37,6 +37,11 @@ function onWindows(def: LocalDef): boolean {
   return [...(def.args ?? []), ...(def.profile?.args ?? [])].some((arg) => arg.includes(WINDOWS_DATA_DIR));
 }
 
+/** Whether `url` names a browser already running, that every session connects to: nothing in it is made for a session. */
+function servedElsewhere(def: LocalDef): boolean {
+  return Boolean(def.url) && !/\{(port|id)\}/.test(def.url ?? "") && !onWindows(def);
+}
+
 /** What one session's command is given: its port, a name of its own, and what the browser is to show. */
 interface Instance {
   port: number;
@@ -188,10 +193,10 @@ function stagingOf(state: State): DownloadStaging | null {
 }
 
 /** Failing to stop is not an error: the thing may be gone already. */
-async function runStop(def: LocalDef, instance: Instance): Promise<void> {
+async function runStop(def: LocalDef, instance: Instance, asked: Asked): Promise<void> {
   if (!def.stop) return;
   try {
-    const { stop, env } = localCommand(def, instance);
+    const { stop, env } = localCommand(def, instance, asked);
     if (!stop) return;
     await new Promise<void>((resolve) => {
       execFile(stop.command, stop.args, { env, timeout: 30_000 }, () => resolve());
@@ -233,7 +238,7 @@ export function localEngine(name: string, def: LocalDef, label?: string): Engine
       files: true,
       downloads: true,
       allowedDomains: def.allowed_domains ?? false,
-      ...(def.url && !windows && !def.compat ? { sharedContext: true } : {}),
+      ...(servedElsewhere(def) && !def.compat ? { sharedContext: true } : {}),
     },
     async start(options: StartOptions): Promise<State> {
       requireWsl();
@@ -242,7 +247,7 @@ export function localEngine(name: string, def: LocalDef, label?: string): Engine
         profile: def.profile ? null : options.profile,
       });
       if (options.signal?.aborted) throw new SessionError(`${label ?? name} startup aborted`);
-      if (def.url && !windows && !options.profile && !options.headed) {
+      if (servedElsewhere(def) && !options.profile && !options.headed) {
         // A Chrome started elsewhere, serving every session: they share it, each in its own context.
         const sharedViewport = options.viewport ?? DEFAULT_VIEWPORT;
         await untilServing(label ?? name, addressOf(def, { port: 0, id: "" }), {
@@ -306,7 +311,7 @@ export function localEngine(name: string, def: LocalDef, label?: string): Engine
         const exitedAtOnce = childExited(pid) === true;
         if (windows) await closeBrowser(addressOf(def, instance), pid);
         await terminateProcessGroup(pid);
-        await runStop(def, instance);
+        await runStop(def, instance, asked);
         discard();
         if (options.profile && exitedAtOnce) {
           throw new SessionError(
@@ -339,7 +344,7 @@ export function localEngine(name: string, def: LocalDef, label?: string): Engine
         }
       }
       await terminateProcessGroup(state.pid, windows ? 5000 : undefined);
-      await runStop(def, instanceOf(state));
+      await runStop(def, instanceOf(state), { dataDir: state.profile, viewport: state.viewport });
       if (!state.saved_profile && state.profile) removeFolder(state.profile);
     },
     attach: (state, url, view, onStuckTabsClosed, onPageClosed, sessionId, rememberTab, sharedContext) =>

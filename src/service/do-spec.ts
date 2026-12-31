@@ -9,6 +9,7 @@ import { splitFinalCheckpoints } from "../storage/playbook/steps.ts";
 import {
   fillParams,
   type Playbook,
+  parseMode,
   parseStopIf,
   parseWaitMs,
   resolvePlaybookUrl,
@@ -99,7 +100,7 @@ export function resolveSessionSpec(input: DoInput, matchedPb: Playbook | null, d
   let fallback: "jev" | "none" | undefined;
   let waitMs: number | undefined;
   const rawStopIf: StopRule[] = [];
-  let mode: SessionMode = input.mode ?? "normal";
+  let mode: SessionMode = parseMode(input.mode);
 
   if (matchedPb) {
     const params = input.params ?? {};
@@ -107,8 +108,7 @@ export function resolveSessionSpec(input: DoInput, matchedPb: Playbook | null, d
       startUrl = resolvePlaybookUrl(fillParams(matchedPb.start_url, params), matchedPb.baseDir, { mustExist: true });
     }
     if (!goal) goal = fillParams(matchedPb.title, params);
-    const paramValues: Value[] = Object.entries(params).map(([k, v]) => ({ label: k, value: v }));
-    values = mergeValues(paramValues, values);
+    values = mergeValues(valuesFromRecord(params), values);
     for (const f of matchedPb.facts) {
       if (!facts.includes(f)) facts.push(f);
     }

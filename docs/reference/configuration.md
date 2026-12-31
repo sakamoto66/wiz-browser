@@ -9,7 +9,7 @@ Where wiz-browser keeps things, how sessions and sign-in work, environment varia
 | Scope | Path | Contents |
 | --- | --- | --- |
 | User | `~/.wiz-browser/` (or `WIZ_BROWSER_HOME`) | `browsers.json`, `aux.json`, `playbooks/`, `playbooks-state/`, `memory/`, `runs/` (logs), `state/` (open sessions, saved profiles, saved logins) |
-| Project | The nearest `.wiz-browser/` from the working directory up. [Where the search ends](browsers.md#where-browsersjson-lives) | `browsers.json`, `aux.json`, and `playbooks/`, shared through Git; `memory/` and `playbooks-state/` of the project, kept out of Git |
+| Project | The nearest `.wiz-browser/` from the working directory up. [Where the search ends](browsers.md#where-browsersjson-lives) | `browsers.json` and `playbooks/`, shared through Git; `memory/` and `playbooks-state/` of the project, kept out of Git |
 
 - Saved profiles, saved logins and run logs are never written to the project.
 - The API key (`TYPESAFE_API_KEY`) is read from the environment only. It is never stored, and `.env` is not read.
@@ -29,7 +29,7 @@ browser_session(action: "profile_login", name: "work", url: "https://example.com
 browser_do(profile: "work", goal: "...", url: "https://example.com/")
 
 # A saved login: taken from a signed-in session, usable on any browser
-browser_session(action: "auth_save", name: "work")
+browser_session(action: "auth_save", session: "<session id>", name: "work")
 browser_do(auth: "work", goal: "...", url: "https://example.com/")
 ```
 
@@ -146,7 +146,7 @@ Codes `4` to `8` are used inside wiz-browser and by the research runners only. M
 
 ## Logs
 
-Each session writes one JSONL file, `~/.wiz-browser/runs/<stamp>-<hex>/<name>.jsonl`, readable by you only. Typed values are not in it, only their labels and lengths.
+Each session writes one JSONL file, `~/.wiz-browser/runs/<stamp>-<hex>/<name>.jsonl`, readable by you only. Typed values are not in it, only their labels and lengths. The log of a recording (`record_start`) is the exception: it keeps what the person typed, except in secret fields such as passwords.
 
 | Event `type` | Contents |
 | --- | --- |

@@ -8,7 +8,6 @@ import type { TargetContext } from "./target.ts";
 export interface ActionContext extends TargetContext {
   page: PlaywrightPage;
   downloads: DownloadTracker;
-  compat?: boolean;
   // biome-ignore lint/suspicious/noExplicitAny: CDP methods and results are untyped here.
   call(method: string, params?: Record<string, unknown>): Promise<any>;
   switchTab(action: Action, page: Page): Promise<void>;

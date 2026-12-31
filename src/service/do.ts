@@ -19,10 +19,15 @@ import { memoryEnabled, memoryUseEnabled, SiteMemory } from "../storage/memory.t
 import { brokenPlaybooks, loadPlaybook } from "../storage/playbook.ts";
 import * as session from "../storage/session.ts";
 import { firstCall, laterCall, targetUrlFor } from "./do-entry.ts";
-import { buildDeterministicPageExtract, isAutoPageExtractEnabled, saveDoDrilldown } from "./do-extract.ts";
+import {
+  buildDeterministicPageExtract,
+  EXTRACT_OUTCOMES,
+  isAutoPageExtractEnabled,
+  saveDoDrilldown,
+} from "./do-extract.ts";
 import { maskFor, recordHostInput, recordHostReply } from "./do-log.ts";
 import { applyPlaybookReceipt, computeVerified, judgedFinalStep, passedCheckpoints } from "./do-receipt.ts";
-import { addDelta, buildDoResult, snapshotSession } from "./do-result.ts";
+import { addDelta, buildDoResult, latestCheckItems, snapshotSession } from "./do-result.ts";
 import { buildLoopEvalCallbacks } from "./do-spec.ts";
 import { refreshFacts, siteKnowledge } from "./knowledge.ts";
 import {
@@ -121,12 +126,14 @@ async function runAttempt(
   input: DoInput,
   state: session.State,
   targetUrl: string | null,
+  resumed: boolean,
   attemptDeps: AttemptDeps,
 ): Promise<AttemptOutput> {
   const { driver, recorder, signal, captureShots } = attemptDeps;
   try {
     recordHostInput(recorder, state.plan.attempt ?? 1, input, state.plan.values ?? [], targetUrl);
-    if (targetUrl) {
+    // Between calls a person may have signed in, or the page may have moved on.
+    if (targetUrl || (resumed && state.page)) {
       state.page = await driver.observe();
       throwIfOpAborted(signal);
     }
@@ -144,6 +151,7 @@ async function runAttempt(
       throwIfOpAborted(signal);
     }
     const res = await runJevLoop(state, attemptDeps);
+    if (res.check_items) state.check_items = res.check_items = latestCheckItems(res.check_items);
     const checkItems: CheckItemResult[] | undefined = res.check_items?.length ? res.check_items : undefined;
     const mask = maskFor(input, state.plan.values ?? []);
     if (checkItems?.length) {
@@ -170,12 +178,6 @@ async function runAttempt(
     }
     await noteLoopResult(state, res, attemptDeps);
     const drilldown = res.drilldown ? saveDoDrilldown(sid, state, res.drilldown, false) : undefined;
-    const EXTRACT_OUTCOMES = new Set<string>([
-      agent.GOAL_REPORTED,
-      agent.NEEDS_VALUE,
-      agent.STUCK,
-      agent.ATTEMPT_BUDGET,
-    ]);
     const isCleanPlaybookDone = Boolean(state.playbook && res.outcome === agent.GOAL_REPORTED);
     let page_extract: DoPageExtractResult | undefined;
     if (
@@ -221,6 +223,7 @@ async function driveSession(
   sid: string,
   input: DoInput,
   state: session.State,
+  resumed: boolean,
   signal: AbortSignal,
 ): Promise<AttemptOutput> {
   const targetUrl = targetUrlFor(input, state);
@@ -233,7 +236,7 @@ async function driveSession(
     return await withPolicyRecorder(
       state.log,
       async (policy, recorder) => {
-        return await runAttempt(sid, input, state, targetUrl, {
+        return await runAttempt(sid, input, state, targetUrl, resumed, {
           driver,
           policy,
           recorder,
@@ -326,7 +329,7 @@ export async function executeDo(input: DoInput, hooksOverride?: Hooks, parentSig
       const loaded = session.load(sid);
       const state = loaded ? laterCall(loaded, input) : await firstCall(sid, input, hooks, signal);
       const before = snapshotSession(state);
-      const output = await driveSession(sid, input, state, signal);
+      const output = await driveSession(sid, input, state, loaded !== null, signal);
       const result = replyFor(sid, state, before, output, input);
       const hasTempResultFiles = Boolean(
         result.drilldown?.file || result.page_extract?.file || result.page_extract?.tables_file,

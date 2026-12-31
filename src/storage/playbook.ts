@@ -30,6 +30,7 @@ export {
   type PlaybookSpec,
   type PlaybookStepInput,
   parseFallback,
+  parseMode,
   parseSteps,
   parseStopIf,
   parseWaitMs,

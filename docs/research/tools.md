@@ -144,7 +144,7 @@ npm run batch -- --tasks A,B --arms wiz,chrome --model MODEL --out DIR [--repeat
 - 許可リスト方式で、ライセンスキー・トークン・呼び出し元のセッション印は渡しません。
 - ホストの認証方式（ログインか API キーか）は AI ツール側に一任し、wiz-browser は制御・検査・記録しないので、`*_API_KEY` は渡します（`TYPESAFE_API_KEY`、`CLAUDE_CONFIG_DIR`、`ANTIGRAVITY_APP_DATA_DIR`、`PI_CODING_AGENT_DIR`、`HTTP(S)_PROXY`、`NO_PROXY`、`SSL_CERT_*`、`NODE_EXTRA_CA_CERTS`、システム変数は渡します）。
 - それ以外は渡さないので、`CODEX_HOME`・`OPENCODE_*`・`GEMINI_CLI_HOME`・`npm_config_*`・`CLOUDFLARE_*`（`browsers.json` の定義が使う変数）は実行に届きません。
-- 呼び出し側の `WIZ_BROWSER_*` で引き継ぐのは `SCREENSHOTS`・`HAR`・`ENGINE`・`CLOAKBROWSER_*`・`STARTUP_MS`・`PLAN_KNOWLEDGE`・`MEMORY_SITE` だけです。
+- 呼び出し側の `WIZ_BROWSER_*` で引き継ぐのは `SCREENSHOTS`・`HAR`・`ENGINE`・`CLOAKBROWSER_*`・`STARTUP_MS`・`PLAN_KNOWLEDGE`・`MEMORY_SITE`・`AUX`・`AUX_VISION`・`PAGE_EXTRACT` だけです。
 
 ログ:
 

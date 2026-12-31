@@ -58,7 +58,12 @@ function prepareRecordingTarget(input: PlaybookInput): {
 } {
   if (!input.id || !input.url) throw new CliExit('`id` and `url` are required for action="record".');
   const id = validatePlaybookId(input.id);
-  const engine = resolveEngine({ chrome: input.chrome, headed: true, profile: input.profile ?? null });
+  const engine = resolveEngine({
+    browser: input.browser,
+    chrome: input.chrome,
+    headed: true,
+    profile: input.profile ?? null,
+  });
   const chromeHost = engineFor(engine).windows ? "windows" : "linux";
   const rawUrl = input.url.trim();
   const resolvedUrl = resolvePlaybookUrl(rawUrl, process.cwd(), {

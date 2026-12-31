@@ -6,6 +6,7 @@
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { extractWithAuxLlm, isAuxEnabled } from "../agent/aux-client.ts";
+import { ATTEMPT_BUDGET, GOAL_REPORTED, NEEDS_VALUE, STUCK } from "../agent/outcomes.ts";
 import type { Driver } from "../browser/driver.ts";
 import { writeFileAtomic } from "../core/fs.ts";
 import type { Recorder } from "../core/metrics.ts";
@@ -19,6 +20,8 @@ import { saveActiveSession } from "./runtime.ts";
 import type { DoDrilldownResult, DoPageExtractResult } from "./types.ts";
 
 const PAGE_TRUNCATE_THRESHOLD = 4000;
+/** The outcomes after which the page is saved in full. */
+export const EXTRACT_OUTCOMES = new Set<string>([GOAL_REPORTED, NEEDS_VALUE, STUCK, ATTEMPT_BUDGET]);
 const PREVIEW_CHARS = 1200;
 const FULL_TEXT_EXPR = String.raw`(() => (document.body?.innerText ?? "").replace(/\n{3,}/g, "\n\n").trim())()`;
 

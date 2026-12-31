@@ -15,6 +15,7 @@ import {
 } from "./action-risk.ts";
 import { type ArbiterOptions, type ArbiterStateView, adjustedScore, type ScoreContext } from "./arbiter-score.ts";
 import { resolveFillText } from "./fill-resolve.ts";
+import { readsReviews } from "./goal-intent.ts";
 import { REPEATED_CLICK } from "./outcomes.ts";
 import { findNumericMismatch } from "./value-guard.ts";
 
@@ -156,7 +157,9 @@ export function decideWithArbiter(
   const hasNumericMismatch = Boolean(valueMismatch || (numTarget && !numTarget.targetReached));
   const targetOk = !hasNumericMismatch;
   const searchPending = facts.unsubmittedSearch || (state.searchBoxFilled && !state.searchSubmitted);
-  const prereqsClear = targetOk && !searchPending && !facts.needsReviewsTab && !facts.needsAscendingToggle;
+  // Writing a review is done without opening the reviews tab, and nothing would clear the flag then.
+  const reviewsPending = Boolean(facts.needsReviewsTab) && readsReviews(String(plan.goal ?? ""));
+  const prereqsClear = targetOk && !searchPending && !reviewsPending && !facts.needsAscendingToggle;
   const doneThreshold = numTarget || valueMismatch ? 0.88 : 0.85;
 
   if (prereqsClear && perception.goalDone >= doneThreshold) {

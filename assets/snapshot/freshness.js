@@ -33,10 +33,16 @@
   state.closest = closestDeep;
   state.top = deepElementFromPoint;
 
+  // What a click inside a label goes to, instead of the label's control.
+  const TAKES_LABEL_CLICK = "a[href],button,input,select,textarea,summary";
+
   // Whether a click at (x, y) would land on element, one of its flat-tree descendants, or its own label.
   state.hit = (element, x, y) => {
+    let taken = false;
     for (let node = deepElementFromPoint(x, y); node; node = flatParent(node)) {
-      if (node === element || (node.tagName === "LABEL" && node.control === element)) return true;
+      if (node === element) return true;
+      if (node.tagName === "LABEL" && node.control === element) return !taken;
+      if (node instanceof Element && node.matches(TAKES_LABEL_CLICK) && !node.contains(element)) taken = true;
     }
     return false;
   };

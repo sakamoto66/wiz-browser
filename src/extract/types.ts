@@ -34,6 +34,8 @@ export type InconclusiveReason = "stale" | "none" | "region" | "ambiguous" | "no
 
 export interface ExtractRecord {
   source: string;
+  /** The columns of its table, when the page has several tables. */
+  columns?: string[];
   values: Record<string, string>;
 }
 

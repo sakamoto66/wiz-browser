@@ -159,6 +159,16 @@ function tally(rows: TaskReportRow[]) {
   return { totals, byCohort, byTaskType };
 }
 
+/** The batch's tasks, from its rows: a run that failed before its folder was made has only a row. */
+function batchTaskIds(dir: string): number[] {
+  const results = join(dir, "results.jsonl");
+  if (!existsSync(results)) return [];
+  return readJsonLines(readFileSync(results, "utf8")).flatMap((row) => {
+    const id = /^webarena_(\d+)$/.exec(String(row?.task ?? ""))?.[1];
+    return id ? [Number(id)] : [];
+  });
+}
+
 /** Aggregates all task runs in an output directory (including failed/blocked/incomplete runs) without leaking eval details. */
 export function summarizeRunDir(
   outputDir: string,
@@ -169,9 +179,10 @@ export function summarizeRunDir(
   if (!existsSync(resolvedDir)) {
     throw new WebArenaError(`Output directory not found: ${resolvedDir}`);
   }
-  const tasks = readdirSync(resolvedDir, { withFileTypes: true })
+  const folders = readdirSync(resolvedDir, { withFileTypes: true })
     .filter((entry) => entry.isDirectory() && /^\d+$/.test(entry.name))
-    .map((entry) => Number.parseInt(entry.name, 10))
+    .map((entry) => Number.parseInt(entry.name, 10));
+  const tasks = [...new Set([...folders, ...batchTaskIds(resolvedDir)])]
     .sort((a, b) => a - b)
     .map((taskId) => taskReportRow(join(resolvedDir, String(taskId)), taskId, config, options?.cohorts));
   const { totals, byCohort, byTaskType } = tally(tasks);

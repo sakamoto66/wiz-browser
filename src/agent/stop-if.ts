@@ -5,6 +5,7 @@
  */
 
 import * as check from "../check/index.ts";
+import { masker } from "../core/mask.ts";
 import type { CheckItemRecord, Page } from "../core/types.ts";
 import type { Attempt } from "./attempt.ts";
 import { type AgentOptions, type AgentResult, CHECK_INCONCLUSIVE, STOP_CONDITION } from "./outcomes.ts";
@@ -23,6 +24,7 @@ export async function evaluateGlobalStopIf(
   const rules = run.plan.stop_if;
   if (!rules?.length) return { page: run.page };
 
+  const mask = masker(run.plan.values ?? []);
   let page = run.page;
   for (const rule of rules) {
     if (!rule.when?.length) continue;
@@ -83,8 +85,8 @@ export async function evaluateGlobalStopIf(
         attempt: run.number,
         stage,
         rule_id: rule.id ?? null,
-        reason,
-        matched: items.map((i) => i.check),
+        reason: mask(reason),
+        matched: items.map((i) => mask(i.check)),
       });
       run.pushNote("stop_if", "STOP_IF", reason, false);
       return { done: run.finish(STOP_CONDITION, reason), page };

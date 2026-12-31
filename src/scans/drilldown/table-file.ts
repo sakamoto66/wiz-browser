@@ -49,7 +49,7 @@ export function tableFile(items: DrilldownItem[], withFields: boolean): TableFil
     const fields = fieldsOf(item);
     const own = [item.url, item.row, item.title, ...fieldNames.map((name) => fields[name] ?? "")];
     const records = rowsOf(item);
-    if (tables && !records.length) withoutRows += 1;
+    if (tables && !records.length && !item.tables?.stale) withoutRows += 1;
     for (const record of records.length ? records : [{} as Record<string, string>]) {
       const values = [
         ...own,
@@ -59,7 +59,9 @@ export function tableFile(items: DrilldownItem[], withFields: boolean): TableFil
       lines.push(values.map(cell).join("\t"));
     }
   }
-  const partial = items.filter((item) => rowsOf(item).length && item.tables?.result !== "COMPLETE").length;
+  const partial = items.filter(
+    (item) => item.tables?.stale || (rowsOf(item).length && item.tables?.result !== "COMPLETE"),
+  ).length;
   return { columns, lines, withoutRows, partial };
 }
 

@@ -3,6 +3,7 @@
 import type { Action, BlurRevertRecord, Page } from "../core/types.ts";
 import type { Actor } from "./outcomes.ts";
 
+const MASKED_VALUE = "<redacted>";
 const PASSWORD_HINT_RE = /password|passwd|パスワード/i;
 
 /**
@@ -78,6 +79,8 @@ export async function blurVerifyAfterFill(
 
   const expected = typedText.trim();
   const observed = String(sameField.value ?? "").trim();
+  // The page observation masks fields that look secret ("Passenger name"): what they hold is unknown, not reverted.
+  if (observed === MASKED_VALUE) return { reverted: false, page };
   if (observed !== expected) {
     return {
       reverted: true,

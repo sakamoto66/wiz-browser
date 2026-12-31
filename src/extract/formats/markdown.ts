@@ -26,16 +26,16 @@ export function formatMarkdown(extraction: Extraction): string {
     lines.push(`- **Missing columns**: ${extraction.missingColumns.join(", ")}`);
   }
 
-  if (columns.length > 0 && records.length > 0) {
-    lines.push(
-      "",
-      `| # | ${columns.map(escapeCell).join(" | ")} |`,
-      `| --- | ${columns.map(() => "---").join(" | ")} |`,
-      ...records.map(
-        (record, idx) => `| ${idx + 1} | ${columns.map((col) => escapeCell(record.values[col] ?? "")).join(" | ")} |`,
-      ),
-    );
-  }
+  // Tables with other columns get a header of their own.
+  let head: string | null = null;
+  records.forEach((record, idx) => {
+    const own = record.columns ?? columns;
+    if (!own.length) return;
+    const header = `| # | ${own.map(escapeCell).join(" | ")} |`;
+    if (header !== head) lines.push("", header, `| --- | ${own.map(() => "---").join(" | ")} |`);
+    head = header;
+    lines.push(`| ${idx + 1} | ${own.map((col) => escapeCell(record.values[col] ?? "")).join(" | ")} |`);
+  });
 
   if (extraction.notes.length > 0) {
     lines.push("", "## Notes", "", ...extraction.notes.map((note) => `- ${note}`));

@@ -87,7 +87,7 @@ wiz-browser はコマンドを起動し、MCP サーバーの子プロセスが�
 | `command` | 文字列 | **はい** | | 実行するコマンド |
 | `args` | 文字列の配列 | いいえ | `[]` | 引数 |
 | `env` | 文字列のオブジェクト | いいえ | `{}` | コマンドに足す環境変数 |
-| `url` | 文字列 | いいえ | `http://127.0.0.1:{port}` | CDP のアドレス |
+| `url` | 文字列 | いいえ | `http://127.0.0.1:{port}` | CDP のアドレス。`{port}` も `{id}` も含まないものは、すでに動いているブラウザとみなし、どのセッションもそこへ接続して `command` は実行しない（`profile` か `headed` を使う実行を除く） |
 | `stop` | `{command, args}` | いいえ | | セッション終了時に実行する（コンテナの削除など）。`command` は必須。30秒で打ち切り、失敗は無視 |
 | `profile` | `{args}` | いいえ | | 保存プロファイルのフォルダ（`{profile}`）の渡し方。ないと `profile` は指定できない |
 | `headed` | `{args}` | いいえ | | ウィンドウを表示させる引数。ないと `headed` は指定できない。常に表示するブラウザは `[]` |
@@ -178,7 +178,7 @@ remote のブラウザは `remote_tmp_dir` に保存し、wiz-browser が完了�
 ## `${VAR}` の展開
 
 - `${VAR}` は環境変数の値、`${VAR:-既定値}` は未設定なら既定値になります。空の値は未設定と同じです。
-- 展開するのは、`env` の値、`local` の `command`・`args`・`profile.args`・`headed.args`・`headless.args`・`url`・`stop`、`remote` の `url`・`headers`・`session` の `url` と `headers` です。
+- 展開するのは、`env` の値、`local` の `command`・`args`・`profile.args`・`headed.args`・`headless.args`・`url`・`stop`、`remote` の `url`・`headers`・`remote_tmp_dir`・`session` の `url` と `headers` です。
 - エントリの `env` は、同じエントリのほかの値の展開にも使えます。`env` の値同士は参照できません。
 - 未設定で既定値もないと、変数名を示して失敗します（`stop` と `delete` は黙って省きます）。
 - 展開はブラウザの起動時と接続時に行います。セッション状態には展開前の定義を保存します。

@@ -69,7 +69,7 @@ const FORBIDDEN_AUTOFIX_PREFIXES = [
   ".github/workflows/",
   ".github/review/",
   "scripts/review/",
-  ".husky/",
+  ".githooks/",
 ];
 
 export function createInitialState(deterministicRisk: RiskLevel = "low"): ReviewState {
@@ -94,6 +94,18 @@ export function isAutofixCommitMessage(message: string): boolean {
   // The subject only: a body may quote the tag, and a head taken for an autofix is not reviewed.
   const [subject = ""] = message.split("\n");
   return /\[ai-autofix\]/i.test(subject) || /^AI-Autofix:\s*true$/im.test(message);
+}
+
+/** GitHub's `author_association` of those who may dismiss a finding: anyone can comment on a public repository. */
+const MAY_DISMISS = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
+
+export function collectDismissedFingerprints(comments: { body: string; author_association?: string }[]): string[] {
+  const dismissed = new Set<string>();
+  for (const comment of comments) {
+    if (comment.body.includes(REVIEW_COMMENT_MARKER) || !MAY_DISMISS.has(comment.author_association ?? "")) continue;
+    for (const match of comment.body.matchAll(/\[wontfix\]\s+([a-zA-Z0-9_.:/-]+)/gi)) dismissed.add(match[1]);
+  }
+  return [...dismissed];
 }
 
 export function parseStateFromComment(body: string): ReviewState | null {

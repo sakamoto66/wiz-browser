@@ -19,7 +19,8 @@
     for (const node of walkDeep(document.body, NodeFilter.SHOW_TEXT)) {
       const value = node.textContent.trim();
       const parent = node.parentElement;
-      if (!value || !parent) continue;
+      // A textarea's text node is its first value, not what it holds now, and is not masked like a field's value.
+      if (!value || !parent || parent.tagName === "TEXTAREA") continue;
       if (!visibleParents.has(parent)) {
         visibleParents.set(
           parent,

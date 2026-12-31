@@ -8,6 +8,7 @@ import {
   isCssSelectorLike,
   KNOWN_ARIA_ROLES,
   notVisible,
+  omitsControls,
   PARAM_PLACEHOLDER_RE,
   parseComparison,
   regionNotFound,
@@ -36,6 +37,10 @@ export const countHandler: ExpectationHandler = {
     const target = Number(item.expected);
     const op = item.op ?? "=";
     const same = compareNumber(count, op, target);
+    // With controls left out there are at least this many, which settles only some comparisons.
+    if (omitsControls(ctx.page) && !(count > target || (op === ">=" && same))) {
+      return notVisible(`all ${quote(item.subject)} elements`);
+    }
     return {
       verdict: same ? "PASS" : "FAIL",
       evidence: `${same ? "" : `expected ${op} ${item.expected} `}observed ${count}`,

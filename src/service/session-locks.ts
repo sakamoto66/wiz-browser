@@ -74,14 +74,14 @@ export function releaseAllUnusedPersistentLocks(): void {
 /**
  * Sessions left on disk that no live driver in this process holds: those this process started and then lost (a
  * restarted worker), and those whose MCP process has exited. A session of another live MCP process is not this one's
- * to close. A CLI session (no MCP process in its id) belongs to its command.
+ * to close. A CLI session (no MCP or worker process in its id) belongs to its command.
  */
 export function orphanedSessionIds(): string[] {
   return session
     .active()
     .map(([sid]) => sid)
     .filter((sid) => {
-      const owner = /^mcp-(\d+)-/.exec(sid);
+      const owner = /^(?:mcp|batch)-(\d+)-/.exec(sid);
       if (!owner) return false;
       const pid = Number(owner[1]);
       return pid === process.pid || !alive(pid);

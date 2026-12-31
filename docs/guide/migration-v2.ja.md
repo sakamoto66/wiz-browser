@@ -18,16 +18,16 @@
 
 | 1.0 | 2.0 |
 | --- | --- |
-| `wiz-browser do`・`read`・`act`・`verify`・`inspect`・`playbook`・`session` | 同じ名前の MCP ツール（`browser_do` など）。CLI は `mcp` と `doctor` だけ |
-| `playbook run --input rows.csv` | 廃止。行ごとに Playbook を実行するよう、エージェントに頼む |
+| `wiz-browser do`・`read`・`act`・`verify`・`inspect`・`playbook`・`session` | MCP ツールの `browser_do`・`browser_verify`・`browser_playbook`・`browser_session`。`browser_read`・`browser_act`・`browser_inspect` は廃止。読み取りと操作は `browser_do`、コンソールと通信のログは `browser_session(action: "diagnostics")` で行う。CLI は `mcp` と `doctor` だけ |
+| `playbook run --input rows.csv` | `browser_playbook(action: "run_batch", id, items)`。1行を1項目にする |
 | `doctor --engine NAME` | `doctor --browser NAME` |
 
 ## `browser_do` とほかのツール
 
 | 1.0 | 2.0 |
 | --- | --- |
-| `items`・`item_edits` | `checklist`・`checklist_edits`（旧名はエラーで新しい名前を案内する） |
-| `mode: "explore"`・`browser_inspect(what: "findings")` | 廃止。`allow_domains`・`console`・`network` は残る |
+| `items`・`item_edits` | 廃止。2.x の初期にあった `checklist`・`checklist_edits` も廃止した。`goal`・`values`・`checkpoints` を使う |
+| `mode: "explore"`・`browser_inspect(what: "findings")` | 廃止。`allow_domains` は残る |
 | `browser_playbook(action: "migrate")` | 廃止。0.x の `services/` フォルダは検出しない。先に 1.0 の版で移行する |
 | ブラウザの指定は `WIZ_BROWSER_ENGINE` だけ | `browser_do(browser: NAME)` でも指定できる |
 
