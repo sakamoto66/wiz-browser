@@ -28,7 +28,6 @@ export interface RiskResult {
   risk: RiskLevel;
   reasons: string[];
   perspectives: ReviewPerspective[];
-  needsStage2: boolean;
   stats: {
     totalFiles: number;
     codeFiles: number;
@@ -94,6 +93,11 @@ const SECURITY_PREFIXES = [
   "src/engines/",
   "src/mcp/",
   "src/policies/",
+  // Layers that talk to the network, spawn processes, or hold session state must
+  // be security-reviewed even when a path rule would miss them.
+  "src/agent/",
+  "src/service/",
+  "src/commands/",
   ".github/",
   "scripts/",
   ".wiz-browser/playbooks/",
@@ -241,6 +245,29 @@ function selectPerspectives(files: FileDiff[]): ReviewPerspective[] {
   return order.filter((p) => selected.has(p));
 }
 
+// Side-effecting behaviour in added lines pulls in security/performance review
+// regardless of path: a pure path rule misses e.g. network calls added under
+// src/agent/.
+const SECURITY_SIGNAL =
+  /\b(fetch\s*\(|WebSocket|node:https?|undici|axios)\b|\b(execFile|execFileSync|spawn|spawnSync|execSync)\s*\(|\bchild_process\b|\b(writeFile|writeFileSync|createWriteStream|rm\s*\(|unlink|rename\s*\()\b|\bprocess\.env\b|\b(api[_-]?key|secret|password|passwd|access[_-]?token|auth[_-]?token)\b/i;
+const PERFORMANCE_SIGNAL = /\b(screenshot|domSnapshot|observeDom|snapshotDom|settle\s*\()\b/;
+
+/** Path rules plus signals from the added lines themselves (see ai-review.md, レビュー観点の深掘り). */
+export function selectPerspectivesForFiles(files: FileDiff[]): ReviewPerspective[] {
+  const selected = new Set<ReviewPerspective>(selectPerspectives(files));
+  let addedText = "";
+  for (const file of files) {
+    addedText += addedLines(file.patch).join("\n");
+    if (addedText.length > 200_000) break;
+  }
+  if (addedText) {
+    if (SECURITY_SIGNAL.test(addedText)) selected.add("security");
+    if (PERFORMANCE_SIGNAL.test(addedText)) selected.add("performance");
+  }
+  const order: ReviewPerspective[] = ["correctness", "security", "architecture", "performance", "docs"];
+  return order.filter((p) => selected.has(p));
+}
+
 export function classifyPrRisk(input: PrDiffSummary): RiskResult {
   const ownerLogin = input.ownerLogin ?? "sakamoto66";
   let risk: RiskLevel = "low";
@@ -337,8 +364,7 @@ export function classifyPrRisk(input: PrDiffSummary): RiskResult {
   return {
     risk,
     reasons: [...new Set(reasons)],
-    perspectives: selectPerspectives(input.files),
-    needsStage2: risk !== "low",
+    perspectives: selectPerspectivesForFiles(input.files),
     stats: {
       totalFiles: input.files.length,
       codeFiles,

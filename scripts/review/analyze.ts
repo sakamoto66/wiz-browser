@@ -1,0 +1,218 @@
+/**
+ * analyze step: one read-only LLM call per chunk, sequentially.
+ * Chunk failures never fail the step; they are recorded as
+ * failed/invalid so publish can still post the review with the rest.
+ * Fork and Dependabot PRs never call the model (zero calls by construction).
+ */
+
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+import { sanitizeFindings, sanitizeRisk } from "./findings.ts";
+import { callLlm, DEFAULT_MODEL, type TokenUsage } from "./llm.ts";
+import { type PreparePacket, type ReviewChunk, reviewWorkdir, workFile } from "./prepare.ts";
+import { buildChunkPrompt, buildRepairPrompt } from "./prompts.ts";
+import type { ReviewFinding } from "./state.ts";
+
+export const ANALYZE_DEADLINE_MS = 10 * 60_000;
+
+export type ChunkStatus = "ok" | "invalid" | "failed" | "skipped";
+
+export interface ChunkResult {
+  chunkId: string;
+  status: ChunkStatus;
+  aiRisk?: string;
+  findings: ReviewFinding[];
+  droppedBlockers: number;
+  dropped: number;
+  perspectivesChecked: string[];
+  usage?: TokenUsage;
+  error?: string;
+}
+
+export interface AnalyzeDeps {
+  apiKey?: string;
+  model?: string;
+  fetchImpl?: typeof fetch;
+  now?: () => number;
+  deadlineMs?: number;
+  callTimeoutMs?: number;
+}
+
+interface ParsedReply {
+  aiRisk: string;
+  findingsRaw: unknown;
+  perspectivesChecked: string[];
+}
+
+function parseReply(text: string, chunk: ReviewChunk): ParsedReply {
+  let jsonText = text.trim();
+  if (jsonText.startsWith("```")) {
+    jsonText = jsonText.replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/, "");
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(jsonText);
+  } catch {
+    const match = text.match(/\{[\s\S]*\}/);
+    if (!match) throw new Error("response is not JSON");
+    parsed = JSON.parse(match[0]);
+  }
+  if (!parsed || typeof parsed !== "object") throw new Error("response is not a JSON object");
+  const obj = parsed as { ai_risk?: unknown; findings?: unknown; perspectivesChecked?: unknown };
+  if (!Array.isArray(obj.findings)) throw new Error("findings is not an array");
+
+  const checked = new Set<string>();
+  if (Array.isArray(obj.perspectivesChecked)) {
+    for (const entry of obj.perspectivesChecked) {
+      if (typeof entry === "string") checked.add(entry);
+      else if (entry && typeof entry === "object" && "perspective" in entry) {
+        checked.add(String((entry as { perspective: unknown }).perspective));
+      }
+    }
+  }
+  const missing = chunk.perspectives.filter((p) => !checked.has(p));
+  if (missing.length > 0) {
+    throw new Error(`perspectivesChecked missing: ${missing.join(", ")}`);
+  }
+  return { aiRisk: sanitizeRisk(obj.ai_risk), findingsRaw: obj.findings, perspectivesChecked: [...checked] };
+}
+
+async function analyzeChunk(
+  chunk: ReviewChunk,
+  deps: Required<Pick<AnalyzeDeps, "apiKey" | "model">> & AnalyzeDeps,
+): Promise<ChunkResult> {
+  const { system, user } = buildChunkPrompt(chunk);
+  const call = (u: string) =>
+    callLlm({
+      apiKey: deps.apiKey,
+      model: deps.model,
+      system,
+      user: u,
+      fetchImpl: deps.fetchImpl,
+      timeoutMs: deps.callTimeoutMs,
+    });
+
+  let reply: Awaited<ReturnType<typeof call>>;
+  try {
+    reply = await call(user);
+  } catch (error) {
+    return failed(chunk, error);
+  }
+
+  try {
+    const parsed = parseReply(reply.text, chunk);
+    const { findings, droppedBlockers, dropped } = sanitizeFindings(parsed.findingsRaw);
+    return {
+      chunkId: chunk.id,
+      status: "ok",
+      aiRisk: parsed.aiRisk,
+      findings,
+      droppedBlockers,
+      dropped,
+      perspectivesChecked: parsed.perspectivesChecked,
+      usage: reply.usage,
+    };
+  } catch (firstError) {
+    // One repair call with the validation error and the raw reply attached.
+    const message = firstError instanceof Error ? firstError.message : String(firstError);
+    try {
+      const repaired = await call(buildRepairPrompt(reply.text, message, chunk.perspectives));
+      const parsed = parseReply(repaired.text, chunk);
+      const { findings, droppedBlockers, dropped } = sanitizeFindings(parsed.findingsRaw);
+      return {
+        chunkId: chunk.id,
+        status: "ok",
+        aiRisk: parsed.aiRisk,
+        findings,
+        droppedBlockers,
+        dropped,
+        perspectivesChecked: parsed.perspectivesChecked,
+        usage: addUsage(reply.usage, repaired.usage),
+      };
+    } catch {
+      return {
+        chunkId: chunk.id,
+        status: "invalid",
+        findings: [],
+        droppedBlockers: 0,
+        dropped: 0,
+        perspectivesChecked: [],
+        usage: reply.usage,
+        error: message,
+      };
+    }
+  }
+}
+
+function addUsage(a?: TokenUsage, b?: TokenUsage): TokenUsage | undefined {
+  if (!a && !b) return undefined;
+  return {
+    promptTokens: (a?.promptTokens ?? 0) + (b?.promptTokens ?? 0),
+    completionTokens: (a?.completionTokens ?? 0) + (b?.completionTokens ?? 0),
+    totalTokens: (a?.totalTokens ?? 0) + (b?.totalTokens ?? 0),
+  };
+}
+
+function failed(chunk: ReviewChunk, error: unknown): ChunkResult {
+  return {
+    chunkId: chunk.id,
+    status: "failed",
+    findings: [],
+    droppedBlockers: 0,
+    dropped: 0,
+    perspectivesChecked: [],
+    error: error instanceof Error ? error.message.slice(0, 300) : String(error),
+  };
+}
+
+export async function analyzePacket(packet: PreparePacket, deps: AnalyzeDeps = {}): Promise<ChunkResult[]> {
+  if (!packet.aiEnabled) return [];
+  const apiKey = deps.apiKey ?? process.env.OPENROUTER_API_KEY ?? "";
+  if (!apiKey) {
+    return packet.chunks.map((c) => ({
+      ...failed(c, new Error("OPENROUTER_API_KEY is not set")),
+      status: "failed" as const,
+    }));
+  }
+  const model = deps.model ?? process.env.OPENROUTER_MODEL ?? DEFAULT_MODEL;
+  const now = deps.now ?? Date.now;
+  const deadline = now() + (deps.deadlineMs ?? Number(process.env.ANALYZE_DEADLINE_MS ?? ANALYZE_DEADLINE_MS));
+
+  const results: ChunkResult[] = [];
+  for (const chunk of packet.chunks) {
+    if (now() > deadline) {
+      results.push(failed(chunk, new Error("analyze deadline exceeded")));
+      continue;
+    }
+    results.push(await analyzeChunk(chunk, { ...deps, apiKey, model }));
+  }
+  return results;
+}
+
+function readPacket(): PreparePacket | null {
+  const path = workFile("prepare.json");
+  if (!existsSync(path)) return null;
+  try {
+    return JSON.parse(readFileSync(path, "utf8")) as PreparePacket;
+  } catch {
+    return null;
+  }
+}
+
+async function main(): Promise<void> {
+  const packet = readPacket();
+  const results = packet ? await analyzePacket(packet) : [];
+  mkdirSync(reviewWorkdir(), { recursive: true });
+  writeFileSync(workFile("results.json"), JSON.stringify({ results }, null, 2));
+  const counts: Record<string, number> = {};
+  for (const r of results) counts[r.status] = (counts[r.status] ?? 0) + 1;
+  process.stdout.write(`analyze: ${JSON.stringify(counts)}\n`);
+}
+
+const isMain = process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
+if (isMain) {
+  main().catch((error: unknown) => {
+    process.stderr.write(`analyze failed to run: ${error instanceof Error ? error.message : String(error)}\n`);
+    // Exit 0 by design: publish (if: always()) still posts the review.
+  });
+}

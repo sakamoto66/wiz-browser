@@ -1,74 +1,204 @@
-# AI レビュー体制と決定論的品質ゲート
+# PR レビュー自動化の設計（0ベース再設計）
 
-## 目的
+> 本書の設計は `.github/workflows/pr-review.yml` と `scripts/review/{prepare,analyze,llm,prompts,publish}.ts` に実装されている。書き込みと自動マージはリポジトリ変数 `AI_REVIEW_MODE=live` のときだけ有効で、既定はシャドー（サマリーのみ）である。旧方式（`pi-review` ＋ Orca Bot）は廃止済み。
 
-プルリクエストの品質担保を「AI に頼らない決定論的チェック」と「2 段階の AI レビュー（GitHub Actions 上の Pi による一次＋Orca Bot 深掘り）」へ役割分担し、以下を両立する。
+## 前提条件
 
-- 循環参照・依存境界・秘密情報・`AGENTS.md` 不変条件などの機械判定できる品質基準を、API コスト 0 で常時強制する。
-- ドキュメント修正や安全な依存更新などの Low リスク PR を 24 時間自動でレビュー・マージ完結させ、人のレビュー負荷を Medium / High リスク PR に集中させる。
-- 無限指摘（コメントの往復・自動修正の無限連鎖・スタイル指摘ノイズ）をステートマシンとハード上限で構造的に防ぐ。
+2026-12-31 に確認した方針に従い、現行方式（GitHub Agentic Workflow の Pi agent ＋ Orca Bot の2段階）はいったん白紙に戻して再設計する。
+
+- 自動マージは**条件付き**のみ許容する（厳格条件をすべて満たす場合だけ）。
+- 実行基盤は **GitHub Actions に完結**させる（ローカル PC / Orca の起動に依存しない）。
+- 最優先の最適化目標は**失敗しないこと**（レビューが途中で消えないこと）。コストと速度はその次。
+- 技術スタックの制約はない。gh-aw / Pi の継続・廃棄、モデル変更いずれも比較対象とする。
+
+## 現行方式の失敗から得た要求条件
+
+直近100回の実測（2026-12-26〜12-31）で `Pull request review` は13%失敗した。分類は次のとおりだった。
+
+| 区分 | 件数 | 本質 |
+| --- | --- | --- |
+| ツール予算超過で提出が拒否される | 10 | モデルが自律探索する agent ループでは、終端の提出呼び出しすら上限で拒否されうる |
+| 出力トークン上限で停止 | 1 | 1回の巨大な応答生成に失敗耐性がない |
+| pre-agent の diff 基準解決失敗 | 1 | 参照解決をテキストの組み立てに頼っていた |
+| publish のバッファ超過 | 1 | 修正済み（機械処理側の上限漏れ） |
+
+ここから、再設計の要求条件は次の5つになる。
+
+1. **レビューは必ず PR に残る。** AI の成否にかかわらず、最後の publish ステップが管理コメントを必ず更新する。コメント不能な実行経路（Fork 向けの読み取り専用トークン等）を作らないため、トリガーは `pull_request_target` とする（後述）。
+2. **AI に探索ループをさせない。** 読む材料はスクリプトが決定的に集め、AI は固定回数の読み取り専用呼び出しだけで所見を返す。
+3. **部分失敗を全体失敗にしない。** 大きな PR は複数の独立した塊（chunk）に分け、1塊の失敗は「未レビュー」として明示し、他塊の所見は活かす。
+4. **自動マージは fail-closed。** 条件が1つでも欠ければ自動マージせず、人に回す。迷ったらマージしない。
+5. **PR のコードは常にデータとして扱う。** 実行するのは既定ブランチのスクリプトだけであり、PR 側のコード・指示文は信頼しない。head は checkout せず、差分は API からデータとして取り込む（後述）。同一リポジトリの PR 作者は信頼する前提を置く（書き込みトークンで bot 投稿に見えるコメントを書くことまで防げないため。詳細はセキュリティ境界）。
+
+## 方式の比較（0ベース）
+
+| 方式 | 失敗時の挙動 | 判定 |
+| --- | --- | --- |
+| gh-aw / Pi agent を直して維持 | 終端提出が agent の任意行動に依存する構造は残る。上限・出力上限・`conclusion` 失敗の3系統を抱える | 却下 |
+| 素の GitHub Actions ＋ スクリプトから LLM API を直接呼ぶ | スクリプトが全工程を制御し、publish を必ず実行できる。生成 lock・専用エンジン不要 | **採用** |
+| GitHub Copilot のネイティブレビューのみ | 状態管理・ラベル・自動マージ条件を自前で制御できない | 却下 |
+| 外部レビュー Bot（SaaS） | 料金・データ送信先・状態連携を外部に委ねる。ワークフロー内完結の条件と相性が悪い | 却下 |
+| ローカル Orca Bot のみ | PC / Orca 停止中に止まる（現行の問題をそのまま残す） | 却下 |
+
+rtk（コマンド出力を圧縮する CLI proxy）はこの設計では使わない。モデルは bash を持たず、圧縮対象が存在しないため（詳細は決定論ゲートのログを見るローカル側の道具であり、CI には入れない）。
 
 ## 設計
 
-### 1. 決定論的品質ゲート（AI 不使用）
+### 全体フロー
 
-- **`tests/architecture.test.ts`**（`npm run test:unit`・pre-commit・CI で常時実行）:
-  - `src/**/*.ts` の循環参照 0 件を強制する。
-  - モジュール層境界（`src/` から `research/`・`tasks/` への参照禁止、`src/core/`・`src/ipc/` の独立、`src/mcp/server.ts` のブラウザ層隔離）を検証する。
-  - `src/` 内の直接 AI SDK・ホスト CLI・`.env` ローダー呼び出し禁止、全 `biome-ignore` の理由記載、`examples/playbooks/` の `draft` 維持、秘密情報パターン非混入を検査する。
-  - `src/`・`research/` の新規ファイル 350 行上限および既存大型ファイルの上限ラチェットを維持する。
-- **`.github/workflows/pr-gates.yml`（必須チェック `pr-gates`）**:
-  - `actionlint`（ワークフロー変更時）、`actions/dependency-review-action`（High 以上脆弱性・禁止ライセンス遮断）、および `scripts/review/pr-triage.ts`（決定論リスク判定と `risk:*` ラベル同期）を全 PR で実行する。
+```mermaid
+flowchart TD
+  PR["PR opened / synchronize / ready / reopened"] --> P["prepare ステップ<br/>リスク判定・レビュー材料のchunk化"]
+  P --> A["analyze ステップ<br/>chunk ごとに LLM を1回呼ぶ（ツールなし）"]
+  A --> U["publish ステップ（always）<br/>集約・単一管理コメント更新・ラベル・自動マージ判定"]
+  U -->|"条件をすべて満たす"| M["gh pr merge --auto --merge<br/>--match-head-commit で監査したSHAに限定"]
+  U -->|"それ以外"| H["needs-human-review を付け人へ引き継ぎ"]
+```
 
-### 2. 2 段階ハイブリッド AI レビュー
+レビュー本体は単一ジョブ（`.github/workflows/pr-review.yml`、素の YAML）で、`prepare → analyze → publish` の3ステップからなる。加えて、ラベル付与時に自動マージだけを解除する軽量な `label-guard` ジョブを持つ（トリガー参照）。`pr-gates.yml` はそのまま存続し（必須チェック・リスクラベル同期・push 時の承認取り消し）、新レビューとは次の点でのみ連携する: ラベル `risk:*` を共有し、新規 push 時に旧承認と自動マージを無効化する。
 
-Stage 1 と Stage 2 は共通の憲章（`.github/review/charter.md`）、リスク判定（`scripts/review/risk.ts`）、および単一管理コメント内ステート（`scripts/review/state.ts`、`<!-- wiz-ai-review:state {...} -->`）を共有する。
+### prepare（決定論処理）
 
-| 段階 | 実行基盤・モデル | 主な責務 |
+実行順序と材料集めはすべてスクリプト（`scripts/review/prepare.ts`）が決める。既存の `risk.ts`（決定論リスク判定・観点選択）を流用する。
+
+- 差分基準は `origin/<base>` のような名前解決に頼らず、**base SHA と head SHA の明示指定**で取る（積み上げ PR でも解決できる）。材料は API で取得する（差分は `gh pr diff` の出力をデータファイルとして保存し、ファイル内容は contents API を `ref=headSha` で読む）。head の checkout は行わず、PR 側のコードを実行しない。参照箇所の検索は既定ブランチの checkout に対して行う（head 側の新規コードの参照は差分自体に含まれるため、既定ブランチ検索で足りる範囲に限定する旨を制限に明記）。
+- 変更ファイルを、観点とサイズで chunk に分ける。観点はパス埋め込みの有無だけでは決めない。現行 `risk.ts` の `selectPerspectives` は「`architecture` はほぼ常時ON」「`security` は特定 prefix に触れたときだけON」であり、たとえば `src/agent/` のネットワーク送信コードでは security が選ばれない欠陥がある。そこで `prepare` はファイルの性質 — 通信（fetch / WebSocket / 子プロセス起動）・ファイル操作・秘密やトークンの取り扱い・公開契約（schemas / 終了コード / 設定）・状態遷移と順序・DOM 観測とスクリーンショット — をシグナルとして観点を付け、パス規則は初期見積もりとしてだけ使う（観点の深掘りは下記参照）。
+- 各 chunk の材料には、差分ハンクに加えて「変更シンボルの定義と参照箇所（件数上限付き）」「import 関係」をスクリプトが集めて含める。モデルに追加のファイル探索をさせないための情報である。あわせて、そのファイルに該当する `AGENTS.md` の不変条件（例: ブラウザ層なら変更操作のリトライ禁止と鮮度確認、注入関数ならクロージャ禁止）を抜粋して同梱する。不変条件はパスではなく対象レイヤーでマッチさせるため、規則が増えても packet に自動で入る。
+- 上限を超えて chunk に入らなかったファイルは、隠さず `uncovered` リストとして publish のコメントに明示する（＝未レビューとして扱い、自動マージの条件を満たさない）。chunk 数には上限を置く（初期値10個。優先順位はリスクの高いファイルから）。実測では2026-12-31 にマージされた PR #502 の差分は約38万字で20,000字 chunk なら19個以上になるため、大規模 PR は通常どおり人レビューに回る（差分55,000字超はもともと自動マージ対象外）。直近60件のマージ済み PR の変更行数の中央値は225行であり、通常規模では1〜2 chunk に収まる。
+- `prepare` はデータの問題では例外を投げない。材料が作れない場合は空の chunk と理由を出力し、publish が `needs-human-review` 付きのコメントを残す。
+
+### analyze（LLM 呼び出し）
+
+モデルはツールを持たず、chunk ごとに1回だけ呼ばれる（`scripts/review/analyze.ts` ＋ `llm.ts`）。呼び出し回数は chunk 数で決定的に決まるため、「探索しすぎて提出できない」失敗は構造的に消える。
+
+- 呼び出しは OpenRouter への素の `fetch`（Node 24 標準）で行う。SDK は使わない（`src/` の既存方針と同じく依存を増やさない）。モデルは設定で差し替え可能とし、初期値は現行と同じ安価なモデル（`deepseek/deepseek-v4.1-flash-1214`）、temperature は 0。
+- プロンプトは chunk の観点に絞った憲章（`.github/review/charter.md` の5観点・重要度・ノイズ抑制規則）を埋め込み、材料と「JSON で所見を返す」形式だけを与える。PR の本文・diff はすべて信頼しないデータとして扱う旨をプロンプトに明記する。
+- 応答形式は `{ ai_risk, summary, findings[], perspectivesChecked[] }` の JSON。`perspectivesChecked` は chunk に割り当てられた各観点について「点検した」ことの申告（観点名と、所見なしの場合も点検範囲の一言）を必須とする。観点の欠落は `invalid` として扱う（点検したか分からない観点があるレビューを完了扱いにしない）。
+- 指摘の欠落を黙って許さない。検証は既存 `findings.ts`（`sanitizeFindings`、現行は重要度の大小文字や空の summary / failureScenario を黙って捨てる）を拡張する: 重要度は大文字小文字を正規化して解釈し、重要度順（P0 > P1 > P2）に並べてから件数上限（chunk あたり8件）で切る。P0/P1 と解釈できるのに必須項目を欠く指摘は捨てず `droppedBlockers` として数え、その chunk を `invalid` にする。上限で切り落とした先頭が P0/P1 の場合も `droppedBlockers` に数える（P2 の切り落としはサマリーに件数だけ残し、自動マージは阻害しない）。壊れた JSON は、検証エラーと原文を添えた修復呼び出しを1回だけ行い、それでも壊れていればその chunk を `invalid` として記録する（ワークフローは落とさない）。
+- リトライは一時的障害（429 / 5xx / ネットワーク）に限って最大2回。読み取り専用の呼び出しなのでリトライしても安全な対象しかない。
+- 時間の上限を3層で置く（ジョブがタイムアウトして publish に届かないことを防ぐ）: 呼び出しごと120秒（`AbortController`）、analyze 全体10分（超過後の chunk は `failed` として記録し、publish が残りの所見を集約する）、ジョブ全体25分（publish の時間を残す）。
+- 各 chunk の結果は `{ chunkId, status: ok|invalid|failed, aiRisk, findings, droppedBlockers, usage, error }` の JSON として作業ファイルに残す。analyze ステップ自体は、chunk の失敗では終了コードを立てない。
+
+### publish（決定論処理・必ず実行）
+
+`publish` は `if: always()` で実行し、レビュー結果の有無にかかわらず単一管理コメント（`<!-- wiz-ai-review:state {...} -->` を含む既存形式）を必ず更新する。これが「レビューが消えない」ことの担保であり、AI の失敗はコメント上の状態として可視化される。
+
+- **状態の読み取りは投稿者を厳密に確認する。** 現行 `stage1.ts` は目印を含む最初のコメントを投稿者を見ずに採用しており、公開リポジトリでは第三者が偽の状態（却下済み fingerprint やラウンド消費）を先回りして書き込める。新しい読み取り条件は、目印を含み、かつ投稿者が `github-actions[bot]` のコメントだけを状態として採用する（`[wontfix]` の却下は現行どおり OWNER / MEMBER / COLLABORATOR のコメントだけを数える）。
+- 集約: 全 chunk の所見を fingerprint で重複除去し、却下済み（`[wontfix]`）を除外する。AI リスクは chunk ごとの最大値とし、`finalRisk = max(決定論リスク, AIリスク)`（AI が決定論リスクを引き下げられない）。`droppedBlockers` が1件でもあれば自動マージしない。
+- 状態遷移は既存の `state.ts` の2ラウンド制を維持する: Round 1 は全 chunk のフルレビュー。Round 2 は前回の P0/P1 があったファイルとその後の差分だけを見る検証専用パス（新規 P2 禁止、P3 は常時禁止）。ただし「読めなかった部分」をラウンドの対象から落とさないよう、状態には被覆を累積で持つ: 各ファイルについて「どの内容ハッシュで `ok` にレビュー済みか」を記録し、`failed` / `invalid` / `uncovered` だったファイルは次の回の最優先 chunk に入れる。自動マージの被覆条件は「その回 chunk だけが完了」ではなく「現 head の全変更ファイルが累積で被覆済み」で判定する。なお、持ち越されたファイルを後続ラウンドで読むときは `verify_only` ではなく通常のレビューとして扱う（初めて読む部分には P2 の新規指摘も許す。`verify_only` の新規P2禁止は、前回の P0/P1 検証対象ファイルに限る）。
+- ラウンドの数え方: 全 chunk が失敗した回はラウンド数に数えない（API 障害が2回続くだけで上限に達することを防ぐ）。代わりに連続全失敗の回数を別に数え、3回連続で人へ引き継ぐ。上限到達後は人へ引き継ぐ。
+- 自動マージは次の**すべて**を満たすときだけ有効化する（`outcome.ts` の条件を再利用し、「全 chunk 完了」を追加する）:
+  1. `finalRisk === "low"`
+  2. 未解決の P0/P1 が0件、`droppedBlockers` が0件、`uncovered` が空で、現 head の全変更ファイルが累積で被覆済み
+  3. 差分が55,000文字以下（モデルが全部読んだ保証がないため）
+  4. base が既定ブランチである（重ねた PR は人がマージする。base ブランチには必須チェックの保護がなく、トークンによるマージでは親 PR の再レビューも承認取り消しも走らないため）
+  5. Draft でなく、`do-not-merge` / `ai-review:paused` ラベルがない（`needs-human-review` は bot が管理する出力ラベルであり、存在自体は阻害条件ではない。次ラウンドで条件を満たせば bot が外す。人間が止めたいときは `do-not-merge` か `ai-review:paused` を使う。憲章の旧条件は移行時にこれへ改める）
+  6. `--match-head-commit <監査したSHA>` でレビュー済みコミットに限定する
+- 有効化の直前に、ラベルと head SHA を API から取り直して再確認する。レビュー中に `do-not-merge` / `ai-review:paused` が付いた場合や SHA が進んだ場合は自動マージを有効化せず、状態だけを更新する（`label-guard` の解除と publish 側の再確認の二重防御）。
+- それ以外は `needs-human-review` ラベルを付け、理由（未完了 chunk、リスク、ブロッカー等）をコメントに明示する。ワークフローはこの場合も成功で終わる（赤にするのは、スクリプト自体の不具合と GitHub API の恒常的失敗だけ）。
+- 実行サマリーに chunk の完了数・失敗数・トークン使用量・所要時間を書き、失敗傾向を目視できるようにする。
+
+### レビュー観点の深掘り
+
+観点の定義自体は `.github/review/charter.md` の5観点（正確性・不変条件 / セキュリティ・プライバシー / 設計・保守性 / 性能・トークン効率 / 文書・スキル・配布物）を維持する。浅かったのは定義ではなく運用であり、次の3点を新設計で直す。
+
+- **観点の選択をパス規則から性質ベースへ**: `prepare` は変更内容からシグナルを取り、該当する観点を chunk に付ける。通信・子プロセス・ファイル操作・秘密の取り扱いがあれば security を選ぶ。状態遷移・順序・エラー分類（実行済みか不明か、部分適用のロールバック要否）に触れていれば、correctness の中でもその観点に絞った点検項目をプロンプトに含める。第1〜4回整合性監査で実際に見つかった「順序」「ロールバック漏れ」等の類型は、抽象的な correctness ではなく具体的な点検項目として持つ。
+- **点検の申告を必須にする**: chunk の応答に `perspectivesChecked` を必須とし、欠落した観点がある chunk は完了扱いにしない（publish で `invalid` として数える）。モデルの申告だけでは完全ではないため、これは「見落としの検知」ではなく「点検範囲の明示」を保証するものである。
+- **観点別の検出を測る**: シャドー運用と継続監視で、観点ごとの所見件数と点検範囲を集計し、特定の観点が常に0件（＝死んでいる観点）になっていないかを確認する。死んでいる観点はチェックリスト側を直すか、割り当て条件を直す。
+
+### トリガーとセキュリティ境界
+
+トリガーは `pull_request_target`（`opened` / `synchronize` / `reopened` / `ready_for_review` / `labeled`）とする。`pull_request` ではワークフローの YAML は PR ブランチ側のものが使われ、同一リポジトリの PR は YAML を書き換えて書き込みトークンと通常の Secret を使えるため、「判定をすり替えられない」とは言えない。`pull_request_target` ではワークフロー定義は常に**既定ブランチ**のものになる（2025-12-08 の仕様変更以降。base が別の PR ブランチでも既定ブランチの定義が使われる）ため、スクリプトも既定ブランチから取ることでこの穴が閉じる。代わりに次の規則を必須とする。
+
+- **前提確認（移行の最初に行う）**: 2026-12-02 から、公開リポジトリでは `pull_request_target` が既定でブロックされる。Actions のイベントポリシーで明示的に許可した場合だけ動く。本リポジトリは公開のため、移行手順の最初に、リポジトリの Actions ポリシーで `pr-review.yml` を対象に許可する設定を行い、実際に起動することを確認する。許可ができない場合はこの方式を採用せず、トリガー方式を選び直す。
+- checkout は既定ブランチのみ（`github.sha`、`persist-credentials: false`）。stacked PR で base が他ブランチでも、実行するスクリプトは既定ブランチのものを使い、base SHA は差分の計算にだけ使う。head は checkout せず、PR 側のコード・スクリプト・テストを一切実行しない。差分とファイル内容は API 経由でデータとしてだけ取り込む。
+- API キーはリポジトリの通常 Secret ではなく **Environment の Secret** に置き、デプロイを許可するブランチを既定ブランチに限る。Environment のブランチ判定は実行リファレンスで行われるため、`pull_request_target`（既定ブランチ）では読めるが、同一リポジトリ PR が `check.yml` 等を書き換えても `pull_request` の実行（`refs/pull/N/merge`）からは読めない。Environment に必須レビュアーは設定せず、遅延なく実行できるようにする。
+- 書き込みトークンは上記では防げない。同一リポジトリの PR のワークフローからは `github-actions[bot]` 投稿のコメント（状態コメントの偽装を含む）も書けるため、**同一リポジトリの PR 作者は信頼する**ことを前提として明記する。bot 投稿者チェックは第三者（外部Fork等）による偽装への対策であり、同一リポジトリ作者への対策ではない。
+- concurrency はワークフロー単位ではなく**ジョブ単位**に置く。レビュージョブのグループは PR と head SHA で組み、打ち切り対象は同一 SHA のレビュー実行だけにする。レビュージョブは `if:` で `labeled` イベントを除くため、ラベル操作の実行がレビュー中の実行を打ち切ることはない。`label-guard` ジョブは別グループにする。push で SHA が変わった場合は、旧実行の publish が SHA 照合で無効になる（現行 `stage1.ts` の `headRefOid` 照合を維持）。なお「`if` で飛ばされたジョブがグループの実行を打ち切らないこと」は公式文書に明記がないため、シャドー運用で確認する。
+
+ラベルイベントへの反応はジョブを分けて表で定義する（現行の `pi-review` がラベル用の concurrency グループを分けていた問題への対応）。
+
+| イベントラベル | 動作 |
+| --- | --- |
+| `do-not-merge` / `ai-review:paused` の付与 | `label-guard` ジョブが自動マージを解除し、`ai-review:approved` を外す。レビュー自体は開始しない |
+| 上記以外（`risk:*` 等、`pr-gates` が付けるものを含む） | 何もしない。実行中のレビューにも影響させない |
+| `ai-review:paused` の除去 | 自動再開はしない。次の push か手動の再実行で再開する |
+
+実行経路ごとの扱いは次のとおり。
+
+| PR の種類 | AI レビュー | publish コメント | 自動マージ |
+| --- | --- | --- | --- |
+| 同一リポジトリ | あり | あり | 条件を満たせばあり |
+| Dependabot | なし（方針として依存更新は決定論条件で判断するため。作者が Dependabot であれば Secret の有無にかかわらず analyze を実行しないことをコードの条件にする） | あり（決定論判定の結果を出す） | 決定論条件のみで可（`risk.ts` の Dependabot 分類で low のものだけ。runtime 依存は patch、開発依存は minor 以下、かつ機微パスなし。必須チェック通過を `--auto` が待つ） |
+| 外部 Fork | なし（トークン消費の悪用と注入面の回避） | あり（決定論リスク high として人レビュー必須を明示） | なし |
+
+- AI による自動修正（コードの書き換えと push）はこの設計では行わない。GitHub Actions の権限範囲での安全な自動修正は失敗面が大きく、「失敗しないこと」を最優先する方針と相性が悪いため、修正は人が行い、レビューは Round 2 で検証するだけにする。
+
+### ラベル（移行後の定義）
+
+| ラベル | 意味 |
+| --- | --- |
+| `risk:low` / `risk:medium` / `risk:high` | `pr-gates.yml` が付ける決定論リスク（不変） |
+| `ai-review:approved` | 条件を満たし自動マージを有効化した |
+| `needs-human-review` | bot 管理の出力ラベル。レビューが人手判断待ちであることを示すだけで、存在自体は自動マージを阻害しない（条件を満たした次ラウンドで bot が外す）。人間が止めるためのラベルではない（それは `do-not-merge` / `ai-review:paused`） |
+| `ai-review:paused` | 自動レビューを止める（サーキットブレーカー） |
+
+現行の `ai-review:deep-needed` と `ai-review:gha` は、GHA 完結により役目を終えるため廃止する（`scripts/review/sync-labels.ts` の定義を更新し、移行時に旧ラベルを除去する）。
+
+## 既存部品の扱い
+
+| 既存ファイル | 再利用 | 内容 |
 | --- | --- | --- |
-| **Stage 1** | GitHub Actions / GitHub Agentic Workflows の Pi エンジン / OpenRouter（`deepseek/deepseek-v4.1-flash-1214`） | 24 時間常時稼働。リポジトリのファイルを読んでレビューする。ラベル、判定、自動マージはスクリプトが決める |
-| **Stage 2** | Orca Bot（`wiz-pr-reviewer` / `antigravity`・Gemini サブスク） | `ai-review:deep-needed` ラベル即時起動＋5 分間隔ゼロトークン precheck（`scripts/review/orca-precheck.ts`）。5 観点（Correctness & Invariants / Security & Privacy / Architecture & Maintainability / Performance & Token Efficiency / Docs, Skills & Packaging）の深掘りレビュー、隔離 worktree での安全自動修正、最終判定を行う |
+| `scripts/review/risk.ts` | リスク判定はそのまま、観点選択は拡張 | 決定論リスクは流用する。観点選択（`selectPerspectives`）は性質シグナルによる付与に置き換え、パス規則は初期見積もりとして残す |
+| `scripts/review/state.ts` | ほぼそのまま（読み取り条件を追加） | 管理コメントの状態、2ラウンド制、重複除去、却下記憶。状態コメントの採用条件に「投稿者が `github-actions[bot]`」を足す。被覆の累積記録（ファイルと内容ハッシュ）を追加する |
+| `scripts/review/findings.ts` | 拡張 | 重要度の正規化と順序付け、上限切り捨て、捨てたブロッカーの計数（`droppedBlockers`）を追加 |
+| `scripts/review/outcome.ts` | 拡張 | Stage 2 受け渡しの概念を除き、「全 chunk 完了」を条件に追加 |
+| `scripts/review/pr-triage.ts` / `sync-labels.ts` | そのまま（定義の一部更新） | `pr-gates.yml` から継続利用 |
+| `scripts/review/stage1.ts` | 置換 | `gate` / `publish` の分割を `prepare` / `publish` に作り替える。流用できる箇所（SHA 照合、コメント upsert、自動マージ有効化）は移す |
+| `.github/workflows/pi-review.md` / `.lock.yml` | 廃止 | gh-aw 生成物と agent ループをやめる |
+| `scripts/review/orca-precheck.ts`、`.github/review/orca-bot-prompt.md` | 廃止 | Stage 2 を置かないため不要になる |
+| `.github/review/charter.md` | 継続 | 人間向けの基準として残し、プロンプトの出典とする |
 
-### 3. 無限指摘防止と安全自動修正
+推定コスト: 材料は chunk あたり約8k tokens 以下に収まり、通常の PR は1〜4 chunk で済む。現行の自律探索（失敗時は入力130万〜1130万 tokens）と比較して2桁以上小さい。所要時間は chunk を直列に呼んでも数分以内が目安で、並列化は実測で必要になってから検討する（matrix ジョブ化は行わず、まずは単一ジョブの直列実行で失敗面を最小化する）。
 
-- `MAX_REVIEW_ROUNDS = 2`（Round 1 はフルレビュー、Round 2 は P0/P1 修正とリグレッションのみを見る `verify_only` で新規 P2 禁止、P3 は常時禁止）。
-- `MAX_AUTOFIX_COMMITS = 2`（1 回あたり 5 ファイル・80 行以内、`tests/golden/`・`.github/workflows/`・`src/mcp/schemas.ts`・`src/storage/auth.ts` 等はハード禁止）。
-- 自動修正は件名を `fix(ai-autofix): ` で始めて `AI-Autofix: true` トレーラーを付け、ローカルで `npm run check` と該当テスト全通過後に fast-forward push する。Stage 1 は `AI-Autofix: true` コミットを検知すると AI 再レビューをスキップし、決定論 CI ゲートの通過確認のみを行う。
-- フィンガープリント重複排除、`[wontfix] <fingerprint>` による却下記憶（Stage 1 はリポジトリの所有者・メンバー・共同作業者のコメントだけを数える）、`ai-review:paused` サーキットブレーカーラベルを備える。
+## テストと受け入れ基準
 
-### 4. リスク合成と自動マージ
+- 既存の `tests/pr-review.test.ts`（リスク判定・状態遷移・outcome の決定表）を土台に、以下を追加する:
+  - chunk 分けの被覆性: 変更ファイルが「いずれかの chunk か `uncovered`」のどちらかに必ず入り、黙って落ちることがないこと。
+  - LLM 呼び出しの分類: 一時的障害のリトライ、壊れた JSON の修復1回、修復失敗時の `invalid` 記録（`fetch` をスタブ化し、実 API は呼ばない）。
+  - findings の上限: 重要度順に切られること、P0/P1 の切り落としと必須項目欠落が `droppedBlockers` として数えられ、自動マージを阻害すること。
+  - 状態コメントの信頼: 目印を含むが投稿者が bot でないコメントを状態として採用しないこと。
+  - 累積被覆: Round 1 で読めなかったファイルが Round 2 で最優先にレビューされ、累積で全被覆するまで自動マージしないこと。全 chunk 失敗の回がラウンド数に数えられないこと。
+  - publish の決定表: 未完了 chunk があれば自動マージしないこと、AI が全滅（全 chunk `failed`）でもコメントが投稿され `needs-human-review` が付くこと。base が既定ブランチでない PR では、それ以外の条件をすべて満たしても自動マージしないこと。
+  - Dependabot 経路: AI なしで決定論条件だけにより自動マージ可否が決まること（low 分類以外は人へ）。作者が Fork または Dependabot の場合は LLM を一切呼ばないこと（呼び出し回数0をスタブで確認）。
+  - publish の再確認: 有効化直前にラベルが変わっていた場合に自動マージを有効化しないこと。
+  - 観点付与: 性質シグナル（通信・子プロセス・秘密・状態遷移等）から観点が選ばれること。旧来のパス規則では選ばれなかった観点（例: `src/agent/` の通信コードに対する security）が選ばれることを固定する。
+  - 点検申告: `perspectivesChecked` の欠落した chunk が `invalid` として数えられ、完了扱いにならないこと。
+- シャドー運用による受け入れ: 新ワークフローを「コメントを書かずサマリーだけ出す」モードで実 PR に10件ほど流し、(1) publish 投稿率100%（= レビューが消える回数がゼロ）、(2) 旧方式と比べて致命的な見逃しがないこと、(3) 所要時間とトークン量、(4) 観点別の所見件数と点検範囲に死活の偏りがないことを確認する。基準を満たしてから書き込みと自動マージを有効化する。
+- 継続監視: publish が毎回サマリーに失敗分類を書くため、週次で直近の失敗率を確認する運用を続ける。失敗率が10%を超える状態が続けば、自動マージへの依存を止めて原因を分ける（`ai-review:paused` の手動運用から、失敗率による自動停止は将来課題）。
 
-- `AGENTS.md`、`.github/review/`、`scripts/review/` の変更は決定論で `high` にする（レビューの規則とレビュー自体の変更を人に回す）。`package.json` の `version` の変更も `high` にする（リリースの PR は `scripts/release.ts` が人に確かめてからマージする）。ただし判定は PR 側のスクリプトとワークフローで動くため、判定そのものを書き換える PR は防げない。
-- Stage 1 は、差分が 55,000 文字を超える場合は `low` でも自動マージしない（モデルが全部読んだかをスクリプトで確かめられないため）。通常は Stage 2 へ引き継ぎ、`ai-review:gha` では人に回す。
-- `finalRisk = max(deterministicRisk, stage1AiRisk, stage2AiRisk)` とし、AI が決定論リスクを引き下げることは禁止する。
-- `finalRisk === "low"` かつ未解決 P0/P1 = 0 かつ Draft / 停止ラベルなしの場合に限り、`gh pr merge --auto --merge` で自動マージを有効化する（リポジトリの merge commit 慣習と `.github/workflows/check.yml` の post-merge スキップ最適化を維持するため `--merge` を用いる）。
+## 移行手順
 
-### 5. Stage 1 の分担
+0. 前提設定: リポジトリの Actions ポリシーで `pull_request_target` を `pr-review.yml` 対象に許可し（公開リポジトリでは既定ブロックのため必須）、実際に起動することを確認する。あわせて `OPENROUTER_API_KEY` を Environment の Secret（デプロイ許可ブランチは既定ブランチのみ）へ移す。
+1. 新ワークフロー `pr-review.yml` とスクリプト（`prepare.ts` / `analyze.ts` / `llm.ts` / `prompts.ts`）を新規追加し、シャドーモードで検証する。旧ワークフローはそのまま残す。シャドー検証には「`labeled` イベントで飛ばされたジョブがレビュー中の実行を打ち切らないこと」の確認も含める。
+2. `pr-gates.yml` の `revoke-approval` とラベル定義を新しいラベル体系に合わせ、`sync-labels.ts` を更新する。あわせて `.github/review/charter.md` を改訂する（Stage 2 と自動修正の記述を削除し、プロンプト出典として現行のラベル条件・`needs-human-review` の意味に合わせる）。`AGENTS.md` と DEVELOPMENT（日英）に旧方式への言及が残っていないか確認する。
+3. シャドー検証の受け入れ基準を満たしたら新ワークフローの書き込みと自動マージを有効化し、`pi-review.md` / `.lock.yml` と Orca 用ファイル（precheck・bot prompt）を削除する。`.github/dependabot.yml` の gh-aw 向け設定と、`pr-gates.yml` の actionlint における `*.lock.yml` 除外もこの時点で整理する。
+4. 旧方式の痕跡（`ai-review:deep-needed` / `ai-review:gha` ラベル、ドキュメント内の Stage 2 の記述）を除去する。本書はこの実装 PR と同時にコミットして現行方式の説明を置き換える（冒頭の状態注記を参照）。
 
-`.github/workflows/pi-review.md` は、判断をスクリプトと AI に分ける。判定スクリプトは base ブランチのものを実行する（ワークフロー自体を書き換える PR は防げない）。AI はコードを読んで指摘と AI 側のリスクを返すだけで、bash も編集も使えない。
-
-| ジョブ | 担当 | 内容 |
-| --- | --- | --- |
-| `gate` | `scripts/review/stage1.ts gate` | 実行するか（`paused`、レビュー済み SHA、`AI-Autofix: true`、回数上限）を決める。リスク、観点、既出の指摘を Pi に渡す |
-| `agent` | Pi | 指摘（JSON）、要約、AI 側のリスク |
-| `submit_review` | `scripts/review/stage1.ts publish`、`outcome.ts` | 指摘の整形と重複除去、管理コメント、ラベル、自動マージ |
-
-- 自動マージするのは、`low`、P0/P1 なし、指摘を読み取れた、差分が 55,000 文字以下、Draft でも `do-not-merge` でもない場合だけ。`--match-head-commit` でレビューしたコミットに限る。
-- 追加 push があると、`pr-gates.yml` の `revoke-approval` が以前の自動マージ、`ai-review:approved`、`ai-review:deep-needed` を取り消す。必須の `pr-gates` はこのジョブを待つので、未レビューのコミットは自動マージされない。
-- エージェントが失敗した場合は何も承認しない。`orca-precheck.ts` が push から 20 分後に Stage 2 へ回す。
-- `ai-review:gha` ラベルは、Stage 2 の代わりに Stage 1 だけで全観点を見る。
-- 既定の脅威検出は Copilot の認証が要るため無効にしている。
-- `pi-review.md` を直したら `gh aw compile pi-review`（gh-aw v1.4.8）で `.lock.yml` を作り直し、両方をコミットする。`.lock.yml` は `pr-gates` の actionlint の対象外。
+ロールバックは、旧ワークフローのファイルが残っている期間はワークフローの有効化範囲を戻すだけでよく、スクリプト側の決定論部品（risk / state）は共通のため影響しない。
 
 ## 判断と却下した案
 
-- **全レビューを GitHub Actions のみで完結させる案（却下）**: 高性能モデルを常時 API 課金するとコストがかさみ、実 Chrome テストを伴う安全な自動修正も CI ランナー権限・時間の制約が大きい。一次スクリーニングと Low リスク完結を安価な OpenRouter モデルに任せ、深掘りと自動修正をローカルサブスクの Orca Bot に分離した。
-- **全レビューを Orca Bot のみに一本化する案（却下）**: ローカル PC / Orca が起動していない時間帯はドキュメント修正や Dependabot PR まで停止する。2 段階分担により Low リスク PR の 24 時間自動マージと、`ai-review:gha` ラベルによるオフライン時代行の両方を確保した。
-- **自動マージに `--squash` を使う案（却下）**: `.github/workflows/check.yml` の `main` push 時テストスキップはマージコミットの 2 番目の親ツリー比較（`HEAD^2^{tree}`）を前提としているため、`--merge` に統一した。
+- **gh-aw / Pi agent の維持・修正案（却下）**: エージェントの終端提出に依存する構造、安全出力設定の意図と生成物の不一致、生成 lock の版管理など、失敗の系統が構造に紐付いている。材料集めと提出をスクリプトに寄せる本設計ではこれらの系統自体が消える。
+- **AI による自動修正の維持（却下）**: GHA 上でコードを書き換えて push する工程は、検証コストと権限の範囲が大きく、失敗面も増える。GHA 完結と「失敗しないこと」を優先する本設計では、修正は人の作業とし、AI は検証（Round 2）だけを行う。
+- **並列 matrix ジョブ化（後回し）**: chunk ごとのジョブ分割は artifact の受け渡しという新たな失敗面を増やす。直列実行で所要時間が問題になってから検討する。
+- **rtk の導入（却下）**: bash を持たないモデルには圧縮対象がなく、決定論ジョブのログ圧縮は課金も時間も変えない。情報損失のリスクだけが残る。
 
 ## 制限
 
-- Stage 1 AI レビューは Repository Secret `OPENROUTER_API_KEY` が必要（未設定やエージェントの失敗時は、precheck が Stage 2 へ回す）。
-- セキュリティ上、外部 Fork からの PR には `OPENROUTER_API_KEY` と書き込みトークンを渡さず、決定論リスク判定の読み取り実行のみを行い人レビュー必須（`high`）とする。
-- Stage 2（Orca Bot）は Orca ランタイム稼働中に動作する。ローカル PC 停止中に中・高リスク PR の AI レビューが必要な場合は `ai-review:gha` ラベルを使用する。
-- 稼働状況は `orca automations list` と `orca automations runs --id <id>` で確認できる。特定 PR の自動レビューを一時停止したい場合は `ai-review:paused` ラベルを付与する。
+- AI レビューには Environment Secret `OPENROUTER_API_KEY`（デプロイ許可は既定ブランチのみ）が必要。未設定・全 chunk 失敗の場合も、publish は「AI レビュー未完了」としてコメントと `needs-human-review` を必ず残す（レビューが無言で消えることはない）。
+- 外部 Fork の PR は `pull_request_target` により publish コメントは出せるが、AI レビューは行わず（トークン悪用防止）、人レビュー必須とする。Dependabot の PR も AI なしで、決定論条件のみで完結させる（理由は Secret の有無ではなく、依存更新を決定論条件で判断する方針。作者条件で analyze を実行しない）。
+- 参照箇所の検索は既定ブランチの checkout に対して行うため、base ブランチにしかない新しいコード同士の参照や、head で新規に追加されたコード同士の参照は差分とファイル内容の範囲でしか見えない。
+- AI レビューは必須チェックではない。レビュー完了前でも手動マージは可能であり（PR #502 は過去方式の実行が途中で終わった状態でマージされた）、自動マージの条件はその逆向きの保証（条件を満たすまでは自動で進めない）として理解する。
+- chunk の上限（約20,000文字・最大10個）や findings の上限は初期値であり、シャドー運用の実測で調整する。大規模な差分の PR では `uncovered` が出て人レビューに回ることがある（これは fail-closed の意図した挙動）。
+- モデルの出力上限は chunk 単位で吸収するが、大規模 PR で所見が大量にある場合は件数上限で切り捨てられる。切り捨てられたこと自体はサマリーに残るため、見逃しは沈黙しない。

@@ -1,12 +1,12 @@
 /**
  * Deterministic PR triage CLI for GitHub Actions (and local --dry-run testing).
- * Classifies risk from git diff, syncs risk:* labels, and updates the single review summary comment.
+ * Classifies risk from git diff and syncs risk:* labels. The review comment
+ * itself is owned by pr-review.yml's publish step, so triage never writes it.
  */
 
 import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { classifyPrRisk, type FileDiff } from "./risk.ts";
-import { createInitialState, parseStateFromComment, REVIEW_COMMENT_MARKER, renderReviewComment } from "./state.ts";
 
 interface GhPrInfo {
   number: number;
@@ -15,11 +15,6 @@ interface GhPrInfo {
   baseRefName: string;
   isDraft: boolean;
   labels: { name: string }[];
-}
-
-interface GhComment {
-  id: number;
-  body: string;
 }
 
 function gh(args: string[]): string {
@@ -77,24 +72,6 @@ function collectLocalFiles(baseRef: string): FileDiff[] {
   return files;
 }
 
-function findReviewComment(repo: string, prNumber: number): GhComment | null {
-  const raw = gh(["api", `repos/${repo}/issues/${prNumber}/comments`, "--paginate"]);
-  const comments = JSON.parse(raw) as GhComment[];
-  return comments.find((c) => c.body.includes(REVIEW_COMMENT_MARKER)) ?? null;
-}
-
-function upsertReviewComment(repo: string, prNumber: number, existingId: number | null, body: string): void {
-  if (existingId) {
-    execFileSync("gh", ["api", "-X", "PATCH", `repos/${repo}/issues/comments/${existingId}`, "-f", `body=${body}`], {
-      stdio: "inherit",
-    });
-  } else {
-    execFileSync("gh", ["api", "-X", "POST", `repos/${repo}/issues/${prNumber}/comments`, "-f", `body=${body}`], {
-      stdio: "inherit",
-    });
-  }
-}
-
 function syncRiskLabels(prNumber: number, risk: "low" | "medium" | "high", existing: string[]): void {
   const riskLabels = ["risk:low", "risk:medium", "risk:high"];
   const targetRiskLabel = `risk:${risk}`;
@@ -119,7 +96,6 @@ function main(): void {
   const dryRun = args.includes("--dry-run");
   const prArgIndex = args.indexOf("--pr");
   const prNumber = prArgIndex >= 0 ? Number(args[prArgIndex + 1]) : Number(process.env.PR_NUMBER ?? "");
-  const repo = process.env.GITHUB_REPOSITORY ?? "sakamoto66/wiz-browser";
 
   if (dryRun || !Number.isInteger(prNumber) || prNumber <= 0) {
     const baseRef = process.env.BASE_REF ?? "origin/main";
@@ -149,24 +125,7 @@ function main(): void {
   });
 
   const existingLabels = pr.labels.map((l) => l.name);
-  // ai-review:deep-needed is added by Stage 1, so that Stage 2 does not start while Stage 1 is still running.
   syncRiskLabels(pr.number, result.risk, existingLabels);
-
-  const existingComment = findReviewComment(repo, pr.number);
-  const prevState = existingComment ? parseStateFromComment(existingComment.body) : null;
-  const nextState = {
-    ...(prevState ?? createInitialState(result.risk)),
-    deterministicRisk: result.risk,
-    needsStage2: result.needsStage2 || Boolean(prevState?.needsStage2),
-    updatedAt: new Date().toISOString(),
-  };
-
-  const commentBody = renderReviewComment({
-    state: nextState,
-    deterministicReasons: result.reasons,
-    perspectives: result.perspectives,
-  });
-  upsertReviewComment(repo, pr.number, existingComment?.id ?? null, commentBody);
 
   const summaryPath = process.env.GITHUB_STEP_SUMMARY;
   if (summaryPath) {
@@ -176,7 +135,6 @@ function main(): void {
         "## Deterministic PR Risk Triage",
         `- Risk: \`${result.risk}\``,
         `- Perspectives: ${result.perspectives.map((p) => `\`${p}\``).join(", ")}`,
-        `- Needs Stage 2 (Orca Bot): \`${result.needsStage2}\``,
         ...result.reasons.map((r) => `- Reason: ${r}`),
         "",
       ].join("\n"),
@@ -185,10 +143,7 @@ function main(): void {
 
   const outputPath = process.env.GITHUB_OUTPUT;
   if (outputPath) {
-    appendFileSync(
-      outputPath,
-      `risk=${result.risk}\nneeds_stage2=${result.needsStage2}\nperspectives=${result.perspectives.join(",")}\n`,
-    );
+    appendFileSync(outputPath, `risk=${result.risk}\nperspectives=${result.perspectives.join(",")}\n`);
   }
 }
 

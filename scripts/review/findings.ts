@@ -1,7 +1,17 @@
-/** Normalizes untrusted model output into review risk and findings. */
+/**
+ * Normalizes untrusted model output into review findings.
+ * Nothing is dropped silently: an interpretable P0/P1 that cannot be kept
+ * (missing required fields, or cut by the per-chunk cap) counts as a
+ * droppedBlocker so publish can refuse auto-merge.
+ */
 
 import type { ReviewPerspective, RiskLevel } from "./risk.ts";
-import type { ReviewFinding } from "./state.ts";
+import type { ReviewFinding, Severity } from "./state.ts";
+
+/** Per-chunk ceiling on kept findings; severity order decides what survives. */
+export const MAX_FINDINGS_PER_CHUNK = 8;
+const MAX_SUMMARY_CHARS = 500;
+const MAX_FAILURE_CHARS = 800;
 
 interface AiModelFinding {
   fingerprint?: unknown;
@@ -16,26 +26,62 @@ interface AiModelFinding {
 }
 
 export function sanitizeRisk(raw: unknown): RiskLevel {
-  return raw === "low" || raw === "medium" || raw === "high" ? raw : "medium";
+  const normalized = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  return normalized === "low" || normalized === "medium" || normalized === "high" ? normalized : "medium";
 }
+
+const PERSPECTIVES: ReviewPerspective[] = ["correctness", "security", "architecture", "performance", "docs"];
 
 function sanitizePerspective(raw: unknown): ReviewPerspective {
-  const valid: ReviewPerspective[] = ["correctness", "security", "architecture", "performance", "docs"];
-  return valid.includes(raw as ReviewPerspective) ? (raw as ReviewPerspective) : "correctness";
+  return typeof raw === "string" && PERSPECTIVES.includes(raw as ReviewPerspective)
+    ? (raw as ReviewPerspective)
+    : "correctness";
 }
 
-export function sanitizeFindings(raw: unknown): ReviewFinding[] {
-  if (!Array.isArray(raw)) return [];
-  const results: ReviewFinding[] = [];
-  for (const item of raw as AiModelFinding[]) {
-    if (!item || typeof item !== "object") continue;
-    const severity = item.severity === "P0" || item.severity === "P1" || item.severity === "P2" ? item.severity : null;
-    if (!severity) continue; // P3 or invalid severities are strictly dropped.
-    const file = typeof item.file === "string" && item.file.trim() ? item.file.trim() : "unknown";
-    const summary = typeof item.summary === "string" && item.summary.trim() ? item.summary.trim() : "";
+/** Case-insensitive: "p1", " P0 " and "P2" all parse; P3 and anything else does not. */
+function parseSeverity(raw: unknown): Severity | null {
+  if (typeof raw !== "string") return null;
+  const normalized = raw.trim().toUpperCase();
+  return normalized === "P0" || normalized === "P1" || normalized === "P2" ? normalized : null;
+}
+
+const SEVERITY_RANK: Record<Severity, number> = { P0: 0, P1: 1, P2: 2 };
+
+export interface SanitizedFindings {
+  findings: ReviewFinding[];
+  /** Interpretable P0/P1 findings that were dropped (missing fields or cut by the cap). */
+  droppedBlockers: number;
+  /** Dropped P2 findings and unparseable entries (reported as a count only). */
+  dropped: number;
+}
+
+export function sanitizeFindings(raw: unknown): SanitizedFindings {
+  const empty: SanitizedFindings = { findings: [], droppedBlockers: 0, dropped: 0 };
+  if (!Array.isArray(raw)) return empty;
+
+  let droppedBlockers = 0;
+  let dropped = 0;
+  const parsed: { finding: ReviewFinding; order: number }[] = [];
+
+  (raw as AiModelFinding[]).forEach((item, order) => {
+    if (!item || typeof item !== "object") {
+      dropped += 1;
+      return;
+    }
+    const severity = parseSeverity(item.severity);
+    if (!severity) {
+      dropped += 1; // P3 or uninterpretable severities are dropped by design.
+      return;
+    }
+    const summary = typeof item.summary === "string" ? item.summary.trim().slice(0, MAX_SUMMARY_CHARS) : "";
     const failureScenario =
-      typeof item.failureScenario === "string" && item.failureScenario.trim() ? item.failureScenario.trim() : "";
-    if (!summary || !failureScenario) continue;
+      typeof item.failureScenario === "string" ? item.failureScenario.trim().slice(0, MAX_FAILURE_CHARS) : "";
+    if (!summary || !failureScenario) {
+      if (severity === "P0" || severity === "P1") droppedBlockers += 1;
+      else dropped += 1;
+      return;
+    }
+    const file = typeof item.file === "string" && item.file.trim() ? item.file.trim() : "unknown";
     const perspective = sanitizePerspective(item.perspective);
     const confidence = item.confidence === "high" ? "high" : "medium";
     const rawFp = typeof item.fingerprint === "string" && item.fingerprint.trim() ? item.fingerprint.trim() : "";
@@ -44,18 +90,29 @@ export function sanitizeFindings(raw: unknown): ReviewFinding[] {
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-|-$/g, "")
       .slice(0, 36);
-    results.push({
-      fingerprint: rawFp || `${perspective}:${file}:${slug || "issue"}`,
-      severity,
-      perspective,
-      file,
-      line: typeof item.line === "number" && Number.isInteger(item.line) && item.line > 0 ? item.line : undefined,
-      summary,
-      failureScenario,
-      confidence,
-      autofixable: Boolean(item.autofixable) && severity === "P1" && confidence === "high",
-      stage: "stage1",
+    parsed.push({
+      order,
+      finding: {
+        fingerprint: rawFp || `${perspective}:${file}:${slug || "issue"}`,
+        severity,
+        perspective,
+        file,
+        line: typeof item.line === "number" && Number.isInteger(item.line) && item.line > 0 ? item.line : undefined,
+        summary,
+        failureScenario,
+        confidence,
+        autofixable: false,
+        stage: "ai",
+      },
     });
+  });
+
+  parsed.sort((a, b) => SEVERITY_RANK[a.finding.severity] - SEVERITY_RANK[b.finding.severity] || a.order - b.order);
+  const kept = parsed.slice(0, MAX_FINDINGS_PER_CHUNK);
+  for (const cut of parsed.slice(MAX_FINDINGS_PER_CHUNK)) {
+    if (cut.finding.severity === "P0" || cut.finding.severity === "P1") droppedBlockers += 1;
+    else dropped += 1;
   }
-  return results;
+
+  return { findings: kept.map((k) => k.finding), droppedBlockers, dropped };
 }

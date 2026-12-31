@@ -1,32 +1,30 @@
 /**
- * Offline unit tests for deterministic PR risk classification and the anti-infinite-loop state machine.
+ * Offline unit tests for deterministic PR risk classification, the review
+ * state machine, chunking, finding sanitisation and the auto-merge decision.
+ * fetch is stubbed; no real API is ever called.
  */
 
-import { describe, expect, test } from "vitest";
-import { decideStage1Outcome, MAX_AUTO_MERGE_DIFF_CHARS } from "../scripts/review/outcome.ts";
-import { classifyPrRisk, maxRisk } from "../scripts/review/risk.ts";
+import { describe, expect, test, vi } from "vitest";
+import { analyzePacket } from "../scripts/review/analyze.ts";
+import { sanitizeFindings } from "../scripts/review/findings.ts";
+import { autoMergeStillEligible, decideReviewOutcome, MAX_AUTO_MERGE_DIFF_CHARS } from "../scripts/review/outcome.ts";
+import { buildChunks, type PreparePacket } from "../scripts/review/prepare.ts";
+import { newlyCoveredPaths } from "../scripts/review/publish.ts";
+import { classifyPrRisk, maxRisk, selectPerspectivesForFiles } from "../scripts/review/risk.ts";
 import {
-  canApplyAutofix,
-  canFinishInStage1,
-  canStartStage1,
-  canStartStage2,
-  computeFinalVerdict,
   createInitialState,
   deduplicateFindings,
-  isAutofixCommitMessage,
-  isForbiddenAutofixPath,
-  LABEL_DEEP_NEEDED,
-  LABEL_GHA_FULL,
+  findBotStateComment,
   LABEL_PAUSED,
-  MAX_AUTOFIX_COMMITS,
   MAX_REVIEW_ROUNDS,
   parseStateFromComment,
+  REVIEW_COMMENT_MARKER,
   type ReviewFinding,
   renderReviewComment,
 } from "../scripts/review/state.ts";
 
 describe("deterministic PR risk classifier", () => {
-  test("docs-only PR by owner is low risk and stays in Stage 1", () => {
+  test("docs-only PR by owner is low risk", () => {
     const res = classifyPrRisk({
       author: "sakamoto66",
       files: [
@@ -35,7 +33,6 @@ describe("deterministic PR risk classifier", () => {
       ],
     });
     expect(res.risk).toBe("low");
-    expect(res.needsStage2).toBe(false);
     expect(res.perspectives).toEqual(["docs"]);
   });
 
@@ -58,7 +55,6 @@ describe("deterministic PR risk classifier", () => {
       packageJsonAfter: after,
     });
     expect(res.risk).toBe("low");
-    expect(res.needsStage2).toBe(false);
   });
 
   test("runtime dependency minor bump or sensitive path escalates to high risk", () => {
@@ -69,7 +65,6 @@ describe("deterministic PR risk classifier", () => {
       packageJsonAfter: JSON.stringify({ dependencies: { undici: "^8.13.0" } }),
     });
     expect(depBump.risk).toBe("high");
-    expect(depBump.needsStage2).toBe(true);
 
     const schemaEdit = classifyPrRisk({
       author: "sakamoto66",
@@ -108,13 +103,12 @@ describe("deterministic PR risk classifier", () => {
     expect(external.risk).toBe("high");
   });
 
-  test("core runtime medium diff or skill edits are medium risk and route to Stage 2", () => {
+  test("core runtime medium diff or skill edits are medium risk", () => {
     const coreEdit = classifyPrRisk({
       author: "sakamoto66",
       files: [{ path: "src/browser/settle.ts", status: "modified", additions: 60, deletions: 10 }],
     });
     expect(coreEdit.risk).toBe("medium");
-    expect(coreEdit.needsStage2).toBe(true);
     expect(coreEdit.perspectives).toEqual(["correctness", "security", "architecture", "performance"]);
 
     const skillEdit = classifyPrRisk({
@@ -122,7 +116,6 @@ describe("deterministic PR risk classifier", () => {
       files: [{ path: "skills/wiz-browser-site/SKILL.md", status: "modified", additions: 8, deletions: 2 }],
     });
     expect(skillEdit.risk).toBe("medium");
-    expect(skillEdit.needsStage2).toBe(true);
   });
 
   test("changes to the review rules or the reviewer are high risk", () => {
@@ -140,9 +133,34 @@ describe("deterministic PR risk classifier", () => {
     expect(maxRisk("medium", "low")).toBe("medium");
     expect(maxRisk("low", "high", "medium")).toBe("high");
   });
+
+  test("property signals select security for network code the old path rules missed", () => {
+    const files = [
+      {
+        path: "src/agent/remote.ts",
+        status: "modified" as const,
+        additions: 20,
+        deletions: 2,
+        patch:
+          "+++ b/src/agent/remote.ts\n+await fetch(url, { method: 'POST' });\n+const token = process.env.SOME_TOKEN;",
+      },
+    ];
+    expect(selectPerspectivesForFiles(files)).toContain("security");
+
+    const spawnFiles = [
+      {
+        path: "src/misc/runner.ts",
+        status: "modified" as const,
+        additions: 8,
+        deletions: 1,
+        patch: "+execFileSync('sh', ['-c', cmd]);",
+      },
+    ];
+    expect(selectPerspectivesForFiles(spawnFiles)).toContain("security");
+  });
 });
 
-describe("anti-infinite-loop state machine and safe autofix bounds", () => {
+describe("review state machine", () => {
   const sampleFinding: ReviewFinding = {
     fingerprint: "correctness:src/foo.ts:missing-await",
     severity: "P1",
@@ -152,63 +170,43 @@ describe("anti-infinite-loop state machine and safe autofix bounds", () => {
     summary: "Promise not awaited before closing browser",
     failureScenario: "Cleanup closes browser before flush completes",
     confidence: "high",
-    autofixable: true,
-    stage: "stage2",
+    autofixable: false,
+    stage: "ai",
   };
 
   test("state round-trips cleanly inside rendered review comment", () => {
     const state = {
       ...createInitialState("medium"),
-      stage1AiRisk: "medium" as const,
-      stage1ReviewedSha: "abcdef1234567890",
+      aiRisk: "medium" as const,
+      reviewedSha: "abcdef1234567890",
       reviewRound: 1,
+      coverage: { "src/foo.ts": "abc123" },
       findings: [sampleFinding],
     };
     const body = renderReviewComment({
       state,
       deterministicReasons: ["core runtime change"],
       perspectives: ["correctness", "security"],
-      stage1Summary: "Screened and handed off to Stage 2.",
+      summary: "Reviewed.",
     });
     const parsed = parseStateFromComment(body);
     expect(parsed).toEqual(state);
   });
 
-  test("Stage 1 does not auto-merge a truncated diff", () => {
-    const review = { mode: "low_complete", risk: "low", blockerCount: 0, diffTruncated: false } as const;
-    expect(canFinishInStage1(review)).toBe(true);
-    expect(canFinishInStage1({ ...review, diffTruncated: true })).toBe(false);
-  });
-
-  test("Stage 1 skips on paused label, already-reviewed SHA, or [ai-autofix] commit", () => {
-    const state = createInitialState("low");
-    expect(canStartStage1(state, "sha1", [LABEL_PAUSED], "feat: x").allow).toBe(false);
-    expect(canStartStage1(state, "sha1", [], "fix(ai-autofix): patch typo\n\nAI-Autofix: true").allow).toBe(false);
-    expect(isAutofixCommitMessage("fix: [ai-autofix] handle null")).toBe(true);
-
-    const reviewed = { ...state, stage1ReviewedSha: "sha1" };
-    expect(canStartStage1(reviewed, "sha1", [], "feat: x").allow).toBe(false);
-    expect(canStartStage1(reviewed, "sha1", [LABEL_GHA_FULL], "feat: x").mode).toBe("gha_full");
-  });
-
-  test("Stage 2 enforces Round 1 full -> Round 2 verify_only -> Round 3 hard stop", () => {
-    const base = createInitialState("medium");
-    expect(canStartStage2(base, "sha1", [LABEL_DEEP_NEEDED]).mode).toBe("full");
-    expect(canStartStage2({ ...base, reviewRound: 1, stage2ReviewedSha: "sha1" }, "sha2", []).mode).toBe("verify_only");
-    const capped = canStartStage2({ ...base, reviewRound: MAX_REVIEW_ROUNDS, stage2ReviewedSha: "sha2" }, "sha3", []);
-    expect(capped.allow).toBe(false);
-  });
-
-  test("autofix enforces commit cap, file/line limits, and forbidden paths", () => {
-    const state = createInitialState("medium");
-    expect(canApplyAutofix(state, ["src/output.ts"], 10, 0).allow).toBe(true);
-    expect(canApplyAutofix(state, ["src/output.ts"], 10, MAX_AUTOFIX_COMMITS).allow).toBe(false);
-    expect(canApplyAutofix(state, ["tests/golden/cases.json"], 2, 0).allow).toBe(false);
-    expect(canApplyAutofix(state, ["src/mcp/schemas.ts"], 2, 0).allow).toBe(false);
-    expect(canApplyAutofix(state, [".github/workflows/check.yml"], 2, 0).allow).toBe(false);
-    expect(canApplyAutofix(state, ["a", "b", "c", "d", "e", "f"], 10, 0).allow).toBe(false);
-    expect(canApplyAutofix(state, ["src/output.ts"], 120, 0).allow).toBe(false);
-    expect(isForbiddenAutofixPath("src/storage/auth.ts")).toBe(true);
+  test("only the bot-authored marker comment is trusted as state", () => {
+    const spoofed = {
+      id: 1,
+      body: REVIEW_COMMENT_MARKER,
+      user: { login: "attacker" },
+    };
+    const legitBody = renderReviewComment({
+      state: { ...createInitialState("low"), reviewedSha: "sha1" },
+      deterministicReasons: [],
+      perspectives: ["correctness"],
+    });
+    const legit = { id: 2, body: legitBody, user: { login: "github-actions[bot]" } };
+    expect(findBotStateComment([spoofed, legit])?.id).toBe(2);
+    expect(findBotStateComment([spoofed])).toBeNull();
   });
 
   test("deduplicateFindings respects dismissed fingerprints, drops new P2 in verify_only, and downgrades low-confidence P1", () => {
@@ -221,7 +219,6 @@ describe("anti-infinite-loop state machine and safe autofix bounds", () => {
       ...sampleFinding,
       fingerprint: "perf:src/baz.ts:minor-alloc",
       severity: "P2",
-      autofixable: false,
     };
 
     const res = deduplicateFindings(
@@ -233,77 +230,249 @@ describe("anti-infinite-loop state machine and safe autofix bounds", () => {
     expect(res.active).toHaveLength(1);
     expect(res.active[0].fingerprint).toBe("arch:src/bar.ts:maybe-bug");
     expect(res.active[0].severity).toBe("P2");
-    expect(res.active[0].autofixable).toBe(false);
   });
 
-  test("computeFinalVerdict allows auto-merge only when final risk is low, 0 blockers, reviewed, and CI green", () => {
-    const cleanLow = {
-      ...createInitialState("low"),
-      stage1AiRisk: "low" as const,
-      stage1ReviewedSha: "sha1",
-    };
-    const ok = computeFinalVerdict({
-      state: cleanLow,
-      labels: [],
-      isDraft: false,
-      ciAllGreen: true,
-      headShaMatchesReviewed: true,
-    });
-    expect(ok.autoMergeEligible).toBe(true);
-    expect(ok.needsHuman).toBe(false);
-    expect(ok.verdict).toBe("approved");
-
-    // AI cannot downgrade a deterministic medium PR to low.
-    const downgradedAttempt = computeFinalVerdict({
-      state: { ...createInitialState("medium"), stage1AiRisk: "low", stage2AiRisk: "low" },
-      labels: [],
-      isDraft: false,
-      ciAllGreen: true,
-      headShaMatchesReviewed: true,
-    });
-    expect(downgradedAttempt.finalRisk).toBe("medium");
-    expect(downgradedAttempt.autoMergeEligible).toBe(false);
-    expect(downgradedAttempt.needsHuman).toBe(true);
+  test("round cap constant stays at 2", () => {
+    expect(MAX_REVIEW_ROUNDS).toBe(2);
   });
 });
 
-describe("Stage 1 outcome decided by script", () => {
+describe("finding sanitisation (nothing dropped silently)", () => {
+  const finding = (severity: string, i: number) => ({
+    severity,
+    perspective: "correctness",
+    file: "src/foo.ts",
+    summary: `issue ${i}`,
+    failureScenario: `breaks when ${i}`,
+    confidence: "high",
+  });
+
+  test("severity is normalised case-insensitively and sorted before the cap", () => {
+    const raw = [
+      finding("p2", 1),
+      finding("P1", 2),
+      finding("p0", 3),
+      finding("P2", 4),
+      finding("P2", 5),
+      finding("P2", 6),
+      finding("P2", 7),
+      finding("P2", 8),
+      finding("P2", 9),
+      finding("P2", 10),
+    ];
+    const { findings, droppedBlockers, dropped } = sanitizeFindings(raw);
+    expect(findings).toHaveLength(8);
+    expect(findings[0].severity).toBe("P0");
+    expect(findings[1].severity).toBe("P1");
+    expect(droppedBlockers).toBe(0);
+    expect(dropped).toBe(2);
+  });
+
+  test("P0/P1 cut by the cap or missing required fields count as droppedBlockers", () => {
+    const many = Array.from({ length: 10 }, (_, i) => finding("P1", i));
+    expect(sanitizeFindings(many).droppedBlockers).toBe(2);
+
+    const missingFields = sanitizeFindings([
+      { severity: "P0", summary: "", failureScenario: "x" },
+      { severity: "p1", summary: "broken", failureScenario: "" },
+      { severity: "P2", summary: "", failureScenario: "" },
+      { severity: "P3", summary: "nit", failureScenario: "none" },
+    ]);
+    expect(missingFields.droppedBlockers).toBe(2);
+    expect(missingFields.findings).toHaveLength(0);
+  });
+});
+
+describe("chunking covers every file or declares it uncovered", () => {
+  test("no file is lost, duplicated, or mixed across modes", () => {
+    const files = [
+      {
+        path: "a.ts",
+        mode: "full" as const,
+        perspectives: ["correctness" as const],
+        invariants: [],
+        material: "x".repeat(60),
+      },
+      {
+        path: "b.ts",
+        mode: "full" as const,
+        perspectives: ["security" as const],
+        invariants: [],
+        material: "y".repeat(60),
+      },
+      {
+        path: "c.ts",
+        mode: "verify_only" as const,
+        perspectives: ["correctness" as const],
+        invariants: [],
+        material: "z".repeat(60),
+      },
+      {
+        path: "d.ts",
+        mode: "full" as const,
+        perspectives: ["docs" as const],
+        invariants: [],
+        material: "w".repeat(60),
+      },
+    ];
+    const { chunks, uncovered } = buildChunks(files, { charLimit: 100, maxChunks: 2 });
+    const seen = [...chunks.flatMap((c) => c.files), ...uncovered].sort();
+    expect(seen).toEqual(["a.ts", "b.ts", "c.ts", "d.ts"]);
+    expect(new Set(seen).size).toBe(4);
+    for (const chunk of chunks) {
+      const modes = new Set(chunk.files.map((p) => files.find((f) => f.path === p)?.mode));
+      expect(modes.size).toBe(1);
+    }
+    // Full-review files pack first; the overflow lands in uncovered, never nowhere.
+    expect(uncovered.length).toBeGreaterThan(0);
+  });
+});
+
+describe("cumulative coverage", () => {
+  test("only ok, non-truncated chunk files become newly covered", () => {
+    const packet = {
+      files: [
+        { path: "a.ts", patchHash: "h1", truncated: false },
+        { path: "b.ts", patchHash: "h2", truncated: true },
+        { path: "c.ts", patchHash: "h3", truncated: false },
+      ],
+      chunks: [
+        { id: "c1", files: ["a.ts", "b.ts"] },
+        { id: "c2", files: ["c.ts"] },
+      ],
+    } as unknown as PreparePacket;
+    const results = [
+      { chunkId: "c1", status: "ok", findings: [], droppedBlockers: 0, dropped: 0, perspectivesChecked: [] },
+      { chunkId: "c2", status: "failed", findings: [], droppedBlockers: 0, dropped: 0, perspectivesChecked: [] },
+    ] as never[];
+    const covered = newlyCoveredPaths(packet, results);
+    expect([...covered.keys()]).toEqual(["a.ts"]);
+  });
+});
+
+describe("auto-merge decision (fail-closed)", () => {
   const clean = {
-    mode: "low_complete",
-    risk: "low",
+    finalRisk: "low",
     blockerCount: 0,
-    diffChars: 10,
-    findingsReadable: true,
+    droppedBlockers: 0,
+    uncoveredCount: 0,
+    coverageComplete: true,
+    diffChars: 100,
+    baseIsDefaultBranch: true,
     isDraft: false,
     labels: [] as string[],
   } as const;
 
-  test("auto-merges only a clean, low-risk review", () => {
-    expect(decideStage1Outcome(clean)).toMatchObject({ autoMerge: true, verdict: "approved", needsStage2: false });
+  test("auto-merges only when every condition holds", () => {
+    expect(decideReviewOutcome(clean)).toMatchObject({ autoMerge: true, verdict: "approved" });
   });
 
-  test("hands anything doubtful to Stage 2 without auto-merge", () => {
-    const doubts = [
-      { risk: "medium" },
+  test("each single failure blocks auto-merge", () => {
+    const failures = [
+      { finalRisk: "medium" },
       { blockerCount: 1 },
+      { droppedBlockers: 1 },
+      { uncoveredCount: 1 },
+      { coverageComplete: false },
       { diffChars: MAX_AUTO_MERGE_DIFF_CHARS + 1 },
-      { findingsReadable: false },
+      { baseIsDefaultBranch: false },
+      { isDraft: true },
+      { labels: ["do-not-merge"] },
+      { labels: [LABEL_PAUSED] },
     ] as const;
-    for (const doubt of doubts) {
-      expect(decideStage1Outcome({ ...clean, ...doubt }), JSON.stringify(doubt)).toMatchObject({
-        autoMerge: false,
-        needsStage2: true,
-        verdict: "pending",
-      });
+    for (const failure of failures) {
+      const outcome = decideReviewOutcome({ ...clean, ...failure });
+      expect(outcome.autoMerge, JSON.stringify(failure)).toBe(false);
+      expect(outcome.verdict).toBe("needs_human");
     }
   });
 
-  test("never records approved for Draft, do-not-merge or an unfinished gha_full review", () => {
-    for (const held of [{ isDraft: true }, { labels: ["do-not-merge"] }, { mode: "gha_full", risk: "high" }] as const) {
-      expect(decideStage1Outcome({ ...clean, ...held }), JSON.stringify(held)).toMatchObject({
-        autoMerge: false,
-        verdict: "needs_human",
-      });
+  test("needs-human-review label alone does not block (it is bot output)", () => {
+    expect(decideReviewOutcome({ ...clean, labels: ["needs-human-review"] }).autoMerge).toBe(true);
+  });
+
+  test("enable-time recheck rejects changed labels or head", () => {
+    expect(autoMergeStillEligible({ expectedHeadSha: "s1", headSha: "s1", labels: [] })).toBe(true);
+    expect(autoMergeStillEligible({ expectedHeadSha: "s1", headSha: "s2", labels: [] })).toBe(false);
+    expect(autoMergeStillEligible({ expectedHeadSha: "s1", headSha: "s1", labels: ["do-not-merge"] })).toBe(false);
+    expect(autoMergeStillEligible({ expectedHeadSha: "s1", headSha: "s1", labels: [LABEL_PAUSED] })).toBe(false);
+  });
+});
+
+describe("analyze never calls the model where it must not", () => {
+  const basePacket = (overrides: Partial<PreparePacket>): PreparePacket =>
+    ({
+      prNumber: 1,
+      repo: "sakamoto66/wiz-browser",
+      headSha: "sha1",
+      baseSha: "base1",
+      baseRefName: "main",
+      baseIsDefaultBranch: true,
+      author: "sakamoto66",
+      isFork: false,
+      isDependabot: false,
+      aiEnabled: true,
+      mode: "full",
+      deterministicRisk: "low",
+      deterministicReasons: [],
+      perspectives: ["correctness"],
+      diffChars: 10,
+      files: [],
+      chunks: [
+        { id: "c1", mode: "full", files: ["a.ts"], perspectives: ["correctness"], invariants: [], material: "diff" },
+      ],
+      uncovered: [],
+      reviewRound: 0,
+      previousCoverage: {},
+      previousBlockerFiles: [],
+      ...overrides,
+    }) as PreparePacket;
+
+  test("fork and Dependabot packets produce zero LLM calls", async () => {
+    const fetchImpl = vi.fn(async () => new Response("{}", { status: 200 })) as unknown as typeof fetch;
+    for (const overrides of [
+      { aiEnabled: false, isFork: true },
+      { aiEnabled: false, isDependabot: true },
+    ]) {
+      const results = await analyzePacket(basePacket(overrides), { apiKey: "test-key", fetchImpl });
+      expect(results).toEqual([]);
     }
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  test("missing perspectivesChecked is invalid after one repair attempt", async () => {
+    const reply = JSON.stringify({ ai_risk: "low", summary: "ok", findings: [], perspectivesChecked: [] });
+    const fetchImpl = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ choices: [{ message: { content: reply } }] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+    ) as unknown as typeof fetch;
+    const results = await analyzePacket(basePacket({}), { apiKey: "test-key", fetchImpl, deadlineMs: 60_000 });
+    expect(results).toHaveLength(1);
+    expect(results[0].status).toBe("invalid");
+    expect(fetchImpl).toHaveBeenCalledTimes(2); // initial + exactly one repair
+  });
+
+  test("a valid reply is ok, and transient 500s are retried", async () => {
+    const reply = JSON.stringify({
+      ai_risk: "low",
+      summary: "ok",
+      findings: [],
+      perspectivesChecked: [{ perspective: "correctness", note: "checked" }],
+    });
+    let calls = 0;
+    const fetchImpl = vi.fn(async () => {
+      calls += 1;
+      if (calls === 1) return new Response("boom", { status: 503 });
+      return new Response(JSON.stringify({ choices: [{ message: { content: reply } }] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+    const results = await analyzePacket(basePacket({}), { apiKey: "test-key", fetchImpl, deadlineMs: 60_000 });
+    expect(results[0].status).toBe("ok");
+    expect(calls).toBe(2);
   });
 });
