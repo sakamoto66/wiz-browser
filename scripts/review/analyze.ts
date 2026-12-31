@@ -22,12 +22,22 @@ export interface PerspectiveCheck {
   note: string;
 }
 
+export interface FindingResolution {
+  fingerprint: string;
+  resolved: boolean;
+  note?: string;
+}
+
 export interface ChunkResult {
   chunkId: string;
   status: ChunkStatus;
   aiRisk?: string;
   findings: ReviewFinding[];
+  /** Per-finding resolution claims (verify_only chunks); absence means unresolved. */
+  resolutions: FindingResolution[];
   droppedBlockers: number;
+  /** Chunk files the dropped blockers are attributed to (for per-file persistence). */
+  droppedFiles: string[];
   dropped: number;
   perspectivesChecked: PerspectiveCheck[];
   usage?: TokenUsage;
@@ -47,6 +57,7 @@ interface ParsedReply {
   aiRisk: string;
   findingsRaw: unknown;
   perspectivesChecked: PerspectiveCheck[];
+  resolutions: FindingResolution[];
 }
 
 function parseReply(text: string, chunk: ReviewChunk): ParsedReply {
@@ -63,7 +74,12 @@ function parseReply(text: string, chunk: ReviewChunk): ParsedReply {
     parsed = JSON.parse(match[0]);
   }
   if (!parsed || typeof parsed !== "object") throw new Error("response is not a JSON object");
-  const obj = parsed as { ai_risk?: unknown; findings?: unknown; perspectivesChecked?: unknown };
+  const obj = parsed as {
+    ai_risk?: unknown;
+    findings?: unknown;
+    perspectivesChecked?: unknown;
+    resolutions?: unknown;
+  };
   if (!Array.isArray(obj.findings)) throw new Error("findings is not an array");
 
   const checked: PerspectiveCheck[] = [];
@@ -84,7 +100,27 @@ function parseReply(text: string, chunk: ReviewChunk): ParsedReply {
   if (missing.length > 0) {
     throw new Error(`perspectivesChecked missing: ${missing.join(", ")}`);
   }
-  return { aiRisk: sanitizeRisk(obj.ai_risk), findingsRaw: obj.findings, perspectivesChecked: checked };
+  const resolutions: FindingResolution[] = [];
+  if (Array.isArray(obj.resolutions)) {
+    for (const entry of obj.resolutions) {
+      if (entry && typeof entry === "object" && "fingerprint" in entry) {
+        const e = entry as { fingerprint: unknown; resolved?: unknown; note?: unknown };
+        if (typeof e.fingerprint === "string" && e.fingerprint) {
+          resolutions.push({
+            fingerprint: e.fingerprint,
+            resolved: e.resolved === true,
+            note: typeof e.note === "string" ? e.note.slice(0, 200) : undefined,
+          });
+        }
+      }
+    }
+  }
+  return {
+    aiRisk: sanitizeRisk(obj.ai_risk),
+    findingsRaw: obj.findings,
+    perspectivesChecked: checked,
+    resolutions,
+  };
 }
 
 /** Diff headers sometimes leak in ("a/src/..." or "./src/..."); only those earn a remap. */
@@ -97,6 +133,7 @@ interface FinalizedChunk {
   findings: ReviewFinding[];
   droppedBlockers: number;
   dropped: number;
+  droppedFiles: string[];
   outOfChunkBlockers: number;
 }
 
@@ -106,7 +143,7 @@ interface FinalizedChunk {
  * `ok` would let a later re-run auto-merge with the blocker forgotten.
  */
 function finalizeFindings(chunk: ReviewChunk, raw: unknown): FinalizedChunk {
-  const { findings, droppedBlockers, dropped } = sanitizeFindings(raw);
+  const { findings, droppedBlockers, droppedBlockerFiles, dropped } = sanitizeFindings(raw);
   const chunkFiles = new Set(chunk.files);
   let extraDropped = dropped;
   let outOfChunkBlockers = 0;
@@ -122,12 +159,22 @@ function finalizeFindings(chunk: ReviewChunk, raw: unknown): FinalizedChunk {
       extraDropped += 1;
     }
   }
+  // Attribute dropped blockers to files: the named file when it is in the
+  // chunk, otherwise every chunk file (fail-safe ambiguity).
+  const droppedFiles: string[] = [];
+  for (const file of droppedBlockerFiles) {
+    const normalized = normalizeFindingFile(file);
+    if (chunkFiles.has(normalized)) droppedFiles.push(normalized);
+    else droppedFiles.push(...chunk.files);
+  }
+  if (outOfChunkBlockers > 0) droppedFiles.push(...chunk.files);
   const invalid = droppedBlockers > 0 || outOfChunkBlockers > 0;
   return {
     status: invalid ? "invalid" : "ok",
     findings: remapped,
     droppedBlockers: droppedBlockers + outOfChunkBlockers,
     dropped: extraDropped,
+    droppedFiles,
     outOfChunkBlockers,
   };
 }
@@ -162,7 +209,9 @@ async function analyzeChunk(
       status: finalized.status,
       aiRisk: parsed.aiRisk,
       findings: finalized.findings,
+      resolutions: parsed.resolutions,
       droppedBlockers: finalized.droppedBlockers,
+      droppedFiles: finalized.droppedFiles,
       dropped: finalized.dropped,
       perspectivesChecked: parsed.perspectivesChecked,
       usage: reply.usage,
@@ -182,7 +231,9 @@ async function analyzeChunk(
         status: finalized.status,
         aiRisk: parsed.aiRisk,
         findings: finalized.findings,
+        resolutions: parsed.resolutions,
         droppedBlockers: finalized.droppedBlockers,
+        droppedFiles: finalized.droppedFiles,
         dropped: finalized.dropped,
         perspectivesChecked: parsed.perspectivesChecked,
         usage: addUsage(reply.usage, repaired.usage),
@@ -195,7 +246,9 @@ async function analyzeChunk(
         chunkId: chunk.id,
         status: "invalid",
         findings: [],
+        resolutions: [],
         droppedBlockers: 0,
+        droppedFiles: [],
         dropped: 0,
         perspectivesChecked: [],
         usage: reply.usage,
@@ -219,7 +272,9 @@ function failed(chunk: ReviewChunk, error: unknown): ChunkResult {
     chunkId: chunk.id,
     status: "failed",
     findings: [],
+    resolutions: [],
     droppedBlockers: 0,
+    droppedFiles: [],
     dropped: 0,
     perspectivesChecked: [],
     error: error instanceof Error ? error.message.slice(0, 300) : String(error),

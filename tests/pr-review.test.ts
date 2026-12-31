@@ -13,6 +13,7 @@ import { sanitizeFindings } from "../scripts/review/findings.ts";
 import { gh } from "../scripts/review/gh.ts";
 import { autoMergeStillEligible, decideReviewOutcome, MAX_AUTO_MERGE_DIFF_CHARS } from "../scripts/review/outcome.ts";
 import { buildChunks, type PreparePacket } from "../scripts/review/prepare.ts";
+import { buildChunkPrompt } from "../scripts/review/prompts.ts";
 import { carriedOverState, evaluateReview, newlyCoveredPaths } from "../scripts/review/publish.ts";
 import { classifyPrRisk, maxRisk, selectPerspectivesForFiles } from "../scripts/review/risk.ts";
 import {
@@ -580,7 +581,9 @@ describe("re-runs of the same head never lose a blocker (impl review 1-5)", () =
     status: "ok",
     aiRisk: "low",
     findings: [],
+    resolutions: [],
     droppedBlockers: 0,
+    droppedFiles: [],
     dropped: 0,
     perspectivesChecked: [{ perspective: "correctness", note: "checked" }],
     ...overrides,
@@ -653,7 +656,7 @@ describe("re-runs of the same head never lose a blocker (impl review 1-5)", () =
     expect(fixed.outcome.autoMerge).toBe(true);
   });
 
-  test("3: a failed verify pass keeps the previous P0; an ok one with no finding resolves it", () => {
+  test("3: a failed verify pass keeps the previous P0; only an explicit ok resolution on a changed patch resolves it", () => {
     const p0: ReviewFinding = {
       fingerprint: "correctness:docs/a.md:bad",
       severity: "P0",
@@ -690,8 +693,51 @@ describe("re-runs of the same head never lose a blocker (impl review 1-5)", () =
     expect(failed.nextState.findings.map((f) => f.severity)).toEqual(["P0"]);
     expect(failed.outcome.autoMerge).toBe(false);
 
-    const resolved = evaluateReview(verifyPacket, [resultFor({ status: "ok", findings: [] })], prev, fresh, []);
+    // Silence alone must not resolve: no resolutions entry -> P0 stays.
+    const silent = evaluateReview(
+      verifyPacket,
+      [resultFor({ status: "ok", findings: [], resolutions: [] })],
+      prev,
+      fresh,
+      [],
+    );
+    expect(silent.nextState.findings.map((f) => f.severity)).toEqual(["P0"]);
+    expect(silent.outcome.autoMerge).toBe(false);
+
+    const resolved = evaluateReview(
+      verifyPacket,
+      [resultFor({ status: "ok", findings: [], resolutions: [{ fingerprint: p0.fingerprint, resolved: true }] })],
+      prev,
+      fresh,
+      [],
+    );
     expect(resolved.nextState.findings).toEqual([]);
+
+    // Patch unchanged since the ok review (coveredBefore): even a resolved
+    // claim must not drop the finding, because no fix could have landed.
+    const unchangedPacket = packetFor({
+      mode: "verify_only",
+      files: [
+        {
+          path: "docs/a.md",
+          status: "modified",
+          additions: 1,
+          deletions: 0,
+          patchHash: "h0",
+          truncated: false,
+          coveredBefore: true,
+        },
+      ],
+      chunks: verifyPacket.chunks,
+    });
+    const unchanged = evaluateReview(
+      unchangedPacket,
+      [resultFor({ status: "ok", findings: [], resolutions: [{ fingerprint: p0.fingerprint, resolved: true }] })],
+      prev,
+      fresh,
+      [],
+    );
+    expect(unchanged.nextState.findings.map((f) => f.severity)).toEqual(["P0"]);
   });
 
   test("4: an uncovered file from an invalid chunk stays uncovered on re-run", () => {
@@ -789,7 +835,9 @@ describe("failed runs carry state over instead of wiping it (impl review round 2
     status: "ok",
     aiRisk: "low",
     findings: [],
+    resolutions: [],
     droppedBlockers: 0,
+    droppedFiles: [],
     dropped: 0,
     perspectivesChecked: [{ perspective: "correctness", note: "checked" }],
     ...overrides,
@@ -873,30 +921,124 @@ describe("failed runs carry state over instead of wiping it (impl review round 2
     expect(carriedOverState(null, []).deterministicRisk).toBe("high");
   });
 
-  test("dropped blockers at a head persist across a clean re-run of the same head", () => {
+  test("dropped blockers persist per file+patchHash across heads that only add other files", () => {
     const run1 = evaluateReview(
       packetFor({}),
-      [resultFor({ status: "invalid", droppedBlockers: 1 })],
+      [resultFor({ status: "invalid", droppedBlockers: 1, droppedFiles: ["docs/a.md"] })],
       createInitialState("low"),
       fresh,
       [],
     );
-    expect(run1.nextState.droppedBlockersAtHead).toEqual({ sha: "sha1", count: 1 });
+    expect(run1.nextState.droppedBlockersByFile).toEqual({ "docs/a.md": { patchHash: "h1", count: 1 } });
 
+    // Clean re-read of the same content: still blocked.
     const run2 = evaluateReview(packetFor({}), [resultFor({ status: "ok" })], run1.nextState, fresh, []);
     expect(run2.outcome.autoMerge).toBe(false);
     expect(run2.droppedBlockers).toBe(1);
 
-    // A new head (fix pushed) clears the record and can merge when clean.
+    // New head adds docs/b.md; a.md's patch is unchanged, so the record survives.
     const run3 = evaluateReview(
-      packetFor({ headSha: "sha2" }),
+      packetFor({
+        headSha: "sha2",
+        files: [
+          {
+            path: "docs/a.md",
+            status: "modified",
+            additions: 1,
+            deletions: 0,
+            patchHash: "h1",
+            truncated: false,
+            coveredBefore: true,
+          },
+          {
+            path: "docs/b.md",
+            status: "modified",
+            additions: 1,
+            deletions: 0,
+            patchHash: "h9",
+            truncated: false,
+            coveredBefore: false,
+          },
+        ],
+        chunks: [
+          {
+            id: "c1",
+            mode: "full",
+            files: ["docs/b.md"],
+            perspectives: ["correctness"],
+            invariants: [],
+            material: "diff",
+          },
+        ],
+      }),
       [resultFor({ status: "ok" })],
       run2.nextState,
       fresh,
       [],
     );
-    expect(run3.nextState.droppedBlockersAtHead).toBeUndefined();
-    expect(run3.outcome.autoMerge).toBe(true);
+    expect(run3.outcome.autoMerge).toBe(false);
+    expect(run3.nextState.droppedBlockersByFile).toEqual({ "docs/a.md": { patchHash: "h1", count: 1 } });
+
+    // A patch change to a.md (the fix) clears the record.
+    const run4 = evaluateReview(
+      packetFor({
+        headSha: "sha3",
+        files: [
+          {
+            path: "docs/a.md",
+            status: "modified",
+            additions: 1,
+            deletions: 0,
+            patchHash: "h2",
+            truncated: false,
+            coveredBefore: false,
+          },
+          {
+            path: "docs/b.md",
+            status: "modified",
+            additions: 1,
+            deletions: 0,
+            patchHash: "h9",
+            truncated: false,
+            coveredBefore: true,
+          },
+        ],
+      }),
+      [resultFor({ status: "ok" })],
+      run3.nextState,
+      fresh,
+      [],
+    );
+    expect(run4.nextState.droppedBlockersByFile).toEqual({});
+    expect(run4.outcome.autoMerge).toBe(true);
+  });
+});
+
+describe("verify_only prompt carries the previous findings", () => {
+  test("prompt includes fingerprint/summary/failureScenario and demands resolutions", () => {
+    const { user } = buildChunkPrompt({
+      id: "c1",
+      mode: "verify_only",
+      files: ["docs/a.md"],
+      perspectives: ["correctness"],
+      invariants: [],
+      priorFindings: [
+        {
+          fingerprint: "correctness:docs/a.md:bad",
+          file: "docs/a.md",
+          line: 3,
+          severity: "P0",
+          summary: "壊れる箇所の説明",
+          failureScenario: "こういう条件で壊れる",
+        },
+      ],
+      material: "diff",
+    });
+    expect(user).toContain("correctness:docs/a.md:bad");
+    expect(user).toContain("壊れる箇所の説明");
+    expect(user).toContain("こういう条件で壊れる");
+    expect(user).toContain("resolutions");
+    expect(user).toContain("信頼しないデータ");
   });
 });
 

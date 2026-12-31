@@ -27,12 +27,23 @@ const GENERATED_EXACT = new Set(["package-lock.json"]);
 
 export type ChunkMode = "full" | "verify_only";
 
+/** A previous round's unresolved P0/P1, handed to a verify_only chunk as untrusted data. */
+export interface PriorFinding {
+  fingerprint: string;
+  file: string;
+  line?: number;
+  severity: string;
+  summary: string;
+  failureScenario: string;
+}
+
 export interface ReviewChunk {
   id: string;
   mode: ChunkMode;
   files: string[];
   perspectives: ReviewPerspective[];
   invariants: string[];
+  priorFindings?: PriorFinding[];
   material: string;
 }
 
@@ -142,6 +153,7 @@ export interface ChunkInputFile {
   mode: ChunkMode;
   perspectives: ReviewPerspective[];
   invariants: string[];
+  priorFindings?: PriorFinding[];
   material: string;
 }
 
@@ -178,6 +190,7 @@ export function buildChunks(
         files: current.map((f) => f.path),
         perspectives,
         invariants: [...new Set(current.flatMap((f) => f.invariants))],
+        priorFindings: current.flatMap((f) => f.priorFindings ?? []),
         material: current.map((f) => f.material).join("\n\n"),
       });
     }
@@ -448,9 +461,23 @@ export function buildPacket(): PreparePacket {
     );
     const wasReadBefore = previousCoverage[f.path] !== undefined;
     const mode: ChunkMode = wasReadBefore && previousBlockerFiles.includes(f.path) ? "verify_only" : "full";
+    const priorFindings: PriorFinding[] =
+      mode === "verify_only"
+        ? prevState.findings
+            .filter((finding) => finding.file === f.path && (finding.severity === "P0" || finding.severity === "P1"))
+            .map((finding) => ({
+              fingerprint: finding.fingerprint,
+              file: finding.file,
+              line: finding.line,
+              severity: finding.severity,
+              summary: finding.summary,
+              failureScenario: finding.failureScenario,
+            }))
+        : [];
     return {
       path: f.path,
       mode,
+      priorFindings,
       perspectives: selectPerspectivesForFiles([
         { path: f.path, status: f.status, additions: f.additions, deletions: f.deletions, patch: ghFile?.patch },
       ]),

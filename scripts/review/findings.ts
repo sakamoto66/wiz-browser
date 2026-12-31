@@ -51,16 +51,19 @@ export interface SanitizedFindings {
   findings: ReviewFinding[];
   /** Interpretable P0/P1 findings that were dropped (missing fields or cut by the cap). */
   droppedBlockers: number;
+  /** Files the dropped blockers pointed at ("unknown" when the model gave none). */
+  droppedBlockerFiles: string[];
   /** Dropped P2 findings and unparseable entries (reported as a count only). */
   dropped: number;
 }
 
 export function sanitizeFindings(raw: unknown): SanitizedFindings {
-  const empty: SanitizedFindings = { findings: [], droppedBlockers: 0, dropped: 0 };
+  const empty: SanitizedFindings = { findings: [], droppedBlockers: 0, droppedBlockerFiles: [], dropped: 0 };
   if (!Array.isArray(raw)) return empty;
 
   let droppedBlockers = 0;
   let dropped = 0;
+  const droppedBlockerFiles: string[] = [];
   const parsed: { finding: ReviewFinding; order: number }[] = [];
 
   (raw as AiModelFinding[]).forEach((item, order) => {
@@ -77,8 +80,10 @@ export function sanitizeFindings(raw: unknown): SanitizedFindings {
     const failureScenario =
       typeof item.failureScenario === "string" ? item.failureScenario.trim().slice(0, MAX_FAILURE_CHARS) : "";
     if (!summary || !failureScenario) {
-      if (severity === "P0" || severity === "P1") droppedBlockers += 1;
-      else dropped += 1;
+      if (severity === "P0" || severity === "P1") {
+        droppedBlockers += 1;
+        droppedBlockerFiles.push(typeof item.file === "string" && item.file.trim() ? item.file.trim() : "unknown");
+      } else dropped += 1;
       return;
     }
     const file = typeof item.file === "string" && item.file.trim() ? item.file.trim() : "unknown";
@@ -110,9 +115,11 @@ export function sanitizeFindings(raw: unknown): SanitizedFindings {
   parsed.sort((a, b) => SEVERITY_RANK[a.finding.severity] - SEVERITY_RANK[b.finding.severity] || a.order - b.order);
   const kept = parsed.slice(0, MAX_FINDINGS_PER_CHUNK);
   for (const cut of parsed.slice(MAX_FINDINGS_PER_CHUNK)) {
-    if (cut.finding.severity === "P0" || cut.finding.severity === "P1") droppedBlockers += 1;
-    else dropped += 1;
+    if (cut.finding.severity === "P0" || cut.finding.severity === "P1") {
+      droppedBlockers += 1;
+      droppedBlockerFiles.push(cut.finding.file);
+    } else dropped += 1;
   }
 
-  return { findings: kept.map((k) => k.finding), droppedBlockers, dropped };
+  return { findings: kept.map((k) => k.finding), droppedBlockers, droppedBlockerFiles, dropped };
 }

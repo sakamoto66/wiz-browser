@@ -58,8 +58,13 @@ export interface ReviewState {
   /** Cumulative coverage: changed-file path -> patch hash last reviewed `ok`. */
   coverage: Record<string, string>;
   findings: ReviewFinding[];
-  /** P0/P1 findings dropped while reviewing `sha` (invalid chunks). Blocks auto-merge for that head even if a re-run reads clean. */
-  droppedBlockersAtHead?: { sha: string; count: number };
+  /**
+   * P0/P1 findings dropped while reading a file at a specific patch hash
+   * (invalid chunks). Keyed by file+patchHash so a later commit that adds
+   * other files does not clear it, and a clean re-read of the same content
+   * cannot forget it; only a patch change to that file clears the record.
+   */
+  droppedBlockersByFile: Record<string, { patchHash: string; count: number }>;
   dismissedFingerprints: string[];
   verdict: "pending" | "approved" | "needs_human" | "cap_reached";
   updatedAt: string;
@@ -112,6 +117,7 @@ export function createInitialState(deterministicRisk: RiskLevel = "low"): Review
     version: 1,
     deterministicRisk,
     aiRiskByFile: {},
+    droppedBlockersByFile: {},
     reviewRound: 0,
     consecutiveAllFailed: 0,
     coverage: {},
@@ -179,19 +185,27 @@ export function parseStateFromComment(body: string): ReviewState | null {
         if (level === "low" || level === "medium" || level === "high") aiRiskByFile[path] = level;
       }
     }
-    const droppedBlockersAtHead =
-      parsed.droppedBlockersAtHead &&
-      typeof parsed.droppedBlockersAtHead.sha === "string" &&
-      typeof parsed.droppedBlockersAtHead.count === "number" &&
-      parsed.droppedBlockersAtHead.count > 0
-        ? { sha: parsed.droppedBlockersAtHead.sha, count: Math.floor(parsed.droppedBlockersAtHead.count) }
-        : undefined;
+    const droppedBlockersByFile: Record<string, { patchHash: string; count: number }> = {};
+    if (parsed.droppedBlockersByFile && typeof parsed.droppedBlockersByFile === "object") {
+      for (const [path, rec] of Object.entries(parsed.droppedBlockersByFile)) {
+        if (
+          rec &&
+          typeof rec === "object" &&
+          typeof rec.patchHash === "string" &&
+          rec.patchHash &&
+          typeof rec.count === "number" &&
+          rec.count > 0
+        ) {
+          droppedBlockersByFile[path] = { patchHash: rec.patchHash, count: Math.floor(rec.count) };
+        }
+      }
+    }
     return {
       ...createInitialState(parsed.deterministicRisk ?? "low"),
       ...parsed,
       aiRisk,
       aiRiskByFile,
-      droppedBlockersAtHead,
+      droppedBlockersByFile,
       autofixCommits:
         typeof parsed.autofixCommits === "number" && parsed.autofixCommits >= 0 ? Math.floor(parsed.autofixCommits) : 0,
       reviewRound:

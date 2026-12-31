@@ -123,17 +123,30 @@ function aggregate(
   }
   const prevFingerprints = new Set(prevState.findings.map((f) => f.fingerprint));
   const incomingFiles = new Set(incoming.map((f) => f.file));
+  const resolvedFingerprints = new Set(
+    results
+      .filter((r) => r.status === "ok")
+      .flatMap((r) => r.resolutions ?? [])
+      .filter((r) => r.resolved)
+      .map((r) => r.fingerprint),
+  );
+  const fileByPath = new Map(packet.files.map((f) => [f.path, f]));
 
-  // Previous findings survive unless their file left the diff, or an `ok`
-  // verify-only pass re-read the file and reported nothing for it. A failed
-  // verify pass, or any finding left in the file, keeps the previous ones:
-  // a renamed fingerprint must not silently resolve a blocker.
+  // A previous finding is resolved only when an `ok` verify-only pass
+  // explicitly reports it resolved, reports no other finding for the file,
+  // and the file's patch actually changed since it was last reviewed ok
+  // (coveredBefore == the finding's code is unchanged, so nothing was fixed).
+  // A failed verify pass, a missing resolution, or a renamed fingerprint
+  // keeps the previous finding: silence must not resolve a blocker.
   const keptPrev = prevState.findings.filter((f) => {
     if (!changedPaths.has(f.file)) return false;
     if (chunkByFile.get(f.file) !== "verify_only") return true;
     const chunk = packet.chunks.find((c) => c.files.includes(f.file));
     const chunkOk = chunk !== undefined && resultByChunk.get(chunk.id)?.status === "ok";
-    return !(chunkOk && !incomingFiles.has(f.file));
+    const patchUnchanged = fileByPath.get(f.file)?.coveredBefore ?? false;
+    const resolved =
+      chunkOk && resolvedFingerprints.has(f.fingerprint) && !incomingFiles.has(f.file) && !patchUnchanged;
+    return !resolved;
   });
 
   // A verify-only pass never introduces brand-new P2 findings (checked here per file,
@@ -255,11 +268,32 @@ export function evaluateReview(
 
   const finalRisk = maxRisk(packet.deterministicRisk as RiskLevel, agg.aiRisk, persistedAiRisk);
   const blockerCount = agg.active.filter((f) => f.severity === "P0" || f.severity === "P1").length;
-  // Dropped blockers-at-this-head persist in state: a clean re-run of the same
-  // head must not forget that an earlier run dropped a P0/P1.
-  const droppedAtThisHead =
-    prevState.droppedBlockersAtHead?.sha === packet.headSha ? prevState.droppedBlockersAtHead.count : 0;
-  const effectiveDroppedBlockers = agg.droppedBlockers + droppedAtThisHead;
+  // Dropped blockers persist per file+patchHash: adding other files in a new
+  // commit does not clear them, and a clean re-read of the same content
+  // cannot forget them; only a patch change to that file clears the record.
+  const patchHashByPath = new Map(packet.files.map((f) => [f.path, f.patchHash]));
+  const droppedBlockersByFile: Record<string, { patchHash: string; count: number }> = {};
+  for (const [path, rec] of Object.entries(prevState.droppedBlockersByFile)) {
+    if (patchHashByPath.get(path) === rec.patchHash) droppedBlockersByFile[path] = { ...rec };
+  }
+  for (const result of results) {
+    if (result.droppedBlockers <= 0) continue;
+    const chunk = packet.chunks.find((c) => c.id === result.chunkId);
+    const attributed =
+      result.droppedFiles && result.droppedFiles.length > 0 ? result.droppedFiles : (chunk?.files ?? []);
+    const perFileThisRun = new Map<string, number>();
+    for (const path of attributed) {
+      if (patchHashByPath.has(path)) perFileThisRun.set(path, (perFileThisRun.get(path) ?? 0) + 1);
+    }
+    for (const [path, count] of perFileThisRun) {
+      const patchHash = patchHashByPath.get(path) as string;
+      const existing = droppedBlockersByFile[path];
+      // Same patch as a carried record: the drop already counted there; a new
+      // drop of the same content replaces (not adds to) the carried count.
+      droppedBlockersByFile[path] = { patchHash, count: Math.max(existing?.count ?? 0, count) };
+    }
+  }
+  const effectiveDroppedBlockers = Object.values(droppedBlockersByFile).reduce((s, r) => s + r.count, 0);
   const outcome = decideReviewOutcome({
     finalRisk,
     blockerCount,
@@ -299,8 +333,7 @@ export function evaluateReview(
     consecutiveAllFailed,
     coverage,
     findings: persistedFindings,
-    droppedBlockersAtHead:
-      effectiveDroppedBlockers > 0 ? { sha: packet.headSha, count: effectiveDroppedBlockers } : undefined,
+    droppedBlockersByFile,
     dismissedFingerprints: [...dismissed],
     verdict,
     updatedAt: new Date().toISOString(),
