@@ -57,7 +57,7 @@ acpx の `--format json` の出力には、claude のアカウントのメール
 | 時間切れ | acpx `--timeout 1200`（終了コード 3）。batch は 2 分後に kill | 短い `--timeout` で終了コード 3 を確認。ツール実行中の挙動と kill の実機は**未確認**（kill はユニットのみ） |
 | トークン | 基本は終端 `result.usage` をそのまま `usage` に記録。`pi` は `pi-acp` が返さないため `sessionRecord` がセッション `.jsonl` から応答ごとの usage を合算（取れない・読めない場合は null） | claude・codex は batch 経由で確認（codex: totalTokens・inputTokens・cachedReadTokens・outputTokens・thoughtTokens）。agy・opencode は probe。pi はセッション `.jsonl` 集計を実装（ユニットテストで確認、実機は未確認） |
 | 並列 | 子プロセスで `acpx exec` を同時に起動（並列数は tools.md の「並列と出力」） | claude の 3 並列を batch 経由で実機確認（衝突なし） |
-| ログ | `--format json` を `DIR/acpx/TASK-N.ndjson` に保存。`_auth/status_update` 行を落とし、他のメールは `[email]` に置換。書き込み中は `.partial-PID` の名前で、行をまたいでもキーが残っていないことを確かめてから本来の名前にする。残っていれば消して、その実行を失敗にする。中断した実行のログは残らない（強制終了で残った一時ファイルは、同じフォルダに次に書くときに消す）。stderr も同様。既存のログは `node research/redact-logs.ts [--apply] [DIR]` で調べる（今の環境変数のキーで照合するので、キーを作り直す前に実行する） | `_auth/status_update` 以外の行に組織名が出ないことは**未確認**（メールは正規表現で置換）。保存ログにメールがないことは確認 |
+| ログ | `--format json` を `DIR/acpx/TASK-N.ndjson` に保存。`_auth/status_update` 行を落とし、他のメールは `[email]` に置換。書き込み中は `.partial-PID` の名前で、行をまたいでもキーが残っていないことを確かめてから本来の名前にする。残っていれば消して、その実行の結果行に `error` を記録する（成否の数え方は `verify()` のまま）。中断した実行のログは残らない（強制終了で残った一時ファイルは、同じフォルダに次に書くときに消す）。stderr も同様。既存のログは `node research/redact-logs.ts [--apply] [DIR]` で調べる（今の環境変数のキーで照合するので、キーを作り直す前に実行する） | `_auth/status_update` 以外の行に組織名が出ないことは**未確認**（メールは正規表現で置換）。保存ログにメールがないことは確認 |
 | 進捗 | run ごとにダッシュボードの表を端末に出す。ダッシュボードは自動で開かない（別端末で `npm run progress`） | コード |
 
 `--out` はリポジトリ外か git の無視対象でなければ拒否する。実行に持ち込まれるファイルの未コミット変更・未追跡ファイルは拒否する（docs など持ち込まれないものは対象外）ので、専用の worktree から実行する。無視対象のファイルと、実行中に変えて戻したファイルは検出しない。

@@ -13,7 +13,8 @@ import { open, readdir, readFile, rename, rm, stat, utimes } from "node:fs/promi
 import { join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { pathToFileURL } from "node:url";
-import { leakedSecrets, maskSecrets, type Secret, secretsOf } from "./batch/redact.ts";
+import { alive } from "./batch/acpx-run.ts";
+import { cutSecrets, maskSecrets, type Secret, secretsOf } from "./batch/redact.ts";
 
 const LOG_FILE = /\.(ndjson|stderr|log)$|\.partial-\d+$/;
 
@@ -22,6 +23,8 @@ export interface Found {
   names: string[];
   /** True when a key is cut between two messages, which rewriting lines cannot remove. */
   split: boolean;
+  /** True when a running batch is still writing the file, which is then left as it is. */
+  live?: true;
 }
 
 /** Each line with its line break, as the file has it. */
@@ -68,13 +71,21 @@ export async function redactLogs(dir: string, secrets: readonly Secret[], apply:
     if (!entry.isFile() || !LOG_FILE.test(entry.name)) continue;
     const file = join(entry.parentPath, entry.name);
     const names = await namesIn(file, secrets);
-    // Only an acpx log has messages in pieces.
-    const across = entry.name.endsWith(".ndjson")
-      ? leakedSecrets(await readFile(file, "utf8"), secrets).filter((name) => !names.has(name))
+    // Only an acpx log has messages in pieces, and rewriting lines cannot remove a key cut between them.
+    const across = /\.ndjson(\.partial-\d+)?$/.test(entry.name)
+      ? cutSecrets(await readFile(file, "utf8"), secrets)
       : [];
     if (!names.size && !across.length) continue;
-    if (apply && names.size) await rewrite(file, secrets);
-    found.push({ file, names: [...names, ...across].sort(), split: across.length > 0 });
+    const pid = /\.partial-(\d+)$/.exec(entry.name)?.[1];
+    const live = pid !== undefined && alive(Number(pid));
+    // Replacing a file that is being written would lose what is written after.
+    if (apply && names.size && !live) await rewrite(file, secrets);
+    found.push({
+      file,
+      names: [...new Set([...names, ...across])].sort(),
+      split: across.length > 0,
+      ...(live ? { live } : {}),
+    });
   }
   return found.sort((a, b) => a.file.localeCompare(b.file));
 }
@@ -87,8 +98,12 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   if (!secrets.length) throw new Error("no *_API_KEY in the environment, so there is nothing to look for");
   console.log(`looking for ${secrets.map((secret) => secret.name).join(", ")} in ${dir}`);
   const found = await redactLogs(dir, secrets, apply);
-  for (const { file, names, split } of found) {
-    console.log(`${file}: ${names.join(", ")}${split ? " (cut between messages: remove the file by hand)" : ""}`);
+  for (const { file, names, split, live } of found) {
+    const notes = [
+      ...(split ? ["cut between messages: remove the file by hand"] : []),
+      ...(live ? ["still being written: left as it is"] : []),
+    ];
+    console.log(`${file}: ${names.join(", ")}${notes.length ? ` (${notes.join("; ")})` : ""}`);
   }
   console.log(`${found.length} file(s)${apply ? ", rewritten where a line held a key" : ""}`);
 }

@@ -17,7 +17,9 @@ const html = (text: string) =>
 
 /** The `*_API_KEY` values of an environment. */
 export function secretsOf(env: NodeJS.ProcessEnv): Secret[] {
-  return Object.entries(env).flatMap(([name, value]) => {
+  return Object.entries(env).flatMap(([name, raw]) => {
+    // A key read from a file may end in a line break, which the host does not print back.
+    const value = raw?.trim();
     if (!name.endsWith("_API_KEY") || !value || value.length < MIN_LENGTH) return [];
     const forms = [
       value,
@@ -27,15 +29,16 @@ export function secretsOf(env: NodeJS.ProcessEnv): Secret[] {
       new URLSearchParams({ k: value }).toString().slice(2),
       html(value),
     ];
-    // Longest first, so that no form is broken up by a shorter one inside it.
-    return [{ name, forms: [...new Set(forms)].sort((a, b) => b.length - a.length) }];
+    return [{ name, forms: [...new Set(forms)] }];
   });
 }
 
 export function maskSecrets(text: string, secrets: readonly Secret[]): string {
+  // Longest first over all keys, so that no form is broken up by a shorter one inside it, of the same key or another.
+  const every = secrets.flatMap(({ name, forms }) => forms.map((form) => ({ name, form })));
   let masked = text;
-  for (const { name, forms } of secrets) {
-    for (const form of forms) masked = masked.split(form).join(`[secret:${name}]`);
+  for (const { name, form } of every.sort((a, b) => b.form.length - a.form.length)) {
+    masked = masked.split(form).join(`[secret:${name}]`);
   }
   return masked;
 }
@@ -63,4 +66,12 @@ export function leakedSecrets(log: string, secrets: readonly Secret[]): string[]
   return secrets
     .filter(({ forms }) => forms.some((form) => texts.some((text) => text.includes(form))))
     .map(({ name }) => name);
+}
+
+/**
+ * The names of the keys cut between messages in a log whose lines are as the host wrote them. Each key is looked for
+ * with only its own whole occurrences masked, so that another key that is a part of it does not hide it.
+ */
+export function cutSecrets(log: string, secrets: readonly Secret[]): string[] {
+  return secrets.flatMap((secret) => leakedSecrets(maskSecrets(log, [secret]), [secret]));
 }

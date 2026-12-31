@@ -3,9 +3,10 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { createWriteStream, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { finished } from "node:stream/promises";
 import { StringDecoder } from "node:string_decoder";
 import { ACPX_VERSION, lastMessage, redactLine, removeLiveRunDirs } from "./acpx.ts";
-import { leakedSecrets, type Secret, secretsOf } from "./redact.ts";
+import { cutSecrets, leakedSecrets, maskSecrets, type Secret, secretsOf } from "./redact.ts";
 import type { AcpxExit } from "./types.ts";
 
 const KILL_AFTER_MS = 10_000;
@@ -13,7 +14,7 @@ const KILL_AFTER_MS = 10_000;
 /** The logs being written, under their temporary names. */
 const unchecked = new Set<string>();
 
-const alive = (pid: number) => {
+export const alive = (pid: number) => {
   try {
     process.kill(pid, 0);
     return true;
@@ -54,10 +55,15 @@ export function redactedWriter(
   const partial = `${file}.partial-${process.pid}`;
   unchecked.add(partial);
   const stream = createWriteStream(partial, { flags: "w", mode: 0o600 });
+  // A failed write is answered by `end`; unhandled here, it would stop the whole batch.
+  stream.on("error", () => {});
   const decoder = new StringDecoder("utf8");
   let rest = "";
+  // The messages' pieces as they came: the masking may hide one part of a key cut in two and leave the other.
+  const pieces: string[] = [];
   const emit = (line: string) => {
     seen?.(line);
+    if (secrets.length && line.includes("_chunk")) pieces.push(line);
     const kept = redactLine(line, secrets);
     if (kept !== null) stream.write(`${kept}\n`);
   };
@@ -71,12 +77,22 @@ export function redactedWriter(
       rest += decoder.end();
       if (rest) emit(rest);
       rest = "";
-      await new Promise<void>((done) => stream.end(() => done()));
-      const leaked = secrets.length ? leakedSecrets(readFileSync(partial, "utf8"), secrets) : [];
-      if (leaked.length) rmSync(partial, { force: true });
-      else renameSync(partial, file);
-      unchecked.delete(partial);
-      return leaked;
+      try {
+        stream.end();
+        await finished(stream);
+        const leaked = secrets.length
+          ? [...leakedSecrets(readFileSync(partial, "utf8"), secrets), ...cutSecrets(pieces.join("\n"), secrets)]
+          : [];
+        if (leaked.length) rmSync(partial, { force: true });
+        else renameSync(partial, file);
+        return [...new Set(leaked)];
+      } catch (error) {
+        // A log that could not be checked or named is not kept.
+        rmSync(partial, { force: true });
+        throw error;
+      } finally {
+        unchecked.delete(partial);
+      }
     },
   };
 }
@@ -164,10 +180,14 @@ export function runAcpx(args: string[], run: AcpxRun, spawnFn: typeof spawn = sp
       clearTimeout(timer);
       cancel();
       running.delete(child);
-      const leaked = [...new Set((await Promise.all([out.end(), err.end()])).flat())];
-      const removed = leaked.length ? `the acpx log still held ${leaked.join(", ")} and was removed` : error;
-      // The last two messages: the answer may end the one before a short closing line.
-      const said = message.recent();
+      const ended = await Promise.allSettled([out.end(), err.end()]);
+      const leaked = [...new Set(ended.flatMap((one) => (one.status === "fulfilled" ? one.value : [])))];
+      const failed = ended.find((one) => one.status === "rejected");
+      let removed = leaked.length ? `the acpx log still held ${leaked.join(", ")} and was removed` : error;
+      if (failed) removed = maskSecrets(`could not finish the acpx log: ${failed.reason}`, secrets);
+      // The last two messages: the answer may end the one before a short closing line. It is stored too (an answer
+      // file), so the run's keys are masked in it; an address in it stays.
+      const said = maskSecrets(message.recent(), secrets);
       done({ code, killed, ...(said ? { said } : {}), ...(removed ? { error: removed } : {}) });
     };
     child.on("error", (error) => void finish(null, error.message));

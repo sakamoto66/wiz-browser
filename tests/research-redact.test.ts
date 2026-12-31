@@ -59,6 +59,17 @@ describe("research/batch/redact.ts", () => {
     }
   });
 
+  it("masks a key that holds another key, in whichever order they come", () => {
+    const both = secretsOf({ A_API_KEY: KEY, B_API_KEY: `${KEY}-longer-part` });
+    expect(maskSecrets(`x ${KEY}-longer-part y ${KEY}`, both)).toBe("x [secret:B_API_KEY] y [secret:A_API_KEY]");
+  });
+
+  it("masks a key that the environment holds with a line end", () => {
+    const padded = secretsOf({ CR_API_KEY: `${KEY}\r`, BLANK_API_KEY: "          " });
+    expect(padded.map((secret) => secret.name)).toEqual(["CR_API_KEY"]);
+    expect(maskSecrets(`x ${KEY} y`, padded)).toBe("x [secret:CR_API_KEY] y");
+  });
+
   it("finds a key split over two messages", () => {
     const log = `${chunk(KEY.slice(0, 9))}\n${chunk(KEY.slice(9))}\n`;
     expect(leakedSecrets(log, secrets)).toEqual(["TYPESAFE_API_KEY"]);
@@ -83,6 +94,36 @@ describe("the acpx log writer with secrets", () => {
     writer.write(`${chunk(KEY.slice(0, 9))}\n${chunk(KEY.slice(9))}\n`);
     expect(await writer.end()).toEqual(["TYPESAFE_API_KEY"]);
     expect(readdirSync(dir)).toEqual([]);
+  });
+
+  it("keeps no file when the shape masking hid one part of a split key", async () => {
+    const dir = tmpPath();
+    const long = "sk-proj-0123456789abcdefghijklmnopqrstuvwxyz";
+    const writer = redactedWriter(join(dir, "log"), undefined, secretsOf({ LONG_API_KEY: long }));
+    writer.write(`${chunk(long.slice(0, 30))}\n${chunk(long.slice(30))}\n`);
+    expect(await writer.end()).toEqual(["LONG_API_KEY"]);
+    expect(readdirSync(dir)).toEqual([]);
+  });
+
+  it("finds a split key although another key is a part of it", async () => {
+    const dir = tmpPath();
+    const both = secretsOf({ A_API_KEY: KEY, B_API_KEY: KEY.slice(0, 9) });
+    const cut = `${chunk(KEY.slice(0, 12))}\n${chunk(KEY.slice(12))}\n`;
+    const writer = redactedWriter(join(dir, "log"), undefined, both);
+    writer.write(cut);
+    expect(await writer.end()).toContain("A_API_KEY");
+    expect(readdirSync(dir)).toEqual([]);
+    write(join(dir, "old.ndjson"), cut);
+    expect(await redactLogs(dir, both, false)).toEqual([
+      { file: join(dir, "old.ndjson"), names: ["A_API_KEY", "B_API_KEY"], split: true },
+    ]);
+  });
+
+  it("rejects, and does not throw outside, when the log cannot be written", async () => {
+    const writer = redactedWriter(join(tmpPath(), "no-such-folder", "log"), undefined, secrets);
+    await new Promise((wait) => setTimeout(wait, 50));
+    writer.write("line\n");
+    await expect(writer.end()).rejects.toThrow("ENOENT");
   });
 
   it("removes what a dead batch left, and not what a live one is writing", async () => {
@@ -111,6 +152,38 @@ describe("the acpx log writer with secrets", () => {
   });
 });
 
+describe("the answer and the failures of a run", () => {
+  const fake = () =>
+    Object.assign(new EventEmitter(), { pid: 1, stdout: new EventEmitter(), stderr: new EventEmitter() });
+  const start = (file: string) => {
+    const child = fake();
+    const done = runAcpx(
+      [],
+      { cwd: "/", env: { TYPESAFE_API_KEY: KEY }, log: file, limitMs: 60_000 },
+      (() => child) as never,
+    );
+    return { child, done };
+  };
+
+  it("masks a key in the answer it hands back, and leaves an address", async () => {
+    const { child, done } = start(join(tmpPath(), "log"));
+    child.stdout.emit("data", Buffer.from(`${chunk(`key ${KEY} for a@example.com`)}\n`));
+    child.emit("close", 0);
+    expect((await done).said).toBe("key [secret:TYPESAFE_API_KEY] for a@example.com");
+  });
+
+  it("answers with an error and keeps no unchecked log when the log cannot be finished", async () => {
+    const dir = tmpPath();
+    const { child, done } = start(join(dir, "log"));
+    // A folder under the log's own name: the rename at the end fails.
+    mkdirSync(join(dir, "log"));
+    child.stdout.emit("data", Buffer.from(`${chunk("hello")}\n`));
+    child.emit("close", 0);
+    expect((await done).error).toContain("could not finish the acpx log");
+    expect(readdirSync(dir).sort()).toEqual(["log", "log.stderr"]);
+  });
+});
+
 describe("research/redact-logs.ts", () => {
   const setup = () => {
     const dir = tmpPath();
@@ -128,6 +201,30 @@ describe("research/redact-logs.ts", () => {
     expect(found).toEqual([{ file: log, names: ["TYPESAFE_API_KEY"], split: false }]);
     expect(JSON.stringify(found)).not.toContain(KEY);
     expect(readFileSync(log, "utf8")).toContain(KEY);
+  });
+
+  it("reports a key cut between messages in an unfinished log, and next to a whole one", async () => {
+    const dir = tmpPath();
+    const cut = `${chunk(KEY.slice(0, 9))}\n${chunk(KEY.slice(9))}\n`;
+    write(join(dir, "a.ndjson.partial-999999999"), cut);
+    write(join(dir, "b.ndjson"), `{"text":"${KEY}"}\n${cut}`);
+    const expected = ["a.ndjson.partial-999999999", "b.ndjson"].map((name) => ({
+      file: join(dir, name),
+      names: ["TYPESAFE_API_KEY"],
+      split: true,
+    }));
+    expect(await redactLogs(dir, secrets, false)).toEqual(expected);
+    expect(await redactLogs(dir, secrets, true)).toEqual(expected);
+  });
+
+  it("does not rewrite a log that a live batch is writing", async () => {
+    const dir = tmpPath();
+    const file = join(dir, `a.ndjson.partial-${process.pid}`);
+    writeFileSync(file, KEY);
+    expect(await redactLogs(dir, secrets, true)).toEqual([
+      { file, names: ["TYPESAFE_API_KEY"], split: false, live: true },
+    ]);
+    expect(readFileSync(file, "utf8")).toBe(KEY);
   });
 
   it("rewrites the logs with apply, keeping the time and leaving the HAR", async () => {
