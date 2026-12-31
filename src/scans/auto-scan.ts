@@ -5,10 +5,11 @@
  */
 
 import { type Actor, READ_ONLY } from "../agent/outcomes.ts";
+import { becameOther } from "../browser/freshness.ts";
 import { sleep } from "../core/format.ts";
 import type { Action, Page, ScannedListSummary } from "../core/types.ts";
 import { StalePage } from "../core/types.ts";
-import { isMarkedOff, readListPage, waitForPageTurn } from "./auto-scan-pages.ts";
+import { findAct, isMarkedOff, readListPage, waitForPageTurn } from "./auto-scan-pages.ts";
 import {
   extractRowsScript,
   filterCollectMatches,
@@ -32,7 +33,7 @@ export interface ScanResult extends ReadOnlyOutcome {
   scrollSteps: number;
   loadMoreClicks: number;
   startUrl: string;
-  /** True only when every page was read to its end; nothing is pressed on a partial list. */
+  /** True only when every page was read to its end and no row was left out; nothing is pressed on a partial list. */
   complete: boolean;
 }
 
@@ -54,14 +55,15 @@ export interface ReadListResult extends ReadOnlyOutcome {
   scan: ScanResult;
 }
 
+// The rows are read from the main page only, so a control inside a frame (an embedded widget) never pages them.
+const ownClick = (a: Action, name: RegExp): boolean =>
+  !a.frame && a.kind === "click" && name.test(String(a.label ?? "").trim());
+
 const scrollAct = (delta: number): Action => ({ id: "scroll", kind: "scroll", label: "Scroll", delta, scan: true });
 type ActStepResult = { ok: true } | ({ ok: false; stale?: boolean } & ReadOnlyOutcome);
 
 const roExtra = (res: ActStepResult): ReadOnlyOutcome =>
   !res.ok && res.outcome === READ_ONLY ? { outcome: READ_ONLY, detail: res.detail } : {};
-
-const findAct = (page: Page, pred: (a: Action) => boolean): Action | undefined =>
-  ((page.actions ?? []) as Action[]).find(pred);
 
 const roFail = (reason: string): ActStepResult => ({ ok: false, outcome: READ_ONLY, detail: `read-only: ${reason}` });
 
@@ -99,7 +101,7 @@ async function safeAct(
       page,
       (a) => a.node === target.node && a.kind === target.kind && (a.value ?? null) === (target.value ?? null),
     );
-    if (!refound) return { ok: false, stale: true };
+    if (!refound || becameOther(target, observed, refound, page)) return { ok: false, stale: true };
     const refusedRefound = refuse?.(refound) ?? null;
     if (refusedRefound) return roFail(refusedRefound);
     action = refound;
@@ -157,13 +159,14 @@ export async function scanEntireList(
   let scrollSteps = 0;
   let loadMoreClicks = 0;
   let complete = false;
+  let leftOut = false; // A row was seen but not read.
   const finish = (outcome?: typeof READ_ONLY, detail?: string): ScanResult => ({
     rows: [...rowsByKey.values()],
     pagesVisited,
     scrollSteps,
     loadMoreClicks,
     startUrl,
-    complete,
+    complete: complete && !leftOut,
     ...(outcome ? { outcome, detail } : {}),
   });
   const finishRes = (r: ActStepResult) =>
@@ -191,20 +194,19 @@ export async function scanEntireList(
       const page = await browser.observe();
       const snap = (await browser.evaluate(extractJs)) as {
         rows: ScannedRow[];
+        leftOut: boolean;
         scrollY: number;
         scrollHeight: number;
         innerHeight: number;
       } | null;
       if (!snap) break;
+      leftOut ||= snap.leftOut;
       const known = rowsByKey.size;
       for (const r of snap.rows) if (!rowsByKey.has(r.key)) rowsByKey.set(r.key, r);
       if (rowsByKey.size > known) sameBottomCount = 0; // More rows arrived: the end is not reached yet.
 
       if (snap.scrollY + snap.innerHeight >= snap.scrollHeight - 4) {
-        const moreAction = findAct(
-          page,
-          (a) => a.kind === "click" && /^(show more|load more|view more)/i.test(String(a.label ?? "").trim()),
-        );
+        const moreAction = findAct(page, (a) => ownClick(a, /^(show more|load more|view more)/i));
         if (moreAction) {
           const clickRes = await safeAct(browser, page, moreAction, null, refuse);
           if (!clickRes.ok && !clickRes.stale) return finishRes(clickRes);
@@ -237,10 +239,7 @@ export async function scanEntireList(
 
     if (!reachedEnd) break;
     const pageNow = await browser.observe();
-    const nextAction = findAct(
-      pageNow,
-      (a) => a.kind === "click" && /^(?:page\s+)?next(\s+page)?(\s*[→>»›])?$/i.test(String(a.label ?? "").trim()),
-    );
+    const nextAction = findAct(pageNow, (a) => ownClick(a, /^(?:page\s+)?next(\s+page)?(\s*[→>»›])?$/i));
     complete = !nextAction;
     if (!nextAction || (options.maxRows !== undefined && rowsByKey.size >= options.maxRows)) break;
     const before = await readListPage(browser, extractJs);
@@ -268,7 +267,11 @@ async function goAndScroll(browser: Actor, url: string, y: number, refuse: Refus
 }
 
 /** Solves "choose the plan with the lowest monthly price" deterministically over the full scanned list. */
-export async function solveLowestPrice(browser: Actor, refuse: RefuseFn | null = null): Promise<SolveLowestResult> {
+export async function solveLowestPrice(
+  browser: Actor,
+  refuse: RefuseFn | null = null,
+  goal = "",
+): Promise<SolveLowestResult> {
   const scan = await scanEntireList(browser, 15, refuse);
   if (scan.outcome === READ_ONLY) return { ok: false, chosen: null, scan, outcome: READ_ONLY, detail: scan.detail };
   if (!scan.complete) return { ok: false, chosen: null, scan };
@@ -285,7 +288,7 @@ export async function solveLowestPrice(browser: Actor, refuse: RefuseFn | null =
   // The browser may be on another list page, or another part of a virtual list: only the row itself is acted in.
   const shown = (await browser.evaluate?.(extractRowsScript({ nodesOf: best.key }))) as { rows: ScannedRow[] } | null;
   const row = shown?.rows.find((r) => r.key === best.key);
-  const target = row && findLowestAction((page.actions ?? []) as Action[], row);
+  const target = row && findLowestAction((page.actions ?? []) as Action[], row, goal);
   if (!target) return { ok: false, chosen: best, scan };
   const actRes = await safeAct(browser, page, target, null, refuse);
   return actRes.ok ? { ok: true, chosen: best, scan } : { ok: false, chosen: best, scan, ...roExtra(actRes) };
@@ -329,7 +332,7 @@ export async function readEntireList(
   maxMs = READ_LIST_MAX_MS,
 ): Promise<ReadListResult> {
   const initial = await browser.observe();
-  const bigger = findLargerPageSizeSelect((initial.actions ?? []) as Action[]);
+  const bigger = findLargerPageSizeSelect(((initial.actions ?? []) as Action[]).filter((a) => !a.frame));
   if (bigger) {
     const res = await safeAct(browser, initial, bigger, null, refuse);
     if (res.ok) await sleep(150);

@@ -28,7 +28,7 @@ Omitting `session` on `browser_do` with `url` or `playbook` opens a new session 
 ### The calls
 
 1. **Single call**: pass `goal` and `url` (or `playbook`), optionally with `values`, `files`, `checkpoints`, and `close: true`. wiz-browser opens the session and page, injects any matching approved playbook facts and steps, and starts executing immediately.
-2. **After a stop** (if the run pauses with `needs_value`, `needs_human`, `stuck`, `escalate`, `blocked`, or `budget`): call again with `session` and only what changes (`values`, `files`, `note`, `human_done`, `restart`, or updated `checkpoints`).
+2. **After a stop** (if the run pauses with `needs_value`, `needs_human`, `stuck`, `escalate`, `blocked`, or `budget`): call again with `session` and only what changes (`values`, `files`, `note`, `human_done`, `restart`, or updated `checkpoints`). `checkpoints`, `stop_if` and `phases` given again replace the earlier ones; an empty `checkpoints` or `stop_if` removes them.
 3. **End**: `close: true` closes the session automatically as soon as `status` is `done`. Otherwise close with `browser_session`.
 
 ```text
@@ -59,7 +59,7 @@ browser_do(
 | `lesson` | A fact about the site, kept as a [candidate](playbooks.md#candidate-lessons) until the user approves it |
 | `human_done` | The person finished the step a `needs_human` asked for |
 | `restart` | Start a new attempt from `url` if provided, else `start_url` (at most 3 attempts per session) |
-| `close` | Auto-close the session and confirm site memory when `status` is `done` |
+| `close` | Auto-close the session when `status` is `done`. Its steps count as worked in site memory only when final checkpoints passed |
 | `playbook`, `params`, `allow_draft` | Run a named [playbook](playbooks.md) |
 | `mode`, `allow_controls` | `read_only` refuses what may change something; `allow_controls` names buttons the user approved |
 | `allow_domains` | Hosts the run may load pages from; see [Allowed domains](browsers.md#allowed-domains) |
@@ -130,7 +130,7 @@ Pass `expect`, or `playbook` (with `params`) to judge its final checkpoints. `re
 | --- | --- |
 | `text:WORDS` | The text is on the page (supports `in:<region>\|`) |
 | `no-text:WORDS` | Alias of `not:text:WORDS` (supports `in:<region>\|`) |
-| `url:URL` / `url-contains:SUBSTR` | The address (or path, compared with its query when `URL` has a `?`) equals `URL`, or contains `SUBSTR` |
+| `url:URL` / `url-contains:SUBSTR` | The address (or path, compared with its query when `URL` has a `?` and its fragment when it has a `#`) equals `URL`, or contains `SUBSTR` |
 | `title:TITLE` / `title-contains:SUBSTR` | The title equals `TITLE`, or contains `SUBSTR` |
 | `field:LABEL=VALUE` / `field:LABEL<op>N` | The field equals `VALUE`, or satisfies numeric comparison `<op>` (`=`, `!=`, `>=`, `<=`, `>`, `<`). Password fields return `INCONCLUSIVE` |
 | `field-contains:LABEL=SUBSTR` | The field value contains `SUBSTR` |
@@ -197,10 +197,10 @@ One observation holds up to 6,000 characters of visible text, 250 operations (of
 
 Layer 3 runs deterministic 0-Jev scans automatically when the page and goal match:
 
-- **Full-list scan (`auto-scan`)**: Jev reads the goal, once per run and only on a page with such a list, to tell whether it asks to pick the cheapest item (with no other condition) or to collect every matching item and send the answer. The words of the goal do not matter, but a goal not to submit never starts the scan, and an empty answer is never sent. It presses only inside the row it chose, and presses or sends nothing when that row is not on the page it ended on or when a price could not be read for certain (such as `1.299,00`). It works on static tables, ARIA tables, cards, virtualized lists, infinite scroll, `Show more` / `Load more`, and `Next page` pagination (up to 15 pages). Every scroll and click runs through `observe` -> `readOnly` check -> `fresh` -> `act`.
+- **Full-list scan (`auto-scan`)**: Jev reads the goal, once per run and only on a page with such a list, to tell whether it asks to pick the cheapest item (with no other condition) or to collect every matching item and send the answer. The words of the goal do not matter, but a goal not to submit never starts the scan, and an empty answer is never sent. It presses only inside the row it chose, and presses or sends nothing when that row is not on the page it ended on or when a price could not be read for certain (such as `1.299,00`, `Free` or an item of more than 800 characters). It works on static tables, ARIA tables, cards, virtualized lists, infinite scroll, `Show more` / `Load more`, and `Next page` pagination (up to 15 pages). Every scroll and click runs through `observe` -> `readOnly` check -> `fresh` -> `act`.
 - **Paginated section scan (`paginated-section`)**: Scans paginated customer reviews or order history tables (returning to page 1 after multi-page traversal) through `observe` -> `readOnly` check -> `fresh` -> `act`, running before generic `read_list` so multi-page reviews/orders are not truncated on page 1.
 - **Automatic list-to-detail drilldown (`auto-drilldown`)**: On link-lists where detail pages are needed (skipping root homepages with search bars and deferring unsorted lists when sorting is needed first), visits up to 20 detail pages via read-only `GET` (same origin or `allow_domains`), writes a private TSV file in the session's temp folder, and returns `drilldown` (`file`, `columns`, `lines`, `preview`). When an auxiliary LLM is enabled via `aux.json` / `WIZ_BROWSER_AUX` / `aux`, it plans `fields` / row filter and resolves the TSV directly (answer, grounded `navigate_best`, or facts for the next step).
-- **Automatic page/table extraction (`page_extract`)**: On `done`, if page text was truncated or structured `<table>` data exists, writes full text / Markdown tables to the session's private temp folder and returns `page_extract` (plus concise `extracted` when an auxiliary LLM is enabled; disable with `WIZ_BROWSER_PAGE_EXTRACT=0`).
+- **Automatic page/table extraction (`page_extract`)**: On `done` (except of a playbook), `needs_value`, `stuck` or `budget`, if page text was truncated or structured `<table>` data exists, writes full text / Markdown tables to the session's private temp folder and returns `page_extract` (plus concise `extracted` when an auxiliary LLM is enabled; disable with `WIZ_BROWSER_PAGE_EXTRACT=0`).
 
 ## Tabs
 

@@ -1,5 +1,6 @@
 /** Single-step execution, offscreen reveal, blur verification, deterministic scans, telemetry, and history logging. */
 
+import { becameOther } from "../browser/freshness.ts";
 import { quote } from "../core/format.ts";
 import { pageEvent, type Recorder, type ScreenshotAfter, safeUrl } from "../core/metrics.ts";
 import { type Action, type HistoryEntry, type Page, StalePage, type Value } from "../core/types.ts";
@@ -71,6 +72,21 @@ function logged(step: HistoryEntry, action: Action, values: Value[]): Record<str
   return entry;
 }
 
+/**
+ * Observes after an action that ran. A page still reloading is waited for once more. After that the error is no longer
+ * a StalePage: to the loop that means nothing ran, and the same press would be made again.
+ */
+async function observeAfterAct(browser: Actor): Promise<Page> {
+  for (let left = 1; ; left--) {
+    try {
+      return await browser.observe();
+    } catch (error) {
+      if (!(error instanceof StalePage)) throw error;
+      if (left === 0) throw new Error(error.message, { cause: error });
+    }
+  }
+}
+
 const MUTATING_ACTION_KINDS = new Set(["click", "click_box", "fill", "fill_box", "select", "press", "upload"]);
 
 export async function execute(
@@ -116,7 +132,7 @@ export async function execute(
   recorder.event("step", logged(step, action, options.values ?? []));
   onChange(page);
   const asked = browser.ignoredWindows ? await browser.ignoredWindows().catch(() => []) : [];
-  const newPage = await browser.observe();
+  const newPage = await observeAfterAct(browser);
   const sentMutation =
     MUTATING_ACTION_KINDS.has(String(action.kind ?? "")) && Boolean(await browser.sentRequest?.().catch(() => false));
   step.page_changed = !samePage(newPage, page) || sentMutation;
@@ -157,6 +173,8 @@ export async function intoView(
   );
   recorder.event("into_view", { attempt, at: action.at ?? null, found: Boolean(same) });
   if (!same) throw new StalePage("Target was not in view after scrolling to it", ["target_unreachable"]);
+  if (becameOther(action, page, same, next))
+    throw new StalePage("Target changed while scrolling to it", ["target_label"]);
   return {
     page: next,
     choice: {
@@ -217,9 +235,16 @@ function noteDialogs(run: Attempt, step: number): void {
   }
 }
 
-/** Remembers what the last executed action did (mutation, silent request, diff). Returns whether it moved the page. */
-function noteActed(run: Attempt, state: AgentState, act: Action, sig: string, before: Page, after: Page): boolean {
-  const ran = run.history[run.history.length - 1];
+/** Remembers what the action `ran` did (mutation, silent request, diff). Returns whether it moved the page. */
+function noteActed(
+  run: Attempt,
+  state: AgentState,
+  ran: HistoryEntry | undefined,
+  act: Action,
+  sig: string,
+  before: Page,
+  after: Page,
+): boolean {
   const kind = String(act.kind ?? "");
   const pageUrl = String(before.url ?? "");
   const rawDiff = computeLastActionDiff(before, after);
@@ -250,8 +275,9 @@ function noteActed(run: Attempt, state: AgentState, act: Action, sig: string, be
 
 /** The same memory for an action the Vision fallback ran on `run.page`'s predecessor. */
 export function noteVisionActed(run: Attempt, state: AgentState, act: Action, before: Page): void {
+  const ran = run.history[run.history.length - 1]; // Before the notes about alerts, which follow it.
   noteDialogs(run, run.history.length);
-  noteActed(run, state, act, actionSig(act), before, run.page);
+  noteActed(run, state, ran, act, actionSig(act), before, run.page);
 }
 
 export async function runStepExecution(
@@ -312,6 +338,6 @@ export async function runStepExecution(
     }
     state.noteFill(act, choice.text, pageUrl);
   } else if (act.kind === "click") state.noteClick(act, pageUrl);
-  const progressed = noteActed(run, state, act, sig, before, nextPage);
+  const progressed = noteActed(run, state, ran, act, sig, before, nextPage);
   return { page: nextPage, before, progressed };
 }

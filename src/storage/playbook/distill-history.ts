@@ -199,7 +199,9 @@ export function distillFromHistory(options: {
     opened = null;
     const label = cleanLabel(entry.action);
     const press = `${kind}|${label}`;
-    if (entry.page_changed === false && NOOP_CHECK_KINDS.has(kind) && press !== pressed) continue;
+    // A press that only downloaded a file leaves the page as it was.
+    const idle = entry.page_changed === false && !entry.downloads?.length;
+    if (idle && NOOP_CHECK_KINDS.has(kind) && press !== pressed) continue;
     pressed = press;
 
     if (kind === "fill" || kind === "fill_box") {

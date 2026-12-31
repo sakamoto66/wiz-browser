@@ -37,9 +37,14 @@ const RECORDED_KINDS = new Set(["click", "select", "hover"]);
 // Entries in a run's history that are not an operation. After a step, an answer or a NOT_VISIBLE choice means the run was stuck there.
 const DEAD_END = new Set(["answer", "missing"]);
 
-/** The memory keys a site's records may be under: with and without its approved site profile. */
+/**
+ * The memory keys a site's records may be under: with and without its approved site profile, and the user's own, which
+ * a local page has until the project gets its `.wiz-browser/`.
+ */
 function siteKeys(url: unknown): string[] {
-  return [...new Set([pageKey(url)?.host, pageKey(url, false)?.host])].filter((host) => host !== undefined);
+  return [...new Set([pageKey(url)?.host, pageKey(url, false)?.host, pageShape(url)?.host])].filter(
+    (host) => host !== undefined,
+  );
 }
 
 export class SiteMemory {

@@ -73,6 +73,7 @@ export const fieldHandler: ExpectationHandler = {
     if (hasNumericOp) {
       const { subject, op, expected } = parseComparison("field", rest, raw);
       if (
+        op !== "=" && // The operator is inside the value, as in field:Note=a > b.
         op !== "!=" &&
         parseNormalizedNumber(expected) === null &&
         !(options?.allowParams && PARAM_PLACEHOLDER_RE.test(expected))

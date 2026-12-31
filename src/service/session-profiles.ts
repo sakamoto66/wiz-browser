@@ -10,6 +10,7 @@ import { CliExit, deps, type Hooks } from "../commands/context.ts";
 import { quote } from "../core/format.ts";
 import { PROFILE_NAME, profileNames } from "../engines/chrome.ts";
 import { engineFor } from "../engines/index.ts";
+import { alive } from "../engines/process.ts";
 import * as authStore from "../storage/auth.ts";
 import { memoryEnabled, SiteMemory } from "../storage/memory.ts";
 import * as session from "../storage/session.ts";
@@ -93,6 +94,9 @@ export function handleProfileDelete(input: SessionInput): SessionResult {
   if (!PROFILE_NAME.test(input.name)) throw new CliExit(`Invalid profile name: ${quote(input.name)}`);
   const folder = join(root, input.name);
   if (!existsSync(folder)) throw new CliExit(`Profile not found: ${input.name}`);
+  // A running browser writes its sign-in out again when it ends. One that is gone no longer uses the folder.
+  const user = session.active().find(([, open]) => open.saved_profile && open.profile === folder && alive(open.pid));
+  if (user) throw new CliExit(`Profile "${input.name}" is in use by session "${user[0]}". Close that session first.`);
   session.deleteProfile(folder);
   return { action: "profile_delete", note: `Deleted profile "${input.name}".` };
 }

@@ -105,8 +105,9 @@ nights = "Number of nights"
 | `status`, `domains`, `allowed_domains`, `viewport`, `facts` | As in a site profile (site profiles also support `focus` and `skip`) |
 | `start_url` | Where it starts. A relative path is resolved from the folder that holds `.wiz-browser/` |
 | `mode` | `normal` or `read_only` |
-| `steps` / `[[steps]]` | Ordered steps: plain strings (`[person] ` always pauses with `needs_human`) or structured tables (`id`, `what`, `actor`, `action`, `target`, `role`, `within`, `value`). A check step is `action = "checkpoint"`: its conditions in `expect`, what to do when unmet in `on_fail` (`stop` (default), `continue_work`, `human`, `warn`) and the message in `reason`. `continue_work` becomes `stop` once a commit button was pressed, and `e2e` refuses it. Unique `action` + `target` matches run via Layer 3 Fast-Path (0 Jev calls) and fall back to Layer 2 Jev when UI drifts |
+| `steps` / `[[steps]]` | Ordered steps: plain strings (`[person] ` always pauses with `needs_human`) or structured tables (`id`, `what`, `actor`, `action`, `target`, `role`, `within`, `value`). A check step is `action = "checkpoint"`: its conditions in `expect`, what to do when unmet in `on_fail` (`stop`, `continue_work`, `human`, `warn`) and the message in `reason`. `on_fail` defaults to `stop`, but to `continue_work` for the final conditions of a `workflow` that has a plain-string step or no other step. `continue_work` becomes `stop` once a commit button was pressed, and `e2e` refuses it. Unique `action` + `target` matches run via Layer 3 Fast-Path (0 Jev calls) and fall back to Layer 2 Jev when UI drifts, unless `fallback` is `none` |
 | `expect` | A checkpoint's conditions: [expectations](tools.md#expectations) or `visual:...`. The trailing `checkpoint` steps are the playbook's final conditions, judged when `browser_do(playbook)` completes, with regression tracking (`e2e` tracks mid-run ones too). A trailing step with `id`, `when`, `on_inconclusive`, `wait_ms` or `next` runs in step order instead |
+| `fallback` | What happens when a step's `target` matches no single control: `jev` (default of `workflow`: Jev takes the step over) or `none` (default of `e2e`: the run ends `check_failed`) |
 | `no_checkpoint_reason` | Why a `workflow` playbook has no final checkpoint. Needed to approve one; its `done` runs report `unconfirmed` and keep the page text |
 | `[output]` | Optional fields/table to include in the Compact Receipt on clean completion |
 | `focus`, `skip` | Regions to read first, and regions to leave out of the page text (their operations are not offered either) |
@@ -140,7 +141,7 @@ The MCP prompt `teach_playbook` and the `wiz-browser-site` skill (`npx skills ad
 
 ## Regression checks
 
-`browser_verify(playbook)` stores the last result of each check and compares the next run with it. A user playbook's results are in `~/.wiz-browser/playbooks-state/`, a project playbook's in the project's `.wiz-browser/playbooks-state/`, kept out of Git. See [`browser_verify`](tools.md#browser_verify) for the results.
+`browser_do(playbook)` and `browser_verify(playbook)` compare each check with its last result and store the new one. A `browser_verify(playbook)` right after a run is therefore compared with that run: a check the run reported as `NEW FAIL` is `STILL FAILING` there, with `NO REGRESSION` as the result. Read `regression` in the reply of the run. A user playbook's results are in `~/.wiz-browser/playbooks-state/`, a project playbook's in the project's `.wiz-browser/playbooks-state/`, kept out of Git. See [`browser_verify`](tools.md#browser_verify) for the results.
 
 ## Candidate lessons
 

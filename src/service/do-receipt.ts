@@ -3,10 +3,12 @@
  * Reuses the unified predicate evaluator (`src/service/eval-checks.ts`).
  */
 
+import { readFileSync } from "node:fs";
 import type * as agent from "../agent/index.ts";
 import { resolveGotoUrl } from "../agent/playbook-step-helpers.ts";
 import * as check from "../check/index.ts";
 import { CliExit } from "../commands/context.ts";
+import { isFile, readJsonLines } from "../core/fs.ts";
 import type { Action, Checkpoint, OnFail, Page, PlanStep } from "../core/types.ts";
 import { engineFor } from "../engines/index.ts";
 import * as extract from "../extract/index.ts";
@@ -128,10 +130,16 @@ function extractPlaybookOutput(
         out[wanted] = fieldEl.value;
         continue;
       }
-      const lineMatch = lines.find((line) => {
-        const lower = line.toLowerCase();
-        return lower.startsWith(`${key}:`) || lower.startsWith(`${key}：`) || lower.startsWith(`${key} `);
-      });
+      // "Total: 50" is the field itself; "Total items: 3" only begins with its name.
+      const exact = lines
+        .filter((line) => line.toLowerCase().startsWith(key))
+        .map((line) => /^\s*[:：](.*)$/.exec(line.slice(key.length)))
+        .find(Boolean);
+      if (exact) {
+        out[wanted] = exact[1].trim();
+        continue;
+      }
+      const lineMatch = lines.find((line) => line.toLowerCase().startsWith(`${key} `));
       if (lineMatch) {
         const sep = lineMatch.indexOf(":") >= 0 ? lineMatch.indexOf(":") : lineMatch.indexOf("：");
         out[wanted] = sep >= 0 ? lineMatch.slice(sep + 1).trim() : lineMatch.slice(wanted.length).trim();
@@ -158,21 +166,31 @@ function extractPlaybookOutput(
 }
 
 /** Suggests large regions (>1500 chars) on the current page that were never touched during the run. */
-function findSkipCandidates(
-  page: Page | null | undefined,
-  history: Array<{ region?: string; action?: string }>,
-): string[] {
-  const regions = (page?.regions ?? []) as Array<{ name?: string; text_chars?: number; shown_chars?: number }>;
-  const touched = new Set(history.map((h) => String(h.region ?? "").toLowerCase()).filter(Boolean));
+function findSkipCandidates(page: Page | null | undefined, touched: string[]): string[] {
+  const regions = (page?.regions ?? []) as Array<{
+    key?: string;
+    name?: string;
+    text_chars?: number;
+    shown_chars?: number;
+  }>;
   return regions
-    .filter((r) => {
-      const name = String(r.name ?? "").trim();
-      if (!name || name.toLowerCase().startsWith("main")) return false;
-      const chars = Number(r.text_chars ?? r.shown_chars ?? 0);
-      return chars >= 1500 && !touched.has(name.toLowerCase());
+    .map((r) => ({ name: String(r.key ?? r.name ?? "").trim(), chars: Number(r.text_chars ?? r.shown_chars ?? 0) }))
+    .filter(({ name, chars }) => {
+      // `page` is the text outside every region.
+      if (!name || name === "page" || name.toLowerCase().startsWith("main")) return false;
+      // Skipping a region also skips the ones inside it.
+      return chars >= 1500 && !touched.some((t) => t === name || t.startsWith(`${name}/`));
     })
-    .map((r) => `${r.name} (${Number(r.text_chars ?? r.shown_chars ?? 0)} chars)`)
+    .map(({ name, chars }) => `${name} (${chars} chars)`)
     .slice(0, 5);
+}
+
+/** The regions this session's steps acted in. Only the run log keeps them. */
+function touchedRegions(log: unknown): string[] {
+  if (typeof log !== "string" || !isFile(log)) return [];
+  return readJsonLines(readFileSync(log, "utf8")).flatMap((event) =>
+    event.type === "step" && typeof event.region === "string" ? [event.region] : [],
+  );
 }
 
 /** Builds structured trial diagnostics for `allow_draft: true` interactive tuning. */
@@ -180,7 +198,7 @@ function buildTrialDiagnostics(state: session.State, agentResult: agent.AgentRes
   return {
     steps: agentResult.step_traces ?? [],
     jev_calls: agentResult.decisions,
-    skip_candidates: findSkipCandidates(state.page, state.history ?? []),
+    skip_candidates: findSkipCandidates(state.page, touchedRegions(state.log)),
   };
 }
 

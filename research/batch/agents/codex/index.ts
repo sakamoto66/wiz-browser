@@ -57,6 +57,14 @@ export const CODEX_MCP_ENV_VARS = [
   "NODE_EXTRA_CA_CERTS",
 ];
 
+/**
+ * The names for one run: the list above and every `*_API_KEY` of the caller, which aux.json may name as `${VAR}`. The other
+ * hosts' MCP server inherits those from the run's environment.
+ */
+export const codexMcpEnvVars = (env: Record<string, string | undefined>): string[] => [
+  ...new Set([...CODEX_MCP_ENV_VARS, ...Object.keys(env).filter((name) => /^[A-Z][A-Z0-9_]*_API_KEY$/.test(name))]),
+];
+
 /** The rules a codex run's hook reads. */
 const runFiles = (dir: string, guard: TaskGuard | null): RunFile[] =>
   guard ? [{ path: RULES, text: JSON.stringify(denyRules(guard, dir)) }] : [];
@@ -73,13 +81,14 @@ function codexEnv(
   guarded: boolean,
   hash: string | null,
   mcp: McpServerSpec | null,
+  callerEnv: Record<string, string | undefined>,
 ): Record<string, string> {
   const env: Record<string, string> = { INITIAL_AGENT_MODE: "agent-full-access" };
   if (!guarded && !mcp) return env;
   const config: Record<string, unknown> = {};
   if (mcp) {
     config.mcp_servers = {
-      [mcp.name]: { command: mcp.command, args: mcp.args, env_vars: CODEX_MCP_ENV_VARS },
+      [mcp.name]: { command: mcp.command, args: mcp.args, env_vars: codexMcpEnvVars(callerEnv) },
     };
   }
   if (guarded) {
@@ -149,7 +158,7 @@ export const codex: AgentAdapter = {
   }),
   runFiles,
   hostEnv: async (dir, guarded, deps, mcp) =>
-    codexEnv(dir, guarded, guarded ? await deps.codexHookHash(dir) : null, mcp),
+    codexEnv(dir, guarded, guarded ? await deps.codexHookHash(dir) : null, mcp, deps.env),
   isolation: plainIsolation(
     "codex",
     "a PreToolUse hook in CODEX_CONFIG (trusted by its hash) blocks the tool calls that name the answer files or other runs' records",

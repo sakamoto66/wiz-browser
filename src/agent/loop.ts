@@ -6,7 +6,7 @@ import { Attempt, throwIfAborted } from "./attempt.ts";
 import { DeadEnd } from "./dead-end.ts";
 import { Decline } from "./decline.ts";
 import { noteDropped, noteRefused } from "./execute.ts";
-import { executed, stopReason } from "./guards.ts";
+import { executed, sentBeforeStop, stopReason } from "./guards.ts";
 import { actOnDecision } from "./loop-act.ts";
 import { type LoopContext, recoverStuck, type StepSignal } from "./loop-context.ts";
 import { judgeStep, prepareJudgement } from "./loop-judge.ts";
@@ -34,6 +34,12 @@ export async function runAgent(
   const { run } = ctx;
   const deadEnd = new DeadEnd(run);
   const started = ctx.started;
+  const answered = options.resumed ? run.history.length : 0;
+  // The state starts anew with each call; without this, Jev could send a silent request a second time.
+  if (options.resumed) {
+    for (const h of sentBeforeStop(run.history, run.page, run.number))
+      ctx.state.noteSilentMutationClick(String(h.url ?? ""), `click:${String(h.action ?? "")}`);
+  }
 
   while (true) {
     run.throwIfAborted();
@@ -42,7 +48,7 @@ export async function runAgent(
 
     ctx.attempted = null;
     try {
-      const stop = stopReason(run.history, run.page, run.number, budget, run.decisions);
+      const stop = stopReason(run.history, run.page, run.number, budget, run.decisions, answered);
       if (stop) {
         if (stop[0] !== STUCK) return run.finish(stop[0], stop[1]);
         // Recovery may press a control through Vision, so its errors end the run like those of a step.

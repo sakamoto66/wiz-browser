@@ -25,7 +25,11 @@ export function applyJump(plan: Plan, steps: PlanStep[], fromIdx: number, target
     plan.step_cursor = steps.length;
     return "$done";
   }
-  if (dest === "$stop") return "$stop";
+  if (dest === "$stop") {
+    // The cursor stays on this step: the mark says it ran, also when a `stop_if` ends the call first.
+    plan.awaiting_stop_cursor = fromIdx;
+    return "$stop";
+  }
   plan.step_cursor = dest;
   return "next";
 }
@@ -123,6 +127,7 @@ export async function runControlStep(
         handled: true,
       };
     }
+    run.settleChecks(step.when ?? [], cursor);
     const target = branchRes.verdict === "PASS" ? step.then_goto : step.else_goto;
     const label = target ?? (cursor + 1 < steps.length ? (steps[cursor + 1].id ?? `#${cursor + 2}`) : "$done");
     run.stepTraces.push({ ...traceBase(cursor, step), mode: "branch", branch_to: label, checks: branchRes.items });

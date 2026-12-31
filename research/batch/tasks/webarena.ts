@@ -148,6 +148,8 @@ export const webarenaSource: TaskSource = {
     const dir = join(out, String(idOf(job)));
     const path = join(dir, taskOf(job).responseFile);
     const answer = answerOf(said);
+    // An earlier run's score is not this run's either: a run without an answer is not scored, so it would stay.
+    rmSync(join(dir, "eval_result.json"), { force: true });
     if (answer) {
       // Written whole, so an interrupted write never leaves a partial answer behind.
       writeFileAtomic(path, `${JSON.stringify(answer, null, 2)}\n`, { mode: 0o600, dirMode: 0o700 });

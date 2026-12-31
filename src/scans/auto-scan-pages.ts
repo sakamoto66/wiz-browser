@@ -2,11 +2,14 @@
 
 import type { Actor } from "../agent/outcomes.ts";
 import { sleep } from "../core/format.ts";
-import type { Action } from "../core/types.ts";
+import type { Action, Page } from "../core/types.ts";
 import type { ScannedRow } from "./auto-scan-rows.ts";
 
 /** How long to wait for the rows of the next page after pressing Next. */
 const NEXT_PAGE_MS = 3000;
+
+export const findAct = (page: Page, pred: (a: Action) => boolean): Action | undefined =>
+  ((page.actions ?? []) as Action[]).find(pred);
 
 export interface ListPage {
   sig: string;

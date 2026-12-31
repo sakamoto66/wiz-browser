@@ -4,6 +4,7 @@
  * Lightpanda 1.1.0 nightly and allowed_domains: an assertion inside Playwright's connection).
  */
 
+import { pathToFileURL } from "node:url";
 import { children } from "../engines/process.ts";
 import { enablePersistentMode } from "../service/index.ts";
 import { shutdownSessions } from "./shutdown.ts";
@@ -80,4 +81,4 @@ export function runWorker(toolHooks?: McpToolHooks): Promise<never> {
   return new Promise<never>(() => {});
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) await runWorker();
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) await runWorker();

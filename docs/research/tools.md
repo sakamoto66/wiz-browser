@@ -144,7 +144,7 @@ npm run batch -- --tasks A,B --arms wiz,chrome --model MODEL --out DIR [--repeat
 - 許可リスト方式で、ライセンスキー・トークン・呼び出し元のセッション印は渡しません。
 - ホストの認証方式（ログインか API キーか）は AI ツール側に一任し、wiz-browser は制御・検査・記録しないので、`*_API_KEY` は渡します（`TYPESAFE_API_KEY`、`CLAUDE_CONFIG_DIR`、`ANTIGRAVITY_APP_DATA_DIR`、`PI_CODING_AGENT_DIR`、`HTTP(S)_PROXY`、`NO_PROXY`、`SSL_CERT_*`、`NODE_EXTRA_CA_CERTS`、システム変数は渡します）。
 - それ以外は渡さないので、`CODEX_HOME`・`OPENCODE_*`・`GEMINI_CLI_HOME`・`npm_config_*`・`CLOUDFLARE_*`（`browsers.json` の定義が使う変数）は実行に届きません。
-- 呼び出し側の `WIZ_BROWSER_*` で引き継ぐのは `SCREENSHOTS`・`HAR`・`ENGINE`・`CLOAKBROWSER_*`・`STARTUP_MS`・`PLAN_KNOWLEDGE`・`MEMORY_SITE`・`AUX`・`AUX_VISION`・`PAGE_EXTRACT` だけです。
+- 呼び出し側の `TYPESAFE_MODEL`（Jev のモデル）は渡します。`WIZ_BROWSER_*` で引き継ぐのは `SCREENSHOTS`・`HAR`・`ENGINE`・`CLOAKBROWSER_*`・`STARTUP_MS`・`PLAN_KNOWLEDGE`・`MEMORY_SITE`・`AUX`・`AUX_VISION`・`PAGE_EXTRACT` だけです。
 
 ログ:
 
@@ -158,7 +158,7 @@ npm run batch -- --tasks A,B --arms wiz,chrome --model MODEL --out DIR [--repeat
 
 作業コピー:
 
-- 各実行はチェックアウトのコピー（`AGENTS.md`・`CLAUDE.md`・`GEMINI.md`・`.mcp.json`・`mcp_config.json`・`tests`・`docs`・`state`・`runs`・`coverage`・`.git` は含めず、`node_modules` はリンク。`tasks/` と `research/` は実行の cwd にコピーされますが、WebArena と同様に `tasks/` のタスクでも全ホストで guard により読み取りとシェル参照を拒否します）で動きます。claude がスラッシュコマンドとして読むスキルは cwd の `.claude/skills` だけで、cwd がシンボリックリンクだと `node research/wiz-browser.ts` が動かないためです。
+- 各実行はチェックアウトのコピー（`AGENTS.md`・`CLAUDE.md`・`GEMINI.md`・`.mcp.json`・`mcp_config.json`・`tests`・`docs`・`state`・`runs`・`coverage`・`.git` は含めず、`node_modules` はリンク。`tasks/` と `research/` は実行の cwd にコピーされます。`tasks/` のタスクでは、全ホストで guard により読み取りとシェル参照を拒否します。WebArena のタスクでは、claude の読み取りツールだけを拒否します）で動きます。claude がスラッシュコマンドとして読むスキルは cwd の `.claude/skills` だけで、cwd がシンボリックリンクだと `node research/wiz-browser.ts` が動かないためです。
 - 呼び出し側の `WIZ_BROWSER_SCREENSHOTS`（画面は実行ログの横の `<log>-screenshots/` に保存）と `WIZ_BROWSER_HAR`（HAR は実行ログの横の `<log>.har` に保存）は各セッションに渡します。
 
 ### 順番待ち
@@ -262,7 +262,7 @@ guard の実装:
 
 ### WebArena
 
-- WebArena のタスクは `--repeat` を指定できません。
+- WebArena のタスクは `--repeat` を指定できません。出力フォルダはタスクごとに1つなので、別のモデルや構成の行がある `--out` もエラーにします（新しい `--out` を使います）。
 - `WEBARENA_DATASET` と、解決した設定ファイルのパス（既定は同梱の `research/webarena/config.json`、`WEBARENA_CONFIG` で上書き）を各セッションに渡します。
 - データセット・設定・他の実行記録の読み取りを拒否します。
 - 最後に `eval` と `report` を実行します。

@@ -85,9 +85,9 @@ docs/                文書の案内（`README.md`）
 
 呼び出しをまたいで保つ状態（Chrome のデバッグ接続先、計画、操作履歴、試行回数、現在のタブ。`session` ごとに独立）はユーザーフォルダの `state/` に保存します。
 
-1. 最初の `browser_do` がセッションを開きます。承認済みの Playbook とサイトプロファイルを照合し、`session.startChrome` でブラウザを起動し、ページを開いて `needs_plan` を返します。
-2. 次の `browser_do` がチェックリストを受け取り、`agent.runAgent`（`Browser.observe` → `Policy.choose` → `agent.execute` → `Browser.act`。要素が見つからなければ `VisionFallback`）を実行します。結果は1つの status を持つ短い JSON です。[status](docs/reference/tools.ja.md#ステータス) を参照してください。
-3. ホストは `checklist_edits`・`values`・`restart` で計画を直すか、ほかのツールを使い、`browser_session(action: "close")` で閉じます。`close: true` なら、`done` のときに自動で閉じます。
+1. 最初の `browser_do` がセッションを開きます。承認済みの Playbook とサイトプロファイルを照合し、`session.startChrome` でブラウザを起動し、ページを開きます。
+2. 同じ呼び出しの中で、続けて `agent.runAgent`（`Browser.observe` → `Policy.choose` → `agent.execute` → `Browser.act`。要素が見つからなければ `VisionFallback`）を実行します。結果は1つの status を持つ短い JSON です。[status](docs/reference/tools.ja.md#ステータス) を参照してください。
+3. 実行が途中で止まったら、ホストは `values`・`note`・`checkpoints`・`restart` を付けて `browser_do` をもう一度呼ぶか、ほかのツールを使い、`browser_session(action: "close")` で閉じます。`close: true` なら、`done` のときに自動で閉じます。
 4. 閉じるときは、タスクの `verify()`（研究ラッパーだけ）、HAR の書き出し、サイト記憶の確定、`run_end` の記録、ブラウザの終了の順に行います。
 
 ループの図は [planning.md](docs/design/planning.md)、終了の図は [session-lifecycle.md](docs/design/session-lifecycle.md) にあります。
@@ -130,7 +130,7 @@ docs/                文書の案内（`README.md`）
 ### 追加するとき
 
 - **ツールの入力**: `src/service/` の型と `src/mcp/schemas.ts` のスキーマに追加し、`tests/`（実 Chrome が必要な場合は `tests/browser/`）でテストして、`docs/reference/tools.md` と `tools.ja.md` を更新する。利用ガイドは、使い方が変わるときだけ直す。
-- **研究タスク**: `tasks/<name>.ts` を作り、`GOAL`・`startUrl(root)`・`{ success, evidence }` を返す `verify(browser)`・`SCRIPT`（`npm run smoke` 用）を export します。フィクスチャは `tasks/fixtures/` へ置き、Node 22.18+ の型ストリッピングで動く構文のみ使います。実行は `/wiz-browser-research NAME`（`.agents/skills/wiz-browser-research`、`.claude/skills/` へシンボリックリンク）。バッチのホストには `wiz-browser` MCP サーバーだけを接続し、タスクの GOAL と開始 URL を書いた普通の依頼を渡すので、測るのは標準の MCP 体験そのものです。`tasks/` と `research/` は npm 配布物に含めません。
+- **研究タスク**: `tasks/<name>.ts` を作り、`SITE`（サイトの名前。Playbook のフォルダ名にもなる）・`GOAL`・`startUrl(root)`・`{ success, evidence }` を返す `verify(browser)`・`SCRIPT`（`npm run smoke` 用）を export します。フィクスチャは `tasks/fixtures/` へ置き、Node 22.18+ の型ストリッピングで動く構文のみ使います。実行は `/wiz-browser-research NAME`（`.agents/skills/wiz-browser-research`、`.claude/skills/` へシンボリックリンク）。バッチのホストには `wiz-browser` MCP サーバーだけを接続し、タスクの GOAL と開始 URL を書いた普通の依頼を渡すので、測るのは標準の MCP 体験そのものです。`tasks/` と `research/` は npm 配布物に含めません。
 - **研究の実行**: タスクの一括実行（`npm run batch`）、進捗の表示（`npm run progress`）、直近の batch の OK/NG（`npm run batches`）は研究を動かす人向けです。使い方は [研究ツール](docs/research/tools.md) にあります。
 - **プロジェクトの Playbook・サイトプロファイル**: `.wiz-browser/playbooks/`（`<site>/_site.toml` または `<site>/<name>.toml`。スターター例は `examples/playbooks/`）に置きます。初期状態は `status = "draft"` とし、承認はユーザーのみが行います。
 - **ポリシー（実験アーム）**: `src/core/types.ts` の `Policy` を実装し、`src/policies/base.ts` の `actionSpace`・`modelState`・`resolve` を再利用して全アームが同じ行動空間と state を見るようにします。
@@ -165,7 +165,7 @@ CI がテストを省くとき（`check.yml` の `test` ジョブ）：
 ## テスト
 
 - `vitest.config.ts` はテストを 2 つのプロジェクトに分離しています（`unit`: ブラウザを起動しない `tests/*.test.ts`、`browser`: 実 Chrome を使う `tests/browser/**/*.test.ts`）。両方とも `extends: true` でルートの `setupFiles`・`pool`・`env`・タイムアウトを継承します。
-- テストからの Jev 呼び出しは 3 層で構造的に遮断しています: (1) `vitest.config.ts` が `TYPESAFE_API_KEY` と `CLOUDFLARE_API_TOKEN` を `""` に固定、(2) `new JevPolicy()` が `VITEST` 下で明示的な `fetch` スタブなしの作成を `Agent` 生成・`undiciFetch` 到達前に拒否、(3) `tests/setup.ts` がモジュール読み込み時および `beforeEach` / `afterEach` で `deps.policy` を例外送出関数に差し替え（あわせて各テストへ専用の `WIZ_BROWSER_HOME` と `WIZ_BROWSER_ENGINE=chrome` を設定）。
+- テストからの Jev 呼び出しは 3 層で構造的に遮断しています: (1) `vitest.config.ts` が `TYPESAFE_API_KEY`・`CLOUDFLARE_API_TOKEN`・`OPENAI_API_KEY` を `""` に固定、(2) `new JevPolicy()` が `VITEST` 下で明示的な `fetch` スタブなしの作成を `Agent` 生成・`undiciFetch` 到達前に拒否、(3) `tests/setup.ts` がモジュール読み込み時および `beforeEach` / `afterEach` で `deps.policy` を例外送出関数に差し替え（あわせて各テストへ専用の `WIZ_BROWSER_HOME` と `WIZ_BROWSER_ENGINE=chrome` を設定）。
 - `tests/jev.ts` は `ScriptedJev` と `isolate()` を提供します。`ScriptedJev.moves` に `[操作, 要素ラベル, 値ラベル]` を設定し、`ScriptedJev.plans` / `states` で Jev に渡った内容を検証します。
 - `tests/helpers.ts` は `cli(...)`、`command(...)` / `commandExit(...)`（研究用ランナーの `do`・`session`）、`call(tool, input)`、`research(...)`、`readEvents(log)`、`tmpPath()`、`inDirectory(dir, fn)` を提供します。
 - テストファイルは並列実行されます（`vitest.config.ts` で `fileParallelism: true`、ローカル最大 6 ワーカー / CI 最大 3 ワーカー）。各テストファイルは 1 テーマに絞り、ワーカー間で偏らないようにしてください。
@@ -186,7 +186,7 @@ CI がテストを省くとき（`check.yml` の `test` ジョブ）：
 
 | 変数 | 用途 |
 | --- | --- |
-| `TYPESAFE_API_KEY`, `CLOUDFLARE_API_TOKEN` | `vitest.config.ts` で空文字 `""` に固定し、親シェルのトークンがテストへ漏れるのを防ぐ（トークン処理を検証するテストは明示的にスタブする） |
+| `TYPESAFE_API_KEY`, `CLOUDFLARE_API_TOKEN`, `OPENAI_API_KEY` | `vitest.config.ts` で空文字 `""` に固定し、親シェルのトークンがテストへ漏れるのを防ぐ（トークン処理を検証するテストは明示的にスタブする） |
 | `WIZ_BROWSER_LOG` | ログファイル出力先の上書き（通常利用向けでもあるため[環境変数](docs/reference/configuration.ja.md#環境変数)も参照。テストでも使用） |
 | `WIZ_BROWSER_SCREENSHOTS` | `1`（または `screenshots: true`）で開始時・各操作後・`restart` 後に `<log>-screenshots/` へ PNG を保存（既定オフ。stdout や Jev 入力は不変）。`tests/setup.ts` は各テストで `""` に固定（テストが自分で有効にする。シェルの設定を引き継がない） |
 | `WIZ_BROWSER_HAR` | `1`（または `har: true`）で実行ログ横に `<log>.har` を保存。`tests/setup.ts` は各テストで `""` に固定 |

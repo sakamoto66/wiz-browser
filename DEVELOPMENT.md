@@ -86,9 +86,9 @@ docs/                documentation map (`README.md`)
 
 State that must survive between calls (the Chrome debugging endpoint, the plan, history, attempt count, the tab the run is on; one set of files per `session`) lives in `state/` under the user folder.
 
-1. The first `browser_do` opens a session: it matches approved playbooks and site profiles, starts the browser through `session.startChrome`, opens the page, and returns `needs_plan`.
-2. The next `browser_do` brings the checklist and runs `agent.runAgent` (`Browser.observe` → `Policy.choose` → `agent.execute` → `Browser.act`, with `VisionFallback` when an element is not found). It returns one status as compact JSON; see [Status](docs/reference/tools.md#status).
-3. The host replans with `checklist_edits`, `values`, or `restart`, or uses the other tools, then closes with `browser_session(action: "close")`. With `close: true`, a `done` run closes by itself.
+1. The first `browser_do` opens a session: it matches approved playbooks and site profiles, starts the browser through `session.startChrome`, and opens the page.
+2. The same call then runs `agent.runAgent` (`Browser.observe` → `Policy.choose` → `agent.execute` → `Browser.act`, with `VisionFallback` when an element is not found). It returns one status as compact JSON; see [Status](docs/reference/tools.md#status).
+3. When a run stops, the host continues with another `browser_do` (`values`, `note`, `checkpoints`, or `restart`), or uses the other tools, then closes with `browser_session(action: "close")`. With `close: true`, a `done` run closes by itself.
 4. Closing runs the task's `verify()` (research wrapper only), writes the HAR if enabled, confirms site memory, writes `run_end`, and ends the browser.
 
 The loop is drawn in [planning.md](docs/design/planning.md), and closing in [session-lifecycle.md](docs/design/session-lifecycle.md).
@@ -131,7 +131,7 @@ These come from [AGENTS.md](AGENTS.md). Changes that weaken them are rejected.
 ### Adding things
 
 - **A tool input**: add it to the service types under `src/service/` and the schema in `src/mcp/schemas.ts`, cover it with unit tests under `tests/` (or browser tests under `tests/browser/` when real Chrome is required), and update `docs/reference/tools.md` and `tools.ja.md`. Change the usage guide only if the way people work changes.
-- **A research task**: add `tasks/<name>.ts` exporting `GOAL`, `startUrl(root)`, async `verify(browser)` returning `{ success, evidence }`, and `SCRIPT` (for `npm run smoke`). Keep fixtures local under `tasks/fixtures/`. Tasks run through Node's type stripping (Node 22.18+). Run a task with `/wiz-browser-research NAME` (`.agents/skills/wiz-browser-research`, symlinked from `.claude/skills/wiz-browser-research`). Batch runs connect the host only to the `wiz-browser` MCP server and send a plain user request with the task's GOAL and start URL, measuring the standard MCP experience. Neither `tasks/` nor `research/` is shipped to npm.
+- **A research task**: add `tasks/<name>.ts` exporting `SITE` (the site's name, which is also its folder of Playbooks), `GOAL`, `startUrl(root)`, async `verify(browser)` returning `{ success, evidence }`, and `SCRIPT` (for `npm run smoke`). Keep fixtures local under `tasks/fixtures/`. Tasks run through Node's type stripping (Node 22.18+). Run a task with `/wiz-browser-research NAME` (`.agents/skills/wiz-browser-research`, symlinked from `.claude/skills/wiz-browser-research`). Batch runs connect the host only to the `wiz-browser` MCP server and send a plain user request with the task's GOAL and start URL, measuring the standard MCP experience. Neither `tasks/` nor `research/` is shipped to npm.
 - **Running research**: batches (`npm run batch`), the dashboard (`npm run progress`), the latest OK and NG (`npm run batches`), and watching runs are documented in [Research tools](docs/research/tools.md) (in Japanese).
 - **A project playbook or site profile**: put it in `.wiz-browser/playbooks/` (`<site>/_site.toml` or `<site>/<name>.toml`, or adapt a starter template under `examples/playbooks/`). Start as `status = "draft"`; only the user approves it.
 - **A policy (arm)**: implement `Policy` from `src/core/types.ts` and reuse `actionSpace`, `modelState`, and `resolve` from `src/policies/base.ts`, so every arm sees the same action space and state.
@@ -166,7 +166,7 @@ When CI skips tests (the `test` job of `check.yml`):
 ## Tests
 
 - `vitest.config.ts` splits suites into two projects (`unit`: `tests/*.test.ts` without launching a browser; `browser`: `tests/browser/**/*.test.ts` with real Chrome), both inheriting root `setupFiles`, `pool`, `env`, and timeouts via `extends: true`.
-- Jev calls are structurally blocked in tests: (1) `vitest.config.ts` clears `TYPESAFE_API_KEY` and `CLOUDFLARE_API_TOKEN` to `""`, (2) `new JevPolicy()` rejects construction under `VITEST` without an explicit `fetch` stub before creating an `Agent` or calling `undiciFetch`, and (3) `tests/setup.ts` replaces `deps.policy` with a throwing stub at module load as well as in `beforeEach` / `afterEach` (and gives every test its own `WIZ_BROWSER_HOME` and `WIZ_BROWSER_ENGINE=chrome`).
+- Jev calls are structurally blocked in tests: (1) `vitest.config.ts` clears `TYPESAFE_API_KEY`, `CLOUDFLARE_API_TOKEN`, and `OPENAI_API_KEY` to `""`, (2) `new JevPolicy()` rejects construction under `VITEST` without an explicit `fetch` stub before creating an `Agent` or calling `undiciFetch`, and (3) `tests/setup.ts` replaces `deps.policy` with a throwing stub at module load as well as in `beforeEach` / `afterEach` (and gives every test its own `WIZ_BROWSER_HOME` and `WIZ_BROWSER_ENGINE=chrome`).
 - `tests/jev.ts` provides `ScriptedJev` and `isolate()`. Set `ScriptedJev.moves` to `[operation, element label, value label]` triples to script Jev's choices, then inspect `ScriptedJev.plans` / `states`.
 - `tests/helpers.ts` provides `cli(...)`, `command(...)` / `commandExit(...)` (the research runners' `do` and `session`), `call(tool, input)`, `research(...)`, `readEvents(log)`, `tmpPath()`, and `inDirectory(dir, fn)`.
 - Test files run in parallel (`fileParallelism: true`, up to 6 workers locally / 3 on CI in `vitest.config.ts`). Keep each test file focused on one theme and fast so workers stay balanced. Browser tests run real Linux Chrome with a 60 s timeout; always call `cleanup()` from `isolate()` so Chrome processes do not leak.
@@ -186,7 +186,7 @@ For all user-facing environment variables (`TYPESAFE_API_KEY`, `TYPESAFE_MODEL`,
 
 | Variable | Purpose |
 | --- | --- |
-| `TYPESAFE_API_KEY`, `CLOUDFLARE_API_TOKEN` | Cleared to `""` by `vitest.config.ts` so tokens in the parent shell never leak into tests (tests checking token handling stub them explicitly) |
+| `TYPESAFE_API_KEY`, `CLOUDFLARE_API_TOKEN`, `OPENAI_API_KEY` | Cleared to `""` by `vitest.config.ts` so tokens in the parent shell never leak into tests (tests checking token handling stub them explicitly) |
 | `WIZ_BROWSER_LOG` | Log file path override (user-facing; see [Environment variables](docs/reference/configuration.md#environment-variables), also used by tests) |
 | `WIZ_BROWSER_SCREENSHOTS` | `1` (or `screenshots: true`) captures PNGs at start, after each action, and after `restart` into `<log>-screenshots/` (off by default; stdout and Jev input are unchanged). `tests/setup.ts` sets it to `""` for each test, since the person's shell may have it on; a test turns capture on itself |
 | `WIZ_BROWSER_HAR` | `1` (or `har: true`) records `<log>.har` beside the run log. `tests/setup.ts` clears it to `""` for each test |

@@ -10,9 +10,9 @@
  * logs, adds that, including which step met each item of a plan. Everything from the logs is page text or model output, so it is escaped.
  */
 
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { basename, join, relative, resolve } from "node:path";
-import { readJsonLines } from "../../src/core/fs.ts";
+import { readJsonLines, writeFileAtomic } from "../../src/core/fs.ts";
 import type { WebArenaConfig } from "./config.ts";
 import { displayHarFile } from "./har.ts";
 import { CSS, NOTICE, SLIDER_SCRIPT } from "./html-assets.ts";
@@ -395,7 +395,7 @@ export function writeHtmlReport(outputDir: string, config: WebArenaConfig, notes
   const report = summarizeRunDir(outputDir, config);
   const reportDir = report.output_dir;
   const notes = readNotes(notesFile ? resolve(notesFile) : join(reportDir, "notes.json"));
-  const write = (name: string, text: string) => writeFileSync(join(reportDir, name), text, { mode: 0o600 });
+  const write = (name: string, text: string) => writeFileAtomic(join(reportDir, name), text, { mode: 0o600 });
   const rows = [...report.tasks].sort((a, b) => Number(failed(b)) - Number(failed(a)) || a.task_id - b.task_id);
   const index = rows.map((row) => {
     const taskDir = join(report.output_dir, String(row.task_id));

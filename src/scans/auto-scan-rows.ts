@@ -40,9 +40,18 @@ export interface ScannedRow {
   nodes?: number[];
 }
 
+// Beside the control that takes a row there is often one that only marks it. Each kind: its label, and the words of a
+// goal that asks for it. "Compare the plans and pick the cheapest" asks for no compare button.
+const ROW_MARKS = [
+  [/wish ?list|favou?rite|お気に入り|^[♡♥❤☆★]\uFE0F?$/iu, /wish ?list|favou?rite|お気に入り|[♡♥❤☆★]/iu],
+  [/compare|比較/i, /\bto (?:the )?compar|\bcompar\w* list|比較(?:リスト|表|対象|に(?:追加|入れ))/i],
+];
+const marksRow = (label: string, goal: string) =>
+  ROW_MARKS.some(([mark, asked]) => mark.test(label.trim()) && !asked.test(goal));
+
 /** The control that takes the chosen row, or none: a control outside the row may take another item. */
-export function findLowestAction(actions: Action[], best: ScannedRow): Action | undefined {
-  const clicks = actions.filter((a) => a.kind === "click");
+export function findLowestAction(actions: Action[], best: ScannedRow, goal = ""): Action | undefined {
+  const clicks = actions.filter((a) => a.kind === "click" && !marksRow(String(a.label ?? ""), goal));
   const btn = best.buttonText ?? "";
   const named = clicks.filter((a) => btn && String(a.label ?? "").trim() === btn);
   if (!best.nodes) return named.length === 1 ? named[0] : undefined;
@@ -154,19 +163,38 @@ export function extractRowsScript(options: { requireMetric?: boolean; nodesOf?: 
     const OLD = 's, del, strike';
     let shown = text;
     if (el.querySelector(OLD)) {
-      const parts = [];
+      shown = '';
       const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
       while (walker.nextNode()) {
         const parent = walker.currentNode.parentElement;
-        if (!parent.closest(OLD + ', script, style') && parent.getClientRects().length) parts.push(walker.currentNode.data);
+        if (parent.closest(OLD + ', script, style') || !parent.getClientRects().length) continue;
+        const part = walker.currentNode.data;
+        // The cents of a price ($12 and .99, or a raised 99) stay with it; any other part, such as a badge, stays apart.
+        const cents = /^[.,](?:\\d|$)/.test(part) || (/\\d[.,]$/.test(shown) && /^\\d/.test(part))
+          || (/\\d$/.test(shown) && /^\\d\\d$/.test(part) && Boolean(parent.closest('sup')));
+        shown += (cents ? '' : ' ') + part;
       }
-      shown = parts.join(' ');
     }
     const pm = /[€$£¥]\\s*(\\d[\\d.,]*)/.exec(shown);
     return pm ? pm[1].replace(/[.,]+$/, '') : null;
   };
   const parsePrice = (written) =>
     written !== null && /^(?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d+)?$/.test(written) ? Number(written.replace(/,/g, '')) : null;
+  // A free plan among priced ones: the lowest price, though it is not written as one.
+  const saysFree = (el) => [...el.querySelectorAll('*')].some((node) =>
+    !node.children.length && /^(?:free|無料)$/i.test(node.textContent.trim()) && node.getClientRects().length);
+  // Elements too long for a row or free, the element of each row taken, and the rows taken though short.
+  const unread = [], elements = new Map(), short = new Set();
+  // In one list: side by side, or each alone in a wrapper such as a grid column. Two columns of a page are not one list,
+  // nor is a <div> of another class beside the rows, such as an introduction.
+  const alone = (el) => [...el.parentElement.children].filter((one) => one.tagName === el.tagName).length === 1;
+  const inOneList = (a, b) => {
+    const [p, q] = [a.parentElement, b.parentElement];
+    if (!p || !q || a.tagName !== b.tagName) return false;
+    if (a.tagName === 'DIV' && (a.className || b.className) && ![...a.classList].some((name) => b.classList.contains(name))) return false;
+    return p === q || (p.parentElement === q.parentElement && p.tagName === q.tagName && p.className === q.className
+      && (p.tagName === 'TBODY' || (alone(a) && alone(b))));
+  };
   const pickName = (el, text) => {
     const selectors = [
       'h1, h2, h3, h4, .product-item-link, a[title], [class*="title"], [class*="name"], strong',
@@ -188,10 +216,15 @@ export function extractRowsScript(options: { requireMetric?: boolean; nodesOf?: 
     const r = el?.getBoundingClientRect();
     if (!r || (r.width === 0 && r.height === 0)) return null;
     const text = (el.innerText || '').replace(/\\s+/g, ' ').trim();
-    if (!text || text.length < 4 || text.length > 800 || el.querySelector('tr, [role="row"]')) return null;
+    if (!text || text.length < 4 || el.querySelector('tr, [role="row"]')) return null;
+    if (text.length > 800) {
+      if (!REQUIRE_METRIC || /[€$£¥]\\s*\\d/.test(text)) unread.push(el);
+      return null;
+    }
     const written = priceText(el, text);
     const price = parsePrice(written);
     const priceUnread = price === null && /[€$£¥]\\s*\\d/.test(text);
+    if (REQUIRE_METRIC && price === null && !priceUnread && saysFree(el)) unread.push(el);
     const sm = /(\\d+(?:\\.\\d+)?)\\s*(GB|TB)\\b/i.exec(text);
     const unmeasured = price === null && !priceUnread && !sm;
     if (REQUIRE_METRIC && unmeasured) return null;
@@ -199,7 +232,8 @@ export function extractRowsScript(options: { requireMetric?: boolean; nodesOf?: 
     if (unmeasured && el.tagName === 'TR' && el.cells.length === 1 && !el.querySelector('a[href], button')
       && (el.cells[0].colSpan > 1 || [...(el.closest('table')?.rows ?? [])].some((row) => row.cells.length > 1))) return null;
     if (!REQUIRE_METRIC && unmeasured) {
-      if (text.length < 12 || !el.querySelector('a[href], h1, h2, h3, h4, td, [role="cell"]')) return null;
+      // A short text is mostly a menu entry, but not in a row of several cells.
+      if ((text.length < 12 && !(el.cells?.length > 1)) || !el.querySelector('a[href], h1, h2, h3, h4, td, [role="cell"]')) return null;
     }
     const btn = el.querySelector('button, a');
     const buttonText = btn ? (btn.innerText || '').replace(/\\s+/g, ' ').trim() : null;
@@ -223,17 +257,39 @@ export function extractRowsScript(options: { requireMetric?: boolean; nodesOf?: 
     const nodes = key === NODES_OF
       ? { nodes: [...(window.__browserLab?.nodes ?? [])].filter(([, node]) => el.contains(node)).map(([id]) => id) }
       : {};
-    return { key, name, text, price, ...(priceUnread ? { priceUnread } : {}), storageGb, buttonText, href, pageUrl: url, scrollY: Math.max(0, Math.round(scrollY + r.top - 120)), inFeatured, ...nodes };
+    const row = { key, name, text, price, ...(priceUnread ? { priceUnread } : {}), storageGb, buttonText, href, pageUrl: url, scrollY: Math.max(0, Math.round(scrollY + r.top - 120)), inFeatured, ...nodes };
+    elements.set(row, el);
+    if (unmeasured && text.length < 12) short.add(row);
+    return row;
+  };
+  // A row named by a <th> below rows without one is their total, unless the table groups its rows by a <th> across several.
+  // A row without any number is no such row but a header written in <td>.
+  const plainFrom = new Map();
+  const isTotal = (el) => {
+    const table = el.closest('table');
+    if (!plainFrom.has(table)) {
+      const rows = [...table.rows];
+      const grouped = rows.some((row) => row.querySelector('td') && [...row.cells].some((c) => c.tagName === 'TH' && c.rowSpan > 1));
+      // The first row of several cells may be the header, whatever it is written in.
+      const wide = rows.filter((row) => row.cells.length > 1 && !row.closest('thead'));
+      const plain = grouped ? undefined : wide.slice(1).find((row) => !row.querySelector('th') && /\\d/.test(row.innerText));
+      plainFrom.set(table, plain ? plain.rowIndex : Infinity);
+    }
+    return el.rowIndex > plainFrom.get(table);
   };
   // A row named by one <th> is an item. With two cells it is a name and its value, as in a specification table.
   const isItemRow = (el) => {
     const heads = el.querySelectorAll('th, [role="columnheader"]');
     return !heads.length || (heads.length === 1 && heads[0].tagName === 'TH' && el.cells?.length > 2 && !el.closest('thead, tfoot')
-      && Boolean(el.querySelector('td')) && heads[0].innerText.trim() !== '');
+      && Boolean(el.querySelector('td')) && heads[0].innerText.trim() !== '' && !isTotal(el));
   };
   for (const el of document.querySelectorAll('table tr, [role="row"]')) {
     if (isItemRow(el)) { const p = parseRow(el, true); if (p) out.push(p); }
   }
+  // A table of short rows only, such as a calendar beside the list, is not the list.
+  const tableOf = (row) => elements.get(row).closest('table');
+  const lists = new Set(out.filter((row) => !short.has(row)).map(tableOf));
+  out.splice(0, out.length, ...out.filter((row) => !short.has(row) || lists.has(tableOf(row))));
   if (out.length < 2) {
     for (const el of document.querySelectorAll('article, li, .card, .item, [role="listitem"]')) {
       if (el.tagName === 'LI' && el.querySelector('li')) continue;
@@ -270,6 +326,7 @@ export function extractRowsScript(options: { requireMetric?: boolean; nodesOf?: 
       for (const p of bestRows) out.push(p);
     }
   }
-  return { rows: out, scrollY, scrollHeight: Math.max(document.documentElement.scrollHeight, document.body.scrollHeight), innerHeight: window.innerHeight };
+  const leftOut = unread.some((el) => out.some((row) => inOneList(el, elements.get(row))));
+  return { rows: out, leftOut, scrollY, scrollHeight: Math.max(document.documentElement.scrollHeight, document.body.scrollHeight), innerHeight: window.innerHeight };
 })()`;
 }

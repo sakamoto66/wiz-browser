@@ -120,6 +120,13 @@ export class Attempt {
     this.decisions += 1;
     this.onDecision?.(this.decisions);
   }
+  /** Takes back that a condition was inconclusive, once it is judged again and no longer stops the run. */
+  settleChecks(checks: string[], stepIndex?: number): void {
+    const settled = (item: CheckItemRecord) =>
+      item.verdict === "INCONCLUSIVE" && item.step_index === stepIndex && checks.includes(item.check);
+    // In place: the session holds the same list.
+    this.checkItems.splice(0, this.checkItems.length, ...this.checkItems.filter((item) => !settled(item)));
+  }
   pushNote(kind: string, operation: string, action: string, pageChanged = true): void {
     const base = { step: this.history.length + 1, attempt: this.number, kind, operation, action };
     this.history.push({ ...base, text: null, url: this.page.url, page_changed: pageChanged });

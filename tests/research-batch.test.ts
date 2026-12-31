@@ -32,7 +32,7 @@ import {
 } from "../research/batch/acpx.ts";
 import { redactedWriter, runAcpx, stopGroup } from "../research/batch/acpx-run.ts";
 import { CLAUDE_ADAPTER, claudeSettings } from "../research/batch/agents/claude/index.ts";
-import { CODEX_ADAPTER, CODEX_MCP_ENV_VARS } from "../research/batch/agents/codex/index.ts";
+import { CODEX_ADAPTER, CODEX_MCP_ENV_VARS, codexMcpEnvVars } from "../research/batch/agents/codex/index.ts";
 import { pi, piDefaultModel } from "../research/batch/agents/pi/index.ts";
 import { cleanCommit } from "../research/batch/commit.ts";
 import { defaults } from "../research/batch/deps.ts";
@@ -1317,7 +1317,7 @@ describe("research/batch.ts", () => {
         expect(mcp_servers["wiz-browser"]).toEqual({
           command: join(call.cwd, "bin", "wiz-browser"),
           args: ["mcp"],
-          env_vars: CODEX_MCP_ENV_VARS,
+          env_vars: codexMcpEnvVars(process.env),
         });
         for (const key of ["WIZ_BROWSER_PLAN_KNOWLEDGE", "WIZ_BROWSER_MEMORY_SITE", "WIZ_BROWSER_REVIEW"]) {
           expect(CODEX_MCP_ENV_VARS).toContain(key);
@@ -1617,7 +1617,7 @@ describe("research/batch.ts", () => {
       expect(cfg.mcp_servers["wiz-browser"]).toEqual({
         command: join(call.cwd, "bin", "wiz-browser"),
         args: ["mcp"],
-        env_vars: CODEX_MCP_ENV_VARS,
+        env_vars: codexMcpEnvVars(process.env),
       });
       expect(Object.keys(call.files)).toEqual([".wiz-browser-guard/rules.json"]);
       expect(row.isolation.applied.wiz_browser_mcp).toContain("CODEX_CONFIG");

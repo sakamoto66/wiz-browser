@@ -8,7 +8,7 @@
  * Safety rule preserved: `status = "draft"` playbooks/sites never run automatically until explicitly approved.
  */
 
-export { type DistillSummary, distillFromHistory, distillFromLog } from "./playbook/distill.ts";
+export { type DistillSummary, distillFromHistory, distillFromLog, sessionHistory } from "./playbook/distill.ts";
 export {
   brokenPlaybooks,
   listPlaybooks,

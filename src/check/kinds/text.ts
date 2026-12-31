@@ -35,7 +35,7 @@ export const noTextHandler: ExpectationHandler = {
     if (text.includes(item.subject)) {
       return { verdict: "FAIL", evidence: `found: ${quote(clip(matchingLine(page, item.subject, item.region)))}` };
     }
-    return whole && textSeenWhole(page, item.region)
+    return (whole || item.region) && textSeenWhole(page, item.region)
       ? { verdict: "PASS", evidence: "not on the page" }
       : notVisible(quote(item.subject));
   },

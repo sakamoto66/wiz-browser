@@ -216,7 +216,7 @@ test("a stale observation after an action ran is not noted as refused", async ()
   const history: HistoryEntry[] = [];
   const result = await run(new SlowToSettle(), [{ action: CLICK }, "DONE"], undefined, history);
   expect(result.outcome).toBe("GOAL_REPORTED");
-  expect(history.map((h) => h.operation)).toEqual(["CLICK", "STALE"]);
+  expect(history.map((h) => h.operation)).toEqual(["CLICK"]);
 });
 
 test("an uncertain mutation stops and is never retried", async () => {

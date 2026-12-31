@@ -46,11 +46,13 @@ export function isAuxVisionEnabled(selection?: AuxSelection, env: NodeJS.Process
   return resolveAuxModel("vision", selection, env) !== null;
 }
 
+/** The body as JSON, or undefined when it is not JSON. A timeout or an abort while it is read is thrown. */
 async function readJsonSafe(res: Response): Promise<unknown> {
   try {
     return await res.json();
-  } catch {
-    return {};
+  } catch (error) {
+    if (error instanceof SyntaxError) return undefined;
+    throw error;
   }
 }
 
@@ -144,7 +146,11 @@ async function executeAuxHttp(
     });
     const latency_ms = Date.now() - t0;
     const body = await readJsonSafe(res);
-    if (!res.ok) {
+    if (res.ok && body === undefined) {
+      return { ok: false, latency_ms, error: `HTTP ${res.status} with a body that is not JSON` };
+    }
+    // Some gateways report an error with status 200.
+    if (!res.ok || (body as { error?: unknown } | null)?.error) {
       return { ok: false, latency_ms, error: redactAuxError(extractAuxError(body, res.status), secrets) };
     }
     return { ok: true, latency_ms, parsed: parseAuxHttpResponse(resolved.def.protocol, body) };

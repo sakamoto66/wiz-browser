@@ -58,7 +58,13 @@ export async function trainOneTask(
   const sites = taskSite ? [taskSite] : (deps.webarenaTaskSites?.((job.data as { id: number }).id) ?? []);
   const targetId = playbookIdFor(job, sites);
 
-  const round: RoundContext = { job, source, sites, targetId, isSerial, isExclusive, ...ctx };
+  // The home of the last run started, which the registry holds too: a run that fails to start is not in `attempts`.
+  let lastHome: string | null = null;
+  const onStart = (home: string) => {
+    lastHome = home;
+    ctx.onStart(home);
+  };
+  const round: RoundContext = { job, source, sites, targetId, isSerial, isExclusive, ...ctx, onStart };
   const attempts: AttemptResult[] = [];
   const rounds: Round[] = [await learnRound(round, attempts, 1)];
   // A Playbook that fails its validation run is learnt again from the start, once: the same one is not retried.
@@ -88,7 +94,7 @@ export async function trainOneTask(
     model: options.model,
     facts_enabled: options.factsEnabled,
     outcome,
-    home: attempts[attempts.length - 1].home,
+    home: lastHome,
     attempts: attempts.map(attemptSummary),
     ...savedInfo,
     facts_count: factsCount,

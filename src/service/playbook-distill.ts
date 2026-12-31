@@ -19,6 +19,7 @@ import {
   parseWaitMs,
   savePlaybook,
   saveSite,
+  sessionHistory,
   stepToSummary,
   validatePlaybookId,
   validateSiteId,
@@ -98,18 +99,23 @@ function saveFromSession(
     const state = requireActiveSession(sid);
     const sessionStopIf = Array.isArray(state.plan?.stop_if) ? state.plan.stop_if : [];
     const mask = masker(state.plan?.values ?? []);
+    const { history, lost } = sessionHistory(state.history ?? [], state.log);
     const spec = distillFromHistory({
       id,
       title: f.title || mask(state.plan?.goal ?? "") || id,
       startUrl: f.startUrl || state.start_url || state.page?.url || "",
-      history: state.history ?? [],
+      history,
       valueLabels: (state.plan?.values ?? []).map((v: { label: string }) => v.label),
       facts: f.facts ?? state.plan?.service?.facts ?? [],
       checkpoints: maskCheckpoints(passedCheckpoints(state.plan?.checkpoints ?? [], state.check_items ?? []), mask),
       stop_if: f.stopIf !== undefined ? parseStopIf(f.stopIf) : maskStopRules(sessionStopIf, mask),
       mode: f.mode ?? (state.read_only ? "read_only" : "normal"),
     });
-    return saveDraft(spec, f, scope);
+    const saved = saveDraft(spec, f, scope);
+    if (lost.length) {
+      saved.note += ` The run opened ${lost.join(", ")} with query values, which are not saved: add that \`goto\` step.`;
+    }
+    return saved;
   });
 }
 

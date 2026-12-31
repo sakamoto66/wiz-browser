@@ -56,7 +56,7 @@ orca automations create \
    - Stage 1 がすでに報告したフィンガープリントは重複させず、却下済み（`[wontfix]`）の指摘は再提示しない。
    - **Round 2（`verify_only`）では Round 1 の P0/P1 修正確認とリグレッション確認のみ行い、新規 P2 や無関係箇所への指摘を禁止する。P3（スタイル/好み）は常に出力禁止。**
 4. **安全な自動修正（該当する P1 がある場合のみ）**:
-   - ブランチ上の `[ai-autofix]` コミット数とステートの `autofixCommits` がともに `< 2` であり、修正対象が `.github/review/charter.md` の許可範囲（5 ファイル以下・80 行以下・禁止パスを含まない）に収まる場合のみ実施する。
+   - ブランチ上の `AI-Autofix: true` トレーラー付きコミット数とステートの `autofixCommits` がともに `< 2` であり、修正対象が `.github/review/charter.md` の許可範囲（5 ファイル以下・80 行以下・禁止パスを含まない）に収まる場合のみ実施する。
    - 隔離 worktree（`/home/sakamoto/wiz-browser-wt/pr-review-<PR#>`）を作成して対象ブランチをチェックアウトし、最小修正を適用する（`main` チェックアウトでは作業しない）。
    - `git diff -- tests/golden` が空であることを確認し、`npm run check && npm run test:unit`（`src/browser/`, `src/engines/`, `src/agent/`, `src/scans/`, `assets/` 変更時は `npm test`）を実行する。
    - 全通過した場合のみ `fix(ai-autofix): <要約>`（本文末尾に `AI-Autofix: true`）でコミットし、fast-forward push（`--force` 禁止）する。失敗した場合は push せず worktree を片付け、指摘のみ報告する。

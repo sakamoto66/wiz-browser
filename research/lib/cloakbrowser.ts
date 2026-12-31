@@ -1,13 +1,13 @@
 // biome-ignore-all lint/suspicious/noTemplateCurlyInString: ${VAR} is browsers.json syntax.
 /** CloakBrowser in Docker, for research batches: its constants and the wait for a license seat. */
 
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { SessionError } from "../../src/core/errors.ts";
 import { sleepAbortable } from "../../src/core/format.ts";
 import { registerBrowser } from "../../src/engines/config.ts";
-import { alive } from "../../src/engines/process.ts";
+import { lockAbandoned } from "./lock.ts";
 
 const SESSION_COUNT_URL = "https://cloakbrowser.dev/api/license/session/count";
 export const CLOAKBROWSER_IMAGE = "cloakhq/cloakbrowser";
@@ -86,14 +86,7 @@ export const cloakbrowserProbes = {
         break;
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-        let ownerAlive = false;
-        try {
-          const pid = Number.parseInt(readFileSync(lockPath, "utf8").trim(), 10);
-          ownerAlive = Number.isInteger(pid) && pid > 0 && alive(pid);
-        } catch {
-          ownerAlive = false;
-        }
-        if (!ownerAlive) {
+        if (lockAbandoned(lockPath)) {
           rmSync(lockPath, { force: true });
           continue;
         }

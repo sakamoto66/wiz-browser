@@ -85,3 +85,17 @@ export async function staleParts(ctx: FreshnessEvaluator, page: Page, action: Ac
   const item = page.guards?.[String(action.node)]?.[14] === "item";
   return parts.filter((part) => !IGNORED.has(part) && (item || part !== "scope_text"));
 }
+
+/**
+ * Whether an element scrolled into view stands for something else than when it was chosen: a list that reuses its rows
+ * can put another item in the same element. The check before the press only compares with the page after the scroll.
+ */
+export function becameOther(chosen: Action, before: Page, found: Action, now: Page): boolean {
+  const [was, is] = [before.guards?.[String(chosen.node)], now.guards?.[String(found.node)]];
+  const parts = Array.isArray(was) && Array.isArray(is) ? differing(is, was, GUARD_PARTS) : [];
+  return (
+    parts.some((part) => part === "target_label" || part === "target_link") ||
+    (parts.includes("scope_text") && was[14] === "item") ||
+    Boolean(chosen.context && found.context && chosen.context !== found.context)
+  );
+}

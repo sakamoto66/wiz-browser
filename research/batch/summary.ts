@@ -91,18 +91,27 @@ const outcomesOf = (batch: BatchRecord, claimedLegacyTrain: Set<string>): Outcom
 /**
  * The runs of one batch, or of the starts of one folder given latest first. Every line counts, since a start makes no
  * run that has one (a second line of a task and repeat is a run with another model or profile). A run without a line
- * counts once, as its latest start had it, and not when an earlier or later start has its line.
+ * counts once, as its latest start had it, and not when an earlier or later start has its line. A start plans a task
+ * and repeat more than once only for the arms of --arms, each a run of its own.
  */
 export function summarize(...starts: BatchRecord[]): Summary {
   const claimedLegacyTrain = new Set<string>();
-  const all = starts.flatMap((batch) => outcomesOf(batch, claimedLegacyTrain));
+  const byStart = starts.map((batch) => outcomesOf(batch, claimedLegacyTrain));
+  const all = byStart.flat();
   const keyOf = (one: Outcome) => JSON.stringify([one.host, one.run.task, one.run.n]);
-  const seen = new Set(all.filter((one) => one.row).map(keyOf));
+  /** How many runs of each key are still to count without a line: the most one start planned, less those with one. */
+  const left = new Map<string, number>();
+  for (const planned of byStart) {
+    const counts = new Map<string, number>();
+    for (const key of planned.map(keyOf)) counts.set(key, (counts.get(key) ?? 0) + 1);
+    for (const [key, count] of counts) left.set(key, Math.max(left.get(key) ?? 0, count));
+  }
+  for (const one of all) if (one.row) left.set(keyOf(one), (left.get(keyOf(one)) ?? 0) - 1);
   const outcomes = all.filter((one) => {
     if (one.row) return true;
-    if (seen.has(keyOf(one))) return false;
-    seen.add(keyOf(one));
-    return true;
+    const count = left.get(keyOf(one)) ?? 0;
+    left.set(keyOf(one), count - 1);
+    return count > 0;
   });
   const count = (result: Result) => outcomes.filter((one) => one.result === result).length;
   const cleanChecked = outcomes.filter((one) => one.clean !== null);

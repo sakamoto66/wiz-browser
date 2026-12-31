@@ -25,7 +25,7 @@ import {
   isAutoPageExtractEnabled,
   saveDoDrilldown,
 } from "./do-extract.ts";
-import { maskFor, recordHostInput, recordHostReply } from "./do-log.ts";
+import { maskFor, recordFailure, recordHostInput, recordHostReply } from "./do-log.ts";
 import { applyPlaybookReceipt, computeVerified, judgedFinalStep, passedCheckpoints } from "./do-receipt.ts";
 import { addDelta, buildDoResult, latestCheckItems, snapshotSession } from "./do-result.ts";
 import { buildLoopEvalCallbacks } from "./do-spec.ts";
@@ -52,12 +52,13 @@ interface AttemptDeps {
   signal: AbortSignal;
   memory: SiteMemory | undefined;
   captureShots: boolean;
+  resumed: boolean; // The session was already open before this call.
   aux?: AuxSelection;
 }
 
 /** Runs Jev's loop on the plan. */
 async function runJevLoop(state: session.State, attemptDeps: AttemptDeps): Promise<agent.AgentResult> {
-  const { driver, policy, recorder, signal, memory, captureShots, aux } = attemptDeps;
+  const { driver, policy, recorder, signal, memory, captureShots, aux, resumed } = attemptDeps;
   if (!Array.isArray(state.step_traces)) state.step_traces = [];
   if (!Array.isArray(state.check_items)) state.check_items = [];
   if (!Array.isArray(state.downloads)) state.downloads = [];
@@ -78,6 +79,7 @@ async function runJevLoop(state: session.State, attemptDeps: AttemptDeps): Promi
     new agent.Budget(state.max_actions, state.max_decisions),
     {
       history: state.history,
+      resumed,
       page: state.page,
       decisions: state.decisions,
       onChange: (p: Page) => {
@@ -126,10 +128,9 @@ async function runAttempt(
   input: DoInput,
   state: session.State,
   targetUrl: string | null,
-  resumed: boolean,
   attemptDeps: AttemptDeps,
 ): Promise<AttemptOutput> {
-  const { driver, recorder, signal, captureShots } = attemptDeps;
+  const { driver, recorder, signal, captureShots, resumed } = attemptDeps;
   try {
     recordHostInput(recorder, state.plan.attempt ?? 1, input, state.plan.values ?? [], targetUrl);
     // Between calls a person may have signed in, or the page may have moved on.
@@ -209,7 +210,7 @@ async function runAttempt(
   } catch (error) {
     if (!signal.aborted && !isSessionClosing(sid) && session.load(sid)) {
       const err = error instanceof Error ? error : new Error(String(error));
-      recorder.event("error", { message: err.message, ...jevDiagnostic(err) });
+      recordFailure(recorder, input, state.plan.values ?? [], err.message, jevDiagnostic(err));
     }
     // Persist progress made before the error (e.g. StalePage("Every tab is closed")),
     // unless a concurrent shutdown already cleared or is closing the session.
@@ -236,13 +237,14 @@ async function driveSession(
     return await withPolicyRecorder(
       state.log,
       async (policy, recorder) => {
-        return await runAttempt(sid, input, state, targetUrl, resumed, {
+        return await runAttempt(sid, input, state, targetUrl, {
           driver,
           policy,
           recorder,
           signal,
           memory,
           captureShots,
+          resumed,
           aux: { aux: input.aux, auxVision: input.aux_vision },
         });
       },

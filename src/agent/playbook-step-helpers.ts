@@ -237,6 +237,16 @@ export function advanceCompletedSteps(
   }
 
   const actions = (page.actions ?? []) as Action[];
+  let ended: AdvanceStepsResult | null = null;
+  /** Leaves a step that is already satisfied, by its `next` as if it had run. False when that ends the playbook. */
+  const leave = (step: PlanStep): boolean => {
+    const dest = resolveStepJump(steps, step.next, cursor);
+    if (dest === "$stop") ended = { cursor, stoppedStep: { index: cursor, step } };
+    else if (dest === "$done") ended = { cursor: steps.length, explicitDone: true };
+    cursor = typeof dest === "number" ? dest : (ended?.cursor ?? cursor);
+    plan.step_cursor = cursor;
+    return !ended;
+  };
   while (cursor < steps.length) {
     const candidate = steps[cursor];
     // Never auto-skip a step with explicit `when` or control actions.
@@ -261,20 +271,15 @@ export function advanceCompletedSteps(
         what: candidate.what,
         mode: "fast_path",
       });
-      cursor += 1;
-      plan.step_cursor = cursor;
-      continue;
+      if (leave(candidate)) continue;
+      break;
     }
     if (candidate.action !== "fill" || !candidate.target || candidate.value === undefined) break;
     const matches = findStepTargets(actions, candidate);
     if (matches.length !== 1) break;
     if (!revertedFillLabels?.has(String(matches[0].label ?? "").trim())) break;
-    if (String(matches[0].value ?? "").trim() === candidate.value.trim()) {
-      cursor += 1;
-      plan.step_cursor = cursor;
-      continue;
-    }
+    if (String(matches[0].value ?? "").trim() === candidate.value.trim() && leave(candidate)) continue;
     break;
   }
-  return { cursor };
+  return ended ?? { cursor };
 }

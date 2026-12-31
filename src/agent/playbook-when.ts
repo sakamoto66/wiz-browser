@@ -26,6 +26,7 @@ export async function runWhenGuard(
   run.throwIfAborted();
   run.page = whenRes.page;
   const items = whenRes.items;
+  if (whenRes.verdict !== "INCONCLUSIVE" || step.on_inconclusive === "skip") run.settleChecks(step.when, cursor);
   const skip = (reason: string) => {
     run.stepTraces.push({ ...traceBase(cursor, step), mode: "skipped", reason, checks: items });
     run.plan.step_cursor = cursor + 1;

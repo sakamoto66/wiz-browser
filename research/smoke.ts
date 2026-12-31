@@ -1,6 +1,7 @@
 /** Harness smoke test: the fixed script, no model. Agent runs go through research/wiz-browser.ts. */
 
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { Budget, GOAL_REPORTED, runAgent } from "../src/agent/index.ts";
 import { Browser } from "../src/browser/index.ts";
@@ -137,7 +138,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   return passed.length > 0 && passed.every(Boolean) ? 0 : 1;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   main().then(
     (code) => process.exit(code),
     (error) => {

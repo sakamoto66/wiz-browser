@@ -11,6 +11,7 @@ import { type AuxOptions, callAuxVisionLlm, isAuxVisionEnabled, parseJsonObject 
 import { type AuxReplanState, maybeAuxReplan } from "./aux-luna.ts";
 import { noteVisionActed } from "./execute.ts";
 import { asksChange } from "./goal-intent.ts";
+import { actionsIn } from "./guards.ts";
 import { type AgentOptions, type AgentResult, ESCALATE, NEEDS_HUMAN, STUCK } from "./outcomes.ts";
 import type { ReadOnly } from "./readonly.ts";
 import type { AgentState } from "./state.ts";
@@ -46,6 +47,13 @@ export interface AuxVisualOutcome {
   retry?: boolean;
 }
 
+/** A change this attempt made in an earlier call: `state` starts anew with each call. */
+function changedEarlier(run: Attempt): boolean {
+  return actionsIn(run.history, run.number).some(
+    (h) => h.sent_request === true || ["fill", "fill_box", "select", "upload"].includes(h.kind),
+  );
+}
+
 function guardMutationDoneClaim(
   run: Attempt,
   state: AgentState,
@@ -53,7 +61,7 @@ function guardMutationDoneClaim(
   evidence: string,
   escalateImmediately: boolean,
 ): AuxVisualOutcome | null {
-  if (!asksChange(run.plan.goal) || state.mutationsExecuted > 0) return null;
+  if (!asksChange(run.plan.goal) || state.mutationsExecuted > 0 || changedEarlier(run)) return null;
   run.recorder.event("aux_done_rejected_no_mutation", {
     attempt: run.number,
     source,

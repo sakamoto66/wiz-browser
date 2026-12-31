@@ -147,7 +147,7 @@ export interface Plan {
   awaiting_human_cursor?: number;
   /** Playbook step index just completed by `human_done: true`. */
   human_step_done_cursor?: number;
-  /** Playbook step index paused at `action = "stop"` awaiting `resume_stop: true`. */
+  /** Playbook step index paused at `action = "stop"`, or run and stopped by `next = "$stop"`, awaiting `resume_stop: true`. */
   awaiting_stop_cursor?: number;
   /** Timestamp (ms) when the current attempt started (scopes attempt-level telemetry checks). */
   attempt_started_ts?: number;

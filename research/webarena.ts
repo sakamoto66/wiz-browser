@@ -3,6 +3,7 @@
  * Not shipped in npm: run from the repository root as `node research/webarena.ts COMMAND ...`.
  */
 
+import { pathToFileURL } from "node:url";
 import { UsageError } from "../src/args.ts";
 import type { IO } from "../src/cli.ts";
 import { CliExit } from "../src/commands/context.ts";
@@ -32,7 +33,7 @@ export async function run(argv: string[], io: IO = processIO): Promise<number> {
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   let code: number;
   try {
     code = await run(process.argv.slice(2));

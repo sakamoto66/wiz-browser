@@ -11,6 +11,7 @@ import type { Driver } from "../browser/driver.ts";
 import { type BrowserDef, browserEnv, expand, expandAll, type LocalDef, loadBrowsers } from "../engines/config.ts";
 import { shellProbe } from "../engines/headless-shell.ts";
 import { engineFor } from "../engines/index.ts";
+import { localCommand } from "../engines/local.ts";
 import { isFile, which } from "../engines/process.ts";
 import { checkWindowsSide, probes as chromeProbes } from "../engines/windows-host.ts";
 import { resolveEngine } from "../service/runtime.ts";
@@ -56,7 +57,7 @@ function problem(def: BrowserDef): string | null {
     if (!def.command) return null;
     if (def.command === "{headless-shell}") return shellProbe.binary() ? null : "chrome-headless-shell was not found";
     if (def.command === "{windows-chrome}") return chromeProbes.windowsChrome() ? null : "chrome.exe was not found";
-    const command = expand(def.command, env);
+    const { command } = localCommand(def, { port: 0, id: "" });
     return isFile(command) || which(command) ? null : `${def.command} was not found`;
   } catch (error) {
     return message(error);
@@ -207,9 +208,17 @@ export async function checkLiveBrowser(asked: string): Promise<DoctorCheck[]> {
       // Uploads, downloads and HAR are tried in that folder.
       const recorded = folder && declared(state.browser) ? { har: { path: join(folder, "check.har") } } : {};
       const extra = folder ? { download_dir: folder, ...recorded } : {};
-      const connected = await engineFor(state.engine, state.browser ?? null).attach(
+      const engine = engineFor(state.engine, state.browser ?? null);
+      // A browser that others use too is tried as a session uses it, in a context of its own: not in someone's tab.
+      const connected = await engine.attach(
         { ...state, ...extra },
         "about:blank",
+        null,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        engine.capabilities.sharedContext,
       );
       await connected.evaluate(MAKE_PAGE);
       return ["connected", connected];

@@ -8,7 +8,7 @@ import { validateUploadPath } from "../service/upload-path.ts";
 import type { ExecuteChoice } from "./execute.ts";
 import { actionSig } from "./facts/diff.ts";
 import { CHECK_FAILED, READ_ONLY } from "./outcomes.ts";
-import { runPostActionChecks, traceBase } from "./playbook-control.ts";
+import { applyJump, runPostActionChecks, traceBase } from "./playbook-control.ts";
 import { addHint, type PlaybookRunParams, type PlaybookStepResult, stepHint } from "./playbook-runner-types.ts";
 import { effectiveFallback, findStepTargets, resolveGotoUrl } from "./playbook-step-helpers.ts";
 
@@ -71,7 +71,16 @@ async function runMatched(at: StepAt, matched: Action, text: string | null): Pro
     confidence: 1,
   };
   onAttemptedChoice(choice);
-  const res = await execStep(choice, actionSig(choice.action), "playbook_fast_path");
+  const made = run.history.length;
+  const res = await execStep(choice, actionSig(choice.action), "playbook_fast_path").catch((error: unknown) => {
+    // It ran, but the page could not be read: leave the step, or the next call would press it again. A value is typed
+    // again instead, since whether the field kept it was not seen.
+    if (run.history.length > made && matched.kind !== "fill") {
+      run.stepTraces.push({ ...traceBase(cursor, step), mode: "fast_path" });
+      applyJump(run.plan, at.steps, cursor, step.next);
+    }
+    throw error;
+  });
   if (res.refusedResult) return { done: res.refusedResult };
   const fillLabel = String(choice.action.label ?? "").trim();
   const blurReverted =

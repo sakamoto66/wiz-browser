@@ -69,7 +69,7 @@ export function reviewRun(state: session.State, status: string): RunReview | nul
     return {
       outcome: "success",
       tried,
-      next: 'End your final answer with one sentence asking the user whether to keep this procedure for the team (name any caution worth keeping); skip the question only if the run did not reach the goal. If they agree: browser_playbook(action="save", id="<site>/<task>", from_log=<log>, facts=[...]) writes a draft; show it, then action="approve" after they agree. The user commits the file.',
+      next: 'End your final answer with one sentence asking the user whether to keep this procedure for the team (name any caution worth keeping); skip the question only if the run did not reach the goal. If they agree: browser_playbook(action="save", id="<site>/<task>", from_log=<log>, spec={facts: [...]}) writes a draft; show it, then action="approve" after they agree. The user commits the file.',
     };
   }
   const approved = playbooksFor(url).find((pb) => pb.steps.length);

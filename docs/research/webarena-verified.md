@@ -106,7 +106,7 @@ npm run webarena -- info --task-id 108
 # セッション開始・Jev 実行（network.har を自動記録; start / finish もエイリアスとして対応）
 npm run webarena -- do --task-id 108 --out-dir runs/webarena/round1
 
-# 必要なら read / act / do --note で続行
+# 必要なら do --note で続行
 
 # 終了（network.har フラッシュ + agent_response.json 出力、--eval で即時採点も可）
 # --eval は既定で 1 行サマリーのみ出力。全文ログを見たい場合は --verbose を併用

@@ -53,7 +53,7 @@ flowchart TD
     LDE --> S0
     DE -- いいえ --> L3A["3. Layer 3a: evaluateFastPath（0-Jev 決定論規則）"]
     L3A -->|"確定停止 / 再観測 / 単発操作"| S0
-    L3A -->|"未処理"| L3S["4. Layer 3a: runDeterministicScans<br/>（auto-scan / paginated-section）"]
+    L3A -->|"未処理"| L3S["4. Layer 3a: runPrePerceptionScans<br/>（auto-scan / paginated-section）"]
     L3S -->|"完了 / 再観測"| S0
     L3S -->|"未適用"| L2Z{"5. usable > 34 かつ<br/>scoreZones あり？"}
     L2Z -- はい --> SZ["Layer 2 Stage-1: scoreZones → 候補再選定"]
@@ -121,7 +121,7 @@ flowchart TD
   - `auto-scan.ts`: 走査できる一覧のあるページで、`goal` だけを state にした Jev の `noul` に一度だけ聞く（`src/agent/goal-intent.ts` の `askedScan`、0.7 以上）。「いちばん安い項目を押して選ぶ」なら最安走査（価格以外の条件がある goal は 0.5 以上で除く）、「条件に合う項目をすべて挙げる」と「回答を送る」の両方なら収集走査、「すべて読む」なら `read_list`。変更を求めるゴール（`asksChange`）や 1 件のみの一覧では `read_list` で完了しない。`read_list` は開始前に 1 ページ表示件数セレクト（最大 100 件）があれば拡大し、45 秒の wall-clock 上限で打ち切る。走査そのものは Jev を呼ばずに `observe → refuse → fresh → act` 経路でスクロール・`Show more`・ページ送りを走査し、完了時は `verifyBeforeFinalize`（`done-gate.ts`）を通す。押すか送る走査は実行の前に `plan.scanned` へ記録し、同じ goal の続きの呼び出しでは走らせない（何も押さなかったと分かれば記録を消す。`restart` か別の URL の指定でも消す）。`read_only` 拒否があれば即 `READ_ONLY` で停止する。
   - `paginated-section.ts` / `aux-luna.ts`: レビュー一覧（`.review-item` と星評価 CSS `%` の数値化。閉じたレビュータブ内では `complete=true` にしない）または注文履歴（`.table-wrapper.orders-history`）をページ送りしながら全件収集し、注文履歴では複数ページ走査後に必ず 1 ページ目へ戻す。注文履歴の抽出テキストは破棄せず `state.scannedSectionData`・`tacticalHints`・最終結果の `extracted` に保持する。すべてのページ送り操作は `page.actions` から見つけたアクションを `observe → refuse → fresh → act` で実行する。レビューを読むだけのゴールでは走査完了時に `verifyBeforeFinalize` を通して完了する。
 - **操作リスク階層と Policy Arbiter（`src/agent/action-risk.ts`、`arbiter.ts`）**: `decideWithArbiter` が Layer 2 の知覚と Layer 1 の `StepFacts` / `AgentState` を統合して最終判断（`done` / `act` / `vision_fallback` / `decline` / `needs_value` / `stuck`）を下す。
-  - **完了ゲート**: `numericTarget.targetReached`、未送信検索なし、`needsReviewsTab` / `needsAscendingToggle` 偽の前提が揃い、`goalDone >= 0.85`（`numericTarget` ありは `0.88`）なら `done`。
+  - **完了ゲート**: `numericTarget.targetReached`、未送信検索なし、`needsReviewsTab`（レビューを読むゴールのときだけ）/ `needsAscendingToggle` 偽の前提が揃い、`goalDone >= 0.85`（`numericTarget` ありは `0.88`）なら `done`。
   - **3 段階のリスク階層と下限スコア**: 全候補を **Tier 0（閲覧・移動：下限 `1.0`）**・**Tier 1（ローカル入力：下限 `0.8`）**・**Tier 2（変更・確定操作：下限 `1.5`）** に分類し、各階層の下限を満たす候補の中から最上位を選ぶ（低確信の変更操作より安全な移動操作を優先する）。下限未満の候補しか残らない場合は、`activeDialog` または `hasBlocker >= 0.6` なら `decline`、それ以外は `stuck`。
   - **やわらかい外部リンク境界**: `allow_domains` やゴールで明示されていない外部ホストリンク（`ext`）と画像/PDF リンク（`media`）に `-2.0` を課し、同一サイト内のリンクを優先する。それでも未許可の外部リンクが選ばれた場合は、`needsExternalCheck` を立て、実行前に Jev の単発 `external_nav_check`（`>= 0.75`）を確認し、低ければ `ESCALATE` でホストへ返す（OAuth 等のリダイレクトは遮断しない）。
   - **Commit Gate（Tier 2）**: Tier 2 の変更操作が `1.5 <= score < 2.5`、または別の Tier 2 候補と僅差（差 `< 0.5`）のときは `needsCommitCheck` を立て、実行前に Jev の単発 `commit_check`（対象・極性・入力の整合、`>= 0.75`）を確認する。基準未満なら実行せず `ESCALATE` でホストへ返す。
@@ -134,7 +134,7 @@ flowchart TD
 - **鮮度確認と非リトライ**: `Browser.act` 実行直前に `fresh()` を確認する。変更操作の結果が曖昧な `MutationUncertain` ではリトライも再計画も行わず即 `UNCERTAIN` で停止する。
 - **`read_only` モード（最優先）**: `src/agent/readonly.ts` がフォーム送信（非 GET）、アップロード、フォーム外の未知ボタン、未承認の視覚クリック（`click_box`）を Form-Readiness ピボットや実行より先に拒否する。`Next Page` / `Previous Page` や `aria-expanded` 付きフィルタ・列表示切替、`Reset Filter` 等の明示的な閲覧 UI コントロールは `actions.js` で安全な閲覧操作として区別する。Fast-Path や 0-Jev スキャナ内でも同じ検査を通す。
 - **Form-Readiness Contract（`src/agent/value-guard.ts`）**: フォーム送信ボタン実行前に、同一領域内の「未消費の `plan.values` に対応する空欄」「ゴールが本文を引用している空の本文欄」「`required: true` の空欄」を検査する。未入力があれば送信を拒否し、ソフト警告で諦めるのではなく Layer 3 が直接その空欄への `FILL`（値解決→`aux_value`→不可なら `NEEDS_VALUE`）へピボットする。数値不一致時は確定クリックをハードブロックし、2 回拒否後に `ESCALATE` でホストへ返す。
-- **統一完了ゲートと変更不変条件（`src/agent/done-gate.ts`）**: Arbiter の `done` に加え、`aux_replan("done")`・`aux_visual_read("answer")`・`auto_scan` の完了申告もすべて `verifyBeforeFinalize` を通し、`[person]` ゲート・残ステップ・最後のチェックポイントを検証する。goal の停止文言（`Stop when … is shown`、`fast-path.ts`）と一覧→詳細巡回の完了は `finishIfMet`（`checkpoint.ts`）を通し、最後のチェックポイントを判定してから終える。変更を求めるゴール（`asksChange(goal)`）で変更操作が 1 回も実行されていない状態（`state.mutationsExecuted === 0`）では、`aux_replan` / `aux_visual_read` による完了を拒否（再試行または `ESCALATE`）する。
+- **統一完了ゲートと変更不変条件（`src/agent/done-gate.ts`）**: Arbiter の `done` に加え、`aux_replan("done")`・`aux_visual_read("answer")`・`auto_scan` の完了申告もすべて `verifyBeforeFinalize` を通し、`[person]` ゲート・残ステップ・最後のチェックポイントを検証する。goal の停止文言（`Stop when … is shown`、`fast-path.ts`）と一覧→詳細巡回の完了は `finishIfMet`（`checkpoint.ts`）を通し、最後のチェックポイントを判定してから終える。変更を求めるゴール（`asksChange(goal)`）で変更操作が 1 回も実行されていない状態（`state.mutationsExecuted === 0` で、同じ試行の前の呼び出しにも変更がない）では、`aux_replan` / `aux_visual_read` による完了を拒否（再試行または `ESCALATE`）する。
 
 ### 停止条件
 
@@ -143,7 +143,7 @@ flowchart TD
 | 条件 | 閾値 | 結果 |
 | --- | --- | --- |
 | 実行操作数 / Jev 判断回数 / 経過時間 | 1 試行 30 操作 / 60 判断 / 180 秒 | `budget` |
-| 連続して画面が変わらない操作（`sinceAnswer(history, attempt).slice(-3)`） | 3 回（`recovery` / `answer` 後または画面変化でリセット） | `stuck`（回復試み後） |
+| 連続して画面が変わらない操作（`sinceAnswer(history, attempt).slice(-3)`） | 3 回（`recovery` 後、`answer` 後、続きの呼び出し、画面変化でリセット） | `stuck`（回復試み後）。続きの呼び出しでは、この試行で通信を送ったクリックを同じ URL で繰り返さない（`restart: true` で解除） |
 | 上下スクロール往復 / 同一クリック・ホバー反復 | 6 手（3 往復 / 6 連続） | `stuck`（回復試み後） |
 | 2 操作の交互往復（トグル開閉など） | 4 手（2 往復） | `stuck`（回復試み後） |
 | 同一 `<select>` への低確信（`< 0.4`）の選び直し | 3 連続 | `stuck`（回復試み後） |

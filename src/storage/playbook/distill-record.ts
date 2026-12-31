@@ -3,6 +3,9 @@
 import { type Distilled, type DistillOptions, type LogEvent, pushUnique } from "./distill-common.ts";
 import { buildDraftSpec, cleanLabel, paramKeys, stripUrlSecrets } from "./distill-history.ts";
 
+/** What the browser does by itself on Enter follows the key within this time; a person's next action does not. */
+const SAME_KEY_MS = 500;
+
 interface Recording {
   params: Record<string, string>;
   steps: string[];
@@ -14,6 +17,8 @@ interface Recording {
   keyOf: ReturnType<typeof paramKeys>;
   lastOp: string | null;
   lastFillStep: { label: string; index: number } | null;
+  /** The Enter key whose step is the last one so far. */
+  enter: { at: number; label: string } | null;
 }
 
 /** A field typed again keeps its one step; a redacted value becomes a `[person]` step. */
@@ -47,23 +52,48 @@ function stepLine(op: string, ev: LogEvent, label: string, lastOp: string | null
   return null;
 }
 
+/**
+ * The key is recorded before what it causes: the field's own change, and the press of the form's button (or of the
+ * button in focus). The value was typed before the key, and the button's step does what the key did.
+ */
+function addAfterEnter(rec: Recording, ev: LogEvent, op: string, label: string): boolean {
+  const { enter } = rec;
+  if (!enter || !(Number(ev.at_ms) - enter.at <= SAME_KEY_MS)) return false;
+  if (op === "click" && label && ev.role !== "none") {
+    rec.steps.pop();
+    return false;
+  }
+  if (op !== "fill" || label !== enter.label) return false;
+  const key = rec.steps.pop() as string;
+  const before = rec.steps.length;
+  addFill(rec, ev, label);
+  if (rec.steps.length > before && rec.steps.at(-1) === rec.steps.at(-2)) rec.steps.pop();
+  rec.steps.push(key);
+  rec.lastFillStep = null;
+  return true;
+}
+
 function addAction(rec: Recording, ev: LogEvent): void {
   rec.actionsCount += 1;
   pushUnique(rec.regionsUsed, ev.region, (r) => r.includes("<redacted>"));
   const op = String(ev.operation ?? "");
   const label = cleanLabel(ev.label);
+  if (addAfterEnter(rec, ev, op, label)) return;
+  rec.enter = null;
   if (op === "fill") {
     addFill(rec, ev, label);
   } else {
     rec.lastFillStep = null;
     const line = stepLine(op, ev, label, rec.lastOp);
     if (line) rec.steps.push(line);
+    if (line && op === "press_enter") rec.enter = { at: Number(ev.at_ms), label };
   }
   rec.lastOp = op;
 }
 
 function addTab(rec: Recording, ev: LogEvent): void {
   rec.lastFillStep = null;
+  rec.enter = null;
   if (ev.change === "opened") {
     rec.steps.push("Switch to the newly opened tab");
     rec.lastOp = "tab";
@@ -75,6 +105,7 @@ function addTab(rec: Recording, ev: LogEvent): void {
 
 function addUnsupported(rec: Recording, ev: LogEvent): void {
   rec.lastFillStep = null;
+  rec.enter = null;
   rec.unsupportedCount += 1;
   const label = cleanLabel(ev.label);
   const reason = cleanLabel(ev.reason) || "operation";
@@ -106,6 +137,7 @@ export function distillRecordEvents(id: string, events: LogEvent[], options: Dis
     keyOf: paramKeys(),
     lastOp: null,
     lastFillStep: null,
+    enter: null,
   };
 
   for (const ev of events) {

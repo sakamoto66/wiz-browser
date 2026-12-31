@@ -219,15 +219,19 @@ export class TabManager {
 
   /**
    * Reads the run's tab. A popup done with its work can close while it is read: that is a StalePage while another tab
-   * is open, and the next try moves there first. Only the reading starts over, never what was pressed.
+   * is open, and the next try moves there first. Only the reading starts over, never what was pressed. Without `leave`
+   * (before a press) a tab already gone is a StalePage too: the next observation moves.
    */
   async readOpenTab<T>(
     run: { context: BrowserContext; page: PlaywrightPage },
-    leave: () => Promise<void>,
+    leave: (() => Promise<void>) | null,
     read: () => Promise<T>,
   ): Promise<T> {
     const gone = () => run.page.isClosed() && this.openTabs(run.context).length > 0;
-    if (gone()) await leave();
+    if (gone()) {
+      if (!leave) throw new StalePage("Tab closed since this decision", ["tab_gone"]);
+      await leave();
+    }
     try {
       return await read();
     } catch (error) {

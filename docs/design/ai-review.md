@@ -33,12 +33,12 @@ Stage 1 と Stage 2 は共通の憲章（`.github/review/charter.md`）、リス
 
 - `MAX_REVIEW_ROUNDS = 2`（Round 1 はフルレビュー、Round 2 は P0/P1 修正とリグレッションのみを見る `verify_only` で新規 P2 禁止、P3 は常時禁止）。
 - `MAX_AUTOFIX_COMMITS = 2`（1 回あたり 5 ファイル・80 行以内、`tests/golden/`・`.github/workflows/`・`src/mcp/schemas.ts`・`src/storage/auth.ts` 等はハード禁止）。
-- 自動修正は `[ai-autofix]` と `AI-Autofix: true` トレーラーを付け、ローカルで `npm run check` と該当テスト全通過後に fast-forward push する。Stage 1 は `AI-Autofix: true` コミットを検知すると AI 再レビューをスキップし、決定論 CI ゲートの通過確認のみを行う。
+- 自動修正は件名を `fix(ai-autofix): ` で始めて `AI-Autofix: true` トレーラーを付け、ローカルで `npm run check` と該当テスト全通過後に fast-forward push する。Stage 1 は `AI-Autofix: true` コミットを検知すると AI 再レビューをスキップし、決定論 CI ゲートの通過確認のみを行う。
 - フィンガープリント重複排除、`[wontfix] <fingerprint>` による却下記憶（Stage 1 はリポジトリの所有者・メンバー・共同作業者のコメントだけを数える）、`ai-review:paused` サーキットブレーカーラベルを備える。
 
 ### 4. リスク合成と自動マージ
 
-- `AGENTS.md`、`.github/review/`、`scripts/review/` の変更は決定論で `high` にする（レビューの規則とレビュー自体の変更を人に回す）。ただし判定は PR 側のスクリプトとワークフローで動くため、判定そのものを書き換える PR は防げない。
+- `AGENTS.md`、`.github/review/`、`scripts/review/` の変更は決定論で `high` にする（レビューの規則とレビュー自体の変更を人に回す）。`package.json` の `version` の変更も `high` にする（リリースの PR は `scripts/release.ts` が人に確かめてからマージする）。ただし判定は PR 側のスクリプトとワークフローで動くため、判定そのものを書き換える PR は防げない。
 - Stage 1 は、差分が 55,000 文字を超える場合は `low` でも自動マージしない（モデルが全部読んだかをスクリプトで確かめられないため）。通常は Stage 2 へ引き継ぎ、`ai-review:gha` では人に回す。
 - `finalRisk = max(deterministicRisk, stage1AiRisk, stage2AiRisk)` とし、AI が決定論リスクを引き下げることは禁止する。
 - `finalRisk === "low"` かつ未解決 P0/P1 = 0 かつ Draft / 停止ラベルなしの場合に限り、`gh pr merge --auto --merge` で自動マージを有効化する（リポジトリの merge commit 慣習と `.github/workflows/check.yml` の post-merge スキップ最適化を維持するため `--merge` を用いる）。
@@ -49,7 +49,7 @@ Stage 1 と Stage 2 は共通の憲章（`.github/review/charter.md`）、リス
 
 | ジョブ | 担当 | 内容 |
 | --- | --- | --- |
-| `gate` | `scripts/review/stage1.ts gate` | 実行するか（`paused`、レビュー済み SHA、`[ai-autofix]`、回数上限）を決める。リスク、観点、既出の指摘を Pi に渡す |
+| `gate` | `scripts/review/stage1.ts gate` | 実行するか（`paused`、レビュー済み SHA、`AI-Autofix: true`、回数上限）を決める。リスク、観点、既出の指摘を Pi に渡す |
 | `agent` | Pi | 指摘（JSON）、要約、AI 側のリスク |
 | `submit_review` | `scripts/review/stage1.ts publish`、`outcome.ts` | 指摘の整形と重複除去、管理コメント、ラベル、自動マージ |
 
