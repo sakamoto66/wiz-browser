@@ -67,6 +67,12 @@ export interface ReviewState {
    * cannot forget it; only a patch change to that file clears the record.
    */
   droppedBlockersByFile: Record<string, { patchHash: string; count: number }>;
+  /**
+   * Findings beyond the persisted cap, kept as a count only. While this is
+   * positive the PR is fixed to human review: the unlisted findings cannot
+   * be wontfixed individually, so auto-merge never re-enables by itself.
+   */
+  overflowFindingCount?: number;
   dismissedFingerprints: string[];
   verdict: "pending" | "approved" | "needs_human" | "cap_reached";
   updatedAt: string;
@@ -122,6 +128,7 @@ export function createInitialState(deterministicRisk: RiskLevel = "low"): Review
     deterministicRisk,
     aiRiskByFile: {},
     droppedBlockersByFile: {},
+    overflowFindingCount: 0,
     reviewRound: 0,
     consecutiveAllFailed: 0,
     coverage: {},
@@ -134,8 +141,13 @@ export function createInitialState(deterministicRisk: RiskLevel = "low"): Review
   };
 }
 
-/** GitHub's `author_association` of those who may dismiss a finding: anyone can comment on a public repository. */
-const MAY_DISMISS = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
+/**
+ * GitHub's `author_association` of those who may dismiss a finding: anyone can
+ * comment on a public repository. COLLABORATOR is excluded on purpose: a
+ * read-only collaborator can carry that association and must not be able to
+ * dismiss a P0/P1 into an auto-merge.
+ */
+const MAY_DISMISS = new Set(["OWNER", "MEMBER"]);
 
 export function collectDismissedFingerprints(comments: { body: string; author_association?: string }[]): string[] {
   const dismissed = new Set<string>();
@@ -244,6 +256,10 @@ export function parseStateFromComment(body: string): ReviewState | null {
       aiRisk,
       aiRiskByFile,
       droppedBlockersByFile,
+      overflowFindingCount:
+        typeof parsed.overflowFindingCount === "number" && parsed.overflowFindingCount > 0
+          ? Math.floor(parsed.overflowFindingCount)
+          : 0,
       autofixCommits:
         typeof parsed.autofixCommits === "number" && parsed.autofixCommits >= 0 ? Math.floor(parsed.autofixCommits) : 0,
       reviewRound:
@@ -405,6 +421,9 @@ export function deduplicateFindings(
 /** GitHub rejects issue comments longer than 65,536 characters. */
 export const MAX_COMMENT_CHARS = 65_536;
 
+/** Findings persisted in the state marker; the rest is kept as an overflow count only. */
+export const MAX_PERSISTED_FINDINGS = 120;
+
 function truncateText(text: string, maxChars: number): string {
   return text.length > maxChars ? `${text.slice(0, Math.max(0, maxChars - 1))}…` : text;
 }
@@ -433,6 +452,23 @@ function fitStateForComment(state: ReviewState): ReviewState {
   if (fits(fitted)) return fitted;
   fitted = { ...fitted, findings: fitted.findings.filter((f) => f.severity !== "P2") };
   if (fits(fitted)) return fitted;
+  // Beyond the persisted cap, keep only the count: the marker must fit, and
+  // the overflow finding count fixes the PR to human review.
+  {
+    const ordered = [
+      ...fitted.findings.filter((f) => f.severity !== "P2"),
+      ...fitted.findings.filter((f) => f.severity === "P2"),
+    ];
+    const overflow = Math.max(0, ordered.length - MAX_PERSISTED_FINDINGS);
+    if (overflow > 0) {
+      fitted = {
+        ...fitted,
+        findings: ordered.slice(0, MAX_PERSISTED_FINDINGS),
+        overflowFindingCount: (fitted.overflowFindingCount ?? 0) + overflow,
+      };
+      if (fits(fitted)) return fitted;
+    }
+  }
   fitted = {
     ...fitted,
     findings: fitted.findings.map((f) => ({ ...f, summary: "…", failureScenario: "…" })),
@@ -489,6 +525,11 @@ export function renderReviewComment(params: {
             ),
             ...(state.findings.length > shownFindings.length
               ? [`- …他 ${state.findings.length - shownFindings.length} 件（状態JSONに保持）`]
+              : []),
+            ...((state.overflowFindingCount ?? 0) > 0
+              ? [
+                  `- …上限を超えた指摘が他 ${state.overflowFindingCount} 件あります（件数のみ保持。自動マージは行わず人レビューに固定します）`,
+                ]
               : []),
           ];
     return [

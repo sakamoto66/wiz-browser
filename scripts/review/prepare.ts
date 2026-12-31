@@ -78,6 +78,8 @@ export interface PreparePacket {
   deterministicReasons: string[];
   /** package.json was among the changed files, so semver risk was actually inspected. */
   packageJsonInspected?: boolean;
+  /** package-lock.json changed (it is otherwise excluded from reviewable files). */
+  lockfileChanged?: boolean;
   perspectives: ReviewPerspective[];
   diffChars: number;
   files: ChangedFileMaterial[];
@@ -338,6 +340,7 @@ function emptyPacket(partial: Partial<PreparePacket>, error: string): PreparePac
     deterministicRisk: partial.deterministicRisk ?? "high",
     deterministicReasons: partial.deterministicReasons ?? [error],
     packageJsonInspected: partial.packageJsonInspected ?? false,
+    lockfileChanged: partial.lockfileChanged ?? false,
     perspectives: partial.perspectives ?? [],
     diffChars: partial.diffChars ?? Number.MAX_SAFE_INTEGER,
     files: partial.files ?? [],
@@ -444,6 +447,7 @@ export function buildPacket(): PreparePacket {
     deterministicRisk: risk.risk,
     deterministicReasons: risk.reasons,
     packageJsonInspected: touchesPackageJson,
+    lockfileChanged: ghFiles.some((f) => f.filename === "package-lock.json"),
     perspectives: risk.perspectives,
     diffChars,
     files,

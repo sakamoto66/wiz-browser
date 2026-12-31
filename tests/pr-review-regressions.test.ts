@@ -481,6 +481,7 @@ describe("round 3", () => {
       failDisable: true,
     });
     expect(run.failed).toBe(true);
+    expect(run.calls).toContain("pr ready 1 --undo");
     expect(run.body).toContain('"autoMergeArmed":true');
   });
 
@@ -547,5 +548,47 @@ else if(a[0]==="api") process.stdout.write(fs.readFileSync(d+"/comments.json","u
     expect(readFileSync(join(dir, "calls.log"), "utf8")).toContain(
       "POST repos/sakamoto66/wiz-browser/issues/1/comments",
     );
+  });
+});
+
+describe("owner decisions on R6, R9, R12", () => {
+  test("R12: only OWNER/MEMBER comments can dismiss a finding", () => {
+    const body = `[wontfix] ${finding.fingerprint}`;
+    expect(collectDismissedFingerprints([{ body, author_association: "OWNER" }])).toEqual([finding.fingerprint]);
+    expect(collectDismissedFingerprints([{ body, author_association: "MEMBER" }])).toEqual([finding.fingerprint]);
+    expect(collectDismissedFingerprints([{ body, author_association: "COLLABORATOR" }])).toEqual([]);
+  });
+
+  test("R6: a non-Dependabot lockfile change goes to a human even when the rest is covered", () => {
+    const evaluation = evaluateReview(
+      packet({ lockfileChanged: true }),
+      [result()],
+      createInitialState("low"),
+      fresh,
+      [],
+    );
+    expect(evaluation.coverageComplete).toBe(false);
+    expect(evaluation.outcome.autoMerge).toBe(false);
+  });
+
+  test("R9: findings beyond the persisted cap are kept as a count only and block auto-merge", () => {
+    const many: ReviewFinding[] = Array.from({ length: 300 }, (_, i) => ({
+      ...finding,
+      fingerprint: `correctness:docs/a.md:h${i}`,
+      summary: "あ".repeat(500),
+      failureScenario: "い".repeat(800),
+    }));
+    const evaluation = evaluateReview(packet(), [result({ findings: many })], createInitialState("low"), fresh, []);
+    expect(evaluation.nextState.findings).toHaveLength(120);
+    expect(evaluation.nextState.overflowFindingCount).toBe(180);
+    expect(evaluation.outcome.autoMerge).toBe(false);
+
+    const body = renderReviewComment({
+      state: evaluation.nextState,
+      deterministicReasons: ["docs"],
+      perspectives: ["docs"],
+    });
+    expect(body.length).toBeLessThanOrEqual(65_536);
+    expect(parseStateFromComment(body)?.overflowFindingCount).toBe(180);
   });
 });

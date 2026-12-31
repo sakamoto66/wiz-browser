@@ -22,6 +22,8 @@ export interface ReviewOutcomeInput {
   finalRisk: RiskLevel;
   blockerCount: number;
   droppedBlockers: number;
+  /** Findings beyond the persisted cap, held as a count only. */
+  overflowCount?: number;
   uncoveredCount: number;
   /** Every changed file is cumulatively covered by an `ok` review at its current patch hash. */
   coverageComplete: boolean;
@@ -44,6 +46,7 @@ export function decideReviewOutcome(input: ReviewOutcomeInput): ReviewOutcome {
     input.finalRisk !== "low" ? `リスクが ${input.finalRisk}` : "",
     input.blockerCount > 0 ? `P0/P1 が ${input.blockerCount} 件` : "",
     input.droppedBlockers > 0 ? `捨てられた P0/P1 指摘が ${input.droppedBlockers} 件` : "",
+    (input.overflowCount ?? 0) > 0 ? `上限を超えた指摘が ${input.overflowCount} 件（件数のみ保持）` : "",
     input.uncoveredCount > 0 ? `未レビューの変更ファイルが ${input.uncoveredCount} 件` : "",
     input.coverageComplete ? "" : "累積被覆が完了していない",
     input.diffChars > MAX_AUTO_MERGE_DIFF_CHARS ? `差分が ${MAX_AUTO_MERGE_DIFF_CHARS} 文字を超える` : "",

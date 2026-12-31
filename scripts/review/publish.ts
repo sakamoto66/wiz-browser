@@ -21,6 +21,7 @@ import {
   editLabels,
   enableAutoMerge,
   fetchComments,
+  markDraft,
   upsertComment,
   viewPr,
 } from "./gh.ts";
@@ -38,6 +39,7 @@ import {
   LABEL_NEEDS_HUMAN,
   LABEL_PAUSED,
   MAX_CONSECUTIVE_ALL_FAILED,
+  MAX_PERSISTED_FINDINGS,
   parseStateFromComment,
   type ReviewFinding,
   type ReviewState,
@@ -47,9 +49,6 @@ import {
 interface ResultsFile {
   results?: ChunkResult[];
 }
-
-/** Cap on findings persisted in state (the rest still showed in that run's comment/summary). */
-const MAX_PERSISTED_FINDINGS = 40;
 
 function readJson<T>(path: string): T | null {
   if (!existsSync(path)) return null;
@@ -316,6 +315,9 @@ export function evaluateReview(
   // lockfile changed, so there are no reviewable files) has no deterministic
   // semver verdict to rely on: never auto-merge it.
   const dependabotUninspected = isDependabotPath && packet.packageJsonInspected !== true && packet.files.length === 0;
+  // package-lock.json is excluded from reviewable files, so nobody reads it.
+  // Outside the Dependabot deterministic path, a lockfile change goes to a human.
+  const lockfileHumanReview = !packet.isDependabot && packet.lockfileChanged === true;
   // Zero reviewable files (e.g. only package-lock.json changed) is NOT coverage:
   // there is nothing the model could have read, so only the Dependabot
   // deterministic path may proceed.
@@ -323,7 +325,9 @@ export function evaluateReview(
   const uncoveredNow = isDependabotPath
     ? []
     : packet.files.filter((f) => coverage[f.path] !== f.patchHash).map((f) => f.path);
-  const coverageComplete = isDependabotPath ? !dependabotUninspected : !zeroReviewable && uncoveredNow.length === 0;
+  const coverageComplete = isDependabotPath
+    ? !dependabotUninspected
+    : !zeroReviewable && uncoveredNow.length === 0 && !lockfileHumanReview;
 
   const allFailed = packet.chunks.length > 0 && agg.okCount === 0;
   const countedRound = agg.okCount > 0 || packet.mode === "deterministic_only";
@@ -363,12 +367,22 @@ export function evaluateReview(
     }
   }
   const effectiveDroppedBlockers = Object.values(droppedBlockersByFile).reduce((s, r) => s + r.count, 0);
+  // Persist at most MAX_PERSISTED_FINDINGS findings (blockers first). The rest
+  // is kept as a count only and fixes the PR to human review (see outcome).
+  const orderedActive = [
+    ...agg.active.filter((f) => f.severity !== "P2"),
+    ...agg.active.filter((f) => f.severity === "P2"),
+  ];
+  const persistedFindings = orderedActive.slice(0, MAX_PERSISTED_FINDINGS);
+  const overflowFindingCount =
+    Math.max(0, agg.active.length - persistedFindings.length) + (prevState.overflowFindingCount ?? 0);
   const outcome = decideReviewOutcome({
     finalRisk,
     blockerCount,
     droppedBlockers: effectiveDroppedBlockers,
+    overflowCount: overflowFindingCount,
     uncoveredCount:
-      dependabotUninspected || (zeroReviewable && !isDependabotPath)
+      dependabotUninspected || lockfileHumanReview || (zeroReviewable && !isDependabotPath)
         ? Math.max(uncoveredNow.length, 1)
         : uncoveredNow.length,
     coverageComplete,
@@ -385,17 +399,6 @@ export function evaluateReview(
         ? "needs_human"
         : outcome.verdict;
 
-  // Every blocker is persisted, however many: a dropped one would be forgotten
-  // once its file is covered. Only P2s are cut by the cap.
-  const blockers = agg.active.filter((f) => f.severity !== "P2");
-  const persistedFindings =
-    agg.active.length <= MAX_PERSISTED_FINDINGS
-      ? agg.active
-      : [...blockers, ...agg.active.filter((f) => f.severity === "P2")].slice(
-          0,
-          Math.max(MAX_PERSISTED_FINDINGS, blockers.length),
-        );
-
   const nextState: ReviewState = {
     ...prevState,
     deterministicRisk: packet.deterministicRisk as RiskLevel,
@@ -407,6 +410,7 @@ export function evaluateReview(
     coverage,
     findings: persistedFindings,
     droppedBlockersByFile,
+    overflowFindingCount: overflowFindingCount > 0 ? overflowFindingCount : undefined,
     dismissedFingerprints: [...dismissed],
     verdict,
     updatedAt: new Date().toISOString(),
@@ -458,7 +462,11 @@ function revokeOwnAutoMerge(
   nextState.autoMergeArmed = false;
 }
 
-/** One retry; if auto-merge stays on, the PR is handed to a person and ai-review:approved stays for the next run. */
+/**
+ * One retry; if auto-merge still cannot be disabled, convert the PR to Draft
+ * so an armed auto-merge cannot merge it. ai-review:approved stays as the
+ * retry marker for the next run, and the error still fails the job.
+ */
 function disableOrReport(prNumber: number, labels: readonly string[]): void {
   try {
     disableAutoMerge(prNumber);
@@ -466,6 +474,11 @@ function disableOrReport(prNumber: number, labels: readonly string[]): void {
     try {
       disableAutoMerge(prNumber);
     } catch (error) {
+      try {
+        markDraft(prNumber);
+      } catch {
+        // Draft conversion failed too; fall through and report the disable error.
+      }
       editLabels(prNumber, [...labels], [LABEL_NEEDS_HUMAN], []);
       throw error;
     }

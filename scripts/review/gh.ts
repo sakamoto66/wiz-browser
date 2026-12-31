@@ -85,6 +85,11 @@ export function disableAutoMerge(prNumber: number): void {
   }
 }
 
+/** Converts the PR back to Draft, which stops any armed auto-merge from merging. */
+export function markDraft(prNumber: number): void {
+  gh(["pr", "ready", String(prNumber), "--undo"]);
+}
+
 /** Enables auto-merge pinned to the reviewed commit. Never throws; caller must check `enabled`. */
 export function enableAutoMerge(prNumber: number, headSha: string): { enabled: boolean; note: string } {
   try {
