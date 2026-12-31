@@ -53,7 +53,13 @@ export class DocumentGuards {
       return;
     }
     this.hosts = allow;
-    await guardDocuments(cdp, hosts);
+    try {
+      await guardDocuments(cdp, hosts);
+    } catch (error) {
+      // Nothing is intercepting: a later call has to put the guard on, not only replace the list.
+      this.hosts = null;
+      throw error;
+    }
     let session: CDPSession | null = null;
     try {
       session = await browser.newBrowserCDPSession();
