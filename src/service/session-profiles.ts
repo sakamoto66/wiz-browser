@@ -14,7 +14,6 @@ import * as authStore from "../storage/auth.ts";
 import { memoryEnabled, SiteMemory } from "../storage/memory.ts";
 import * as session from "../storage/session.ts";
 import {
-  acquirePersistentLock,
   attachDriver,
   liveDriverFor,
   registerInteractiveAbort,
@@ -22,6 +21,7 @@ import {
   resolveEngine,
   runSessionOp,
   throwIfOpAborted,
+  useSession,
 } from "./runtime.ts";
 import type { SessionInput, SessionResult } from "./types.ts";
 
@@ -142,24 +142,23 @@ export function handleAuthDelete(input: SessionInput): SessionResult {
 
 export async function handleAuthSave(input: SessionInput): Promise<SessionResult> {
   if (!input.name) throw new CliExit('`name` is required for action="auth_save".');
-  const state = requireActiveSession(input.session);
-  const sid = session.id();
-  const releaseLock = acquirePersistentLock(sid);
-  try {
+  const name = input.name;
+  const sid = useSession(input.session);
+  return await runSessionOp(sid, async ({ signal }) => {
+    const state = requireActiveSession(sid);
     const { driver, release } = await attachDriver(state, null, state.view, sid);
     try {
-      authStore.save(input.name, await driver.storageState());
-      const saved = authStore.load(input.name);
+      throwIfOpAborted(signal);
+      authStore.save(name, await driver.storageState());
+      const saved = authStore.load(name);
       return {
         action: "auth_save",
-        note: `Saved login "${input.name}" (${authStore.summary(saved)}). Never print or commit ~/.wiz-browser/state/auth files.`,
+        note: `Saved login "${name}" (${authStore.summary(saved)}). Never print or commit ~/.wiz-browser/state/auth files.`,
       };
     } finally {
       await release();
     }
-  } finally {
-    releaseLock();
-  }
+  });
 }
 
 /** Read-only raw console/network diagnostics for local Chromium debugging. */
@@ -167,10 +166,10 @@ export async function handleDiagnostics(input: SessionInput): Promise<SessionRes
   if (input.what !== "console" && input.what !== "network") {
     throw new CliExit('`what` must be "console" or "network" for action="diagnostics".');
   }
-  const state = requireActiveSession(input.session);
-  const sid = session.id();
+  const sid = useSession(input.session);
   const what = input.what;
   return await runSessionOp(sid, async ({ signal }) => {
+    const state = requireActiveSession(sid);
     const { driver, release } = await attachDriver(state, null, state.view, sid);
     try {
       throwIfOpAborted(signal);

@@ -13,7 +13,7 @@
 | [`browser_playbook`](#browser_playbook) | サイトプロファイル、Playbook、録画、削除、一括実行、サイト記憶 |
 | [`browser_session`](#browser_session) | セッションの終了と一覧、ローカル診断ログ `diagnostics`、保存プロファイル、保存ログイン |
 
-`browser_do` で `session` を省略して `url` または `playbook` を渡すと新しいセッションを開き、返答の `session` で ID を返します。継続・遷移・`verify`/`diagnostics`/`close`/`auth_save`/`save(from_session)` ではその `session` ID が必須で、省略するとエラーになります。別プロセスがロック中の名前を明示すると busy エラーです。[セッションとログイン](configuration.ja.md#セッションとログイン)を参照してください。
+`browser_do` で `session` を省略して `url` または `playbook` を渡すと新しいセッションを開き、返答の `session` で ID を返します。継続・遷移・`verify`/`diagnostics`/`close`/`auth_save`/`save(from_session)` ではその `session` ID が必須で、省略するとエラーになります。別プロセスがロック中の名前を明示すると busy エラーです。同じセッションへの呼び出しは、届いた順に1つずつ実行します。`browser_do` の実行中に送った `browser_verify` や `save(from_session)` は、その終わりを待ちます。外から送った close は、先に送った呼び出しを実行してから閉じ、後に送った呼び出しは拒否します。実行中の `browser_do` がセッションを閉じると（`close: true`）、待っていた呼び出しはエラーになります。[セッションとログイン](configuration.ja.md#セッションとログイン)を参照してください。
 
 ### 役割分担
 

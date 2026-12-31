@@ -14,6 +14,8 @@ export interface PendingOpening {
 export interface ActiveSessionOp {
   controller: AbortController;
   closing: boolean;
+  /** Waits for the operations that came before it, and has not touched the session yet. */
+  waiting: boolean;
   releasedForClose: Promise<void>;
   releaseForClose: () => void;
   done: Promise<void>;

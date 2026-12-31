@@ -23,6 +23,7 @@ import {
   runSessionOp,
   saveActiveSession,
   throwIfOpAborted,
+  useSession,
   withPolicyRecorder,
 } from "./runtime.ts";
 import type { ReadInput, ReadMode, ReadResult } from "./types.ts";
@@ -236,13 +237,13 @@ const READ_HANDLERS: Record<ReadMode, (ctx: ReadContext) => ReadResult | Promise
 };
 
 export async function executeRead(input: ReadInput): Promise<ReadResult> {
-  const state = requireActiveSession(input.session);
-  const sid = session.id();
+  const sid = useSession(input.session);
   const mode = input.mode ?? "summary";
   const handler = READ_HANDLERS[mode];
   if (!handler) throw new CliExit(`Unknown read mode: ${mode}`);
-  const view = input.read_kinds?.length ? { ...(state.view ?? {}), read: input.read_kinds } : state.view;
   return await runSessionOp(sid, async ({ signal }) => {
+    const state = requireActiveSession(sid);
+    const view = input.read_kinds?.length ? { ...(state.view ?? {}), read: input.read_kinds } : state.view;
     const { driver, release } = await attachDriver(state, null, view, sid);
     try {
       throwIfOpAborted(signal);
