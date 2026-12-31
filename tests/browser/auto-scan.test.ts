@@ -187,3 +187,71 @@ test("a list whose Next brings no rows is reported as not read to its end", asyn
   expect(scan).toMatchObject({ complete: false, pagesVisited: 1 });
   expect(scan.rows).toHaveLength(5);
 }, 60_000);
+
+test.each([
+  ["its wrapper", "document.getElementById('next').parentElement.className = 'disabled';"],
+  ["itself", "document.getElementById('next').className = 'btn is-disabled';"],
+])(
+  "a Next marked off on %s, which does nothing on the last page, leaves the list read to its end",
+  async (_, mark) => {
+    browser = await Browser.open(pagedList(`if (page === 3) { ${mark} }`, "if (page < 3) { page += 1; render(); }"));
+    const { scan } = await readEntireList(browser);
+    expect(scan).toMatchObject({ complete: true, pagesVisited: 3 });
+    expect(scan.rows).toHaveLength(15);
+  },
+  60_000,
+);
+
+test("a Next marked off only while its page loads is not taken for the last page", async () => {
+  browser = await Browser.open(
+    pagedList(
+      "document.getElementById('next').className = '';",
+      "document.getElementById('next').className = 'disabled';",
+    ),
+  );
+  const { scan } = await readEntireList(browser);
+  expect(scan).toMatchObject({ complete: false, pagesVisited: 1 });
+}, 60_000);
+
+// The row never resolves, so nothing here depends on how long a page takes.
+test.each([
+  ["a table of two columns", 2],
+  ["a table of one column", 1],
+])(
+  "a loading row added to %s is not the next page, and Next is not pressed again",
+  async (_, columns) => {
+    const load = `presses += 1; document.title = "presses " + presses;
+    document.getElementById("rows").insertAdjacentHTML("beforeend", "<tr><td>Fetching the following results</td></tr>");`;
+    browser = await Browser.open(pagedList("", load, columns));
+    const { scan } = await readEntireList(browser);
+    expect(scan).toMatchObject({ complete: false, pagesVisited: 1 });
+    expect((await browser.observe()).title).toBe("presses 1");
+  },
+  60_000,
+);
+
+test("a lone notice row in a table of columns is not counted as an item", async () => {
+  const notice = `document.getElementById("rows").insertAdjacentHTML("beforeend", "<tr><td>Fetching the following results</td></tr>");
+    document.getElementById("next").remove();`;
+  browser = await Browser.open(pagedList(notice, ""));
+  const { list } = await readEntireList(browser);
+  expect(list?.count).toBe(5);
+}, 60_000);
+
+/** Pages at one address; `onRender` runs after each draw and `onNext` on each press. */
+function pagedList(onRender: string, onNext: string, columns = 2): string {
+  const cells =
+    columns === 2
+      ? `"<tr><td>Item p" + page + " r" + i + "</td><td>in stock " + i + "</td></tr>"`
+      : `"<tr><td>Item p" + page + " r" + i + " in stock</td></tr>"`;
+  return `data:text/html,${encodeURIComponent(`<!doctype html><h1>Results</h1>
+<table><tbody id="rows"></tbody></table><div><a href="#" id="next">Next</a></div><script>
+let page = 1, presses = 0;
+const render = () => {
+  document.getElementById("rows").innerHTML = Array.from({ length: 5 }, (_, i) => ${cells}).join("");
+  ${onRender}
+};
+render();
+document.getElementById("next").addEventListener("click", (e) => { e.preventDefault(); ${onNext} });
+</script>`)}`;
+}

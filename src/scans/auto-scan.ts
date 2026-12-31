@@ -8,6 +8,7 @@ import { type Actor, READ_ONLY } from "../agent/outcomes.ts";
 import { sleep } from "../core/format.ts";
 import type { Action, Page, ScannedListSummary } from "../core/types.ts";
 import { StalePage } from "../core/types.ts";
+import { isMarkedOff, readListPage, waitForPageTurn } from "./auto-scan-pages.ts";
 import {
   extractRowsScript,
   filterCollectMatches,
@@ -119,9 +120,6 @@ async function scrollToTargetY(browser: Actor, targetY: number, refuse?: RefuseF
   return { ok: true };
 }
 
-/** How long to wait for the rows of the next page after pressing Next. */
-const NEXT_PAGE_MS = 3000;
-
 const LIST_GOAL_CUE_RE =
   /\b(all|every|list|how many|count|compare|cheapest|lowest|highest|most|least|top\s+\d+|under|below|above|between|range|filter|summarize|collect|extract)\b|すべて|全て|一覧|件数|何件|比較|最安|最高|抽出/i;
 
@@ -171,13 +169,6 @@ export async function scanEntireList(
   const finishRes = (r: ActStepResult) =>
     finish(r.ok || r.outcome !== READ_ONLY ? undefined : READ_ONLY, r.ok ? undefined : r.detail);
   const extractJs = extractRowsScript({ requireMetric: options.requireMetric ?? true });
-  /** Which list page this is: by its rows, since pages often share their address and their heading. */
-  const listPage = async (): Promise<{ sig: string; rows: number }> => {
-    const p = await browser.observe();
-    const rows = ((await browser.evaluate?.(extractJs)) as { rows: ScannedRow[] } | null)?.rows ?? [];
-    const content = rows.length ? rows.map((r) => r.key).join("\n") : String(p.text ?? "");
-    return { sig: `${String(p.url ?? "")}|${content}`, rows: rows.length };
-  };
   const AFTER_WAIT_JS = `({ h: Math.max(document.documentElement.scrollHeight, document.body.scrollHeight), rows: document.querySelectorAll('table tr, [role="row"], article, .card, .item, [role="listitem"], main li').length })`;
 
   for (let pageIdx = 0; pageIdx < maxPages; pageIdx++) {
@@ -185,7 +176,7 @@ export async function scanEntireList(
     pagesVisited += 1;
     const topRes = await scrollToTargetY(browser, 0, refuse);
     if (!topRes.ok && topRes.outcome === READ_ONLY) return finishRes(topRes);
-    const { sig } = await listPage();
+    const { sig } = await readListPage(browser, extractJs);
     if (visitedPageSignatures.has(sig)) {
       complete = true; // Next went round to a page already read.
       pagesVisited -= 1;
@@ -252,18 +243,17 @@ export async function scanEntireList(
     );
     complete = !nextAction;
     if (!nextAction || (options.maxRows !== undefined && rowsByKey.size >= options.maxRows)) break;
-    const before = await listPage();
+    const before = await readListPage(browser, extractJs);
+    const offBefore = await isMarkedOff(browser, nextAction);
     const nextRes = await safeAct(browser, pageNow, nextAction, null, refuse);
     if (!nextRes.ok) return finishRes(nextRes);
-    // A list that never changes was not read to its end: Next may be slow or broken. It is not pressed again.
-    const giveUp = Date.now() + NEXT_PAGE_MS;
-    let turned = false;
-    while (!turned && Date.now() < giveUp) {
-      await sleep(120);
-      const after = await listPage();
-      turned = after.sig !== before.sig && (after.rows > 0 || before.rows === 0);
+    // A list that never changes was not read to its end. Next is not pressed again.
+    if (!(await waitForPageTurn(browser, extractJs, before))) {
+      // Marked off before the press and still so: this was the last page. Marked off only after the press is how a
+      // page that is still loading looks.
+      complete = offBefore && (await isMarkedOff(browser, nextAction));
+      break;
     }
-    if (!turned) break;
   }
   return finish();
 }
