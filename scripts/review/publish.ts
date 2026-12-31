@@ -160,6 +160,25 @@ export interface ReviewEvaluation {
  * Pure aggregation + decision, factored out of the GitHub I/O so re-run
  * scenarios can be unit-tested end to end.
  */
+/**
+ * State carried over when a run could not review anything (prepare failed, or
+ * no packet at all): findings, coverage, per-file AI risk, rounds and
+ * dismissals all survive; only the verdict becomes needs_human. Without
+ * this, a failed run would wipe the state and the next clean re-run would
+ * auto-merge over a forgotten P0.
+ */
+export function carriedOverState(prevState: ReviewState | null, dismissed: readonly string[]): ReviewState {
+  if (!prevState) {
+    return { ...createInitialState("high"), verdict: "needs_human" };
+  }
+  return {
+    ...prevState,
+    dismissedFingerprints: [...dismissed],
+    verdict: "needs_human",
+    updatedAt: new Date().toISOString(),
+  };
+}
+
 export function evaluateReview(
   packet: PreparePacket,
   results: readonly ChunkResult[],
@@ -167,6 +186,29 @@ export function evaluateReview(
   fresh: { labels: readonly string[]; isDraft: boolean },
   dismissed: readonly string[],
 ): ReviewEvaluation {
+  if (packet.error) {
+    const nextState = carriedOverState(prevState, dismissed);
+    const persistedAiRisk = Object.values(prevState.aiRiskByFile).reduce<RiskLevel | undefined>(
+      (acc, level) => maxRisk(acc, level),
+      undefined,
+    );
+    return {
+      nextState,
+      outcome: {
+        verdict: "needs_human",
+        autoMerge: false,
+        addLabels: [LABEL_NEEDS_HUMAN],
+        removeLabels: [LABEL_APPROVED],
+        reasons: [`レビュー未完了: ${packet.error}`],
+      },
+      finalRisk: maxRisk(prevState.deterministicRisk, prevState.aiRisk, persistedAiRisk),
+      uncoveredNow: packet.files.map((f) => f.path),
+      coverageComplete: false,
+      droppedBlockers: results.reduce((sum, r) => sum + r.droppedBlockers, 0),
+      okCount: 0,
+    };
+  }
+
   const agg = aggregate(packet, results, prevState, [...dismissed]);
 
   // Cumulative coverage: previously covered patches that are still current, plus this run's `ok` files.
@@ -213,10 +255,15 @@ export function evaluateReview(
 
   const finalRisk = maxRisk(packet.deterministicRisk as RiskLevel, agg.aiRisk, persistedAiRisk);
   const blockerCount = agg.active.filter((f) => f.severity === "P0" || f.severity === "P1").length;
+  // Dropped blockers-at-this-head persist in state: a clean re-run of the same
+  // head must not forget that an earlier run dropped a P0/P1.
+  const droppedAtThisHead =
+    prevState.droppedBlockersAtHead?.sha === packet.headSha ? prevState.droppedBlockersAtHead.count : 0;
+  const effectiveDroppedBlockers = agg.droppedBlockers + droppedAtThisHead;
   const outcome = decideReviewOutcome({
     finalRisk,
     blockerCount,
-    droppedBlockers: agg.droppedBlockers,
+    droppedBlockers: effectiveDroppedBlockers,
     uncoveredCount: zeroReviewable && !isDependabotPath ? Math.max(uncoveredNow.length, 1) : uncoveredNow.length,
     coverageComplete,
     diffChars: packet.diffChars,
@@ -252,6 +299,8 @@ export function evaluateReview(
     consecutiveAllFailed,
     coverage,
     findings: persistedFindings,
+    droppedBlockersAtHead:
+      effectiveDroppedBlockers > 0 ? { sha: packet.headSha, count: effectiveDroppedBlockers } : undefined,
     dismissedFingerprints: [...dismissed],
     verdict,
     updatedAt: new Date().toISOString(),
@@ -263,7 +312,7 @@ export function evaluateReview(
     finalRisk,
     uncoveredNow,
     coverageComplete,
-    droppedBlockers: agg.droppedBlockers,
+    droppedBlockers: effectiveDroppedBlockers,
     okCount: agg.okCount,
   };
 }
@@ -291,7 +340,11 @@ function publishFallback(shadow: boolean): void {
   const repo = process.env.GITHUB_REPOSITORY ?? "sakamoto66/wiz-browser";
   const comments = fetchComments(repo, prNumber);
   const botComment = findBotStateComment(comments);
-  const state: ReviewState = { ...createInitialState("high"), verdict: "needs_human" };
+  const prevState = botComment ? parseStateFromComment(botComment.body) : null;
+  const dismissed = [
+    ...new Set([...(prevState?.dismissedFingerprints ?? []), ...collectDismissedFingerprints(comments)]),
+  ];
+  const state = carriedOverState(prevState, dismissed);
   upsertComment(
     repo,
     prNumber,

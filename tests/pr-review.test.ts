@@ -13,7 +13,7 @@ import { sanitizeFindings } from "../scripts/review/findings.ts";
 import { gh } from "../scripts/review/gh.ts";
 import { autoMergeStillEligible, decideReviewOutcome, MAX_AUTO_MERGE_DIFF_CHARS } from "../scripts/review/outcome.ts";
 import { buildChunks, type PreparePacket } from "../scripts/review/prepare.ts";
-import { evaluateReview, newlyCoveredPaths } from "../scripts/review/publish.ts";
+import { carriedOverState, evaluateReview, newlyCoveredPaths } from "../scripts/review/publish.ts";
 import { classifyPrRisk, maxRisk, selectPerspectivesForFiles } from "../scripts/review/risk.ts";
 import {
   createInitialState,
@@ -24,6 +24,7 @@ import {
   parseStateFromComment,
   REVIEW_COMMENT_MARKER,
   type ReviewFinding,
+  type ReviewState,
   renderReviewComment,
 } from "../scripts/review/state.ts";
 
@@ -734,6 +735,168 @@ describe("re-runs of the same head never lose a blocker (impl review 1-5)", () =
       [],
     );
     expect(dependabot.outcome.autoMerge).toBe(true);
+  });
+});
+
+describe("failed runs carry state over instead of wiping it (impl review round 2)", () => {
+  const packetFor = (overrides: Partial<PreparePacket>): PreparePacket =>
+    ({
+      prNumber: 1,
+      repo: "sakamoto66/wiz-browser",
+      headSha: "sha1",
+      baseSha: "base1",
+      baseRefName: "main",
+      baseIsDefaultBranch: true,
+      author: "sakamoto66",
+      isFork: false,
+      isDependabot: false,
+      aiEnabled: true,
+      mode: "full",
+      deterministicRisk: "low",
+      deterministicReasons: [],
+      perspectives: ["correctness"],
+      diffChars: 100,
+      files: [
+        {
+          path: "docs/a.md",
+          status: "modified",
+          additions: 1,
+          deletions: 0,
+          patchHash: "h1",
+          truncated: false,
+          coveredBefore: false,
+        },
+      ],
+      chunks: [
+        {
+          id: "c1",
+          mode: "full",
+          files: ["docs/a.md"],
+          perspectives: ["correctness"],
+          invariants: [],
+          material: "diff",
+        },
+      ],
+      uncovered: [],
+      reviewRound: 0,
+      previousCoverage: {},
+      previousBlockerFiles: [],
+      ...overrides,
+    }) as PreparePacket;
+
+  const resultFor = (overrides: Partial<ChunkResult>): ChunkResult => ({
+    chunkId: "c1",
+    status: "ok",
+    aiRisk: "low",
+    findings: [],
+    droppedBlockers: 0,
+    dropped: 0,
+    perspectivesChecked: [{ perspective: "correctness", note: "checked" }],
+    ...overrides,
+  });
+
+  const fresh = { labels: [] as string[], isDraft: false };
+  const p0: ReviewFinding = {
+    fingerprint: "correctness:docs/a.md:bad",
+    severity: "P0",
+    perspective: "correctness",
+    file: "docs/a.md",
+    summary: "bad",
+    failureScenario: "breaks",
+    confidence: "high",
+    autofixable: false,
+    stage: "ai",
+  };
+
+  test("prepare failure between two runs keeps the P0, coverage and AI risk", () => {
+    const run1 = evaluateReview(
+      packetFor({}),
+      [resultFor({ aiRisk: "high", findings: [p0] })],
+      createInitialState("low"),
+      fresh,
+      [],
+    );
+    expect(run1.outcome.autoMerge).toBe(false);
+    expect(run1.nextState.coverage).toEqual({ "docs/a.md": "h1" });
+
+    const run2 = evaluateReview(
+      packetFor({ error: "gh api pulls files failed", files: [], chunks: [] }),
+      [],
+      run1.nextState,
+      fresh,
+      [],
+    );
+    expect(run2.outcome.autoMerge).toBe(false);
+    expect(run2.nextState.findings.map((f) => f.severity)).toEqual(["P0"]);
+    expect(run2.nextState.coverage).toEqual({ "docs/a.md": "h1" });
+    expect(run2.nextState.aiRiskByFile).toEqual({ "docs/a.md": "high" });
+
+    const run3 = evaluateReview(
+      packetFor({
+        files: [
+          {
+            path: "docs/a.md",
+            status: "modified",
+            additions: 1,
+            deletions: 0,
+            patchHash: "h1",
+            truncated: false,
+            coveredBefore: true,
+          },
+        ],
+        chunks: [],
+      }),
+      [],
+      run2.nextState,
+      fresh,
+      [],
+    );
+    expect(run3.outcome.autoMerge).toBe(false);
+    expect(run3.nextState.findings.map((f) => f.severity)).toEqual(["P0"]);
+  });
+
+  test("carriedOverState preserves rounds, dismissals and coverage", () => {
+    const prev: ReviewState = {
+      ...createInitialState("medium"),
+      findings: [p0],
+      coverage: { "docs/a.md": "h1" },
+      aiRiskByFile: { "docs/a.md": "high" },
+      reviewRound: 1,
+      dismissedFingerprints: ["x:y:z"],
+    };
+    const carried = carriedOverState(prev, ["x:y:z", "a:b:c"]);
+    expect(carried.findings).toEqual([p0]);
+    expect(carried.coverage).toEqual({ "docs/a.md": "h1" });
+    expect(carried.reviewRound).toBe(1);
+    expect(carried.dismissedFingerprints).toEqual(["x:y:z", "a:b:c"]);
+    expect(carried.verdict).toBe("needs_human");
+    expect(carriedOverState(null, []).deterministicRisk).toBe("high");
+  });
+
+  test("dropped blockers at a head persist across a clean re-run of the same head", () => {
+    const run1 = evaluateReview(
+      packetFor({}),
+      [resultFor({ status: "invalid", droppedBlockers: 1 })],
+      createInitialState("low"),
+      fresh,
+      [],
+    );
+    expect(run1.nextState.droppedBlockersAtHead).toEqual({ sha: "sha1", count: 1 });
+
+    const run2 = evaluateReview(packetFor({}), [resultFor({ status: "ok" })], run1.nextState, fresh, []);
+    expect(run2.outcome.autoMerge).toBe(false);
+    expect(run2.droppedBlockers).toBe(1);
+
+    // A new head (fix pushed) clears the record and can merge when clean.
+    const run3 = evaluateReview(
+      packetFor({ headSha: "sha2" }),
+      [resultFor({ status: "ok" })],
+      run2.nextState,
+      fresh,
+      [],
+    );
+    expect(run3.nextState.droppedBlockersAtHead).toBeUndefined();
+    expect(run3.outcome.autoMerge).toBe(true);
   });
 });
 

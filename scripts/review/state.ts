@@ -58,6 +58,8 @@ export interface ReviewState {
   /** Cumulative coverage: changed-file path -> patch hash last reviewed `ok`. */
   coverage: Record<string, string>;
   findings: ReviewFinding[];
+  /** P0/P1 findings dropped while reviewing `sha` (invalid chunks). Blocks auto-merge for that head even if a re-run reads clean. */
+  droppedBlockersAtHead?: { sha: string; count: number };
   dismissedFingerprints: string[];
   verdict: "pending" | "approved" | "needs_human" | "cap_reached";
   updatedAt: string;
@@ -177,11 +179,19 @@ export function parseStateFromComment(body: string): ReviewState | null {
         if (level === "low" || level === "medium" || level === "high") aiRiskByFile[path] = level;
       }
     }
+    const droppedBlockersAtHead =
+      parsed.droppedBlockersAtHead &&
+      typeof parsed.droppedBlockersAtHead.sha === "string" &&
+      typeof parsed.droppedBlockersAtHead.count === "number" &&
+      parsed.droppedBlockersAtHead.count > 0
+        ? { sha: parsed.droppedBlockersAtHead.sha, count: Math.floor(parsed.droppedBlockersAtHead.count) }
+        : undefined;
     return {
       ...createInitialState(parsed.deterministicRisk ?? "low"),
       ...parsed,
       aiRisk,
       aiRiskByFile,
+      droppedBlockersAtHead,
       autofixCommits:
         typeof parsed.autofixCommits === "number" && parsed.autofixCommits >= 0 ? Math.floor(parsed.autofixCommits) : 0,
       reviewRound:
