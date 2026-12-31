@@ -13,8 +13,10 @@ import { pathToFileURL } from "node:url";
 import { fetchComments, gh, ghJson, viewPr } from "./gh.ts";
 import { classifyPrRisk, type FileDiff, type ReviewPerspective, selectPerspectivesForFiles } from "./risk.ts";
 import {
+  collectDismissedFingerprints,
   createInitialState,
   findBotStateComment,
+  LABEL_PAUSED,
   MAX_REVIEW_ROUNDS,
   parseStateFromComment,
   type ReviewState,
@@ -27,7 +29,7 @@ const GENERATED_EXACT = new Set(["package-lock.json"]);
 
 export type ChunkMode = "full" | "verify_only";
 
-/** A previous round's unresolved P0/P1, handed to a verify_only chunk as untrusted data. */
+/** A previous round's unresolved P0/P1, handed to the chunk re-reading its file as untrusted data. */
 export interface PriorFinding {
   fingerprint: string;
   file: string;
@@ -84,6 +86,8 @@ export interface PreparePacket {
   reviewRound: number;
   previousCoverage: Record<string, string>;
   previousBlockerFiles: string[];
+  /** ai-review:paused is on the PR now: publish writes only the job summary. */
+  paused?: boolean;
   error?: string;
 }
 
@@ -221,6 +225,7 @@ interface GhPullFile {
   additions: number;
   deletions: number;
   patch?: string;
+  previous_filename?: string;
 }
 
 function isGeneratedPath(path: string): boolean {
@@ -296,7 +301,8 @@ function collectReferences(patch: string | undefined): string {
 }
 
 function buildFileMaterial(file: GhPullFile): { material: string; truncated: boolean } {
-  const header = `### ${file.filename} (${file.status} +${file.additions}/-${file.deletions})`;
+  const from = file.previous_filename ? ` from ${file.previous_filename}` : "";
+  const header = `### ${file.filename} (${file.status}${from} +${file.additions}/-${file.deletions})`;
   const body = file.patch ?? "(patch unavailable: binary file or too large)";
   const truncated = body.length > PER_FILE_MATERIAL_LIMIT;
   const slice = truncated ? body.slice(0, PER_FILE_MATERIAL_LIMIT) : body;
@@ -357,6 +363,14 @@ export function buildPacket(): PreparePacket {
   const pr = viewPr(prNumber);
   const author = pr.author.login;
   const isDependabot = author === "dependabot[bot]" || author === "app/dependabot";
+  // Read live: a re-run or a queued job carries the labels of its original event.
+  if (pr.labels.some((l) => l.name === LABEL_PAUSED)) {
+    return {
+      ...emptyPacket({ prNumber, repo, headSha, author, isFork, isDependabot }, ""),
+      paused: true,
+      error: undefined,
+    };
+  }
   if (pr.headRefOid !== headSha) {
     return emptyPacket(
       { prNumber, repo, headSha, author, isFork, isDependabot, baseRefName: pr.baseRefName },
@@ -373,8 +387,11 @@ export function buildPacket(): PreparePacket {
     additions: f.additions,
     deletions: f.deletions,
     patch: f.patch,
+    previousPath: f.previous_filename,
   }));
-  const touchesPackageJson = ghFiles.some((f) => f.filename === "package.json");
+  const touchesPackageJson = ghFiles.some(
+    (f) => f.filename === "package.json" || f.previous_filename === "package.json",
+  );
   const risk = classifyPrRisk({
     author,
     files: allFiles,
@@ -387,9 +404,11 @@ export function buildPacket(): PreparePacket {
   const prevState: ReviewState =
     (botComment && parseStateFromComment(botComment.body)) || createInitialState(risk.risk);
   const previousCoverage = prevState.coverage;
-  const previousBlockerFiles = [
-    ...new Set(prevState.findings.filter((f) => f.severity === "P0" || f.severity === "P1").map((f) => f.file)),
-  ];
+  const dismissed = new Set([...prevState.dismissedFingerprints, ...collectDismissedFingerprints(comments)]);
+  const previousBlockers = prevState.findings.filter(
+    (f) => (f.severity === "P0" || f.severity === "P1") && !dismissed.has(f.fingerprint),
+  );
+  const previousBlockerFiles = [...new Set(previousBlockers.map((f) => f.file))];
 
   const reviewable = ghFiles.filter((f) => !isGeneratedPath(f.filename));
   const files: ChangedFileMaterial[] = reviewable.map((f) => {
@@ -465,19 +484,17 @@ export function buildPacket(): PreparePacket {
     );
     const wasReadBefore = previousCoverage[f.path] !== undefined;
     const mode: ChunkMode = wasReadBefore && previousBlockerFiles.includes(f.path) ? "verify_only" : "full";
-    const priorFindings: PriorFinding[] =
-      mode === "verify_only"
-        ? prevState.findings
-            .filter((finding) => finding.file === f.path && (finding.severity === "P0" || finding.severity === "P1"))
-            .map((finding) => ({
-              fingerprint: finding.fingerprint,
-              file: finding.file,
-              line: finding.line,
-              severity: finding.severity,
-              summary: finding.summary,
-              failureScenario: finding.failureScenario,
-            }))
-        : [];
+    // Also in full mode (coverage lost or never gained): the model must answer for every prior blocker it re-reads.
+    const priorFindings: PriorFinding[] = previousBlockers
+      .filter((finding) => finding.file === f.path)
+      .map((finding) => ({
+        fingerprint: finding.fingerprint,
+        file: finding.file,
+        line: finding.line,
+        severity: finding.severity,
+        summary: finding.summary,
+        failureScenario: finding.failureScenario,
+      }));
     return {
       path: f.path,
       mode,
@@ -485,7 +502,11 @@ export function buildPacket(): PreparePacket {
       perspectives: selectPerspectivesForFiles([
         { path: f.path, status: f.status, additions: f.additions, deletions: f.deletions, patch: ghFile?.patch },
       ]),
-      invariants: invariantsForPath(f.path, ghFile?.patch ?? ""),
+      invariants: [
+        ...new Set(
+          [f.path, ghFile?.previous_filename ?? f.path].flatMap((p) => invariantsForPath(p, ghFile?.patch ?? "")),
+        ),
+      ],
       material,
     };
   });

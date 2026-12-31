@@ -13,6 +13,8 @@ export interface FileDiff {
   deletions: number;
   /** Unified diff patch text when available (used for guard-weakening and package.json semver checks). */
   patch?: string;
+  /** Old path of a rename: moving a sensitive file or a test away counts like touching it. */
+  previousPath?: string;
 }
 
 export interface PrDiffSummary {
@@ -168,15 +170,18 @@ function inspectPackageJsonRisk(
   const reasons: string[] = [];
 
   // The version: scripts/release.ts asks a person before it merges a release, so auto-merge must not do it first.
-  for (const field of ["version", "files", "bin", "exports", "scripts", "engines", "main", "type"]) {
+  const fields = ["version", "files", "bin", "exports", "scripts", "engines", "main", "type"];
+  for (const field of [...fields, "peerDependencies", "overrides"]) {
     if (JSON.stringify(before[field]) !== JSON.stringify(after[field])) {
       level = maxRisk(level, "high");
       reasons.push(`package.json field "${field}" changed`);
     }
   }
 
-  const beforeDeps = (before.dependencies ?? {}) as Record<string, string>;
-  const afterDeps = (after.dependencies ?? {}) as Record<string, string>;
+  const runtime = (pkg: Record<string, unknown>) =>
+    ({ ...(pkg.dependencies as object), ...(pkg.optionalDependencies as object) }) as Record<string, string>;
+  const beforeDeps = runtime(before);
+  const afterDeps = runtime(after);
   const runtimeKeys = new Set([...Object.keys(beforeDeps), ...Object.keys(afterDeps)]);
   for (const dep of runtimeKeys) {
     if (beforeDeps[dep] === afterDeps[dep]) continue;
@@ -224,8 +229,7 @@ function selectPerspectives(files: FileDiff[]): ReviewPerspective[] {
   let hasPerf = false;
   let hasDocsOrSkills = false;
 
-  for (const file of files) {
-    const p = file.path;
+  for (const p of files.flatMap((f) => (f.previousPath ? [f.path, f.previousPath] : [f.path]))) {
     if (isDocPath(p) || isSkillPath(p) || p === "src/mcp/schemas.ts" || p === "package.json") {
       hasDocsOrSkills = true;
     }
@@ -285,11 +289,18 @@ export function classifyPrRisk(input: PrDiffSummary): RiskResult {
 
   for (const file of input.files) {
     const p = file.path;
+    const paths = file.previousPath ? [p, file.previousPath] : [p];
     const lines = file.additions + file.deletions;
 
-    if (HIGH_RISK_EXACT_PATHS.has(p) || HIGH_RISK_PREFIXES.some((prefix) => p.startsWith(prefix))) {
+    for (const path of paths) {
+      if (HIGH_RISK_EXACT_PATHS.has(path) || HIGH_RISK_PREFIXES.some((prefix) => path.startsWith(prefix))) {
+        risk = maxRisk(risk, "high");
+        reasons.push(`sensitive/contract path modified: ${path}`);
+      }
+    }
+    if (file.previousPath && isTestPath(file.previousPath) && !isTestPath(p)) {
       risk = maxRisk(risk, "high");
-      reasons.push(`sensitive/contract path modified: ${p}`);
+      reasons.push(`test file moved away: ${file.previousPath}`);
     }
 
     if (p === "package.json") {
@@ -322,17 +333,17 @@ export function classifyPrRisk(input: PrDiffSummary): RiskResult {
       }
     }
 
-    if (isSkillPath(p)) {
+    if (paths.some(isSkillPath)) {
       risk = maxRisk(risk, "medium");
       reasons.push(`skill instructions modified: ${p}`);
     }
 
-    if (CORE_RUNTIME_PREFIXES.some((prefix) => p.startsWith(prefix))) {
+    if (paths.some((path) => CORE_RUNTIME_PREFIXES.some((prefix) => path.startsWith(prefix)))) {
       coreFiles += 1;
       coreLines += lines;
     }
 
-    if (!isDocPath(p) && !isLockfilePath(p) && p !== "package.json") {
+    if (paths.some((path) => !isDocPath(path) && !isLockfilePath(path) && path !== "package.json")) {
       codeFiles += 1;
       codeLines += lines;
     }

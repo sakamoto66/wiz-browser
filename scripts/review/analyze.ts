@@ -60,7 +60,7 @@ interface ParsedReply {
   resolutions: FindingResolution[];
 }
 
-function parseReply(text: string, chunk: ReviewChunk): ParsedReply {
+function parseJsonReply(text: string): unknown {
   let jsonText = text.trim();
   if (jsonText.startsWith("```")) {
     jsonText = jsonText.replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/, "");
@@ -73,6 +73,39 @@ function parseReply(text: string, chunk: ReviewChunk): ParsedReply {
     if (!match) throw new Error("response is not JSON");
     parsed = JSON.parse(match[0]);
   }
+  return parsed;
+}
+
+/** What a reply that failed validation already said: the repair reply must not be able to lose it. */
+function salvageReply(text: string): { findings?: unknown; resolutions: FindingResolution[] } {
+  try {
+    const parsed = parseJsonReply(text) as { findings?: unknown; resolutions?: unknown } | null;
+    return { findings: parsed?.findings, resolutions: parseResolutions(parsed?.resolutions) };
+  } catch {
+    return { resolutions: [] };
+  }
+}
+
+function parseResolutions(raw: unknown): FindingResolution[] {
+  const resolutions: FindingResolution[] = [];
+  if (!Array.isArray(raw)) return resolutions;
+  for (const entry of raw) {
+    if (entry && typeof entry === "object" && "fingerprint" in entry) {
+      const e = entry as { fingerprint: unknown; resolved?: unknown; note?: unknown };
+      if (typeof e.fingerprint === "string" && e.fingerprint) {
+        resolutions.push({
+          fingerprint: e.fingerprint,
+          resolved: e.resolved === true,
+          note: typeof e.note === "string" ? e.note.slice(0, 200) : undefined,
+        });
+      }
+    }
+  }
+  return resolutions;
+}
+
+function parseReply(text: string, chunk: ReviewChunk): ParsedReply {
+  const parsed = parseJsonReply(text);
   if (!parsed || typeof parsed !== "object") throw new Error("response is not a JSON object");
   const obj = parsed as {
     ai_risk?: unknown;
@@ -100,26 +133,11 @@ function parseReply(text: string, chunk: ReviewChunk): ParsedReply {
   if (missing.length > 0) {
     throw new Error(`perspectivesChecked missing: ${missing.join(", ")}`);
   }
-  const resolutions: FindingResolution[] = [];
-  if (Array.isArray(obj.resolutions)) {
-    for (const entry of obj.resolutions) {
-      if (entry && typeof entry === "object" && "fingerprint" in entry) {
-        const e = entry as { fingerprint: unknown; resolved?: unknown; note?: unknown };
-        if (typeof e.fingerprint === "string" && e.fingerprint) {
-          resolutions.push({
-            fingerprint: e.fingerprint,
-            resolved: e.resolved === true,
-            note: typeof e.note === "string" ? e.note.slice(0, 200) : undefined,
-          });
-        }
-      }
-    }
-  }
   return {
     aiRisk: sanitizeRisk(obj.ai_risk),
     findingsRaw: obj.findings,
     perspectivesChecked: checked,
-    resolutions,
+    resolutions: parseResolutions(obj.resolutions),
   };
 }
 
@@ -228,14 +246,34 @@ async function analyzeChunk(
       );
       const parsed = parseReply(repaired.text, chunk);
       const finalized = finalizeFindings(chunk, parsed.findingsRaw);
+      const salvaged = salvageReply(reply.text);
+      const first = finalizeFindings(chunk, salvaged.findings);
+      // A readable blocker of the first reply survives unless the repair reports the same one in the same
+      // file (same text, or same line when reworded). A path outside the chunk may be corrected. An unreadable one (missing fields) stays counted as
+      // dropped: a repaired finding cannot be matched to it, so none can stand in for it.
+      const isBlocker = (f: ReviewFinding) => f.severity !== "P2";
+      const missing = first.findings.filter(
+        (f) =>
+          isBlocker(f) &&
+          !finalized.findings.some(
+            (g) =>
+              isBlocker(g) &&
+              (g.file === f.file
+                ? g.summary === f.summary || (f.line !== undefined && g.line === f.line)
+                : !chunk.files.includes(f.file) && g.summary === f.summary),
+          ),
+      );
+      // Out-of-chunk blockers are already among the readable ones.
+      const unreadable = first.droppedBlockers - first.outOfChunkBlockers;
+      const lost = missing.length > 0 || unreadable > 0;
       return {
         chunkId: chunk.id,
-        status: finalized.status,
+        status: lost && first.status === "invalid" ? "invalid" : finalized.status,
         aiRisk: parsed.aiRisk,
-        findings: finalized.findings,
-        resolutions: parsed.resolutions,
-        droppedBlockers: finalized.droppedBlockers,
-        droppedFiles: finalized.droppedFiles,
+        findings: [...finalized.findings, ...missing],
+        resolutions: [...parsed.resolutions, ...salvaged.resolutions.filter((r) => !r.resolved)],
+        droppedBlockers: lost ? Math.max(finalized.droppedBlockers, first.droppedBlockers) : finalized.droppedBlockers,
+        droppedFiles: lost ? [...finalized.droppedFiles, ...first.droppedFiles] : finalized.droppedFiles,
         dropped: finalized.dropped,
         perspectivesChecked: parsed.perspectivesChecked,
         usage: addUsage(reply.usage, repaired.usage),
@@ -244,14 +282,15 @@ async function analyzeChunk(
           : {}),
       };
     } catch {
+      const first = finalizeFindings(chunk, salvageReply(reply.text).findings);
       return {
         chunkId: chunk.id,
         status: "invalid",
-        findings: [],
+        findings: first.findings,
         resolutions: [],
-        droppedBlockers: 0,
-        droppedFiles: [],
-        dropped: 0,
+        droppedBlockers: first.droppedBlockers,
+        droppedFiles: first.droppedFiles,
+        dropped: first.dropped,
         perspectivesChecked: [],
         usage: reply.usage,
         error: message,

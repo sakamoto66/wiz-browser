@@ -130,7 +130,15 @@ function aggregate(
       .filter((r) => r.resolved)
       .map((r) => r.fingerprint),
   );
+  const unresolvedFingerprints = new Set(
+    results
+      .flatMap((r) => r.resolutions ?? [])
+      .filter((r) => !r.resolved)
+      .map((r) => r.fingerprint),
+  );
   const fileByPath = new Map(packet.files.map((f) => [f.path, f]));
+  // Written by the old two-stage reviewer: its findings carry no patch hash.
+  const legacyState = prevState.stage1ReviewedSha !== undefined || prevState.stage2ReviewedSha !== undefined;
 
   const chunkByFileId = new Map<string, string>();
   for (const chunk of packet.chunks) {
@@ -144,9 +152,11 @@ function aggregate(
   // Previous findings are handled by how their file was treated this run:
   // - absent from the diff (renamed/deleted): P0/P1 always survive; only a
   //   human [wontfix] removes them. P2s for absent files are dropped.
-  // - verify_only: resolved only by an explicit ok resolution on a changed
-  //   patch, with no other incoming finding for the file.
-  // - full: an ok re-read supersedes the previous findings for that file;
+  // - verify_only: resolved only by an explicit ok resolution on a fully read,
+  //   changed patch, with no other incoming finding for the file.
+  // - full: an ok re-read supersedes the previous findings for that file,
+  //   except a blocker the model answered `resolved:false`, one whose patch is
+  //   unchanged (or the head is), and an unanswered one from the legacy state;
   //   failed/invalid/unread keeps them.
   // Silence outside an ok full re-read must not resolve a blocker.
   const keptPrev = prevState.findings.filter((f) => {
@@ -154,12 +164,28 @@ function aggregate(
     if (!changedPaths.has(f.file)) return isBlocker;
     const mode = chunkByFile.get(f.file);
     const status = chunkStatusForFile(f.file);
-    if (mode === "full") return status !== "ok" || fileByPath.get(f.file)?.truncated === true;
+    const truncated = fileByPath.get(f.file)?.truncated === true;
+    if (mode === "full") {
+      const sameHead = prevState.reviewedSha === packet.headSha;
+      // Silence on an unchanged patch is not a fix; a legacy blocker needs an explicit answer.
+      const unchanged = f.patchHash !== undefined && f.patchHash === fileByPath.get(f.file)?.patchHash;
+      const unanswered = legacyState && f.patchHash === undefined && !resolvedFingerprints.has(f.fingerprint);
+      return (
+        status !== "ok" ||
+        truncated ||
+        (isBlocker && (sameHead || unchanged || unanswered || unresolvedFingerprints.has(f.fingerprint)))
+      );
+    }
     if (mode === "verify_only") {
       if (!isBlocker) return !(status === "ok" && !incomingFiles.has(f.file));
       const patchUnchanged = fileByPath.get(f.file)?.coveredBefore ?? false;
       const resolved =
-        status === "ok" && resolvedFingerprints.has(f.fingerprint) && !incomingFiles.has(f.file) && !patchUnchanged;
+        status === "ok" &&
+        resolvedFingerprints.has(f.fingerprint) &&
+        !unresolvedFingerprints.has(f.fingerprint) &&
+        !incomingFiles.has(f.file) &&
+        !patchUnchanged &&
+        !truncated;
       return !resolved;
     }
     return true;
@@ -171,7 +197,12 @@ function aggregate(
     (f) => !(chunkByFile.get(f.file) === "verify_only" && f.severity === "P2" && !prevFingerprints.has(f.fingerprint)),
   );
 
-  const { active } = deduplicateFindings(keptPrev, filteredIncoming, dismissed, "full");
+  const { active: merged } = deduplicateFindings(keptPrev, filteredIncoming, dismissed, "full");
+  const reported = new Set(filteredIncoming.map((f) => f.fingerprint));
+  const active = merged.map((f) => {
+    const patchHash = reported.has(f.fingerprint) ? fileByPath.get(f.file)?.patchHash : undefined;
+    return patchHash ? { ...f, patchHash } : f;
+  });
   return { active, incoming: filteredIncoming, aiRisk, droppedBlockers, dropped, okCount };
 }
 
@@ -247,6 +278,15 @@ export function evaluateReview(
   }
   for (const [path, hash] of newlyCoveredPaths(packet, results)) coverage[path] = hash;
 
+  // A file with an open blocker keeps its last reviewed hash even when this run
+  // did not cover the current patch (failed call, file briefly out of the diff).
+  // Without it the next run reads the file in full mode, where a silent ok read
+  // drops the blocker. A stale hash never counts as coverage of the new patch.
+  for (const finding of agg.active) {
+    const reviewed = prevState.coverage[finding.file];
+    if (finding.severity !== "P2" && reviewed && !coverage[finding.file]) coverage[finding.file] = reviewed;
+  }
+
   // Per-file AI risk persists: carry entries for files still in the diff, and
   // overwrite with this run's chunk judgement for files it actually read.
   const aiRiskByFile: Record<string, RiskLevel> = {};
@@ -291,6 +331,7 @@ export function evaluateReview(
   const consecutiveAllFailed = allFailed ? prevState.consecutiveAllFailed + 1 : 0;
 
   const finalRisk = maxRisk(packet.deterministicRisk as RiskLevel, agg.aiRisk, persistedAiRisk);
+  const nothingRead = packet.chunks.length > 0 && !results.some((r) => r.status === "ok" || r.status === "invalid");
   const blockerCount = agg.active.filter((f) => f.severity === "P0" || f.severity === "P1").length;
   // Dropped blockers persist per file+patchHash: adding other files in a new
   // commit does not clear them, and a clean re-read of the same content
@@ -344,14 +385,15 @@ export function evaluateReview(
         ? "needs_human"
         : outcome.verdict;
 
-  // Persist blockers first; P2s beyond the cap stay visible in this run's
-  // comment/summary but are not carried into state.
+  // Every blocker is persisted, however many: a dropped one would be forgotten
+  // once its file is covered. Only P2s are cut by the cap.
+  const blockers = agg.active.filter((f) => f.severity !== "P2");
   const persistedFindings =
     agg.active.length <= MAX_PERSISTED_FINDINGS
       ? agg.active
-      : [...agg.active.filter((f) => f.severity !== "P2"), ...agg.active.filter((f) => f.severity === "P2")].slice(
+      : [...blockers, ...agg.active.filter((f) => f.severity === "P2")].slice(
           0,
-          MAX_PERSISTED_FINDINGS,
+          Math.max(MAX_PERSISTED_FINDINGS, blockers.length),
         );
 
   const nextState: ReviewState = {
@@ -359,7 +401,7 @@ export function evaluateReview(
     deterministicRisk: packet.deterministicRisk as RiskLevel,
     aiRisk: persistedAiRisk ?? agg.aiRisk ?? prevState.aiRisk,
     aiRiskByFile,
-    reviewedSha: packet.headSha,
+    reviewedSha: nothingRead ? prevState.reviewedSha : packet.headSha,
     reviewRound,
     consecutiveAllFailed,
     coverage,
@@ -385,12 +427,66 @@ function labelGuard(): void {
   const prNumber = Number(process.env.PR_NUMBER ?? "");
   const label = process.env.LABEL_NAME ?? "";
   if (!Number.isInteger(prNumber) || prNumber <= 0) return;
-  if (label !== LABEL_DO_NOT_MERGE && label !== LABEL_PAUSED) return;
-  if (autoMergeEnabled(prNumber)) disableAutoMerge(prNumber);
+  // A base change invalidates the verdict: it was reached for another target branch.
+  const baseChanged = process.env.BASE_CHANGED === "true";
+  if (!baseChanged && label !== LABEL_DO_NOT_MERGE && label !== LABEL_PAUSED) return;
+  const current = viewPr(prNumber).labels.map((l) => l.name);
+  // A retarget leaves an auto-merge that a person enabled alone.
+  if (baseChanged && !current.includes(LABEL_APPROVED)) return;
+  if (autoMergeEnabled(prNumber)) disableOrReport(prNumber, current);
   const pr = viewPr(prNumber);
   const labels = pr.labels.map((l) => l.name);
   if (labels.includes(LABEL_APPROVED)) editLabels(prNumber, labels, [], [LABEL_APPROVED]);
-  process.stdout.write(`label-guard: auto-merge disabled for ${label}\n`);
+  process.stdout.write(`label-guard: auto-merge disabled for ${baseChanged ? "base change" : label}\n`);
+}
+
+/**
+ * A re-run of an already approved head may now find a blocker or fail: the
+ * auto-merge this bot enabled earlier must not stay on. One a person enabled
+ * without the bot's approval is left alone.
+ */
+function revokeOwnAutoMerge(
+  prNumber: number,
+  labels: readonly string[],
+  prevState: ReviewState | null,
+  nextState: ReviewState,
+): void {
+  if (!labels.includes(LABEL_APPROVED) && prevState?.verdict !== "approved" && !prevState?.autoMergeArmed) return;
+  // Stays set if the disable throws, so the saved state asks the next run to try again.
+  nextState.autoMergeArmed = true;
+  disableOrReport(prNumber, labels);
+  nextState.autoMergeArmed = false;
+}
+
+/** One retry; if auto-merge stays on, the PR is handed to a person and ai-review:approved stays for the next run. */
+function disableOrReport(prNumber: number, labels: readonly string[]): void {
+  try {
+    disableAutoMerge(prNumber);
+  } catch {
+    try {
+      disableAutoMerge(prNumber);
+    } catch (error) {
+      editLabels(prNumber, [...labels], [LABEL_NEEDS_HUMAN], []);
+      throw error;
+    }
+  }
+}
+
+/**
+ * The state comment exists but cannot be read, so earlier blockers are unknown.
+ * Overwriting it would destroy them and let the next clean run merge.
+ */
+function holdForUnreadableState(prNumber: number, shadow: boolean): void {
+  writeSummary([
+    "## AI Review (publish)",
+    "- 状態コメントを読み取れません。上書きせず、人レビューに回します。コメントを確認して削除すると再開します。",
+  ]);
+  if (shadow) return;
+  const labels = viewPr(prNumber).labels.map((l) => l.name);
+  // Whoever enabled it, it must not merge past blockers nobody can read.
+  disableOrReport(prNumber, labels);
+  editLabels(prNumber, labels, [LABEL_NEEDS_HUMAN], [LABEL_APPROVED]);
+  throw new Error("The review state comment cannot be parsed.");
 }
 
 /** Last-resort comment when prepare never produced a packet (e.g. gh itself failed). */
@@ -405,28 +501,32 @@ function publishFallback(shadow: boolean): void {
   const comments = fetchComments(repo, prNumber);
   const botComment = findBotStateComment(comments);
   const prevState = botComment ? parseStateFromComment(botComment.body) : null;
+  if (botComment && !prevState) {
+    holdForUnreadableState(prNumber, shadow);
+    return;
+  }
   const dismissed = [
     ...new Set([...(prevState?.dismissedFingerprints ?? []), ...collectDismissedFingerprints(comments)]),
   ];
   const state = carriedOverState(prevState, dismissed);
-  upsertComment(
-    repo,
-    prNumber,
-    botComment?.id ?? null,
-    renderReviewComment({
-      state,
-      deterministicReasons: ["prepare/analyze の結果がありません。レビュー未完了です。"],
-      perspectives: [],
-      verdictSummary: "人レビューが必要です（レビュー未完了）。",
-    }),
-  );
-  const pr = viewPr(prNumber);
-  editLabels(
-    prNumber,
-    pr.labels.map((l) => l.name),
-    [LABEL_NEEDS_HUMAN],
-    [LABEL_APPROVED],
-  );
+  const labels = viewPr(prNumber).labels.map((l) => l.name);
+  // The comment is saved whether or not the revoke succeeds, and records which.
+  try {
+    revokeOwnAutoMerge(prNumber, labels, prevState, state);
+  } finally {
+    upsertComment(
+      repo,
+      prNumber,
+      botComment?.id ?? null,
+      renderReviewComment({
+        state,
+        deterministicReasons: ["prepare/analyze の結果がありません。レビュー未完了です。"],
+        perspectives: [],
+        verdictSummary: "人レビューが必要です（レビュー未完了）。",
+      }),
+    );
+  }
+  editLabels(prNumber, labels, [LABEL_NEEDS_HUMAN], [LABEL_APPROVED]);
   writeSummary(lines);
 }
 
@@ -441,6 +541,11 @@ function publish(): void {
     return;
   }
 
+  if (packet.paused) {
+    writeSummary(["## AI Review (publish)", `- ${LABEL_PAUSED}: レビューは停止中です。状態は変更しません。`]);
+    return;
+  }
+
   const fresh = viewPr(packet.prNumber);
   if (fresh.headRefOid !== packet.headSha) {
     writeSummary([
@@ -452,8 +557,12 @@ function publish(): void {
 
   const comments = fetchComments(packet.repo, packet.prNumber);
   const botComment = findBotStateComment(comments);
-  const prevState: ReviewState =
-    (botComment && parseStateFromComment(botComment.body)) || createInitialState(packet.deterministicRisk as RiskLevel);
+  const parsedState = botComment ? parseStateFromComment(botComment.body) : null;
+  if (botComment && !parsedState) {
+    holdForUnreadableState(packet.prNumber, shadow);
+    return;
+  }
+  const prevState: ReviewState = parsedState ?? createInitialState(packet.deterministicRisk as RiskLevel);
   const dismissed = [...new Set([...prevState.dismissedFingerprints, ...collectDismissedFingerprints(comments)])];
 
   const freshLabels = fresh.labels.map((l) => l.name);
@@ -510,39 +619,63 @@ function publish(): void {
     return;
   }
 
-  let note: string;
-  if (outcome.autoMerge) {
-    // Re-read labels/head immediately before enabling: anything changed mid-review cancels it.
-    const recheck = viewPr(packet.prNumber);
-    const recheckLabels = recheck.labels.map((l) => l.name);
-    if (
-      !autoMergeStillEligible({
-        expectedHeadSha: packet.headSha,
-        headSha: recheck.headRefOid,
-        labels: recheckLabels,
-        expectedBaseRefName: packet.baseRefName,
-        baseRefName: recheck.baseRefName,
-      })
-    ) {
-      editLabels(packet.prNumber, recheckLabels, [LABEL_NEEDS_HUMAN], [LABEL_APPROVED]);
-      note = "自動マージ対象でしたが、有効化直前の再確認でラベル・head・base が変化していたため有効化しませんでした。";
-    } else {
-      const result = enableAutoMerge(packet.prNumber, packet.headSha);
-      if (result.enabled) {
-        editLabels(packet.prNumber, recheckLabels, outcome.addLabels, outcome.removeLabels);
-        note = result.note;
-      } else {
-        // Never leave ai-review:approved behind when enabling failed.
+  // The comment (and the state in it) is saved even when a merge/label call
+  // fails; the failure is rethrown afterwards so the job still turns red.
+  let note = "";
+  let sideEffectError: unknown;
+  try {
+    if (outcome.autoMerge) {
+      // Re-read labels/head immediately before enabling: anything changed mid-review cancels it.
+      const recheck = viewPr(packet.prNumber);
+      const recheckLabels = recheck.labels.map((l) => l.name);
+      if (
+        !autoMergeStillEligible({
+          expectedHeadSha: packet.headSha,
+          headSha: recheck.headRefOid,
+          labels: recheckLabels,
+          expectedBaseRefName: packet.baseRefName,
+          baseRefName: recheck.baseRefName,
+        })
+      ) {
+        note =
+          "自動マージ対象でしたが、有効化直前の再確認でラベル・head・base が変化していたため有効化しませんでした。";
+        nextState.verdict = "needs_human";
+        revokeOwnAutoMerge(packet.prNumber, recheckLabels, prevState, nextState);
         editLabels(packet.prNumber, recheckLabels, [LABEL_NEEDS_HUMAN], [LABEL_APPROVED]);
+      } else {
+        // Recorded before the call: whatever fails afterwards, a later run knows to turn it off.
+        nextState.autoMergeArmed = true;
+        const result = enableAutoMerge(packet.prNumber, packet.headSha);
         note = result.note;
+        // A guard label added between the re-read and the enable finds nothing for label-guard to disable.
+        const after = result.enabled ? viewPr(packet.prNumber).labels.map((l) => l.name) : recheckLabels;
+        if (result.enabled && (after.includes(LABEL_DO_NOT_MERGE) || after.includes(LABEL_PAUSED))) {
+          nextState.verdict = "needs_human";
+          disableOrReport(packet.prNumber, after);
+          nextState.autoMergeArmed = false;
+          note = "有効化の直後に停止ラベルが付いたため、自動マージを解除しました。";
+          editLabels(packet.prNumber, after, [LABEL_NEEDS_HUMAN], [LABEL_APPROVED]);
+        } else if (result.enabled) {
+          editLabels(packet.prNumber, after, outcome.addLabels, outcome.removeLabels);
+        } else {
+          // Never leave ai-review:approved, or an earlier auto-merge of this bot, behind when enabling failed.
+          nextState.verdict = "needs_human";
+          nextState.autoMergeArmed = prevState.autoMergeArmed;
+          revokeOwnAutoMerge(packet.prNumber, recheckLabels, prevState, nextState);
+          editLabels(packet.prNumber, recheckLabels, [LABEL_NEEDS_HUMAN], [LABEL_APPROVED]);
+        }
       }
+    } else {
+      note =
+        consecutiveAllFailed >= MAX_CONSECUTIVE_ALL_FAILED
+          ? `AI レビューが ${MAX_CONSECUTIVE_ALL_FAILED} 回連続で全滅したため人へ引き継ぎました（${reasonsText}）。`
+          : `人レビューが必要です（${reasonsText}）。`;
+      revokeOwnAutoMerge(packet.prNumber, freshLabels, prevState, nextState);
+      editLabels(packet.prNumber, freshLabels, outcome.addLabels, outcome.removeLabels);
     }
-  } else {
-    editLabels(packet.prNumber, freshLabels, outcome.addLabels, outcome.removeLabels);
-    note =
-      consecutiveAllFailed >= MAX_CONSECUTIVE_ALL_FAILED
-        ? `AI レビューが ${MAX_CONSECUTIVE_ALL_FAILED} 回連続で全滅したため人へ引き継ぎました（${reasonsText}）。`
-        : `人レビューが必要です（${reasonsText}）。`;
+  } catch (error) {
+    sideEffectError = error;
+    note = `${note}\n\nラベルまたは自動マージの操作に失敗しました。人が確認してください: ${(error instanceof Error ? error.message : String(error)).slice(0, 180)}`;
   }
 
   const summaryText = [
@@ -567,6 +700,7 @@ function publish(): void {
       uncovered: uncoveredNow,
     }),
   );
+  if (sideEffectError) throw sideEffectError;
 }
 
 const command = process.argv[2];
