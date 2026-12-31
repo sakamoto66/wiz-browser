@@ -5,11 +5,12 @@ import { dirname, join } from "node:path";
 import { chromium } from "playwright-core";
 import { expect, test, vi } from "vitest";
 import { refusal } from "../src/agent/readonly.ts";
+import { DocumentGuards } from "../src/browser/document-guards.ts";
 import { stopHar } from "../src/browser/har.ts";
 import { Browser } from "../src/browser/index.ts";
 import { openAttachedBrowser } from "../src/browser/open.ts";
 import { PageCloseMonitor } from "../src/browser/page-close.ts";
-import { applySessionUpdates } from "../src/service/do-session.ts";
+import { applySessionUpdates } from "../src/service/do-updates.ts";
 import { tmpPath } from "./helpers.ts";
 
 /** A page-close monitor with no page watched and nothing deferred, as a Browser that never opened pages has. */
@@ -30,8 +31,9 @@ test("Browser.close still sets closing and closes browser when stopHar throws", 
   instance.browserDisconnected = false;
   instance.ownContext = true;
   instance.attached = true;
-  instance.guarded = false;
-  instance.contextGuard = { close: vi.fn() };
+  const guards = new DocumentGuards();
+  guards.adopt({ close: vi.fn() } as never, null);
+  instance.guards = guards;
   instance.pageCloses = idlePageCloses();
   instance.context = { close: contextClose };
   instance.browser = { close: browserClose };
@@ -43,7 +45,7 @@ test("Browser.close still sets closing and closes browser when stopHar throws", 
   expect(instance.closing).toBe(true);
   expect(contextClose).toHaveBeenCalledTimes(1);
   expect(browserClose).toHaveBeenCalledTimes(1);
-  expect(instance.contextGuard).toBeNull();
+  expect((guards as unknown as { context: unknown }).context).toBeNull();
 });
 
 test("Browser.close detaches browserCdp before closing the browser connection", async () => {
@@ -59,16 +61,16 @@ test("Browser.close detaches browserCdp before closing the browser connection", 
   instance.browserDisconnected = false;
   instance.ownContext = false;
   instance.attached = true;
-  instance.guarded = ["example.test"];
-  instance.contextGuard = null;
-  instance.browserCdp = { detach };
+  const guards = new DocumentGuards();
+  guards.adopt(null, { detach } as never);
+  instance.guards = guards;
   instance.pageCloses = idlePageCloses();
   instance.browser = { close: browserClose };
   instance.stopHar = vi.fn(async () => null);
 
   await (instance as unknown as { close(): Promise<void> }).close();
   expect(order).toEqual(["browserCdp.detach", "browser.close"]);
-  expect(instance.browserCdp).toBeNull();
+  expect((guards as unknown as { browserCdp: unknown }).browserCdp).toBeNull();
 });
 
 test("openAttachedBrowser calls stopHar and removes partial HAR on setup failure after startHar succeeds", async () => {

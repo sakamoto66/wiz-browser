@@ -1,7 +1,7 @@
 /** TOML serialization for Playbooks (`<site>/<task>.toml`) and Site Profiles (`<site>/_site.toml`). */
 
 import type { PlaybookSpec, SiteSpec } from "./format.ts";
-import { isStructuredStep, parseSteps, serializeOutput, serializeSteps, serializeStopIf } from "./steps.ts";
+import { type PlaybookOutput, type PlaybookStep, parseSteps, type StopRule, stepToSummary } from "./steps.ts";
 
 function tomlString(value: string): string {
   return JSON.stringify(value);
@@ -13,6 +13,77 @@ function pushTomlArray(lines: string[], key: string, values: string[], leadingBl
   lines.push(`${key} = [`);
   for (const v of values) lines.push(`  ${tomlString(v)},`);
   lines.push("]");
+}
+
+/** True when a step carries structured fields beyond plain prose / `[person]`. */
+function isStructuredStep(step: PlaybookStep): boolean {
+  return Boolean(
+    step.id ||
+      step.action ||
+      step.target ||
+      step.role ||
+      step.within ||
+      step.value !== undefined ||
+      step.expect?.length ||
+      step.when?.length ||
+      step.on_inconclusive ||
+      step.then_goto ||
+      step.else_goto ||
+      step.next ||
+      step.reason ||
+      step.wait_ms !== undefined,
+  );
+}
+
+/** Serializes `[[stop_if]]` tables into TOML lines. */
+function serializeStopIf(lines: string[], stopIf?: StopRule[]): void {
+  if (!stopIf?.length) return;
+  for (const rule of stopIf) {
+    lines.push("", "[[stop_if]]");
+    if (rule.id) lines.push(`id = ${tomlString(rule.id)}`);
+    lines.push(`when = [${rule.when.map(tomlString).join(", ")}]`);
+    if (rule.reason) lines.push(`reason = ${tomlString(rule.reason)}`);
+    if (rule.on_inconclusive) lines.push(`on_inconclusive = ${tomlString(rule.on_inconclusive)}`);
+  }
+}
+
+/** Serializes steps as `[[steps]]` when any step is structured, else compact `steps = [...]`. */
+export function serializeSteps(lines: string[], steps: PlaybookStep[]): void {
+  if (!steps.length) return;
+  if (!steps.some(isStructuredStep)) {
+    lines.push("", "steps = [");
+    for (const s of steps) lines.push(`  ${tomlString(stepToSummary(s))},`);
+    lines.push("]");
+    return;
+  }
+  for (const s of steps) {
+    lines.push("", "[[steps]]");
+    if (s.id) lines.push(`id = ${tomlString(s.id)}`);
+    lines.push(`what = ${tomlString(s.what)}`);
+    if (s.actor === "human") lines.push(`actor = "human"`);
+    if (s.when?.length) lines.push(`when = [${s.when.map(tomlString).join(", ")}]`);
+    if (s.on_inconclusive) lines.push(`on_inconclusive = ${tomlString(s.on_inconclusive)}`);
+    if (s.action) lines.push(`action = ${tomlString(s.action)}`);
+    if (s.target) lines.push(`target = ${tomlString(s.target)}`);
+    if (s.role) lines.push(`role = ${tomlString(s.role)}`);
+    if (s.within) lines.push(`within = ${tomlString(s.within)}`);
+    if (s.value !== undefined) lines.push(`value = ${tomlString(s.value)}`);
+    if (s.then_goto) lines.push(`then_goto = ${tomlString(s.then_goto)}`);
+    if (s.else_goto) lines.push(`else_goto = ${tomlString(s.else_goto)}`);
+    if (s.next) lines.push(`next = ${tomlString(s.next)}`);
+    if (s.reason) lines.push(`reason = ${tomlString(s.reason)}`);
+    if (s.wait_ms !== undefined) lines.push(`wait_ms = ${s.wait_ms}`);
+    if (s.on_fail) lines.push(`on_fail = ${tomlString(s.on_fail)}`);
+    if (s.expect?.length) lines.push(`expect = [${s.expect.map(tomlString).join(", ")}]`);
+  }
+}
+
+/** Serializes optional `[output]` section into TOML lines. */
+function serializeOutput(lines: string[], output?: PlaybookOutput): void {
+  if (!output || (!output.fields?.length && output.table === undefined)) return;
+  lines.push("", "[output]");
+  if (output.fields?.length) lines.push(`fields = [${output.fields.map(tomlString).join(", ")}]`);
+  if (output.table !== undefined) lines.push(`table = ${output.table ? "true" : "false"}`);
 }
 
 /**
@@ -74,7 +145,7 @@ export function serializeSite(spec: SiteSpec): string {
   }
   for (const page of spec.pages) {
     lines.push("", "[[pages]]", `url = ${tomlString(page.url)}`);
-    if (page.purpose) lines.push(`purpose = ${tomlStr(page.purpose)}`);
+    if (page.purpose) lines.push(`purpose = ${tomlString(page.purpose)}`);
   }
   return `${lines.join("\n")}\n`;
 }
@@ -82,8 +153,4 @@ export function serializeSite(spec: SiteSpec): string {
 /** A key that is not a bare TOML key is quoted. */
 function tomlKey(key: string): string {
   return /^[A-Za-z0-9_-]+$/.test(key) ? key : tomlString(key);
-}
-
-function tomlStr(value: string): string {
-  return tomlString(value);
 }

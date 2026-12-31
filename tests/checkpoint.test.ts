@@ -13,7 +13,8 @@ import { compilePhases, resolveSessionSpec } from "../src/service/do-spec.ts";
 import type { DoResult } from "../src/service/types.ts";
 import { distillFromLog } from "../src/storage/playbook/distill.ts";
 import { distillFromHistory } from "../src/storage/playbook/distill-history.ts";
-import { parseSteps, serializeSteps } from "../src/storage/playbook/steps.ts";
+import { serializeSteps } from "../src/storage/playbook/serialize.ts";
+import { parseSteps } from "../src/storage/playbook/steps.ts";
 import {
   approvePlaybook,
   loadPlaybook,

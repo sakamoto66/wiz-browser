@@ -8,11 +8,11 @@
  * never written to session state, run logs, or IPC arguments.
  */
 
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { SessionError } from "../core/errors.ts";
-import { jsonErrorWithoutText, quote } from "../core/format.ts";
+import { quote } from "../core/format.ts";
 import { isFile } from "../core/fs.ts";
+import { anything, type Check, fail, flag, isObject, parseJsonFile, positiveInt, shape, table } from "../core/shape.ts";
 import { home } from "../core/workspace.ts";
 
 const AUX_PROTOCOLS = ["openai-responses", "openai-chat", "anthropic", "google"] as const;
@@ -59,27 +59,8 @@ const VARIABLE = /\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g;
 
 // --- Validation ------------------------------------------------------------------------------
 
-type Check = (value: unknown, where: string) => void;
-
-function fail(where: string, expected: string): never {
-  throw new SessionError(`${where} must be ${expected}`);
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 const text: Check = (value, where) => {
   if (typeof value !== "string" || !value.trim()) fail(where, "a non-empty string");
-};
-const flag: Check = (value, where) => {
-  if (typeof value !== "boolean") fail(where, "true or false");
-};
-const positiveInt: Check = (value, where) => {
-  if (!Number.isInteger(value) || (value as number) <= 0) fail(where, "a positive integer");
-};
-const table: Check = (value, where) => {
-  if (!isObject(value) || Object.values(value).some((v) => typeof v !== "string")) fail(where, "an object of strings");
 };
 const oneOf =
   (choices: readonly string[]): Check =>
@@ -88,23 +69,6 @@ const oneOf =
       fail(where, `one of ${choices.map(quote).join(", ")}`);
     }
   };
-const anything: Check = () => {};
-
-/** An object with these keys only; a name ending in ! is required. */
-function shape(keys: Record<string, Check>): Check {
-  return (value, where) => {
-    if (!isObject(value)) fail(where, "an object");
-    const known = new Map(Object.entries(keys).map(([key, check]) => [key.replace(/!$/, ""), { key, check }]));
-    for (const name of Object.keys(value)) {
-      if (!known.has(name)) throw new SessionError(`${where} has an unknown key ${quote(name)}`);
-    }
-    for (const [name, { key, check }] of known) {
-      if (value[name] !== undefined) check(value[name], `${where}.${name}`);
-      else if (key.endsWith("!")) throw new SessionError(`${where}.${name} is required`);
-    }
-  };
-}
-
 const MODEL_SHAPE = shape({
   "protocol!": oneOf(AUX_PROTOCOLS),
   "model!": text,
@@ -150,12 +114,7 @@ function checkModelDef(value: unknown, where: string): AuxModelDef {
 
 function readConfigFile(path: string, into: AuxConfig): void {
   if (!isFile(path)) return;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(readFileSync(path, "utf8"));
-  } catch (error) {
-    throw new SessionError(`${path} is not valid JSON: ${jsonErrorWithoutText(error)}`);
-  }
+  const parsed = parseJsonFile(path);
   FILE_SHAPE(parsed, path);
   const {
     default: fallback,

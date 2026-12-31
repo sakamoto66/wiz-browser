@@ -9,16 +9,10 @@ import type { Driver } from "../browser/driver.ts";
 import { CliExit, EXTRACT_PARTIAL, OK } from "../commands/context.ts";
 import { writeFileAtomic } from "../core/fs.ts";
 import * as extract from "../extract/index.ts";
+import { drilldownJudges } from "../scans/drilldown/judges.ts";
 import { drilldownLoadMore } from "../scans/drilldown/more.ts";
 import { preview, tableFile } from "../scans/drilldown/table-file.ts";
-import {
-  DEFAULT_MAX_ITEMS,
-  type DrilldownResult,
-  drilldownScan,
-  type FieldJudge,
-  HARD_MAX_ITEMS,
-  type LinkChooser,
-} from "../scans/drilldown.ts";
+import { DEFAULT_MAX_ITEMS, type DrilldownResult, drilldownScan, HARD_MAX_ITEMS } from "../scans/drilldown.ts";
 import { resultDir, sweepResultDirs } from "../storage/result-files.ts";
 import * as session from "../storage/session.ts";
 import {
@@ -170,17 +164,7 @@ async function readDrilldown({ state, sid, driver, input, signal, base }: ReadCo
       const more = input.more
         ? drilldownLoadMore(driver, policy, state.plan, input.more, recorder, state.plan.attempt ?? 1)
         : null;
-      const linkChooser: LinkChooser | null = policy.detailLink
-        ? { calls: policy.calls, detailLink: policy.detailLink.bind(policy) }
-        : null;
-      const fieldJudge: FieldJudge | null =
-        policy.matchFields && policy.selectBlocks
-          ? {
-              calls: policy.calls,
-              matchFields: policy.matchFields.bind(policy),
-              selectBlocks: policy.selectBlocks.bind(policy),
-            }
-          : null;
+      const { linkChooser, fieldJudge } = drilldownJudges(policy);
       const maxItems = Math.min(HARD_MAX_ITEMS, Math.max(1, input.max_items ?? DEFAULT_MAX_ITEMS));
       const res = await drilldownScan(
         driver,

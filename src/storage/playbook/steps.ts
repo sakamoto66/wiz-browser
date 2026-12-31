@@ -89,19 +89,18 @@ export function parseStopIf(raw: unknown): StopRule[] {
   return out;
 }
 
-/** Normalizes a single string or structured step object into a canonical PlaybookStep. */
-function normalizeStep(raw: unknown): PlaybookStep | null {
-  if (typeof raw === "string") {
-    const trimmed = raw.trim();
-    if (!trimmed) return null;
-    if (PERSON_PREFIX.test(trimmed)) {
-      const what = trimmed.replace(PERSON_PREFIX, "").trim();
-      return what ? { what, actor: "human" } : null;
-    }
-    return { what: trimmed, actor: "agent" };
+function stepFromText(raw: string): PlaybookStep | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (PERSON_PREFIX.test(trimmed)) {
+    const what = trimmed.replace(PERSON_PREFIX, "").trim();
+    return what ? { what, actor: "human" } : null;
   }
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-  const rec = raw as Record<string, unknown>;
+  return { what: trimmed, actor: "agent" };
+}
+
+/** The optional fields of a structured step, apart from `what` and `actor`. */
+function stepFields(rec: Record<string, unknown>) {
   const rawAction = trimOrUndefined(rec.action)?.toLowerCase();
   const action = rawAction && VALID_ACTIONS.has(rawAction) ? (rawAction as PlaybookStepAction) : undefined;
   const target = trimOrUndefined(rec.target);
@@ -119,13 +118,49 @@ function normalizeStep(raw: unknown): PlaybookStep | null {
   const expect = action === "checkpoint" ? stringList(rec.expect) : undefined;
   const on_fail = action === "checkpoint" ? (trimOrUndefined(rec.on_fail) as OnFail | undefined) : undefined;
   const when = stringList(rec.when);
-  const on_inconclusive =
+  const on_inconclusive: "skip" | "stop" | undefined =
     rec.on_inconclusive === "skip" || rec.on_inconclusive === "stop" ? rec.on_inconclusive : undefined;
   const then_goto = trimOrUndefined(rec.then_goto);
   const else_goto = trimOrUndefined(rec.else_goto);
   const next = trimOrUndefined(rec.next);
   const reason = trimOrUndefined(rec.reason);
   const wait_ms = rec.wait_ms !== undefined ? parseWaitMs(rec.wait_ms) : undefined;
+  return {
+    action,
+    target,
+    role,
+    within,
+    value,
+    id,
+    expect,
+    on_fail,
+    when,
+    on_inconclusive,
+    then_goto,
+    else_goto,
+    next,
+    reason,
+    wait_ms,
+  };
+}
+
+/** The description of a step written without `what`; null when the step says nothing to describe. */
+function describeStep(fields: ReturnType<typeof stepFields>): string | null {
+  const { action, target, value, expect, when, reason } = fields;
+  if (action === "checkpoint") return `Checkpoint ${expect?.join(", ") ?? ""}`.trim();
+  if (action === "stop") return reason ? `Stop: ${reason}` : "Stop condition";
+  if (action === "branch") return `Branch on ${when?.join(", ") ?? ""}`.trim();
+  if (action && target) return `${action} "${target}"${value ? ` with ${value}` : ""}`;
+  if (action === "goto" && value) return `Navigate to ${value}`;
+  return null;
+}
+
+/** Normalizes a single string or structured step object into a canonical PlaybookStep. */
+function normalizeStep(raw: unknown): PlaybookStep | null {
+  if (typeof raw === "string") return stepFromText(raw);
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const rec = raw as Record<string, unknown>;
+  const fields = stepFields(rec);
 
   let actor: PlaybookStepActor = rec.actor === "human" ? "human" : "agent";
   let what = trimOrUndefined(rec.what) ?? "";
@@ -134,14 +169,13 @@ function normalizeStep(raw: unknown): PlaybookStep | null {
     what = what.replace(PERSON_PREFIX, "").trim();
   }
   if (!what) {
-    if (action === "checkpoint") what = `Checkpoint ${expect?.join(", ") ?? ""}`.trim();
-    else if (action === "stop") what = reason ? `Stop: ${reason}` : "Stop condition";
-    else if (action === "branch") what = `Branch on ${when?.join(", ") ?? ""}`.trim();
-    else if (action && target) what = `${action} "${target}"${value ? ` with ${value}` : ""}`;
-    else if (action === "goto" && value) what = `Navigate to ${value}`;
-    else return null;
+    const described = describeStep(fields);
+    if (described === null) return null;
+    what = described;
   }
 
+  const { action, target, role, within, value, id, expect, on_fail, when, on_inconclusive } = fields;
+  const { then_goto, else_goto, next, reason, wait_ms } = fields;
   return {
     ...(id ? { id } : {}),
     what,
@@ -227,26 +261,6 @@ export function stepParamTexts(step: PlaybookStep): string[] {
   ].filter((s): s is string => typeof s === "string" && s.length > 0);
 }
 
-/** True when a step carries structured fields beyond plain prose / `[person]`. */
-export function isStructuredStep(step: PlaybookStep): boolean {
-  return Boolean(
-    step.id ||
-      step.action ||
-      step.target ||
-      step.role ||
-      step.within ||
-      step.value !== undefined ||
-      step.expect?.length ||
-      step.when?.length ||
-      step.on_inconclusive ||
-      step.then_goto ||
-      step.else_goto ||
-      step.next ||
-      step.reason ||
-      step.wait_ms !== undefined,
-  );
-}
-
 /** Parses optional `[output]` section for Compact Receipt extraction. */
 export function parseOutput(raw: unknown): PlaybookOutput | undefined {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
@@ -260,61 +274,6 @@ export function parseOutput(raw: unknown): PlaybookOutput | undefined {
 /** Parses optional `kind` ("workflow" | "e2e"), defaulting to "workflow". */
 export function parseKind(raw: unknown): PlaybookKind {
   return raw === "e2e" ? "e2e" : "workflow";
-}
-
-function tomlStr(value: string): string {
-  return JSON.stringify(value);
-}
-
-/** Serializes `[[stop_if]]` tables into TOML lines. */
-export function serializeStopIf(lines: string[], stopIf?: StopRule[]): void {
-  if (!stopIf?.length) return;
-  for (const rule of stopIf) {
-    lines.push("", "[[stop_if]]");
-    if (rule.id) lines.push(`id = ${tomlStr(rule.id)}`);
-    lines.push(`when = [${rule.when.map(tomlStr).join(", ")}]`);
-    if (rule.reason) lines.push(`reason = ${tomlStr(rule.reason)}`);
-    if (rule.on_inconclusive) lines.push(`on_inconclusive = ${tomlStr(rule.on_inconclusive)}`);
-  }
-}
-
-/** Serializes steps as `[[steps]]` when any step is structured, else compact `steps = [...]`. */
-export function serializeSteps(lines: string[], steps: PlaybookStep[]): void {
-  if (!steps.length) return;
-  if (!steps.some(isStructuredStep)) {
-    lines.push("", "steps = [");
-    for (const s of steps) lines.push(`  ${tomlStr(stepToSummary(s))},`);
-    lines.push("]");
-    return;
-  }
-  for (const s of steps) {
-    lines.push("", "[[steps]]");
-    if (s.id) lines.push(`id = ${tomlStr(s.id)}`);
-    lines.push(`what = ${tomlStr(s.what)}`);
-    if (s.actor === "human") lines.push(`actor = "human"`);
-    if (s.when?.length) lines.push(`when = [${s.when.map(tomlStr).join(", ")}]`);
-    if (s.on_inconclusive) lines.push(`on_inconclusive = ${tomlStr(s.on_inconclusive)}`);
-    if (s.action) lines.push(`action = ${tomlStr(s.action)}`);
-    if (s.target) lines.push(`target = ${tomlStr(s.target)}`);
-    if (s.role) lines.push(`role = ${tomlStr(s.role)}`);
-    if (s.within) lines.push(`within = ${tomlStr(s.within)}`);
-    if (s.value !== undefined) lines.push(`value = ${tomlStr(s.value)}`);
-    if (s.then_goto) lines.push(`then_goto = ${tomlStr(s.then_goto)}`);
-    if (s.else_goto) lines.push(`else_goto = ${tomlStr(s.else_goto)}`);
-    if (s.next) lines.push(`next = ${tomlStr(s.next)}`);
-    if (s.reason) lines.push(`reason = ${tomlStr(s.reason)}`);
-    if (s.wait_ms !== undefined) lines.push(`wait_ms = ${s.wait_ms}`);
-    if (s.on_fail) lines.push(`on_fail = ${tomlStr(s.on_fail)}`);
-    if (s.expect?.length) lines.push(`expect = [${s.expect.map(tomlStr).join(", ")}]`);
-  }
-}
-
-/** Serializes optional `[output]` section into TOML lines. */
-export function serializeOutput(lines: string[], output?: PlaybookOutput): void {
-  if (!output || (!output.fields?.length && output.table === undefined)) return;
-  lines.push("", "[output]");
-  if (output.fields?.length) lines.push(`fields = [${output.fields.map(tomlStr).join(", ")}]`);
-  if (output.table !== undefined) lines.push(`table = ${output.table ? "true" : "false"}`);
 }
 
 /** The checkpoint steps after the last action: what must hold at the end. `steps` is the rest. */

@@ -4,6 +4,7 @@
 
 import { Browser } from "../browser/index.ts";
 import { CliExit } from "../commands/context.ts";
+import { deferred, followAbort } from "../core/async.ts";
 import { sleep } from "../core/format.ts";
 import { detachPersistentDriver } from "./session-drivers.ts";
 import { acquirePersistentLock } from "./session-locks.ts";
@@ -35,17 +36,9 @@ export function registerPendingOpening(
   parentSignal: AbortSignal | undefined,
   cancelResources: () => Promise<void>,
 ): { signal: AbortSignal; commit: () => void; finish: () => void } {
-  const controller = new AbortController();
-  const onParentAbort = () => controller.abort(parentSignal?.reason);
-  if (parentSignal) {
-    if (parentSignal.aborted) controller.abort(parentSignal.reason);
-    else parentSignal.addEventListener("abort", onParentAbort, { once: true });
-  }
-  let resolveDone!: () => void;
-  const done = new Promise<void>((resolve) => {
-    resolveDone = resolve;
-  });
-  const entry: PendingOpening = { controller, cancelResources, done };
+  const { controller, unfollow } = followAbort(parentSignal);
+  const done = deferred();
+  const entry: PendingOpening = { controller, cancelResources, done: done.promise };
   let set = pendingOpenings.get(sid);
   if (!set) {
     set = new Set();
@@ -53,7 +46,7 @@ export function registerPendingOpening(
   }
   set.add(entry);
   const remove = () => {
-    parentSignal?.removeEventListener("abort", onParentAbort);
+    unfollow();
     const current = pendingOpenings.get(sid);
     if (!current) return;
     current.delete(entry);
@@ -66,7 +59,7 @@ export function registerPendingOpening(
     },
     finish: () => {
       remove();
-      resolveDone();
+      done.resolve();
     },
   };
 }
@@ -101,21 +94,17 @@ export async function runSessionOp<T>(
     throw new CliExit(`Session "${sid}" is closing.`);
   }
   const releaseLock = acquirePersistentLock(sid);
-  const controller = new AbortController();
-  const onParentAbort = () => controller.abort(parentSignal?.reason);
-  if (parentSignal) {
-    if (parentSignal.aborted) controller.abort(parentSignal.reason);
-    else parentSignal.addEventListener("abort", onParentAbort, { once: true });
-  }
-  let resolveDone!: () => void;
-  const done = new Promise<void>((resolve) => {
-    resolveDone = resolve;
-  });
-  let releaseForClose!: () => void;
-  const releasedForClose = new Promise<void>((resolve) => {
-    releaseForClose = resolve;
-  });
-  const op: ActiveSessionOp = { controller, closing: false, waiting: false, releasedForClose, releaseForClose, done };
+  const { controller, unfollow } = followAbort(parentSignal);
+  const done = deferred();
+  const released = deferred();
+  const op: ActiveSessionOp = {
+    controller,
+    closing: false,
+    waiting: false,
+    releasedForClose: released.promise,
+    releaseForClose: released.resolve,
+    done: done.promise,
+  };
   let set = activeSessionOps.get(sid);
   if (!set) {
     set = new Set();
@@ -137,11 +126,11 @@ export async function runSessionOp<T>(
       },
     });
   } finally {
-    parentSignal?.removeEventListener("abort", onParentAbort);
+    unfollow();
     set.delete(op);
     if (set.size === 0) activeSessionOps.delete(sid);
     op.releaseForClose();
-    resolveDone();
+    done.resolve();
     releaseLock();
   }
 }

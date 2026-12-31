@@ -66,7 +66,7 @@ flowchart LR
 | `src/mcp/` | MCP サーバー、ツール定義（`schemas.ts`、`tools.ts`）、セッション用プロセス（`worker.ts`） |
 | `src/commands/` | CLI（`mcp`、`doctor`）と依存注入コンテキスト（`context.ts`） |
 | `src/service/` | ツールごとの処理（`do*.ts`、`verify.ts`、`inspect.ts`、`playbook.ts`、`session*.ts`）、自動ページ/表抽出（`do-extract.ts`）、知識注入 |
-| `src/agent/` | 3 層ループ（`loop.ts`、`attempt.ts`、`execute.ts`、`scans.ts`）、Layer 1（`facts/`、`state.ts`、`blur-verify.ts`）、Layer 3（`fast-path.ts`、`arbiter.ts`、`auto-drilldown.ts`、`auto-visual.ts`）、ガード・Vision・回復、既定オフの補助 LLM（`aux-config.ts`、`aux-protocols.ts`、`aux-client.ts`、`aux-luna.ts`、`aux-drilldown.ts`、`aux-visual.ts`） |
+| `src/agent/` | 3 層ループ（`loop.ts`、`loop-context.ts`、`loop-observe.ts`、`loop-judge.ts`、`loop-act.ts`、`attempt.ts`、`execute.ts`、`scans.ts`）、Layer 1（`facts/`、`state.ts`、`blur-verify.ts`）、Layer 3（`fast-path.ts`、`arbiter.ts`、`arbiter-score.ts`、`playbook-runner.ts`、`playbook-actions.ts`、`playbook-when.ts`、`auto-drilldown.ts`、`auto-visual.ts`）、ガード・Vision・回復、既定オフの補助 LLM（`aux-config.ts`、`aux-protocols.ts`、`aux-client.ts`、`aux-luna.ts`、`aux-drilldown.ts`、`aux-visual.ts`） |
 | `src/policies/` | Jev 並列知覚（`perception.ts`、`jev.ts`、`jev-fit.ts`、`jev-client.ts`）、読み取り/詳細巡回/辞退の質問定義 |
 | `src/scans/` | 0-Jev 一覧走査（`auto-scan.ts`）、ページネーション付きセクション走査（`paginated-section.ts`）、一覧→詳細巡回（`drilldown*.ts`） |
 | `src/browser/`、`src/engines/`、`src/ipc/` | 観測と操作、ブラウザの起動と接続、CDP の中継 |

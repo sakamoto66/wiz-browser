@@ -53,19 +53,19 @@ src/                 the MCP server (shipped as dist/ after `npm run build`)
   args.ts            declarative CLI option/positional parser and help generator
   output.ts          formatting for what the agent reads (pages, plans, actions)
   record.ts          recording a person's demonstration
-  agent/             Jev loop: observe, choose, execute, vision fallback (`vision-fallback.ts`); returns an outcome, never claims success
-  browser/           Playwright + CDP session: observation, actions, freshness, downloads, tabs (`tabs.ts`), telemetry (`telemetry.ts`), point inspection (`point.ts`), settle (`settle.ts`), launch/attach (`open.ts`), page self-close reports (`page-close.ts`)
+  agent/             Jev loop: observe, choose, execute, vision fallback (`vision-fallback.ts`); returns an outcome, never claims success. The loop (`loop.ts`) is split into `loop-observe.ts`, `loop-judge.ts`, `loop-act.ts`; arbiter scoring rules are in `arbiter-score.ts`; Playbook steps in `playbook-runner.ts` with `playbook-when.ts` and `playbook-actions.ts`
+  browser/           Playwright + CDP session: observation, actions, freshness, downloads, tabs (`tabs.ts`), telemetry (`telemetry.ts`), point inspection (`point.ts`), settle (`settle.ts`), launch/attach (`open.ts`), page self-close reports (`page-close.ts`), `allowed_domains` guards (`document-guards.ts`)
   check/             deterministic acceptance checks (`browser_verify`)
   commands/          the CLI's two commands (`mcp`, `doctor`), registered in `commands/index.ts`
-  core/              shared errors, types, formatting, atomic fs, JSONL metrics, workspace paths
+  core/              shared errors, types, formatting, atomic fs, JSONL metrics, workspace paths, config-file validators (`shape.ts`), promise and abort helpers (`async.ts`)
   engines/           the built-in Chrome family and the `local` / `remote` browsers of `browsers.json` (`config.ts`)
   extract/           deterministic DOM extractors (`table`, `list`, `link`, `fields`, `text`) and formatters (`table`, `json`, `csv`, `markdown`)
   ipc/               CDP relay for `dedupe_targets` (`cdp-relay.ts`) and WebSocket framing (`ws-frame.ts`)
   mcp/               stdio MCP server (`server.ts`), 4 tool schemas (`schemas.ts`), on-demand prompts (`prompts.ts`), dispatch & instructions (`tools.ts`), the child process that holds browser connections (`worker.ts`), compact formatting (`format.ts`)
   policies/          action space, model state (`base.ts`), Jev client (`jev*.ts`), questions and answer parsing per task (`tasks/`, including `vision.ts`), scripted test double
   scans/             whole-list scans (`compare`, `collect`, `more`) and drill-down (`drilldown.ts`, parts in `drilldown/`)
-  service/           shared core verbs (`do.ts`, `do-entry.ts`, `do-session.ts`, `do-result.ts`, `read.ts`, `verify.ts`, `inspect.ts`, `playbook.ts`, `session.ts`, `runtime.ts`, `types.ts`, `types-ops.ts`) called by the MCP tools (and by the research runners); `runtime.ts` re-exports the session state modules `session-registry.ts`, `session-locks.ts`, `session-drivers.ts`, `session-ops.ts`, `session-artifacts.ts`, `session-use.ts`
-  storage/           TOML playbooks & site profiles (`playbook.ts`, helpers in `playbook/`: `format.ts`, `distill.ts`), saved logins (`auth.ts`), site memory (`memory.ts`, sanitizers in `memory-shape.ts`), session state (`session.ts`, paths in `session-paths.ts`, type in `state.ts`)
+  service/           shared core verbs (`do.ts`, `do-entry.ts`, `do-session.ts`, `do-updates.ts`, `do-result.ts`, `read.ts`, `verify.ts`, `inspect.ts`, `playbook.ts`, `session.ts`, `runtime.ts`, `types.ts`, `types-ops.ts`) called by the MCP tools (and by the research runners); `runtime.ts` re-exports the session state modules `session-registry.ts`, `session-locks.ts`, `session-drivers.ts`, `session-ops.ts`, `session-artifacts.ts`, `session-use.ts`
+  storage/           TOML playbooks & site profiles (`playbook.ts`, a re-export of `playbook/`: `files.ts`, `match.ts`, `write.ts`, `format.ts`, `steps.ts`, `serialize.ts`, `distill.ts` with `distill-record.ts` / `distill-run.ts`), saved logins (`auth.ts`), site memory (`memory.ts`, sanitizers in `memory-shape.ts`), session state (`session.ts`, paths in `session-paths.ts`, type in `state.ts`)
 assets/              page scripts injected into Chrome (`snapshot/`, `extract.js`, `recorder.js`) and the built-in browser definitions (`browsers.json`)
 examples/playbooks/  copy-and-adapt starter `draft` playbooks
 .agents/             repository-only skills (research and refactoring; `.claude/skills/` symlinks here)
