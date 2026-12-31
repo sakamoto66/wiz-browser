@@ -20,6 +20,11 @@ jobs:
       github.event.action == 'labeled' &&
       (github.event.label.name == 'do-not-merge' || github.event.label.name == 'ai-review:paused')
     runs-on: ubuntu-latest
+    # contents: write is required for `gh pr merge --disable-auto`.
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
     concurrency:
       group: pr-review-label-guard-${{ github.event.pull_request.number }}
       cancel-in-progress: true
@@ -42,6 +47,11 @@ jobs:
     if: github.event.action != 'labeled'
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    # contents: write is required for `gh pr merge --auto`.
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
     # Job-level concurrency keyed by head SHA: only a re-run of the same commit
     # cancels, so label operations cannot interrupt a running review.
     concurrency:

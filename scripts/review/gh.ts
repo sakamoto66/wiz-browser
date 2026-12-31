@@ -21,8 +21,11 @@ export interface GhComment {
   user?: { login?: string } | null;
 }
 
+/** A large PR file list exceeds the 1 MiB default and kills the step with ENOBUFS. */
+const GH_MAX_BUFFER = 256 * 1024 * 1024;
+
 export function gh(args: string[]): string {
-  return execFileSync("gh", args, { encoding: "utf8" }).trim();
+  return execFileSync("gh", args, { encoding: "utf8", maxBuffer: GH_MAX_BUFFER }).trim();
 }
 
 export function ghJson<T>(args: string[]): T {
@@ -83,15 +86,22 @@ export function disableAutoMerge(prNumber: number): void {
   }
 }
 
-/** Enables auto-merge pinned to the reviewed commit. Returns a user-facing note (never throws). */
-export function enableAutoMerge(prNumber: number, headSha: string): string {
+/** Enables auto-merge pinned to the reviewed commit. Never throws; caller must check `enabled`. */
+export function enableAutoMerge(prNumber: number, headSha: string): { enabled: boolean; note: string } {
   try {
     execFileSync("gh", ["pr", "merge", String(prNumber), "--auto", "--merge", "--match-head-commit", headSha], {
       stdio: "pipe",
+      maxBuffer: GH_MAX_BUFFER,
     });
-    return "GitHub Auto-Merge (`--merge`) を有効化しました。すべての必須チェック通過後に自動マージされます。";
+    return {
+      enabled: true,
+      note: "GitHub Auto-Merge (`--merge`) を有効化しました。すべての必須チェック通過後に自動マージされます。",
+    };
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error);
-    return `自動マージ対象ですが、GitHub Auto-Merge の有効化に失敗しました: ${msg.slice(0, 180)}`;
+    return {
+      enabled: false,
+      note: `自動マージ対象ですが、GitHub Auto-Merge の有効化に失敗しました: ${msg.slice(0, 180)}`,
+    };
   }
 }

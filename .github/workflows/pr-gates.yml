@@ -29,8 +29,9 @@ jobs:
           if [ "$(gh pr view "$PR" --json autoMergeRequest --jq '.autoMergeRequest != null')" = "true" ]; then
             gh pr merge "$PR" --disable-auto
           fi
+          # deep-needed goes too: left on, it starts Stage 2 while Stage 1 is still reviewing the new commit.
           labels="$(gh pr view "$PR" --json labels --jq '.labels[].name')"
-          for label in ai-review:approved; do
+          for label in ai-review:approved ai-review:deep-needed; do
             if grep -qx "$label" <<<"$labels"; then
               gh pr edit "$PR" --remove-label "$label"
             fi
@@ -54,11 +55,13 @@ jobs:
         with:
           fetch-depth: 0
 
+      # *.lock.yml is generated and validated by `gh aw compile`; actionlint does not know its newer syntax.
+      # (Bridge: pi-review.lock.yml stays until the AI_REVIEW_MODE=live flip PR removes the old workflow.)
       - name: Lint GitHub Actions workflows (actionlint)
         env:
           BASE_REF: ${{ github.base_ref }}
         run: |
-          mapfile -t changed < <(git diff --name-only --diff-filter=ACMR "origin/${BASE_REF}...HEAD" -- '.github/workflows/*.yml')
+          mapfile -t changed < <(git diff --name-only --diff-filter=ACMR "origin/${BASE_REF}...HEAD" -- '.github/workflows/*.yml' ':(exclude).github/workflows/*.lock.yml')
           if [ "${#changed[@]}" -eq 0 ]; then
             echo "No workflow changes; skipping actionlint."
             exit 0

@@ -4,12 +4,16 @@
  * fetch is stubbed; no real API is ever called.
  */
 
+import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, test, vi } from "vitest";
-import { analyzePacket } from "../scripts/review/analyze.ts";
+import { analyzePacket, type ChunkResult } from "../scripts/review/analyze.ts";
 import { sanitizeFindings } from "../scripts/review/findings.ts";
+import { gh } from "../scripts/review/gh.ts";
 import { autoMergeStillEligible, decideReviewOutcome, MAX_AUTO_MERGE_DIFF_CHARS } from "../scripts/review/outcome.ts";
 import { buildChunks, type PreparePacket } from "../scripts/review/prepare.ts";
-import { newlyCoveredPaths } from "../scripts/review/publish.ts";
+import { evaluateReview, newlyCoveredPaths } from "../scripts/review/publish.ts";
 import { classifyPrRisk, maxRisk, selectPerspectivesForFiles } from "../scripts/review/risk.ts";
 import {
   createInitialState,
@@ -474,5 +478,279 @@ describe("analyze never calls the model where it must not", () => {
     const results = await analyzePacket(basePacket({}), { apiKey: "test-key", fetchImpl, deadlineMs: 60_000 });
     expect(results[0].status).toBe("ok");
     expect(calls).toBe(2);
+  });
+
+  test("a dropped P0/P1 makes the chunk invalid, never ok-covered", async () => {
+    const reply = JSON.stringify({
+      ai_risk: "low",
+      summary: "ok",
+      // P0 without failureScenario: sanitize drops it and counts a droppedBlocker.
+      findings: [{ severity: "P0", perspective: "correctness", file: "a.ts", summary: "bad", confidence: "high" }],
+      perspectivesChecked: [{ perspective: "correctness", note: "checked" }],
+    });
+    const fetchImpl = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ choices: [{ message: { content: reply } }] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+    ) as unknown as typeof fetch;
+    const results = await analyzePacket(basePacket({}), { apiKey: "test-key", fetchImpl, deadlineMs: 60_000 });
+    expect(results[0].status).toBe("invalid");
+    expect(results[0].droppedBlockers).toBe(1);
+  });
+
+  test("a P0 pointing outside the chunk files makes the chunk invalid", async () => {
+    const reply = JSON.stringify({
+      ai_risk: "low",
+      summary: "ok",
+      findings: [
+        {
+          severity: "P0",
+          perspective: "correctness",
+          file: "unknown",
+          summary: "bad",
+          failureScenario: "breaks",
+          confidence: "high",
+        },
+      ],
+      perspectivesChecked: [{ perspective: "correctness", note: "checked" }],
+    });
+    const fetchImpl = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ choices: [{ message: { content: reply } }] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+    ) as unknown as typeof fetch;
+    const results = await analyzePacket(basePacket({}), { apiKey: "test-key", fetchImpl, deadlineMs: 60_000 });
+    expect(results[0].status).toBe("invalid");
+  });
+});
+
+describe("re-runs of the same head never lose a blocker (impl review 1-5)", () => {
+  const packetFor = (overrides: Partial<PreparePacket>): PreparePacket =>
+    ({
+      prNumber: 1,
+      repo: "sakamoto66/wiz-browser",
+      headSha: "sha1",
+      baseSha: "base1",
+      baseRefName: "main",
+      baseIsDefaultBranch: true,
+      author: "sakamoto66",
+      isFork: false,
+      isDependabot: false,
+      aiEnabled: true,
+      mode: "full",
+      deterministicRisk: "low",
+      deterministicReasons: [],
+      perspectives: ["correctness"],
+      diffChars: 100,
+      files: [
+        {
+          path: "docs/a.md",
+          status: "modified",
+          additions: 1,
+          deletions: 0,
+          patchHash: "h1",
+          truncated: false,
+          coveredBefore: false,
+        },
+      ],
+      chunks: [
+        {
+          id: "c1",
+          mode: "full",
+          files: ["docs/a.md"],
+          perspectives: ["correctness"],
+          invariants: [],
+          material: "diff",
+        },
+      ],
+      uncovered: [],
+      reviewRound: 0,
+      previousCoverage: {},
+      previousBlockerFiles: [],
+      ...overrides,
+    }) as PreparePacket;
+
+  const resultFor = (overrides: Partial<ChunkResult>): ChunkResult => ({
+    chunkId: "c1",
+    status: "ok",
+    aiRisk: "low",
+    findings: [],
+    droppedBlockers: 0,
+    dropped: 0,
+    perspectivesChecked: [{ perspective: "correctness", note: "checked" }],
+    ...overrides,
+  });
+
+  const fresh = { labels: [] as string[], isDraft: false };
+
+  test("1: a chunk with droppedBlockers does not cover, so re-runs still do not auto-merge", () => {
+    const first = evaluateReview(
+      packetFor({}),
+      [resultFor({ status: "invalid", droppedBlockers: 1 })],
+      createInitialState("low"),
+      fresh,
+      [],
+    );
+    expect(first.coverageComplete).toBe(false);
+    expect(first.outcome.autoMerge).toBe(false);
+    expect(first.nextState.coverage).toEqual({});
+  });
+
+  test("2: a persisted per-file high AI risk blocks re-runs until the file is re-read low", () => {
+    const prev = {
+      ...createInitialState("low"),
+      aiRiskByFile: { "docs/a.md": "high" as const },
+      coverage: { "docs/a.md": "h1" },
+    };
+    const rerun = evaluateReview(
+      packetFor({
+        files: [
+          {
+            path: "docs/a.md",
+            status: "modified",
+            additions: 1,
+            deletions: 0,
+            patchHash: "h1",
+            truncated: false,
+            coveredBefore: true,
+          },
+        ],
+        chunks: [],
+      }),
+      [],
+      prev,
+      fresh,
+      [],
+    );
+    expect(rerun.finalRisk).toBe("high");
+    expect(rerun.outcome.autoMerge).toBe(false);
+
+    const fixed = evaluateReview(
+      packetFor({
+        files: [
+          {
+            path: "docs/a.md",
+            status: "modified",
+            additions: 1,
+            deletions: 0,
+            patchHash: "h2",
+            truncated: false,
+            coveredBefore: false,
+          },
+        ],
+      }),
+      [resultFor({ aiRisk: "low" })],
+      prev,
+      fresh,
+      [],
+    );
+    expect(fixed.finalRisk).toBe("low");
+    expect(fixed.outcome.autoMerge).toBe(true);
+  });
+
+  test("3: a failed verify pass keeps the previous P0; an ok one with no finding resolves it", () => {
+    const p0: ReviewFinding = {
+      fingerprint: "correctness:docs/a.md:bad",
+      severity: "P0",
+      perspective: "correctness",
+      file: "docs/a.md",
+      summary: "bad",
+      failureScenario: "breaks",
+      confidence: "high",
+      autofixable: false,
+      stage: "ai",
+    };
+    const prev = { ...createInitialState("low"), findings: [p0], coverage: { "docs/a.md": "h0" } };
+    const verifyPacket = packetFor({
+      mode: "verify_only",
+      chunks: [
+        {
+          id: "c1",
+          mode: "verify_only",
+          files: ["docs/a.md"],
+          perspectives: ["correctness"],
+          invariants: [],
+          material: "diff",
+        },
+      ],
+    });
+
+    const failed = evaluateReview(
+      verifyPacket,
+      [resultFor({ status: "failed", findings: [], aiRisk: undefined })],
+      prev,
+      fresh,
+      [],
+    );
+    expect(failed.nextState.findings.map((f) => f.severity)).toEqual(["P0"]);
+    expect(failed.outcome.autoMerge).toBe(false);
+
+    const resolved = evaluateReview(verifyPacket, [resultFor({ status: "ok", findings: [] })], prev, fresh, []);
+    expect(resolved.nextState.findings).toEqual([]);
+  });
+
+  test("4: an uncovered file from an invalid chunk stays uncovered on re-run", () => {
+    const prev = {
+      ...createInitialState("low"),
+      findings: [
+        {
+          fingerprint: "correctness:unknown:bad",
+          severity: "P0" as const,
+          perspective: "correctness" as const,
+          file: "unknown",
+          summary: "bad",
+          failureScenario: "breaks",
+          confidence: "high" as const,
+          autofixable: false,
+          stage: "ai" as const,
+        },
+      ],
+    };
+    const rerun = evaluateReview(
+      packetFor({}),
+      [resultFor({ status: "invalid", droppedBlockers: 1 })],
+      prev,
+      fresh,
+      [],
+    );
+    expect(rerun.coverageComplete).toBe(false);
+    expect(rerun.outcome.autoMerge).toBe(false);
+  });
+
+  test("5: zero reviewable files never auto-merges (except the Dependabot deterministic path)", () => {
+    const empty = evaluateReview(packetFor({ files: [], chunks: [] }), [], createInitialState("low"), fresh, []);
+    expect(empty.coverageComplete).toBe(false);
+    expect(empty.outcome.autoMerge).toBe(false);
+
+    const dependabot = evaluateReview(
+      packetFor({ files: [], chunks: [], isDependabot: true, aiEnabled: false, mode: "deterministic_only" }),
+      [],
+      createInitialState("low"),
+      fresh,
+      [],
+    );
+    expect(dependabot.outcome.autoMerge).toBe(true);
+  });
+});
+
+describe("gh output buffer", () => {
+  test("gh() survives output larger than the 1 MiB default maxBuffer", () => {
+    const dir = mkdtempSync(join(tmpdir(), "fake-gh-"));
+    writeFileSync(join(dir, "big.txt"), "x".repeat(1_200_000));
+    writeFileSync(join(dir, "gh"), '#!/bin/sh\ncat "$FAKE_GH_BIG"\n', "utf8");
+    chmodSync(join(dir, "gh"), 0o755);
+    const prevPath = process.env.PATH ?? "";
+    process.env.PATH = `${dir}:${prevPath}`;
+    process.env.FAKE_GH_BIG = join(dir, "big.txt");
+    try {
+      expect(gh(["api", "whatever"]).length).toBe(1_200_000);
+    } finally {
+      process.env.PATH = prevPath;
+      delete process.env.FAKE_GH_BIG;
+    }
   });
 });

@@ -477,7 +477,19 @@ function main(): void {
   try {
     packet = buildPacket();
   } catch (error) {
-    packet = emptyPacket({}, error instanceof Error ? error.message : String(error));
+    // Preserve PR number / head SHA from the environment so publish can still
+    // post the "review incomplete" comment instead of vanishing.
+    const prNumber = Number(process.env.PR_NUMBER ?? "");
+    packet = emptyPacket(
+      {
+        prNumber: Number.isInteger(prNumber) && prNumber > 0 ? prNumber : 0,
+        repo: process.env.GITHUB_REPOSITORY ?? "sakamoto66/wiz-browser",
+        headSha: process.env.HEAD_SHA ?? "",
+        baseRefName: "",
+        isFork: process.env.IS_FORK === "true",
+      },
+      error instanceof Error ? error.message : String(error),
+    );
   }
   mkdirSync(reviewWorkdir(), { recursive: true });
   writeFileSync(workFile("prepare.json"), JSON.stringify(packet, null, 2));

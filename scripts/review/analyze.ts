@@ -17,6 +17,11 @@ export const ANALYZE_DEADLINE_MS = 10 * 60_000;
 
 export type ChunkStatus = "ok" | "invalid" | "failed" | "skipped";
 
+export interface PerspectiveCheck {
+  perspective: string;
+  note: string;
+}
+
 export interface ChunkResult {
   chunkId: string;
   status: ChunkStatus;
@@ -24,7 +29,7 @@ export interface ChunkResult {
   findings: ReviewFinding[];
   droppedBlockers: number;
   dropped: number;
-  perspectivesChecked: string[];
+  perspectivesChecked: PerspectiveCheck[];
   usage?: TokenUsage;
   error?: string;
 }
@@ -41,7 +46,7 @@ export interface AnalyzeDeps {
 interface ParsedReply {
   aiRisk: string;
   findingsRaw: unknown;
-  perspectivesChecked: string[];
+  perspectivesChecked: PerspectiveCheck[];
 }
 
 function parseReply(text: string, chunk: ReviewChunk): ParsedReply {
@@ -61,20 +66,70 @@ function parseReply(text: string, chunk: ReviewChunk): ParsedReply {
   const obj = parsed as { ai_risk?: unknown; findings?: unknown; perspectivesChecked?: unknown };
   if (!Array.isArray(obj.findings)) throw new Error("findings is not an array");
 
-  const checked = new Set<string>();
+  const checked: PerspectiveCheck[] = [];
   if (Array.isArray(obj.perspectivesChecked)) {
     for (const entry of obj.perspectivesChecked) {
-      if (typeof entry === "string") checked.add(entry);
+      if (typeof entry === "string") checked.push({ perspective: entry, note: "" });
       else if (entry && typeof entry === "object" && "perspective" in entry) {
-        checked.add(String((entry as { perspective: unknown }).perspective));
+        const e = entry as { perspective: unknown; note?: unknown };
+        checked.push({
+          perspective: String(e.perspective),
+          note: typeof e.note === "string" ? e.note.slice(0, 200) : "",
+        });
       }
     }
   }
-  const missing = chunk.perspectives.filter((p) => !checked.has(p));
+  const checkedNames = new Set(checked.map((c) => c.perspective));
+  const missing = chunk.perspectives.filter((p) => !checkedNames.has(p));
   if (missing.length > 0) {
     throw new Error(`perspectivesChecked missing: ${missing.join(", ")}`);
   }
-  return { aiRisk: sanitizeRisk(obj.ai_risk), findingsRaw: obj.findings, perspectivesChecked: [...checked] };
+  return { aiRisk: sanitizeRisk(obj.ai_risk), findingsRaw: obj.findings, perspectivesChecked: checked };
+}
+
+/** Diff headers sometimes leak in ("a/src/..." or "./src/..."); only those earn a remap. */
+function normalizeFindingFile(file: string): string {
+  return file.replace(/^\.\//, "").replace(/^a\//, "");
+}
+
+interface FinalizedChunk {
+  status: "ok" | "invalid";
+  findings: ReviewFinding[];
+  droppedBlockers: number;
+  dropped: number;
+  outOfChunkBlockers: number;
+}
+
+/**
+ * A chunk is `invalid` (never coverage) when a P0/P1 was dropped during
+ * sanitisation or points at a file outside the chunk: silently keeping it
+ * `ok` would let a later re-run auto-merge with the blocker forgotten.
+ */
+function finalizeFindings(chunk: ReviewChunk, raw: unknown): FinalizedChunk {
+  const { findings, droppedBlockers, dropped } = sanitizeFindings(raw);
+  const chunkFiles = new Set(chunk.files);
+  let extraDropped = dropped;
+  let outOfChunkBlockers = 0;
+  const remapped: ReviewFinding[] = [];
+  for (const finding of findings) {
+    const normalized = normalizeFindingFile(finding.file);
+    if (chunkFiles.has(normalized)) {
+      remapped.push(normalized === finding.file ? finding : { ...finding, file: normalized });
+    } else if (finding.severity === "P0" || finding.severity === "P1") {
+      outOfChunkBlockers += 1;
+      remapped.push(finding);
+    } else {
+      extraDropped += 1;
+    }
+  }
+  const invalid = droppedBlockers > 0 || outOfChunkBlockers > 0;
+  return {
+    status: invalid ? "invalid" : "ok",
+    findings: remapped,
+    droppedBlockers: droppedBlockers + outOfChunkBlockers,
+    dropped: extraDropped,
+    outOfChunkBlockers,
+  };
 }
 
 async function analyzeChunk(
@@ -101,16 +156,19 @@ async function analyzeChunk(
 
   try {
     const parsed = parseReply(reply.text, chunk);
-    const { findings, droppedBlockers, dropped } = sanitizeFindings(parsed.findingsRaw);
+    const finalized = finalizeFindings(chunk, parsed.findingsRaw);
     return {
       chunkId: chunk.id,
-      status: "ok",
+      status: finalized.status,
       aiRisk: parsed.aiRisk,
-      findings,
-      droppedBlockers,
-      dropped,
+      findings: finalized.findings,
+      droppedBlockers: finalized.droppedBlockers,
+      dropped: finalized.dropped,
       perspectivesChecked: parsed.perspectivesChecked,
       usage: reply.usage,
+      ...(finalized.outOfChunkBlockers > 0
+        ? { error: `P0/P1 finding outside chunk files: ${finalized.outOfChunkBlockers}` }
+        : {}),
     };
   } catch (firstError) {
     // One repair call with the validation error and the raw reply attached.
@@ -118,16 +176,19 @@ async function analyzeChunk(
     try {
       const repaired = await call(buildRepairPrompt(reply.text, message, chunk.perspectives));
       const parsed = parseReply(repaired.text, chunk);
-      const { findings, droppedBlockers, dropped } = sanitizeFindings(parsed.findingsRaw);
+      const finalized = finalizeFindings(chunk, parsed.findingsRaw);
       return {
         chunkId: chunk.id,
-        status: "ok",
+        status: finalized.status,
         aiRisk: parsed.aiRisk,
-        findings,
-        droppedBlockers,
-        dropped,
+        findings: finalized.findings,
+        droppedBlockers: finalized.droppedBlockers,
+        dropped: finalized.dropped,
         perspectivesChecked: parsed.perspectivesChecked,
         usage: addUsage(reply.usage, repaired.usage),
+        ...(finalized.outOfChunkBlockers > 0
+          ? { error: `P0/P1 finding outside chunk files: ${finalized.outOfChunkBlockers}` }
+          : {}),
       };
     } catch {
       return {
