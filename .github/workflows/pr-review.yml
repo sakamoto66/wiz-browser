@@ -1,0 +1,102 @@
+name: pr-review
+
+# pull_request_target: the workflow definition and scripts always come from
+# the default branch, and the job may comment on fork PRs. The PR head is
+# never checked out or executed; prepare.ts fetches diffs via the API as data.
+# Requires the Actions event policy to explicitly allow pull_request_target
+# for this workflow (public repos block it by default since 2026-12-02).
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review, labeled, edited]
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+
+jobs:
+  label-guard:
+    # Also a base change (`edited`): the approval was given for the old target.
+    if: >-
+      (github.event.action == 'labeled' &&
+      (github.event.label.name == 'do-not-merge' || github.event.label.name == 'ai-review:paused')) ||
+      (github.event.action == 'edited' && github.event.changes.base != null)
+    runs-on: ubuntu-latest
+    # contents: write is required for `gh pr merge --disable-auto`.
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    concurrency:
+      # Per action: a base change must not cancel a do-not-merge guard that is still running.
+      group: pr-review-label-guard-${{ github.event.pull_request.number }}-${{ github.event.action }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Disable auto-merge for guard labels and base changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          LABEL_NAME: ${{ github.event.label.name }}
+          BASE_CHANGED: ${{ github.event.action == 'edited' }}
+        run: node scripts/review/publish.ts label-guard
+
+  review:
+    # ai-review:paused stops the review itself (no model calls, state untouched).
+    if: >-
+      github.event.action != 'labeled' &&
+      github.event.action != 'edited' &&
+      !contains(github.event.pull_request.labels.*.name, 'ai-review:paused')
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    # contents: write is required for `gh pr merge --auto`.
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    # Job-level concurrency keyed by head SHA: only a re-run of the same commit
+    # cancels, so label operations cannot interrupt a running review.
+    concurrency:
+      group: pr-review-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
+      cancel-in-progress: true
+    # The API key lives in this Environment (deployable from the default
+    # branch only), so pull_request-triggered runs cannot read it.
+    environment: ai-review
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Prepare review material
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          IS_FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          REVIEW_MODE: ${{ vars.AI_REVIEW_MODE }}
+        run: node scripts/review/prepare.ts
+
+      - name: Analyze chunks with the model
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL || 'deepseek/deepseek-v4.1-flash-1214' }}
+        run: node scripts/review/analyze.ts
+
+      - name: Publish review comment and decision
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REVIEW_MODE: ${{ vars.AI_REVIEW_MODE }}
+        run: node scripts/review/publish.ts publish
