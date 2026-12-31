@@ -7,10 +7,10 @@ import { execFileSync } from "node:child_process";
 import {
   canStartStage2,
   createInitialState,
+  findLegacyStateComment,
   LABEL_DEEP_NEEDED,
   LABEL_PAUSED,
   parseStateFromComment,
-  REVIEW_COMMENT_MARKER,
 } from "./state.ts";
 
 interface GhOpenPr {
@@ -23,7 +23,10 @@ interface GhOpenPr {
 }
 
 interface GhComment {
+  id: number;
   body: string;
+  user?: { login?: string } | null;
+  author_association?: string;
 }
 
 // Longer than a Stage 1 run (about 7 minutes, 15 at most for the agent).
@@ -59,7 +62,7 @@ function main(): void {
 
     const commentsRaw = gh(["api", `repos/${repo}/issues/${pr.number}/comments`, "--paginate"]);
     const comments = JSON.parse(commentsRaw) as GhComment[];
-    const reviewComment = comments.find((c) => c.body.includes(REVIEW_COMMENT_MARKER));
+    const reviewComment = findLegacyStateComment(comments);
     const state = reviewComment
       ? (parseStateFromComment(reviewComment.body) ?? createInitialState("medium"))
       : createInitialState("medium");

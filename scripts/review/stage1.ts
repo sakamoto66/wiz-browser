@@ -8,6 +8,7 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
 import { sanitizeFindings, sanitizeRisk } from "./findings.ts";
+import { upsertComment } from "./gh.ts";
 import { decideStage1Outcome } from "./outcome.ts";
 import { classifyPrRisk, type FileDiff, maxRisk, type RiskResult } from "./risk.ts";
 import {
@@ -15,10 +16,11 @@ import {
   collectDismissedFingerprints,
   createInitialState,
   deduplicateFindings,
+  findBotStateComment,
+  findLegacyStateComment,
   LABEL_APPROVED,
   LABEL_NEEDS_HUMAN,
   parseStateFromComment,
-  REVIEW_COMMENT_MARKER,
   type ReviewFinding,
   type ReviewState,
   renderReviewComment,
@@ -38,6 +40,7 @@ interface GhComment {
   id: number;
   body: string;
   author_association?: string;
+  user?: { login?: string } | null;
 }
 
 /** Left out of what the model reads. */
@@ -112,18 +115,6 @@ function editLabels(prNumber: number, existing: string[], add: string[], remove:
   }
 }
 
-function upsertReviewComment(repo: string, prNumber: number, existingId: number | null, body: string): void {
-  if (existingId) {
-    execFileSync("gh", ["api", "-X", "PATCH", `repos/${repo}/issues/comments/${existingId}`, "-f", `body=${body}`], {
-      stdio: "inherit",
-    });
-  } else {
-    execFileSync("gh", ["api", "-X", "POST", `repos/${repo}/issues/${prNumber}/comments`, "-f", `body=${body}`], {
-      stdio: "inherit",
-    });
-  }
-}
-
 interface SubmitReview {
   type: string;
   ai_risk?: unknown;
@@ -168,7 +159,7 @@ function loadContext(): Stage1Context | null {
     packageJsonAfter: gitOptional(["show", `${headSha}:package.json`]),
   });
   const comments = JSON.parse(gh(["api", `repos/${repo}/issues/${pr.number}/comments`, "--paginate"])) as GhComment[];
-  const existing = comments.find((c) => c.body.includes(REVIEW_COMMENT_MARKER));
+  const existing = findLegacyStateComment(comments);
   const state = (existing && parseStateFromComment(existing.body)) || createInitialState(risk.risk);
   state.deterministicRisk = risk.risk;
   const gate = canStartStage1(state, headSha, labels, gitOptional(["log", "-1", "--pretty=%B", headSha]) ?? "");
@@ -183,7 +174,7 @@ function loadContext(): Stage1Context | null {
     labels,
     risk,
     comments,
-    existingCommentId: existing?.id ?? null,
+    existingCommentId: findBotStateComment(comments)?.id ?? null,
     state,
     dismissed,
     gate,
@@ -294,7 +285,7 @@ function publish(): void {
     else note = `人レビューが必要です（${outcome.reasons.join(" / ")}）。`;
   }
   const unreadable = findings === null ? "\n\n指摘の JSON を読み取れませんでした。指摘なしではありません。" : "";
-  upsertReviewComment(
+  upsertComment(
     context.repo,
     pr.number,
     context.existingCommentId,

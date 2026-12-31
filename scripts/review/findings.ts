@@ -15,7 +15,6 @@ const MAX_SUMMARY_CHARS = 500;
 const MAX_FAILURE_CHARS = 800;
 
 interface AiModelFinding {
-  fingerprint?: unknown;
   severity?: unknown;
   perspective?: unknown;
   file?: unknown;
@@ -93,9 +92,8 @@ export function sanitizeFindings(raw: unknown): SanitizedFindings {
     }
     const file = neutralize(typeof item.file === "string" && item.file.trim() ? item.file.trim() : "unknown");
     const perspective = sanitizePerspective(item.perspective);
-    const confidence = item.confidence === "high" ? "high" : "medium";
-    const rawFp =
-      typeof item.fingerprint === "string" && item.fingerprint.trim() ? neutralize(item.fingerprint.trim()) : "";
+    const confidence =
+      typeof item.confidence === "string" && item.confidence.trim().toLowerCase() === "high" ? "high" : "medium";
     // Hash the whole text: an ASCII slug of a Japanese summary is empty, so
     // distinct findings used to collide on "<perspective>:<file>:issue".
     const line = typeof item.line === "number" && Number.isInteger(item.line) && item.line > 0 ? item.line : undefined;
@@ -106,7 +104,8 @@ export function sanitizeFindings(raw: unknown): SanitizedFindings {
     parsed.push({
       order,
       finding: {
-        fingerprint: rawFp || `${perspective}:${file}:${hash}`,
+        // The model's own fingerprint is ignored: the prompt asks for none, and a copied one merges two findings.
+        fingerprint: `${perspective}:${file}:${hash}`,
         severity,
         perspective,
         file,

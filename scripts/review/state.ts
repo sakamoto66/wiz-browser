@@ -44,6 +44,8 @@ export interface ReviewFinding {
   confidence: Confidence;
   autofixable: boolean;
   stage: "ai" | "stage1" | "stage2";
+  /** Patch hash of the file when this was last reported; the same patch cannot have fixed it. */
+  patchHash?: string;
 }
 
 export interface ReviewState {
@@ -75,6 +77,8 @@ export interface ReviewState {
   stage2ReviewedSha?: string;
   needsStage2: boolean;
   autofixCommits: number;
+  /** This bot's auto-merge may still be on; kept until a disable succeeds. */
+  autoMergeArmed?: boolean;
 }
 
 /**
@@ -137,7 +141,10 @@ export function collectDismissedFingerprints(comments: { body: string; author_as
   const dismissed = new Set<string>();
   for (const comment of comments) {
     if (comment.body.includes(REVIEW_COMMENT_MARKER) || !MAY_DISMISS.has(comment.author_association ?? "")) continue;
-    for (const match of comment.body.matchAll(/\[wontfix\]\s+([a-zA-Z0-9_.:/-]+)/gi)) dismissed.add(match[1]);
+    // Paths may be Japanese; trailing punctuation of the sentence is not part of the fingerprint.
+    for (const match of comment.body.matchAll(/\[wontfix\]\s+`?([^\s`、。，：！？…（）「」]+)/gi)) {
+      dismissed.add(match[1].replace(/[),.;:!?]+$/, ""));
+    }
   }
   return [...dismissed];
 }
@@ -154,6 +161,21 @@ export interface StateComment {
  */
 export function findBotStateComment<T extends StateComment>(comments: readonly T[]): T | null {
   return comments.find((c) => c.body.includes(REVIEW_COMMENT_MARKER) && c.user?.login === BOT_LOGIN) ?? null;
+}
+
+/**
+ * The legacy two-stage reviewer's comment. Its Stage 2 bot runs on the owner's machine and may have
+ * created the comment itself, so the owner's comment is read when the Actions bot posted none.
+ * Reading only: the workflow token cannot edit another author's comment.
+ */
+export function findLegacyStateComment<T extends StateComment & { author_association?: string }>(
+  comments: readonly T[],
+): T | null {
+  return (
+    findBotStateComment(comments) ??
+    comments.find((c) => c.body.includes(REVIEW_COMMENT_MARKER) && c.author_association === "OWNER") ??
+    null
+  );
 }
 
 function normalizeFinding(raw: ReviewFinding): ReviewFinding {
@@ -417,12 +439,17 @@ function fitStateForComment(state: ReviewState): ReviewState {
     dismissedFingerprints: fitted.dismissedFingerprints.slice(-100),
   };
   if (fits(fitted)) return fitted;
-  return {
+  // Only what is safe to lose: "low" AI risk changes nothing, and lost coverage only means a re-read.
+  // Dropped-blocker records and higher AI risk gate auto-merge and are kept whole.
+  fitted = {
     ...fitted,
-    coverage: Object.fromEntries(Object.entries(fitted.coverage).slice(0, 200)),
-    aiRiskByFile: Object.fromEntries(Object.entries(fitted.aiRiskByFile).slice(0, 200)),
-    droppedBlockersByFile: Object.fromEntries(Object.entries(fitted.droppedBlockersByFile).slice(0, 200)),
+    aiRiskByFile: Object.fromEntries(Object.entries(fitted.aiRiskByFile).filter(([, level]) => level !== "low")),
   };
+  const coverage = Object.entries(fitted.coverage);
+  for (let keep = coverage.length; ; keep = Math.floor(keep / 2)) {
+    const candidate = { ...fitted, coverage: Object.fromEntries(coverage.slice(0, keep)) };
+    if (keep === 0 || fits(candidate)) return candidate;
+  }
 }
 
 export function renderReviewComment(params: {

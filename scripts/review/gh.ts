@@ -49,28 +49,27 @@ export function fetchComments(repo: string, prNumber: number): GhComment[] {
 export function editLabels(prNumber: number, existing: string[], add: string[], remove: string[]): void {
   const toAdd = add.filter((l) => !existing.includes(l));
   const toRemove = remove.filter((l) => existing.includes(l));
-  if (toAdd.length > 0) {
-    execFileSync("gh", ["pr", "edit", String(prNumber), ...toAdd.flatMap((l) => ["--add-label", l])], {
+  if (toRemove.length > 0) {
+    execFileSync("gh", ["pr", "edit", String(prNumber), ...toRemove.flatMap((l) => ["--remove-label", l])], {
       stdio: "inherit",
     });
   }
-  if (toRemove.length > 0) {
-    execFileSync("gh", ["pr", "edit", String(prNumber), ...toRemove.flatMap((l) => ["--remove-label", l])], {
+  if (toAdd.length > 0) {
+    execFileSync("gh", ["pr", "edit", String(prNumber), ...toAdd.flatMap((l) => ["--add-label", l])], {
       stdio: "inherit",
     });
   }
 }
 
 export function upsertComment(repo: string, prNumber: number, existingId: number | null, body: string): void {
-  if (existingId) {
-    execFileSync("gh", ["api", "-X", "PATCH", `repos/${repo}/issues/comments/${existingId}`, "-f", `body=${body}`], {
-      stdio: "inherit",
-    });
-  } else {
-    execFileSync("gh", ["api", "-X", "POST", `repos/${repo}/issues/${prNumber}/comments`, "-f", `body=${body}`], {
-      stdio: "inherit",
-    });
-  }
+  const target = existingId
+    ? ["PATCH", `repos/${repo}/issues/comments/${existingId}`]
+    : ["POST", `repos/${repo}/issues/${prNumber}/comments`];
+  // Through stdin: a long Japanese body exceeds the OS limit for one argument (E2BIG).
+  execFileSync("gh", ["api", "-X", ...target, "--input", "-"], {
+    input: JSON.stringify({ body }),
+    stdio: ["pipe", "inherit", "inherit"],
+  });
 }
 
 export function autoMergeEnabled(prNumber: number): boolean {
