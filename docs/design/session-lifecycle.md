@@ -20,6 +20,18 @@
 
 `shutdown` と `closed_by_page` は内部だけの値で、ホストからは指定できない。指定できると、`verify()` を避けて終えられるためである。
 
+### 同じセッションへの呼び出しの順番
+
+`runSessionOp`（`src/service/session-ops.ts`）が、同じセッションへの呼び出し（`browser_do`、`browser_verify`、`diagnostics`、`auth_save`、`save(from_session)`）を、届いた順に1つずつ実行する。呼び出しは、順番が来てから状態を読む。別のセッションは待たない。待ち時間の上限はない。
+
+| 終了のしかた | 順番を待っている呼び出し | 後から届いた呼び出し |
+| --- | --- | --- |
+| 外からの close | 先にすべて実行し、その後で閉じる | 拒否する |
+| `close: true`（実行中の `browser_do` が閉じる） | 実行せずにエラーで終える | 拒否する |
+| MCP の終了 | 中断する時点（下の手順2）でまだ待っていれば、実行せずに中断する | サーバーが断る |
+
+close 自体は順番待ちに入らない。`close: true` で閉じる操作を待ち合うと、止まるためである。
+
 ### 閉じる順序
 
 `performClose`（`src/service/session.ts`）が、次の順に行う。

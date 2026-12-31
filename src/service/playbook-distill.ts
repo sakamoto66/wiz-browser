@@ -24,7 +24,7 @@ import {
   validateSiteId,
 } from "../storage/playbook.ts";
 import { passedCheckpoints } from "./do-receipt.ts";
-import { requireActiveSession } from "./runtime.ts";
+import { requireActiveSession, runSessionOp, throwIfOpAborted, useSession } from "./runtime.ts";
 import type { PlaybookInput, PlaybookResult } from "./types.ts";
 
 function resolveSaveFields(input: PlaybookInput) {
@@ -76,7 +76,46 @@ function applyPlaybookOverrides(spec: PlaybookSpec, f: ReturnType<typeof resolve
   };
 }
 
-export function handleSave(input: PlaybookInput): PlaybookResult {
+function saveDraft(spec: PlaybookSpec, f: ReturnType<typeof resolveSaveFields>, scope: "project" | "user") {
+  const saved = savePlaybook(applyPlaybookOverrides(spec, f), scope);
+  return {
+    action: "save" as const,
+    playbook: saved,
+    note: `Saved draft playbook "${saved.id}" to ${saved.path}. Review and approve it before normal reuse.`,
+  };
+}
+
+/** Distills the session in its turn, so the draft has what the calls asked for before this one saved. */
+function saveFromSession(
+  input: PlaybookInput,
+  id: string,
+  f: ReturnType<typeof resolveSaveFields>,
+  scope: "project" | "user",
+): Promise<PlaybookResult> {
+  const sid = useSession(input.session);
+  return runSessionOp(sid, async ({ signal }) => {
+    throwIfOpAborted(signal);
+    const state = requireActiveSession(sid);
+    const sessionStopIf = Array.isArray(state.plan?.stop_if) ? state.plan.stop_if : [];
+    const spec = distillFromHistory({
+      id,
+      title: f.title || state.plan?.goal || id,
+      startUrl: f.startUrl || state.start_url || state.page?.url || "",
+      history: state.history ?? [],
+      valueLabels: (state.plan?.values ?? []).map((v: { label: string }) => v.label),
+      facts: f.facts ?? state.plan?.service?.facts ?? [],
+      checkpoints: maskCheckpoints(
+        passedCheckpoints(state.plan?.checkpoints ?? [], state.check_items ?? []),
+        masker(state.plan?.values ?? []),
+      ),
+      stop_if: f.stopIf !== undefined ? parseStopIf(f.stopIf) : sessionStopIf,
+      mode: f.mode ?? (state.read_only ? "read_only" : "normal"),
+    });
+    return saveDraft(spec, f, scope);
+  });
+}
+
+export function handleSave(input: PlaybookInput): PlaybookResult | Promise<PlaybookResult> {
   if (!input.id) throw new CliExit('`id` is required for action="save".');
   if (input.from_session && input.from_log) {
     throw new CliExit("Cannot combine `from_session` and `from_log`.");
@@ -136,55 +175,33 @@ export function handleSave(input: PlaybookInput): PlaybookResult {
     };
   }
 
-  const spec: PlaybookSpec = input.from_session
-    ? (() => {
-        const state = requireActiveSession(input.session);
-        const sessionStopIf = Array.isArray(state.plan?.stop_if) ? state.plan.stop_if : [];
-        return distillFromHistory({
-          id,
-          title: f.title || state.plan?.goal || id,
-          startUrl: f.startUrl || state.start_url || state.page?.url || "",
-          history: state.history ?? [],
-          valueLabels: (state.plan?.values ?? []).map((v: { label: string }) => v.label),
-          facts: f.facts ?? state.plan?.service?.facts ?? [],
-          checkpoints: maskCheckpoints(
-            passedCheckpoints(state.plan?.checkpoints ?? [], state.check_items ?? []),
-            masker(state.plan?.values ?? []),
-          ),
-          stop_if: f.stopIf !== undefined ? parseStopIf(f.stopIf) : sessionStopIf,
-          mode: f.mode ?? (state.read_only ? "read_only" : "normal"),
-        });
-      })()
-    : (() => {
-        const startUrl = f.startUrl ?? "";
-        const domains = f.domains?.length ? f.domains : inferHostsFromUrls([startUrl]);
-        const stepSpecs = parseSteps(f.steps ?? []);
-        return {
-          id,
-          title: f.title ?? id,
-          kind: f.playbookKind ?? ("workflow" as const),
-          status: "draft" as const,
-          domains,
-          allowed_domains: f.allowedDomains ?? [],
-          start_url: startUrl,
-          mode: f.mode ?? ("normal" as const),
-          ...(f.fallback ? { fallback: parseFallback(f.fallback) } : {}),
-          ...(f.waitMs !== undefined ? { wait_ms: parseWaitMs(f.waitMs) } : {}),
-          facts: f.facts ?? [],
-          params: f.params ?? {},
-          steps: stepSpecs.map(stepToSummary),
-          step_specs: stepSpecs,
-          stop_if: parseStopIf(f.stopIf ?? []),
-          ...(f.output ? { output: f.output } : {}),
-        };
-      })();
+  if (input.from_session) return saveFromSession(input, id, f, scope);
 
-  const saved = savePlaybook(applyPlaybookOverrides(spec, f), scope);
-  return {
-    action: "save",
-    playbook: saved,
-    note: `Saved draft playbook "${saved.id}" to ${saved.path}. Review and approve it before normal reuse.`,
-  };
+  const startUrl = f.startUrl ?? "";
+  const domains = f.domains?.length ? f.domains : inferHostsFromUrls([startUrl]);
+  const stepSpecs = parseSteps(f.steps ?? []);
+  return saveDraft(
+    {
+      id,
+      title: f.title ?? id,
+      kind: f.playbookKind ?? ("workflow" as const),
+      status: "draft" as const,
+      domains,
+      allowed_domains: f.allowedDomains ?? [],
+      start_url: startUrl,
+      mode: f.mode ?? ("normal" as const),
+      ...(f.fallback ? { fallback: parseFallback(f.fallback) } : {}),
+      ...(f.waitMs !== undefined ? { wait_ms: parseWaitMs(f.waitMs) } : {}),
+      facts: f.facts ?? [],
+      params: f.params ?? {},
+      steps: stepSpecs.map(stepToSummary),
+      step_specs: stepSpecs,
+      stop_if: parseStopIf(f.stopIf ?? []),
+      ...(f.output ? { output: f.output } : {}),
+    },
+    f,
+    scope,
+  );
 }
 
 export function distillRecordedOutput(

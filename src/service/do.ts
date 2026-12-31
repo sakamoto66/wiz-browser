@@ -321,6 +321,8 @@ export async function executeDo(input: DoInput, hooksOverride?: Hooks, parentSig
   return await runSessionOp(
     sid,
     async ({ signal, markClosing }) => {
+      // Another session may have been selected while this call waited for its turn.
+      useSession(sid);
       const loaded = session.load(sid);
       const state = loaded ? laterCall(loaded, input) : await firstCall(sid, input, hooks, signal);
       const before = snapshotSession(state);

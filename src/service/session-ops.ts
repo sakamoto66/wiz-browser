@@ -71,6 +71,27 @@ export function registerPendingOpening(
   };
 }
 
+/** Resolves once every operation in `ahead` has ended, or throws as soon as `op` is aborted. */
+async function waitForTurn(op: ActiveSessionOp, ahead: ActiveSessionOp[]): Promise<void> {
+  if (ahead.length === 0) return;
+  const { signal } = op.controller;
+  op.waiting = true;
+  let onAbort = () => {};
+  const aborted = new Promise<void>((resolve) => {
+    onAbort = resolve;
+    if (signal.aborted) resolve();
+    else signal.addEventListener("abort", onAbort, { once: true });
+  });
+  await Promise.race([Promise.all(ahead.map((o) => o.done)), aborted]);
+  signal.removeEventListener("abort", onAbort);
+  op.waiting = false;
+  throwIfOpAborted(signal);
+}
+
+/**
+ * Runs `fn` on the session after the operations that were asked for before it have ended. `fn` must load the state
+ * itself: one loaded earlier would overwrite what those operations saved.
+ */
 export async function runSessionOp<T>(
   sid: string,
   fn: (op: { signal: AbortSignal; markClosing: () => void }) => Promise<T>,
@@ -94,18 +115,24 @@ export async function runSessionOp<T>(
   const releasedForClose = new Promise<void>((resolve) => {
     releaseForClose = resolve;
   });
-  const op: ActiveSessionOp = { controller, closing: false, releasedForClose, releaseForClose, done };
+  const op: ActiveSessionOp = { controller, closing: false, waiting: false, releasedForClose, releaseForClose, done };
   let set = activeSessionOps.get(sid);
   if (!set) {
     set = new Set();
     activeSessionOps.set(sid, set);
   }
+  const ahead = [...set];
   set.add(op);
   try {
+    await waitForTurn(op, ahead);
     return await fn({
       signal: controller.signal,
       markClosing: () => {
         op.closing = true;
+        // The close waits for the other operations and they wait for this one, so those still waiting end here.
+        for (const other of activeSessionOps.get(sid) ?? []) {
+          if (other.waiting) other.controller.abort(new CliExit(`Session "${sid}" is closing.`));
+        }
         op.releaseForClose();
       },
     });

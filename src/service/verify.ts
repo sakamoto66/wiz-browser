@@ -8,7 +8,6 @@ import * as check from "../check/index.ts";
 import { CHECK_FAIL, CHECK_INCONCLUSIVE, CliExit, OK } from "../commands/context.ts";
 import { splitFinalCheckpoints } from "../storage/playbook/steps.ts";
 import { fillParams, loadCheckRecord, type Playbook, saveCheckRecord } from "../storage/playbook.ts";
-import * as session from "../storage/session.ts";
 import { evaluateUnifiedChecks } from "./eval-checks.ts";
 import {
   attachDriver,
@@ -17,6 +16,7 @@ import {
   runSessionOp,
   saveActiveSession,
   throwIfOpAborted,
+  useSession,
   withPolicyRecorder,
 } from "./runtime.ts";
 import type { CheckItemResult, VerifyInput, VerifyResult } from "./types.ts";
@@ -74,8 +74,7 @@ export function applyRegression(pb: Playbook, items: CheckItemResult[]): VerifyR
 
 export async function executeVerify(input: VerifyInput): Promise<VerifyResult> {
   validateAuxSelection({ aux: input.aux, auxVision: input.aux_vision });
-  const state = requireActiveSession(input.session);
-  const sid = session.id();
+  const sid = useSession(input.session);
   const rawChecks: string[] = [...(input.expect ?? [])];
   const pb = input.playbook
     ? loadCheckedPlaybook(input.playbook, {
@@ -104,10 +103,11 @@ export async function executeVerify(input: VerifyInput): Promise<VerifyResult> {
     }
   }
 
-  const view = input.read_whole ? { ...(state.view ?? {}), read: ["text"] } : state.view;
   const needsPolicy = parsedChecks.some((parsed) => check.isModelBackedKind(parsed.kind));
   let items: CheckItemResult[] = [];
-  await runSessionOp(sid, async ({ signal }) => {
+  const url = await runSessionOp(sid, async ({ signal }) => {
+    const state = requireActiveSession(sid);
+    const view = input.read_whole ? { ...(state.view ?? {}), read: ["text"] } : state.view;
     const { driver, release } = await attachDriver(state, null, view, sid);
     try {
       throwIfOpAborted(signal);
@@ -136,6 +136,7 @@ export async function executeVerify(input: VerifyInput): Promise<VerifyResult> {
         items = res.items;
       }
       saveActiveSession(sid, state);
+      return String(state.page?.url ?? "");
     } finally {
       await release();
     }
@@ -156,7 +157,7 @@ export async function executeVerify(input: VerifyInput): Promise<VerifyResult> {
 
   return {
     session: sid,
-    url: String(state.page?.url ?? ""),
+    url,
     overall,
     items,
     ...(pb ? { playbook: pb.id } : {}),
