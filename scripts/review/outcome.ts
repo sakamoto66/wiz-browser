@@ -140,9 +140,12 @@ export function autoMergeStillEligible(input: {
   expectedHeadSha: string;
   headSha: string;
   labels: readonly string[];
+  expectedBaseRefName?: string;
+  baseRefName?: string;
 }): boolean {
   return (
     input.headSha === input.expectedHeadSha &&
+    (input.expectedBaseRefName === undefined || input.baseRefName === input.expectedBaseRefName) &&
     !input.labels.includes(LABEL_DO_NOT_MERGE) &&
     !input.labels.includes(LABEL_PAUSED)
   );

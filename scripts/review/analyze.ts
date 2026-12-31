@@ -223,7 +223,9 @@ async function analyzeChunk(
     // One repair call with the validation error and the raw reply attached.
     const message = firstError instanceof Error ? firstError.message : String(firstError);
     try {
-      const repaired = await call(buildRepairPrompt(reply.text, message, chunk.perspectives));
+      const repaired = await call(
+        `${user}\n\n--- 修復依頼 ---\n${buildRepairPrompt(reply.text, message, chunk.perspectives)}`,
+      );
       const parsed = parseReply(repaired.text, chunk);
       const finalized = finalizeFindings(chunk, parsed.findingsRaw);
       return {

@@ -162,7 +162,23 @@ function normalizeFinding(raw: ReviewFinding): ReviewFinding {
 }
 
 export function parseStateFromComment(body: string): ReviewState | null {
-  const start = body.indexOf(STATE_MARKER_PREFIX);
+  // The real marker is appended last. Scan from the end and take the first
+  // marker that actually parses: finding text quoting a marker (unescaped in
+  // the display, or JSON-escaped inside the real marker) must not hijack it.
+  let start = body.lastIndexOf(STATE_MARKER_PREFIX);
+  while (start !== -1) {
+    const candidateStart = start + STATE_MARKER_PREFIX.length;
+    const candidateEnd = body.indexOf(STATE_MARKER_SUFFIX, candidateStart);
+    if (candidateEnd !== -1) {
+      try {
+        const candidate = JSON.parse(body.slice(candidateStart, candidateEnd).trim()) as Partial<ReviewState>;
+        if (candidate.version === 1) break;
+      } catch {
+        // Not a real marker; keep scanning left.
+      }
+    }
+    start = start > 0 ? body.lastIndexOf(STATE_MARKER_PREFIX, start - 1) : -1;
+  }
   if (start === -1) return null;
   const jsonStart = start + STATE_MARKER_PREFIX.length;
   const end = body.indexOf(STATE_MARKER_SUFFIX, jsonStart);
@@ -348,13 +364,65 @@ export function deduplicateFindings(
       (item.severity === "P0" || item.severity === "P1") && item.confidence !== "high"
         ? { ...item, severity: "P2", autofixable: false }
         : item;
-    if (!byKey.has(normalized.fingerprint)) {
+    const existing = byKey.get(normalized.fingerprint);
+    if (!existing) {
       newlyAdded.push(normalized);
+      byKey.set(normalized.fingerprint, normalized);
+    } else {
+      // Fingerprint collision: the heavier severity wins, never the later one.
+      const rank = (s: Severity) => (s === "P0" ? 0 : s === "P1" ? 1 : 2);
+      if (rank(normalized.severity) < rank(existing.severity)) {
+        byKey.set(normalized.fingerprint, normalized);
+      }
     }
-    byKey.set(normalized.fingerprint, normalized);
   }
 
   return { active: [...byKey.values()], newlyAdded };
+}
+
+/** GitHub rejects issue comments longer than 65,536 characters. */
+export const MAX_COMMENT_CHARS = 65_536;
+
+function truncateText(text: string, maxChars: number): string {
+  return text.length > maxChars ? `${text.slice(0, Math.max(0, maxChars - 1))}…` : text;
+}
+
+/** Model-derived text must never be able to forge an HTML comment marker in the body. */
+function neutralizeCommentText(text: string): string {
+  return text.replaceAll("<!--", "&lt;!--");
+}
+
+/**
+ * Last-resort state for the embedded marker: keep every blocker's identity
+ * (fingerprint/severity/file) but shrink finding text, then drop P2s, so the
+ * marker itself fits the comment limit. Only used when the full states and
+ * the compact display still do not fit.
+ */
+function fitStateForComment(state: ReviewState): ReviewState {
+  const fits = (candidate: ReviewState) => serializeStateMarker(candidate).length <= 50_000;
+  let fitted: ReviewState = {
+    ...state,
+    findings: state.findings.map((f) => ({
+      ...f,
+      summary: truncateText(f.summary, 120),
+      failureScenario: truncateText(f.failureScenario, 180),
+    })),
+  };
+  if (fits(fitted)) return fitted;
+  fitted = { ...fitted, findings: fitted.findings.filter((f) => f.severity !== "P2") };
+  if (fits(fitted)) return fitted;
+  fitted = {
+    ...fitted,
+    findings: fitted.findings.map((f) => ({ ...f, summary: "…", failureScenario: "…" })),
+    dismissedFingerprints: fitted.dismissedFingerprints.slice(-100),
+  };
+  if (fits(fitted)) return fitted;
+  return {
+    ...fitted,
+    coverage: Object.fromEntries(Object.entries(fitted.coverage).slice(0, 200)),
+    aiRiskByFile: Object.fromEntries(Object.entries(fitted.aiRiskByFile).slice(0, 200)),
+    droppedBlockersByFile: Object.fromEntries(Object.entries(fitted.droppedBlockersByFile).slice(0, 200)),
+  };
 }
 
 export function renderReviewComment(params: {
@@ -371,57 +439,115 @@ export function renderReviewComment(params: {
   const { state, deterministicReasons, perspectives, verdictSummary, uncovered } = params;
   const summary = params.summary ?? params.stage1Summary;
   const finalRisk = maxRisk(state.deterministicRisk, state.aiRisk, state.stage1AiRisk, state.stage2AiRisk);
-  // Display caps keep the comment under GitHub's 65,536-char limit even with many findings.
-  const shownFindings = state.findings.slice(0, 30);
-  const findingLines =
-    state.findings.length === 0
-      ? ["- ブロッカー指摘はありません。"]
-      : [
-          ...shownFindings.map(
-            (f) =>
-              `- **[${f.severity}]** \`${f.perspective}\` \`${f.file}${f.line ? `:${f.line}` : ""}\` (confidence: ${f.confidence}): ${f.summary} — _壊れる根拠_: ${f.failureScenario} (\`${f.fingerprint}\`)`,
-          ),
-          ...(state.findings.length > shownFindings.length
-            ? [`- …他 ${state.findings.length - shownFindings.length} 件（状態JSONに保持）`]
-            : []),
-        ];
+  const buildBody = (
+    markerState: ReviewState,
+    limits: {
+      maxFindings: number;
+      summaryChars: number;
+      failureChars: number;
+      maxReasons: number;
+      reasonChars: number;
+      maxUncovered: number;
+      extraChars: number;
+    },
+  ) => {
+    const shownFindings = state.findings.slice(0, limits.maxFindings);
+    const findingLines =
+      state.findings.length === 0
+        ? ["- ブロッカー指摘はありません。"]
+        : [
+            ...shownFindings.map(
+              (f) =>
+                `- **[${f.severity}]** \`${f.perspective}\` \`${neutralizeCommentText(f.file)}${f.line ? `:${f.line}` : ""}\` (confidence: ${f.confidence}): ${truncateText(neutralizeCommentText(f.summary), limits.summaryChars)} — _壊れる根拠_: ${truncateText(neutralizeCommentText(f.failureScenario), limits.failureChars)} (\`${neutralizeCommentText(f.fingerprint)}\`)`,
+            ),
+            ...(state.findings.length > shownFindings.length
+              ? [`- …他 ${state.findings.length - shownFindings.length} 件（状態JSONに保持）`]
+              : []),
+          ];
+    return [
+      REVIEW_COMMENT_MARKER,
+      "## AI Review & Quality Gate Summary",
+      "",
+      "| Item | Value |",
+      "| --- | --- |",
+      `| Deterministic Risk | \`${state.deterministicRisk}\` |`,
+      `| AI Risk | \`${state.aiRisk ?? "-"}\` |`,
+      `| Final Risk | \`${finalRisk}\` |`,
+      `| Verdict | \`${state.verdict}\` |`,
+      `| Review Round | ${state.reviewRound} / ${MAX_REVIEW_ROUNDS} |`,
+      `| Perspectives | ${perspectives.map((p) => `\`${p}\``).join(", ")} |`,
+      `| Reviewed SHA | ${state.reviewedSha ? `\`${state.reviewedSha.slice(0, 7)}\`` : "-"} |`,
+      ...(state.stage1ReviewedSha ? [`| Stage 1 SHA | \`${state.stage1ReviewedSha.slice(0, 7)}\` |`] : []),
+      ...(state.stage2ReviewedSha ? [`| Stage 2 SHA | \`${state.stage2ReviewedSha.slice(0, 7)}\` |`] : []),
+      `| Covered Files | ${Object.keys(state.coverage).length} |`,
+      "",
+      "### Deterministic Risk Signals",
+      ...deterministicReasons
+        .slice(0, limits.maxReasons)
+        .map((r) => `- ${truncateText(neutralizeCommentText(r), limits.reasonChars)}`),
+      "",
+      ...(summary ? ["### AI Review", truncateText(neutralizeCommentText(summary), limits.extraChars), ""] : []),
+      ...(params.stage2Summary
+        ? [
+            "### Stage 2: Deep Review & Auto-Fix (Orca Bot)",
+            truncateText(neutralizeCommentText(params.stage2Summary), limits.extraChars),
+            "",
+          ]
+        : []),
+      "### Active Findings",
+      ...findingLines,
+      "",
+      ...(uncovered && uncovered.length > 0
+        ? [
+            "### 未レビュー（自動マージ不可）",
+            ...uncovered
+              .slice(0, limits.maxUncovered)
+              .map((p) => `- \`${truncateText(neutralizeCommentText(p), limits.reasonChars)}\``),
+            ...(uncovered.length > limits.maxUncovered ? [`- …他 ${uncovered.length - limits.maxUncovered} 件`] : []),
+            "",
+          ]
+        : []),
+      ...(verdictSummary
+        ? ["### Verdict", truncateText(neutralizeCommentText(verdictSummary), limits.extraChars), ""]
+        : []),
+      "> Stop AI review at any time by adding the `ai-review:paused` label. Dismiss an individual finding by replying with `[wontfix] <fingerprint>`.",
+      "",
+      serializeStateMarker(markerState),
+    ].join("\n");
+  };
 
-  return [
-    REVIEW_COMMENT_MARKER,
-    "## AI Review & Quality Gate Summary",
-    "",
-    "| Item | Value |",
-    "| --- | --- |",
-    `| Deterministic Risk | \`${state.deterministicRisk}\` |`,
-    `| AI Risk | \`${state.aiRisk ?? "-"}\` |`,
-    `| Final Risk | \`${finalRisk}\` |`,
-    `| Verdict | \`${state.verdict}\` |`,
-    `| Review Round | ${state.reviewRound} / ${MAX_REVIEW_ROUNDS} |`,
-    `| Perspectives | ${perspectives.map((p) => `\`${p}\``).join(", ")} |`,
-    `| Reviewed SHA | ${state.reviewedSha ? `\`${state.reviewedSha.slice(0, 7)}\`` : "-"} |`,
-    ...(state.stage1ReviewedSha ? [`| Stage 1 SHA | \`${state.stage1ReviewedSha.slice(0, 7)}\` |`] : []),
-    ...(state.stage2ReviewedSha ? [`| Stage 2 SHA | \`${state.stage2ReviewedSha.slice(0, 7)}\` |`] : []),
-    `| Covered Files | ${Object.keys(state.coverage).length} |`,
-    "",
-    "### Deterministic Risk Signals",
-    ...deterministicReasons.map((r) => `- ${r}`),
-    "",
-    ...(summary ? ["### AI Review", summary, ""] : []),
-    ...(params.stage2Summary ? ["### Stage 2: Deep Review & Auto-Fix (Orca Bot)", params.stage2Summary, ""] : []),
-    "### Active Findings",
-    ...findingLines,
-    "",
-    ...(uncovered && uncovered.length > 0
-      ? [
-          "### 未レビュー（自動マージ不可）",
-          ...uncovered.slice(0, 50).map((p) => `- \`${p}\``),
-          ...(uncovered.length > 50 ? [`- …他 ${uncovered.length - 50} 件`] : []),
-          "",
-        ]
-      : []),
-    ...(verdictSummary ? ["### Verdict", verdictSummary, ""] : []),
-    "> Stop AI review at any time by adding the `ai-review:paused` label. Dismiss an individual finding by replying with `[wontfix] <fingerprint>`.",
-    "",
-    serializeStateMarker(state),
-  ].join("\n");
+  const generous = {
+    maxFindings: 30,
+    summaryChars: Number.MAX_SAFE_INTEGER,
+    failureChars: Number.MAX_SAFE_INTEGER,
+    maxReasons: Number.MAX_SAFE_INTEGER,
+    reasonChars: Number.MAX_SAFE_INTEGER,
+    maxUncovered: 50,
+    extraChars: Number.MAX_SAFE_INTEGER,
+  };
+  let body = buildBody(state, generous);
+  if (body.length <= MAX_COMMENT_CHARS) return body;
+
+  const compact = {
+    maxFindings: 12,
+    summaryChars: 180,
+    failureChars: 260,
+    maxReasons: 8,
+    reasonChars: 180,
+    maxUncovered: 20,
+    extraChars: 700,
+  };
+  body = buildBody(state, compact);
+  if (body.length <= MAX_COMMENT_CHARS) return body;
+
+  const fittedState = fitStateForComment(state);
+  body = buildBody(fittedState, compact);
+  if (body.length <= MAX_COMMENT_CHARS) return body;
+
+  // Final fallback: keep the readable head within budget and preserve the
+  // complete state marker at the end, where parseStateFromComment reads it.
+  const marker = serializeStateMarker(fittedState);
+  const head = body.slice(0, body.lastIndexOf(STATE_MARKER_PREFIX));
+  const budget = Math.max(0, MAX_COMMENT_CHARS - marker.length - 1);
+  return `${truncateText(head, budget)}\n${marker}`;
 }

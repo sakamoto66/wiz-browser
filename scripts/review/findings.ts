@@ -5,6 +5,7 @@
  * droppedBlocker so publish can refuse auto-merge.
  */
 
+import { createHash } from "node:crypto";
 import type { ReviewPerspective, RiskLevel } from "./risk.ts";
 import type { ReviewFinding, Severity } from "./state.ts";
 
@@ -76,9 +77,13 @@ export function sanitizeFindings(raw: unknown): SanitizedFindings {
       dropped += 1; // P3 or uninterpretable severities are dropped by design.
       return;
     }
-    const summary = typeof item.summary === "string" ? item.summary.trim().slice(0, MAX_SUMMARY_CHARS) : "";
-    const failureScenario =
-      typeof item.failureScenario === "string" ? item.failureScenario.trim().slice(0, MAX_FAILURE_CHARS) : "";
+    // Model text is untrusted: never let it forge the state marker that
+    // parseStateFromComment looks for in the management comment.
+    const neutralize = (text: string) => text.replaceAll("<!--", "&lt;!--");
+    const summary = neutralize(typeof item.summary === "string" ? item.summary.trim().slice(0, MAX_SUMMARY_CHARS) : "");
+    const failureScenario = neutralize(
+      typeof item.failureScenario === "string" ? item.failureScenario.trim().slice(0, MAX_FAILURE_CHARS) : "",
+    );
     if (!summary || !failureScenario) {
       if (severity === "P0" || severity === "P1") {
         droppedBlockers += 1;
@@ -86,19 +91,22 @@ export function sanitizeFindings(raw: unknown): SanitizedFindings {
       } else dropped += 1;
       return;
     }
-    const file = typeof item.file === "string" && item.file.trim() ? item.file.trim() : "unknown";
+    const file = neutralize(typeof item.file === "string" && item.file.trim() ? item.file.trim() : "unknown");
     const perspective = sanitizePerspective(item.perspective);
     const confidence = item.confidence === "high" ? "high" : "medium";
-    const rawFp = typeof item.fingerprint === "string" && item.fingerprint.trim() ? item.fingerprint.trim() : "";
-    const slug = summary
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-|-$/g, "")
-      .slice(0, 36);
+    const rawFp =
+      typeof item.fingerprint === "string" && item.fingerprint.trim() ? neutralize(item.fingerprint.trim()) : "";
+    // Hash the whole text: an ASCII slug of a Japanese summary is empty, so
+    // distinct findings used to collide on "<perspective>:<file>:issue".
+    const line = typeof item.line === "number" && Number.isInteger(item.line) && item.line > 0 ? item.line : undefined;
+    const hash = createHash("sha256")
+      .update(`${summary}|${failureScenario}|${line ?? ""}`)
+      .digest("hex")
+      .slice(0, 10);
     parsed.push({
       order,
       finding: {
-        fingerprint: rawFp || `${perspective}:${file}:${slug || "issue"}`,
+        fingerprint: rawFp || `${perspective}:${file}:${hash}`,
         severity,
         perspective,
         file,

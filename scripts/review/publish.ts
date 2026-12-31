@@ -132,21 +132,37 @@ function aggregate(
   );
   const fileByPath = new Map(packet.files.map((f) => [f.path, f]));
 
-  // A previous finding is resolved only when an `ok` verify-only pass
-  // explicitly reports it resolved, reports no other finding for the file,
-  // and the file's patch actually changed since it was last reviewed ok
-  // (coveredBefore == the finding's code is unchanged, so nothing was fixed).
-  // A failed verify pass, a missing resolution, or a renamed fingerprint
-  // keeps the previous finding: silence must not resolve a blocker.
+  const chunkByFileId = new Map<string, string>();
+  for (const chunk of packet.chunks) {
+    for (const path of chunk.files) chunkByFileId.set(path, chunk.id);
+  }
+  const chunkStatusForFile = (path: string) => {
+    const chunkId = chunkByFileId.get(path);
+    return chunkId ? resultByChunk.get(chunkId)?.status : undefined;
+  };
+
+  // Previous findings are handled by how their file was treated this run:
+  // - absent from the diff (renamed/deleted): P0/P1 always survive; only a
+  //   human [wontfix] removes them. P2s for absent files are dropped.
+  // - verify_only: resolved only by an explicit ok resolution on a changed
+  //   patch, with no other incoming finding for the file.
+  // - full: an ok re-read supersedes the previous findings for that file;
+  //   failed/invalid/unread keeps them.
+  // Silence outside an ok full re-read must not resolve a blocker.
   const keptPrev = prevState.findings.filter((f) => {
-    if (!changedPaths.has(f.file)) return false;
-    if (chunkByFile.get(f.file) !== "verify_only") return true;
-    const chunk = packet.chunks.find((c) => c.files.includes(f.file));
-    const chunkOk = chunk !== undefined && resultByChunk.get(chunk.id)?.status === "ok";
-    const patchUnchanged = fileByPath.get(f.file)?.coveredBefore ?? false;
-    const resolved =
-      chunkOk && resolvedFingerprints.has(f.fingerprint) && !incomingFiles.has(f.file) && !patchUnchanged;
-    return !resolved;
+    const isBlocker = f.severity === "P0" || f.severity === "P1";
+    if (!changedPaths.has(f.file)) return isBlocker;
+    const mode = chunkByFile.get(f.file);
+    const status = chunkStatusForFile(f.file);
+    if (mode === "full") return status !== "ok" || fileByPath.get(f.file)?.truncated === true;
+    if (mode === "verify_only") {
+      if (!isBlocker) return !(status === "ok" && !incomingFiles.has(f.file));
+      const patchUnchanged = fileByPath.get(f.file)?.coveredBefore ?? false;
+      const resolved =
+        status === "ok" && resolvedFingerprints.has(f.fingerprint) && !incomingFiles.has(f.file) && !patchUnchanged;
+      return !resolved;
+    }
+    return true;
   });
 
   // A verify-only pass never introduces brand-new P2 findings (checked here per file,
@@ -251,7 +267,15 @@ export function evaluateReview(
     undefined,
   );
 
-  const isDependabotPath = packet.isDependabot && !packet.isFork;
+  // The deterministic Dependabot path is only for dependency manifests:
+  // package-lock.json is already filtered out of `files`, so anything beyond
+  // package.json here means non-dependency changes and goes to a human.
+  const isDependabotPath =
+    packet.isDependabot && !packet.isFork && packet.files.every((f) => f.path === "package.json");
+  // A Dependabot PR whose package.json was never inspected (e.g. only the
+  // lockfile changed, so there are no reviewable files) has no deterministic
+  // semver verdict to rely on: never auto-merge it.
+  const dependabotUninspected = isDependabotPath && packet.packageJsonInspected !== true && packet.files.length === 0;
   // Zero reviewable files (e.g. only package-lock.json changed) is NOT coverage:
   // there is nothing the model could have read, so only the Dependabot
   // deterministic path may proceed.
@@ -259,7 +283,7 @@ export function evaluateReview(
   const uncoveredNow = isDependabotPath
     ? []
     : packet.files.filter((f) => coverage[f.path] !== f.patchHash).map((f) => f.path);
-  const coverageComplete = isDependabotPath ? true : !zeroReviewable && uncoveredNow.length === 0;
+  const coverageComplete = isDependabotPath ? !dependabotUninspected : !zeroReviewable && uncoveredNow.length === 0;
 
   const allFailed = packet.chunks.length > 0 && agg.okCount === 0;
   const countedRound = agg.okCount > 0 || packet.mode === "deterministic_only";
@@ -274,7 +298,11 @@ export function evaluateReview(
   const patchHashByPath = new Map(packet.files.map((f) => [f.path, f.patchHash]));
   const droppedBlockersByFile: Record<string, { patchHash: string; count: number }> = {};
   for (const [path, rec] of Object.entries(prevState.droppedBlockersByFile)) {
-    if (patchHashByPath.get(path) === rec.patchHash) droppedBlockersByFile[path] = { ...rec };
+    // Absent paths (renamed/deleted files) keep their record too; it clears
+    // only when the same path reappears with a different patch.
+    if (!patchHashByPath.has(path) || patchHashByPath.get(path) === rec.patchHash) {
+      droppedBlockersByFile[path] = { ...rec };
+    }
   }
   for (const result of results) {
     if (result.droppedBlockers <= 0) continue;
@@ -298,7 +326,10 @@ export function evaluateReview(
     finalRisk,
     blockerCount,
     droppedBlockers: effectiveDroppedBlockers,
-    uncoveredCount: zeroReviewable && !isDependabotPath ? Math.max(uncoveredNow.length, 1) : uncoveredNow.length,
+    uncoveredCount:
+      dependabotUninspected || (zeroReviewable && !isDependabotPath)
+        ? Math.max(uncoveredNow.length, 1)
+        : uncoveredNow.length,
     coverageComplete,
     diffChars: packet.diffChars,
     baseIsDefaultBranch: packet.baseIsDefaultBranch,
@@ -426,8 +457,13 @@ function publish(): void {
   const dismissed = [...new Set([...prevState.dismissedFingerprints, ...collectDismissedFingerprints(comments)])];
 
   const freshLabels = fresh.labels.map((l) => l.name);
+  // A base retarget during the review must not inherit the prepare-time verdict.
+  const packetForEvaluation: PreparePacket = {
+    ...packet,
+    baseIsDefaultBranch: packet.baseIsDefaultBranch && fresh.baseRefName === packet.baseRefName,
+  };
   const evaluation = evaluateReview(
-    packet,
+    packetForEvaluation,
     results,
     prevState,
     { labels: freshLabels, isDraft: fresh.isDraft },
@@ -480,10 +516,16 @@ function publish(): void {
     const recheck = viewPr(packet.prNumber);
     const recheckLabels = recheck.labels.map((l) => l.name);
     if (
-      !autoMergeStillEligible({ expectedHeadSha: packet.headSha, headSha: recheck.headRefOid, labels: recheckLabels })
+      !autoMergeStillEligible({
+        expectedHeadSha: packet.headSha,
+        headSha: recheck.headRefOid,
+        labels: recheckLabels,
+        expectedBaseRefName: packet.baseRefName,
+        baseRefName: recheck.baseRefName,
+      })
     ) {
       editLabels(packet.prNumber, recheckLabels, [LABEL_NEEDS_HUMAN], [LABEL_APPROVED]);
-      note = "自動マージ対象でしたが、有効化直前の再確認でラベルまたは head が変化していたため有効化しませんでした。";
+      note = "自動マージ対象でしたが、有効化直前の再確認でラベル・head・base が変化していたため有効化しませんでした。";
     } else {
       const result = enableAutoMerge(packet.prNumber, packet.headSha);
       if (result.enabled) {

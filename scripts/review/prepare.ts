@@ -74,6 +74,8 @@ export interface PreparePacket {
   mode: PacketMode;
   deterministicRisk: string;
   deterministicReasons: string[];
+  /** package.json was among the changed files, so semver risk was actually inspected. */
+  packageJsonInspected?: boolean;
   perspectives: ReviewPerspective[];
   diffChars: number;
   files: ChangedFileMaterial[];
@@ -329,6 +331,7 @@ function emptyPacket(partial: Partial<PreparePacket>, error: string): PreparePac
     mode: partial.mode ?? "full",
     deterministicRisk: partial.deterministicRisk ?? "high",
     deterministicReasons: partial.deterministicReasons ?? [error],
+    packageJsonInspected: partial.packageJsonInspected ?? false,
     perspectives: partial.perspectives ?? [],
     diffChars: partial.diffChars ?? Number.MAX_SAFE_INTEGER,
     files: partial.files ?? [],
@@ -421,6 +424,7 @@ export function buildPacket(): PreparePacket {
     isDependabot,
     deterministicRisk: risk.risk,
     deterministicReasons: risk.reasons,
+    packageJsonInspected: touchesPackageJson,
     perspectives: risk.perspectives,
     diffChars,
     files,
