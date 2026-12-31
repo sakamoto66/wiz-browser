@@ -125,7 +125,7 @@ export async function generateValueWithAuxLuna(
   if (!isAuxEnabled(options, options.env) || field.kind === "upload") return null;
   const label = String(field.label ?? field.name ?? "");
   const fieldType = String((field as { type?: string }).type ?? "");
-  if (fieldType.toLowerCase() === "password" || /password/i.test(label)) return null;
+  if (fieldType.toLowerCase() === "password" || /password|passwd|パスワード/i.test(label)) return null;
 
   const instructions = [
     "You are a concise form-value helper for a browser agent.",

@@ -10,6 +10,7 @@ import type { Action, NormalizedBox, Page } from "../core/types.ts";
 import { type Attempt, pauseForHumanGate } from "./attempt.ts";
 import { execute } from "./execute.ts";
 import { actionSig, computeLastActionDiff } from "./facts/diff.ts";
+import { DO_NOT_SUBMIT_RE } from "./goal-intent.ts";
 import { crossesHumanBoundary, pendingHumanStep } from "./human-gate.ts";
 import { type AgentOptions, type AgentResult, ESCALATE, NEEDS_HUMAN, READ_ONLY } from "./outcomes.ts";
 import { type ReadOnly, refusal } from "./readonly.ts";
@@ -19,6 +20,7 @@ import { findNumericMismatch, formatMismatchDetail, isFinalizingClick } from "./
 const MIN_VISIBLE_CONFIDENCE = 0.6;
 const MIN_BOX_CONFIDENCE = 0.5;
 const MAX_FALLBACKS_PER_URL = 2;
+const SUBMIT_TARGET_RE = /\b(submit|send)\b|送信/i;
 const PASSWORD_TARGET_RE = /password|passwd|パスワード/i;
 
 export class VisionFallback {
@@ -111,6 +113,11 @@ export class VisionFallback {
 
     const fillText = options.fillText ?? null;
     const isFill = fillText !== null && fillText !== "";
+    if (!isFill && DO_NOT_SUBMIT_RE.test(plan.goal) && SUBMIT_TARGET_RE.test(label)) {
+      run.recorder.event("vision_submit_refused", { attempt: run.number, target: label });
+      this.missedStates.add(this.stateKey(run));
+      return { handled: false };
+    }
     if (
       isFill &&
       (pointInfo?.isPassword || PASSWORD_TARGET_RE.test(label) || PASSWORD_TARGET_RE.test(options.wanted ?? ""))

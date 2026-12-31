@@ -6,12 +6,14 @@ import * as agent from "../agent/index.ts";
 import { resolveViewport } from "../browser/index.ts";
 import { parseViewport } from "../browser/viewport.ts";
 import { CliExit, deps, type Hooks } from "../commands/context.ts";
+import type { Mask } from "../core/mask.ts";
 import { pageEvent, Recorder, safeUrl } from "../core/metrics.ts";
 import type { Plan } from "../core/types.ts";
 import * as authStore from "../storage/auth.ts";
 import type { Playbook, SiteProfile } from "../storage/playbook.ts";
 import { autoPrune } from "../storage/runs.ts";
 import * as session from "../storage/session.ts";
+import { maskFor } from "./do-log.ts";
 import { assertEngineCapabilities } from "./do-receipt.ts";
 import { resolveSessionSpec, valuesFromRecord } from "./do-spec.ts";
 import { closeOnce } from "./once.ts";
@@ -104,13 +106,14 @@ async function recordRunStart(
   driver: Awaited<ReturnType<typeof attachDriver>>["driver"],
   startUrl: string,
   mode: SessionSpec["mode"],
+  mask: Mask,
   throwIfAborted: () => void,
 ): Promise<void> {
   const plan: Plan = state.plan;
   const recorder = new Recorder(state.log);
   try {
     recorder.event("run_start", {
-      goal: plan.goal,
+      goal: mask(plan.goal),
       url: safeUrl(startUrl),
       task: state.task,
       playbook: state.playbook,
@@ -185,7 +188,7 @@ export async function openNewSession(
     throwIfAborted();
 
     const log = hooks.log ?? defaultLog(hooks.task ?? matchedPb?.id.replace(/\//g, "-") ?? matchedSite?.site ?? "do");
-    autoPrune();
+    autoPrune(session.active().map(([, open]) => String(open.log ?? "")));
     const screenshots = input.screenshots ?? process.env.WIZ_BROWSER_SCREENSHOTS === "1";
 
     const harPath = prepareHar(requestedHar, log);
@@ -236,7 +239,7 @@ export async function openNewSession(
     }
     state.page = await attached.driver.observe();
     throwIfAborted();
-    await recordRunStart(state, attached.driver, startUrl, mode, throwIfAborted);
+    await recordRunStart(state, attached.driver, startUrl, mode, maskFor(input, plan.values), throwIfAborted);
     const releaseDriver = release;
     release = undefined;
     await releaseDriver();

@@ -158,3 +158,32 @@ test("readEntireList scans paginated e-commerce product grids and generic non-pr
     "Merge multi-session HAR traces",
   ]);
 }, 60_000);
+
+/** A list whose Next draws the next rows at the same address, under a heading every page shares. */
+function sameAddressList(onNext: string): string {
+  return `data:text/html,${encodeURIComponent(`<!doctype html><h1>Results</h1><p>${"Shared heading text. ".repeat(12)}</p>
+<table><tbody id="rows"></tbody></table><a href="#" id="next">Next</a><script>
+let page = 1;
+const render = () => {
+  document.getElementById("rows").innerHTML = Array.from({ length: 5 }, (_, i) =>
+    "<tr><td>Item p" + page + " r" + i + "</td><td>price " + (10 + i) + "</td></tr>").join("");
+  if (page === 3) document.getElementById("next").remove();
+};
+render();
+document.getElementById("next").addEventListener("click", (e) => { e.preventDefault(); ${onNext} });
+</script>`)}`;
+}
+
+test("a list that pages at the same address is read to its last page, slow rows included", async () => {
+  browser = await Browser.open(sameAddressList("setTimeout(() => { page += 1; render(); }, 500);"));
+  const { list, scan } = await readEntireList(browser);
+  expect(scan).toMatchObject({ complete: true, pagesVisited: 3 });
+  expect(list?.count).toBe(15);
+}, 60_000);
+
+test("a list whose Next brings no rows is reported as not read to its end", async () => {
+  browser = await Browser.open(sameAddressList(""));
+  const { scan } = await readEntireList(browser);
+  expect(scan).toMatchObject({ complete: false, pagesVisited: 1 });
+  expect(scan.rows).toHaveLength(5);
+}, 60_000);

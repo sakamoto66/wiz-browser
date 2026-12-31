@@ -119,6 +119,9 @@ async function scrollToTargetY(browser: Actor, targetY: number, refuse?: RefuseF
   return { ok: true };
 }
 
+/** How long to wait for the rows of the next page after pressing Next. */
+const NEXT_PAGE_MS = 3000;
+
 const LIST_GOAL_CUE_RE =
   /\b(all|every|list|how many|count|compare|cheapest|lowest|highest|most|least|top\s+\d+|under|below|above|between|range|filter|summarize|collect|extract)\b|すべて|全て|一覧|件数|何件|比較|最安|最高|抽出/i;
 
@@ -167,8 +170,14 @@ export async function scanEntireList(
   });
   const finishRes = (r: ActStepResult) =>
     finish(r.ok || r.outcome !== READ_ONLY ? undefined : READ_ONLY, r.ok ? undefined : r.detail);
-  const sigOf = (p: Page) => `${String(p.url ?? "")}|${String(p.text ?? "").slice(0, 120)}`;
   const extractJs = extractRowsScript({ requireMetric: options.requireMetric ?? true });
+  /** Which list page this is: by its rows, since pages often share their address and their heading. */
+  const listPage = async (): Promise<{ sig: string; rows: number }> => {
+    const p = await browser.observe();
+    const rows = ((await browser.evaluate?.(extractJs)) as { rows: ScannedRow[] } | null)?.rows ?? [];
+    const content = rows.length ? rows.map((r) => r.key).join("\n") : String(p.text ?? "");
+    return { sig: `${String(p.url ?? "")}|${content}`, rows: rows.length };
+  };
   const AFTER_WAIT_JS = `({ h: Math.max(document.documentElement.scrollHeight, document.body.scrollHeight), rows: document.querySelectorAll('table tr, [role="row"], article, .card, .item, [role="listitem"], main li').length })`;
 
   for (let pageIdx = 0; pageIdx < maxPages; pageIdx++) {
@@ -176,6 +185,13 @@ export async function scanEntireList(
     pagesVisited += 1;
     const topRes = await scrollToTargetY(browser, 0, refuse);
     if (!topRes.ok && topRes.outcome === READ_ONLY) return finishRes(topRes);
+    const { sig } = await listPage();
+    if (visitedPageSignatures.has(sig)) {
+      complete = true; // Next went round to a page already read.
+      pagesVisited -= 1;
+      break;
+    }
+    visitedPageSignatures.add(sig);
 
     let sameBottomCount = 0;
     let reachedEnd = false;
@@ -230,18 +246,24 @@ export async function scanEntireList(
 
     if (!reachedEnd) break;
     const pageNow = await browser.observe();
-    visitedPageSignatures.add(sigOf(pageNow));
     const nextAction = findAct(
       pageNow,
       (a) => a.kind === "click" && /^(?:page\s+)?next(\s+page)?(\s*[→>»›])?$/i.test(String(a.label ?? "").trim()),
     );
     complete = !nextAction;
     if (!nextAction || (options.maxRows !== undefined && rowsByKey.size >= options.maxRows)) break;
+    const before = await listPage();
     const nextRes = await safeAct(browser, pageNow, nextAction, null, refuse);
     if (!nextRes.ok) return finishRes(nextRes);
-    await sleep(120);
-    complete = visitedPageSignatures.has(sigOf(await browser.observe()));
-    if (complete) break;
+    // A list that never changes was not read to its end: Next may be slow or broken. It is not pressed again.
+    const giveUp = Date.now() + NEXT_PAGE_MS;
+    let turned = false;
+    while (!turned && Date.now() < giveUp) {
+      await sleep(120);
+      const after = await listPage();
+      turned = after.sig !== before.sig && (after.rows > 0 || before.rows === 0);
+    }
+    if (!turned) break;
   }
   return finish();
 }

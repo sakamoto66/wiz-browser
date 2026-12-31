@@ -175,8 +175,6 @@ function approveLesson(input: PlaybookInput): PlaybookResult {
   const parsed = new URL(url);
   const id = approved?.site ?? siteIdFor(parsed);
   if (!approved && loadSite(id)) throw new CliExit(`Site profile "${id}" exists for another address.`);
-  // Before the profile is saved: it can change the key this url's memory is under.
-  memory.dropLesson(url, lesson);
   const base = parsed.protocol === "file:" ? `file://${parsed.pathname}` : `${parsed.origin}/`;
   const site = saveSite(
     approved
@@ -193,6 +191,8 @@ function approveLesson(input: PlaybookInput): PlaybookResult {
         },
     approved?.scope ?? input.scope ?? "project",
   );
+  // Only once it is saved: a refused approval must leave the lesson to approve again.
+  memory.dropLesson(url, lesson);
   return { action: "approve", site, note: `Added the lesson to the facts of site profile "${site.site}".` };
 }
 

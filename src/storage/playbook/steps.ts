@@ -55,9 +55,11 @@ function trimOrUndefined(value: unknown): string | undefined {
   return trimmed || undefined;
 }
 
+/** One string is a list of one: dropping it would drop the condition its author wrote. */
 function stringList(value: unknown): string[] | undefined {
-  if (!Array.isArray(value)) return undefined;
-  const list = value.map((v) => String(v).trim()).filter(Boolean);
+  const items = typeof value === "string" ? [value] : value;
+  if (!Array.isArray(items)) return undefined;
+  const list = items.map((v) => String(v).trim()).filter(Boolean);
   return list.length ? list : undefined;
 }
 

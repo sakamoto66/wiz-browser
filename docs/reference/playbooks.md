@@ -124,7 +124,7 @@ When `browser_do` opens a session without `playbook`:
 
 Facts are refreshed for the current page whenever a run stops (`site_knowledge`), so facts of a sign-in or payment host are added on the way. `allowed_domains` and `read_only` stay as they were at the start.
 
-A file with broken TOML is left out, `allowed_domains` included, and the run goes on. It is named with the line in `broken_files` of the reply, in `browser_playbook(action: "list")`, and by `wiz-browser doctor`.
+A file with broken TOML or an invalid value (such as `wait_ms = 20000`) is left out, `allowed_domains` included, and the run goes on. It is named with the reason in `broken_files` of the reply, in `browser_playbook(action: "list")`, and by `wiz-browser doctor`.
 
 ## Teaching a playbook
 
