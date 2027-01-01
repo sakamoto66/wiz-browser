@@ -15,11 +15,6 @@
     "description": "High-risk PR (security, schemas, golden, CI, large diff) requiring human review"
   },
   {
-    "name": "ai-review:deep-needed",
-    "color": "5319e7",
-    "description": "Queued for Stage 2 deep review and optional safe auto-fix by Orca Bot (bridge until the live flip PR)"
-  },
-  {
     "name": "ai-review:approved",
     "color": "1d76db",
     "description": "AI review passed with zero P0/P1 blockers for the current head commit"
@@ -38,10 +33,5 @@
     "name": "do-not-merge",
     "color": "b60205",
     "description": "Never auto-merge this PR"
-  },
-  {
-    "name": "ai-review:gha",
-    "color": "006b75",
-    "description": "Trigger full 5-perspective AI review on GitHub Actions (bridge until the live flip PR)"
   }
 ]

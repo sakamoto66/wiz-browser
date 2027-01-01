@@ -11,7 +11,7 @@ import { webarenaSource } from "../research/batch/tasks/webarena.ts";
 import { collect } from "../research/progress/board.ts";
 import { summarizeRunDir } from "../research/webarena/report.ts";
 import { classifyPrRisk } from "../scripts/review/risk.ts";
-import { collectDismissedFingerprints, isForbiddenAutofixPath } from "../scripts/review/state.ts";
+import { collectDismissedFingerprints } from "../scripts/review/state.ts";
 import { decideWithArbiter } from "../src/agent/arbiter.ts";
 import { blurVerifyAfterFill } from "../src/agent/blur-verify.ts";
 import { actionsIn } from "../src/agent/guards.ts";
@@ -344,10 +344,9 @@ test("the WebArena report counts a task that failed before its folder was made",
   expect(summarizeRunDir(out, config)).toMatchObject({ total: 2, evaluated: 1, unevaluated: 1, success: 1 });
 });
 
-test("the pre-commit hook is a high-risk path that autofix may not touch", () => {
+test("the pre-commit hook is a high-risk path", () => {
   const files: Any = [{ path: ".githooks/pre-commit", status: "modified", additions: 1, deletions: 6 }];
   expect(classifyPrRisk({ author: "sakamoto66", files }).risk).toBe("high");
-  expect(isForbiddenAutofixPath(".githooks/pre-commit")).toBe(true);
 });
 
 test("only people with a role in the repository dismiss a finding", () => {

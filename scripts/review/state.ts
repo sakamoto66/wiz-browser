@@ -10,20 +10,13 @@ import { maxRisk, type ReviewPerspective, type RiskLevel } from "./risk.ts";
 export const MAX_REVIEW_ROUNDS = 2;
 /** Consecutive all-failed rounds (not counted as review rounds) before handing off to a human. */
 export const MAX_CONSECUTIVE_ALL_FAILED = 3;
-// Legacy two-stage bounds, kept while the old pi-review workflow bridges until
-// the AI_REVIEW_MODE=live flip PR removes it together with these helpers.
-export const MAX_AUTOFIX_COMMITS = 2;
-export const MAX_AUTOFIX_FILES = 5;
-export const MAX_AUTOFIX_LINES = 80;
 
 export const REVIEW_COMMENT_MARKER = "<!-- wiz-ai-review:comment -->";
 export const STATE_MARKER_PREFIX = "<!-- wiz-ai-review:state ";
 export const STATE_MARKER_SUFFIX = " -->";
 
 export const LABEL_PAUSED = "ai-review:paused";
-export const LABEL_DEEP_NEEDED = "ai-review:deep-needed";
 export const LABEL_APPROVED = "ai-review:approved";
-export const LABEL_GHA_FULL = "ai-review:gha";
 export const LABEL_DO_NOT_MERGE = "do-not-merge";
 /** Bot-managed output label: the review is waiting on a human. Its presence alone never blocks auto-merge. */
 export const LABEL_NEEDS_HUMAN = "needs-human-review";
@@ -43,7 +36,7 @@ export interface ReviewFinding {
   failureScenario: string;
   confidence: Confidence;
   autofixable: boolean;
-  stage: "ai" | "stage1" | "stage2";
+  stage: "ai";
   /** Patch hash of the file when this was last reported; the same patch cannot have fixed it. */
   patchHash?: string;
 }
@@ -76,50 +69,12 @@ export interface ReviewState {
   dismissedFingerprints: string[];
   verdict: "pending" | "approved" | "needs_human" | "cap_reached";
   updatedAt: string;
-  // Legacy two-stage fields (bridge until the old workflow is removed).
-  stage1AiRisk?: RiskLevel;
-  stage2AiRisk?: RiskLevel;
+  // Written by the pre-flip two-stage reviewer; kept only so publish can tell
+  // a legacy state (findings carry no patch hash) from a current one.
   stage1ReviewedSha?: string;
   stage2ReviewedSha?: string;
-  needsStage2: boolean;
-  autofixCommits: number;
   /** This bot's auto-merge may still be on; kept until a disable succeeds. */
   autoMergeArmed?: boolean;
-}
-
-/**
- * Legacy guards from the removed AI-autofix flow, kept because the audit
- * regression tests pin their behaviour (see tests/consistency-fixes-2/3).
- * The current review never writes code, so nothing calls them in production.
- */
-const FORBIDDEN_AUTOFIX_EXACT = new Set([
-  "src/mcp/schemas.ts",
-  "src/storage/auth.ts",
-  "src/browser/request-guard.ts",
-  "scripts/release.ts",
-  "package.json",
-  "package-lock.json",
-  "vitest.config.ts",
-  "tests/setup.ts",
-  "AGENTS.md",
-]);
-
-const FORBIDDEN_AUTOFIX_PREFIXES = [
-  "tests/golden/",
-  ".github/workflows/",
-  ".github/review/",
-  "scripts/review/",
-  ".githooks/",
-];
-
-export function isForbiddenAutofixPath(path: string): boolean {
-  return FORBIDDEN_AUTOFIX_EXACT.has(path) || FORBIDDEN_AUTOFIX_PREFIXES.some((prefix) => path.startsWith(prefix));
-}
-
-export function isAutofixCommitMessage(message: string): boolean {
-  // The subject only: a body may quote the tag, and such a head is not reviewed as a normal change.
-  const [subject = ""] = message.split("\n");
-  return /\[ai-autofix\]/i.test(subject) || /^AI-Autofix:\s*true$/im.test(message);
 }
 
 export function createInitialState(deterministicRisk: RiskLevel = "low"): ReviewState {
@@ -135,8 +90,6 @@ export function createInitialState(deterministicRisk: RiskLevel = "low"): Review
     findings: [],
     dismissedFingerprints: [],
     verdict: "pending",
-    needsStage2: deterministicRisk !== "low",
-    autofixCommits: 0,
     updatedAt: new Date().toISOString(),
   };
 }
@@ -173,21 +126,6 @@ export interface StateComment {
  */
 export function findBotStateComment<T extends StateComment>(comments: readonly T[]): T | null {
   return comments.find((c) => c.body.includes(REVIEW_COMMENT_MARKER) && c.user?.login === BOT_LOGIN) ?? null;
-}
-
-/**
- * The legacy two-stage reviewer's comment. Its Stage 2 bot runs on the owner's machine and may have
- * created the comment itself, so the owner's comment is read when the Actions bot posted none.
- * Reading only: the workflow token cannot edit another author's comment.
- */
-export function findLegacyStateComment<T extends StateComment & { author_association?: string }>(
-  comments: readonly T[],
-): T | null {
-  return (
-    findBotStateComment(comments) ??
-    comments.find((c) => c.body.includes(REVIEW_COMMENT_MARKER) && c.author_association === "OWNER") ??
-    null
-  );
 }
 
 function normalizeFinding(raw: ReviewFinding): ReviewFinding {
@@ -260,8 +198,6 @@ export function parseStateFromComment(body: string): ReviewState | null {
         typeof parsed.overflowFindingCount === "number" && parsed.overflowFindingCount > 0
           ? Math.floor(parsed.overflowFindingCount)
           : 0,
-      autofixCommits:
-        typeof parsed.autofixCommits === "number" && parsed.autofixCommits >= 0 ? Math.floor(parsed.autofixCommits) : 0,
       reviewRound:
         typeof parsed.reviewRound === "number" && parsed.reviewRound >= 0 ? Math.floor(parsed.reviewRound) : 0,
       consecutiveAllFailed:
@@ -280,103 +216,6 @@ export function parseStateFromComment(body: string): ReviewState | null {
 export function serializeStateMarker(state: ReviewState): string {
   const safeJson = JSON.stringify(state).replaceAll("-->", "--\\u003e");
   return `${STATE_MARKER_PREFIX}${safeJson}${STATE_MARKER_SUFFIX}`;
-}
-
-// --- Legacy two-stage gates (bridge until pi-review is removed at the live flip) ---
-
-export type Stage1GateResult =
-  | { allow: true; mode: "low_complete" | "screen_for_stage2" | "gha_full"; reason: string }
-  | { allow: false; mode: "skip"; reason: string };
-
-/** Stage 1 may approve and auto-merge only what it read in full and found low risk. */
-export function canFinishInStage1(review: {
-  mode: Stage1GateResult["mode"];
-  risk: RiskLevel;
-  blockerCount: number;
-  diffTruncated: boolean;
-}): boolean {
-  return (
-    (review.mode === "low_complete" || review.mode === "gha_full") &&
-    review.risk === "low" &&
-    review.blockerCount === 0 &&
-    !review.diffTruncated
-  );
-}
-
-export function canStartStage1(
-  state: ReviewState,
-  headSha: string,
-  labels: readonly string[],
-  headCommitMessage: string,
-): Stage1GateResult {
-  if (labels.includes(LABEL_PAUSED)) {
-    return { allow: false, mode: "skip", reason: `paused via ${LABEL_PAUSED} label` };
-  }
-  const forceGhaFull = labels.includes(LABEL_GHA_FULL);
-  if (!forceGhaFull && isAutofixCommitMessage(headCommitMessage)) {
-    return { allow: false, mode: "skip", reason: "head commit is an [ai-autofix] commit verified by Stage 2" };
-  }
-  if (!forceGhaFull && state.stage1ReviewedSha === headSha) {
-    return { allow: false, mode: "skip", reason: `head ${headSha.slice(0, 7)} already reviewed by Stage 1` };
-  }
-  if (!forceGhaFull && state.reviewRound >= MAX_REVIEW_ROUNDS) {
-    return { allow: false, mode: "skip", reason: `review round cap (${MAX_REVIEW_ROUNDS}) reached` };
-  }
-  if (forceGhaFull) {
-    return { allow: true, mode: "gha_full", reason: `manual/offline full review requested via ${LABEL_GHA_FULL}` };
-  }
-  if (state.deterministicRisk === "low") {
-    return { allow: true, mode: "low_complete", reason: "low-risk PR eligible for 24/7 Stage 1 completion" };
-  }
-  return { allow: true, mode: "screen_for_stage2", reason: "medium/high-risk PR screened before Stage 2 handoff" };
-}
-
-export type Stage2GateResult =
-  { allow: true; mode: "full" | "verify_only"; reason: string } | { allow: false; mode: "skip"; reason: string };
-
-export function canStartStage2(state: ReviewState, headSha: string, labels: readonly string[]): Stage2GateResult {
-  if (labels.includes(LABEL_PAUSED)) {
-    return { allow: false, mode: "skip", reason: `paused via ${LABEL_PAUSED} label` };
-  }
-  if (state.stage2ReviewedSha === headSha) {
-    return { allow: false, mode: "skip", reason: `head ${headSha.slice(0, 7)} already reviewed by Stage 2` };
-  }
-  if (state.reviewRound >= MAX_REVIEW_ROUNDS) {
-    return { allow: false, mode: "skip", reason: `review round cap (${MAX_REVIEW_ROUNDS}) reached; escalate to human` };
-  }
-  if (!state.needsStage2 && !labels.includes(LABEL_DEEP_NEEDED) && state.stage1ReviewedSha === headSha) {
-    return { allow: false, mode: "skip", reason: "completed by Stage 1 without needing Stage 2" };
-  }
-  if (state.reviewRound === 0) {
-    return { allow: true, mode: "full", reason: "Stage 2 Round 1 full 5-perspective review" };
-  }
-  return { allow: true, mode: "verify_only", reason: "Stage 2 Round 2 verification-only pass (no new P2/nits)" };
-}
-
-export function canApplyAutofix(
-  state: ReviewState,
-  targetFiles: readonly string[],
-  changedLines: number,
-  branchAutofixCount: number,
-): { allow: boolean; reason: string } {
-  const effectiveCount = Math.max(state.autofixCommits, branchAutofixCount);
-  if (effectiveCount >= MAX_AUTOFIX_COMMITS) {
-    return { allow: false, reason: `autofix commit cap (${MAX_AUTOFIX_COMMITS}) reached` };
-  }
-  if (targetFiles.length === 0) {
-    return { allow: false, reason: "no target files for autofix" };
-  }
-  if (targetFiles.length > MAX_AUTOFIX_FILES) {
-    return { allow: false, reason: `autofix touches ${targetFiles.length} files (max ${MAX_AUTOFIX_FILES})` };
-  }
-  if (changedLines > MAX_AUTOFIX_LINES) {
-    return { allow: false, reason: `autofix changes ${changedLines} lines (max ${MAX_AUTOFIX_LINES})` };
-  }
-  const forbidden = targetFiles.filter(isForbiddenAutofixPath);
-  if (forbidden.length > 0) {
-    return { allow: false, reason: `forbidden autofix path(s): ${forbidden.join(", ")}` };
-  }
-  return { allow: true, reason: "within safe autofix bounds" };
 }
 
 export function deduplicateFindings(
@@ -495,13 +334,9 @@ export function renderReviewComment(params: {
   summary?: string;
   verdictSummary?: string;
   uncovered?: readonly string[];
-  // Legacy two-stage sections (bridge until pi-review is removed).
-  stage1Summary?: string;
-  stage2Summary?: string;
 }): string {
-  const { state, deterministicReasons, perspectives, verdictSummary, uncovered } = params;
-  const summary = params.summary ?? params.stage1Summary;
-  const finalRisk = maxRisk(state.deterministicRisk, state.aiRisk, state.stage1AiRisk, state.stage2AiRisk);
+  const { state, deterministicReasons, perspectives, summary, verdictSummary, uncovered } = params;
+  const finalRisk = maxRisk(state.deterministicRisk, state.aiRisk);
   const buildBody = (
     markerState: ReviewState,
     limits: {
@@ -545,8 +380,6 @@ export function renderReviewComment(params: {
       `| Review Round | ${state.reviewRound} / ${MAX_REVIEW_ROUNDS} |`,
       `| Perspectives | ${perspectives.map((p) => `\`${p}\``).join(", ")} |`,
       `| Reviewed SHA | ${state.reviewedSha ? `\`${state.reviewedSha.slice(0, 7)}\`` : "-"} |`,
-      ...(state.stage1ReviewedSha ? [`| Stage 1 SHA | \`${state.stage1ReviewedSha.slice(0, 7)}\` |`] : []),
-      ...(state.stage2ReviewedSha ? [`| Stage 2 SHA | \`${state.stage2ReviewedSha.slice(0, 7)}\` |`] : []),
       `| Covered Files | ${Object.keys(state.coverage).length} |`,
       "",
       "### Deterministic Risk Signals",
@@ -555,13 +388,6 @@ export function renderReviewComment(params: {
         .map((r) => `- ${truncateText(neutralizeCommentText(r), limits.reasonChars)}`),
       "",
       ...(summary ? ["### AI Review", truncateText(neutralizeCommentText(summary), limits.extraChars), ""] : []),
-      ...(params.stage2Summary
-        ? [
-            "### Stage 2: Deep Review & Auto-Fix (Orca Bot)",
-            truncateText(neutralizeCommentText(params.stage2Summary), limits.extraChars),
-            "",
-          ]
-        : []),
       "### Active Findings",
       ...findingLines,
       "",
