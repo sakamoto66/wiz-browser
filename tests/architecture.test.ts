@@ -211,6 +211,23 @@ describe("architecture and AGENTS.md invariants", () => {
     expect(secretHits).toEqual([]);
   });
 
+  test("only completion.ts creates GOAL_REPORTED results", () => {
+    const violations: string[] = [];
+    for (const file of walkTsFiles("src/agent")) {
+      if (file === "src/agent/completion.ts" || file === "src/agent/outcomes.ts" || file === "src/agent/index.ts") {
+        continue;
+      }
+      const source = readFileSync(file, "utf8");
+      if (/finish\(\s*GOAL_REPORTED/.test(source)) {
+        violations.push(`${file} creates a GOAL_REPORTED result outside completion.ts`);
+      }
+      if (/finalizeDone\s*\(/.test(source)) {
+        violations.push(`${file} still calls finalizeDone`);
+      }
+    }
+    expect(violations).toEqual([]);
+  });
+
   test("src/ file lengths obey the size ratchet", () => {
     expect(lineCapViolations(srcFiles, LEGACY_LINE_CAPS)).toEqual([]);
   });

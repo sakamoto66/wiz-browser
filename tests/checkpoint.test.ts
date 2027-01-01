@@ -265,12 +265,14 @@ describe("a finish outside the done gate still judges the final checkpoints", ()
     expect(result.check_items).toEqual([expect.objectContaining({ check: "text:Thanks", verdict: "PASS" })]);
   });
 
-  test("only the gates call finalizeDone, so no new finish can skip them", () => {
-    const callers = readdirSync("src/agent")
-      .filter((file) => file.endsWith(".ts"))
-      .filter((file) => /(?<!function )finalizeDone\(/.test(readFileSync(join("src/agent", file), "utf8")))
+  test("only completion.ts creates GOAL_REPORTED, so no finish can skip the obligations", () => {
+    const creators = readdirSync("src/agent")
+      .filter(
+        (file) => file.endsWith(".ts") && file !== "completion.ts" && file !== "outcomes.ts" && file !== "index.ts",
+      )
+      .filter((file) => /finish\(\s*GOAL_REPORTED/.test(readFileSync(join("src/agent", file), "utf8")))
       .sort();
-    expect(callers).toEqual(["checkpoint.ts", "done-gate.ts", "playbook-finish.ts"]);
+    expect(creators).toEqual([]);
   });
 
   test("Stop when … suppresses explicit_stop after continue_work rejection and shares verifyRejections", async () => {

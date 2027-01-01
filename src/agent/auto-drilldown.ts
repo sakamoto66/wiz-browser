@@ -11,7 +11,7 @@ import { listLinksExpression } from "../scans/drilldown/list-links.ts";
 import type { ListRow } from "../scans/drilldown/types.ts";
 import { type DrilldownOptions, type DrilldownResult, drilldownScan } from "../scans/drilldown.ts";
 import type { Attempt } from "./attempt.ts";
-import { finishIfMet } from "./checkpoint.ts";
+import { complete } from "./completion.ts";
 import type { AgentOptions, AgentResult } from "./outcomes.ts";
 import type { AgentState } from "./state.ts";
 
@@ -318,6 +318,6 @@ export async function runJevAutoDrilldown(
   if (res.visited === 0) return null;
   const summary = drilledSummary(res);
   run.pushNote("recovery", "AUTO_DRILLDOWN", summary);
-  const done = await finishIfMet(run, state, options, summary, { drilldown: res });
-  return done ? { done } : { reobserve: true };
+  const out = await complete({ run, state, options, detail: summary, extra: { drilldown: res } });
+  return out.done ? { done: out.done } : { reobserve: true };
 }

@@ -1,8 +1,8 @@
 /** The end of a structured Playbook: its final conditions, once all steps have completed. */
 
 import type { PlanStep } from "../core/types.ts";
-import { type Attempt, finalizeDone } from "./attempt.ts";
-import { runFinalCheckpoints } from "./checkpoint.ts";
+import type { Attempt } from "./attempt.ts";
+import { complete } from "./completion.ts";
 import type { AgentOptions, AgentResult } from "./outcomes.ts";
 import type { AgentState } from "./state.ts";
 
@@ -23,14 +23,21 @@ export async function finishAllPlaybookSteps(
   const allPhasesDone = steps.every((s) => s.phase_index !== undefined) && !run.plan.checkpoints?.length;
   if (!explicitDone && !allStructured && !allPhasesDone) return {};
 
-  if (run.plan.checkpoints?.length) {
-    const final = await runFinalCheckpoints(run, options, 0);
-    if (final.done) return { done: final.done };
-    // Not met yet and Jev may work on: its DONE comes back through the done gate, which counts the refusals.
-    if (final.retry) {
-      if (!run.tacticalHints.includes(final.retry)) run.tacticalHints.push(final.retry);
-      return {};
-    }
+  // The checkpoints still judge with a fresh rejection count here, as before: this is the
+  // runner reaching the end, not a claim being refused, so a retry does not count against
+  // the shared refusals — a claim sent back to work comes back through the done gate, which
+  // is what counts them.
+  const rejectionsBefore = state.verifyRejections;
+  const out = await complete({
+    run,
+    state,
+    options,
+    detail: "playbook_completed",
+    verifyRejections: 0,
+  });
+  if (out.retry) {
+    state.verifyRejections = rejectionsBefore;
+    return {};
   }
-  return { done: finalizeDone(run, state, "playbook_completed") };
+  return { done: out.done };
 }

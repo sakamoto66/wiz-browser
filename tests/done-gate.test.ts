@@ -4,9 +4,10 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test, vi } from "vitest";
-import { Attempt, finalizeDone } from "../src/agent/attempt.ts";
+import { Attempt } from "../src/agent/attempt.ts";
 import { runSectionScansWithAux } from "../src/agent/aux-luna.ts";
 import { runAuxReplanStep, runAuxVisualStuck } from "../src/agent/aux-visual.ts";
+import { complete } from "../src/agent/completion.ts";
 import { verifyBeforeFinalize } from "../src/agent/done-gate.ts";
 import { asksChange } from "../src/agent/goal-intent.ts";
 import { type Actor, CHECK_FAILED, ESCALATE, GOAL_REPORTED } from "../src/agent/outcomes.ts";
@@ -150,7 +151,7 @@ describe("Pillar 3: asksChange & mutation-execution invariant", () => {
     expect(gatedFail.done?.outcome).toBe(CHECK_FAILED);
   });
 
-  test("orders section scan preserves scanned row text in state, tacticalHints, and finalizeDone output", async () => {
+  test("orders section scan preserves scanned row text in state, tacticalHints, and completion output", async () => {
     const browser: Actor = {
       observe: async () => ({
         url: "https://shop.test/sales/order/history",
@@ -190,9 +191,9 @@ describe("Pillar 3: asksChange & mutation-execution invariant", () => {
     expect(state.scannedSectionData).toContain("order=000188");
     expect(run.tacticalHints.some((h) => h.includes("order=000188"))).toBe(true);
 
-    const res = finalizeDone(run, state, "done");
+    const res = (await complete({ run, state, options: {}, detail: "done" })).done;
     recorder.close();
-    expect(res.outcome).toBe(GOAL_REPORTED);
-    expect(res.extracted).toContain("order=000188");
+    expect(res?.outcome).toBe(GOAL_REPORTED);
+    expect(res?.extracted).toContain("order=000188");
   });
 });

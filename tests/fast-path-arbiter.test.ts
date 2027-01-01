@@ -6,7 +6,7 @@ import { decideWithArbiter } from "../src/agent/arbiter.ts";
 import { buildAllUsableCandidates, selectBalancedCandidates } from "../src/agent/facts/candidates.ts";
 import { extractDomFacts } from "../src/agent/facts/dom-facts.ts";
 import { evaluateFastPath } from "../src/agent/fast-path.ts";
-import { type Actor, GOAL_REPORTED, NEEDS_HUMAN, READ_ONLY } from "../src/agent/outcomes.ts";
+import { type Actor, NEEDS_HUMAN, READ_ONLY } from "../src/agent/outcomes.ts";
 import { AgentState } from "../src/agent/state.ts";
 import { Recorder } from "../src/core/metrics.ts";
 import type { Action, Page, PerceptionResult, Plan } from "../src/core/types.ts";
@@ -42,7 +42,9 @@ describe("Layer 3a evaluateFastPath", () => {
       startUrl: "u",
       step: 2,
     });
-    expect(fp2).toMatchObject({ handled: true, rule: "explicit_stop", outcome: GOAL_REPORTED });
+    // A claim for `complete()` to judge, not a finished result: no outcome is set here.
+    expect(fp2).toMatchObject({ handled: true, rule: "explicit_stop" });
+    expect(fp2.outcome).toBeUndefined();
   });
 
   test("handles sign-in gate safety stop and multi-part back-to-start navigation", async () => {

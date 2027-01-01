@@ -314,7 +314,7 @@ export async function scanPaginatedSectionIfPresent(
     if (!clicked.ok) {
       if (clicked.readOnlyDetail) {
         const coverage = buildCoverage({ reasons: ["read_only"], pages, rows: seen.size });
-        saveCoverage(opts.plan, startUrl, opts.goal ?? "", coverage, Boolean(opts.goal?.trim()));
+        saveCoverage(opts.plan, startUrl, opts.goal ?? "", coverage);
         return {
           scanned: false,
           kind,
@@ -344,6 +344,6 @@ export async function scanPaginatedSectionIfPresent(
     ...(statedTotal !== undefined ? { stated_total: statedTotal } : {}),
   });
   coverage.complete = evidence && reasons.size === 0;
-  saveCoverage(opts.plan, startUrl, opts.goal ?? "", coverage, Boolean(opts.goal?.trim()));
+  saveCoverage(opts.plan, startUrl, opts.goal ?? "", coverage);
   return { scanned: true, kind, rows: seen.size, pages, complete: coverage.complete, coverage, text: lines.join("\n") };
 }
