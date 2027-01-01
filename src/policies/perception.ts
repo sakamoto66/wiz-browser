@@ -147,7 +147,7 @@ export function buildPerceptionRequest(model: string, req: PerceptionRequest): B
       criteria: DEFAULT_SCORE_CRITERIA,
     };
 
-    const candText = `${String(c.raw.label ?? "")} ${c.summary}`;
+    const candText = `${String(c.raw.label ?? "")} ${c.judgeText ?? c.summary}`;
     const askDestructive =
       (!req.goalAllowsDestructive && DESTRUCTIVE_RE.test(candText)) ||
       (Boolean(req.doNotSubmit) && SUBMIT_RE.test(candText));

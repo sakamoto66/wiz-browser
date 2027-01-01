@@ -272,3 +272,42 @@ test("candidate summaries carry the new observations to the model state", async 
   expect(summaries.some((s) => s.includes('row="Gamma item"'))).toBe(true);
   expect(summaries.some((s) => s.includes('row_link="/items/2001"'))).toBe(true);
 });
+
+const EDGE_HTML = `<!doctype html><html><head><base href="/app/"><title>Row edges</title></head><body><main>
+  <ul>
+    <li><h3>A very long item title that runs well past sixty characters, number one</h3>
+      <a href="/users/bob">bob</a>
+      <a href="items/1">A very long item title that runs well past sixty characters, number one</a>
+      <button type="button">Delete</button></li>
+    <li><a href="#">Edit</a><a href="">Reload</a><a href="items/2">Open two</a><button type="button">Remove</button></li>
+    <li><h3><a href="items/3">Linked <span>title</span></a></h3><button type="button">Archive</button></li>
+  </ul>
+  <div role="button" id="widget">Widget</div>
+</main>
+<script>document.getElementById('widget').form = 'checkout';</script>
+</body></html>`;
+
+test("row links follow the base address, skip fragment links and prefer the titled link", async () => {
+  server.removeAllListeners("request");
+  server.on("request", (_request, response) => {
+    response.writeHead(200, { "content-type": "text/html" });
+    response.end(EDGE_HTML);
+  });
+  const page = await observe();
+  const button = (label: string) => find(page, (a) => a.label === label);
+  expect.soft(button("Delete")).toMatchObject({ row_link: "/app/items/1" });
+  expect.soft(button("Remove")).toMatchObject({ row_link: "/app/items/2" });
+  expect.soft(button("Archive")).toMatchObject({ row_link: "/app/items/3" });
+  // A page script's own `form` property on a non-form control is not a form.
+  expect.soft(button("Widget")).not.toHaveProperty("form");
+});
+
+test("a relative link under a cross-origin base is not a same-origin link", async () => {
+  server.removeAllListeners("request");
+  server.on("request", (_request, response) => {
+    response.writeHead(200, { "content-type": "text/html" });
+    response.end('<base href="https://other.example/"><a href="delete">Go</a>');
+  });
+  const page = await observe();
+  expect(find(page, (a) => a.label === "Go")).toMatchObject({ href_kind: "other" });
+});

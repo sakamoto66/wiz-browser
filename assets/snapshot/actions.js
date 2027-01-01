@@ -129,7 +129,7 @@
     if (raw.startsWith("#")) return "fragment";
     if (/^javascript:/i.test(raw)) return "javascript";
     try {
-      const target = new URL(raw, location.href);
+      const target = new URL(raw, document.baseURI);
       if ((target.protocol === "http:" || target.protocol === "https:") && target.origin === location.origin) {
         return "same_origin";
       }
@@ -179,7 +179,8 @@
     if (dest?.ext) base.ext = dest.ext;
     if (dest?.media) base.media = dest.media;
     if (element.tagName === "A") base.href_kind = hrefKindOf(element);
-    const containingForm = element.form || null;
+    // A custom element or page script may put something that is not a form on `.form`.
+    const containingForm = element.form?.tagName === "FORM" ? element.form : null;
     if (containingForm) {
       base.form = formIdOf(containingForm);
       const method = explicitMethodOf(element, containingForm);
@@ -461,7 +462,7 @@
   // The query stays because a row may be told apart by it alone; the fragment names nothing on the server.
   const shownPathOf = (anchor) => {
     try {
-      const target = new URL(anchor.getAttribute("href") || "", location.href);
+      const target = new URL(anchor.getAttribute("href") || "", document.baseURI);
       if (target.protocol === "file:") return `${target.pathname.split("/").at(-1) ?? ""}${target.search}`;
       const path = target.host === location.host ? target.pathname : `//${target.host}${target.pathname}`;
       return `${path}${target.search}`;
@@ -488,15 +489,20 @@
       const headingText = headingEl ? contextText(headingEl, null) : "";
       const links = queryAllDeepWithin(row, "a[href]").filter((anchor) => {
         if (nearestRowOf(anchor) !== row || !el.isVisible(anchor)) return false;
+        // An empty or fragment href names no detail page: every row would show the same path.
+        const raw = anchor.getAttribute("href").trim();
+        if (!raw || raw.startsWith("#")) return false;
         try {
-          const protocol = new URL(anchor.getAttribute("href") || "", location.href).protocol;
+          const protocol = new URL(anchor.getAttribute("href") || "", document.baseURI).protocol;
           return protocol === "http:" || protocol === "https:" || protocol === "file:";
         } catch {
           return false;
         }
       });
+      // The link that is, holds or sits in the heading; else one named like it.
       const titled = headingText
-        ? links.find((anchor) => el.squash(el.accessibleName(anchor), CONTEXT_MAX_CHARS + 20) === headingText)
+        ? (links.find((anchor) => containsDeep(headingEl, anchor) || containsDeep(anchor, headingEl)) ??
+          links.find((anchor) => el.squash(el.accessibleName(anchor), CONTEXT_MAX_CHARS) === headingText))
         : null;
       info = { headingEl, headingText, link: links.length ? shownPathOf(titled ?? links[0]) : "" };
       rowInfoCache.set(row, info);
@@ -530,11 +536,15 @@
       if (nodeMap.size < 2) continue;
       const elements = [...nodeMap.keys()].map((id) => state.nodes.get(id)).filter(Boolean);
       if (elements.length < 2) continue;
+      // How many of the group each flat-tree ancestor holds, counted once: comparing every pair is too slow.
+      const held = new Map();
+      for (const element of elements) {
+        for (let cur = element; cur; cur = flatParent(cur)) held.set(cur, (held.get(cur) ?? 0) + 1);
+      }
       const contexts = new Map();
       for (const id of nodeMap.keys()) {
         const element = state.nodes.get(id);
         if (!element) continue;
-        const others = elements.filter((other) => other !== element);
         let container = null;
         for (
           let cur = flatParent(element), depth = 0;
@@ -542,7 +552,7 @@
           cur = flatParent(cur), depth++
         ) {
           if (CONTEXT_STOP_TAGS.has(cur.tagName)) break;
-          if (others.some((other) => containsDeep(cur, other))) break;
+          if (held.get(cur) > 1) break;
           container = cur;
         }
         if (!container) continue;

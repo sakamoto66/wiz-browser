@@ -187,7 +187,7 @@ function applyRepeatClick(score: number, one: Scored, ctx: ScoreContext): number
   const isRepeatable =
     isScrollKind(kind) ||
     /^\s*[+−-]\s*$/.test(label) ||
-    /\+|increase|decrease|next|prev|scroll/i.test(candidate.summary) ||
+    /\+|increase|decrease|next|prev|scroll/i.test(candidate.judgeText ?? candidate.summary) ||
     Boolean(ctx.state.inPlaceRepeatable?.has(clickKey));
   if (isRepeatable || counting || kind !== "click" || raw.role === "checkbox") return score;
   const clicks = ctx.state.clickedOnce.get(clickKey) ?? 0;

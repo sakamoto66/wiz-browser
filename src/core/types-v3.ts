@@ -51,6 +51,8 @@ export interface ActionCandidate {
   raw: Record<string, unknown>;
   /** Compact one-line summary for Jev state/questions. */
   summary: string;
+  /** `summary` without the row, form and link observations: what the code's word checks read. */
+  judgeText?: string;
   /** True if this element appeared right after the previous action (e.g. HOVER submenu). */
   newlyRevealed?: boolean;
   /** Consecutive failures for this sig in the current page state. */
