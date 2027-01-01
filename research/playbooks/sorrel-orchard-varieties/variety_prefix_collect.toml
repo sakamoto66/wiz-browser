@@ -1,0 +1,21 @@
+id = "sorrel-orchard-varieties/variety_prefix_collect"
+title = "In the orchard varieties table, find every variety whose name begins with Sor. Type all of their names, separated by commas, into the Variety names box at the top of the page and press Submit once. Stop when Answer sent is shown."
+status = "approved"
+start_url = "tasks/fixtures/variety_prefix_collect.html"
+
+[[steps]]
+what = "Fill \"Variety names\" with the variety names beginning with Sor"
+action = "fill"
+target = "Variety names"
+value = "Sorrel Russet, Sorb Apple, Sorrelwood Quince, Sorbet Pear"
+
+[[steps]]
+what = "Click \"Submit\""
+action = "click"
+target = "Submit"
+
+[[steps]]
+what = "Checkpoint text:Answer sent"
+action = "checkpoint"
+on_fail = "stop"
+expect = ["text:Answer sent"]

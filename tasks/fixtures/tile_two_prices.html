@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Kilnhouse · Tile sets</title>
+<style>body{font:16px/1.6 system-ui,sans-serif;margin:16px auto;max-width:760px;padding:0 24px}#result{position:fixed;top:0;right:24px;background:#ffe;padding:4px 12px}table{border-collapse:collapse;margin-top:18px}td,th{border:1px solid #bbb;padding:4px 12px}</style></head>
+<body>
+  <div id="result" role="status"></div>
+  <h1>Tile sets</h1>
+  <p>Where a saving is shown, it comes before the current price.</p>
+  <table>
+    <thead><tr><th>Set</th><th>Price</th><th></th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+<script>
+  const TILES = [
+    { name: "Quarry Ribbon tiles", saving: 2, current: 44 },
+    { name: "Cobble Dome tiles", saving: 7, current: 31 },
+    { name: "Terrazzo Spiral tiles", saving: 5, current: 36 },
+    { name: "Clinker Basket tiles", saving: 11, current: 28 },
+    { name: "Ellipse Pond tiles", saving: null, current: 34 }
+  ];
+  document.getElementById("rows").innerHTML = TILES.map(({ name, saving, current }) =>
+    `<tr><td>${name}</td><td>${saving === null ? "" : `Save $${saving} `}<strong>$${current}</strong></td>` +
+    `<td><button type="button" data-set="${name}">Choose ${name}</button></td></tr>`
+  ).join("");
+  const chosen = [];
+  document.getElementById("rows").addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-set]");
+    if (!button) return;
+    chosen.push(button.dataset.set);
+    document.body.dataset.chosen = JSON.stringify(chosen);
+    document.getElementById("result").textContent = "Set chosen: " + button.dataset.set;
+  });
+</script>
+</body>
+</html>

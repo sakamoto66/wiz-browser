@@ -15,6 +15,8 @@ import { actionSpace, OPERATIONS, resolve } from "./base.ts";
 export interface ScriptStep {
   operation: string;
   label?: string;
+  /** When set, only a candidate in this row matches: its observed context or row heading must equal it. */
+  row?: string;
   text?: string;
 }
 
@@ -121,7 +123,12 @@ export class ScriptedPolicy implements Policy {
 
     const kind = Object.entries(OPERATIONS).find(([, operation]) => operation === step.operation)?.[0];
     const matched = request.candidates.find(
-      (c) => c.raw.kind === kind && String(c.raw.label ?? "").includes(step.label ?? ""),
+      (c) =>
+        c.raw.kind === kind &&
+        String(c.raw.label ?? "").includes(step.label ?? "") &&
+        (step.row === undefined ||
+          String(c.raw.context ?? "") === step.row ||
+          String(c.raw.row_heading ?? "") === step.row),
     );
     if (matched) {
       if (hasPageActions) {

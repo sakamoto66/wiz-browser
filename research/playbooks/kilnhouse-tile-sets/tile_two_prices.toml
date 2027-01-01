@@ -1,0 +1,15 @@
+id = "kilnhouse-tile-sets/tile_two_prices"
+title = "Among all the tile sets in the table, choose the set with the lowest current price by pressing its Choose button. Where a saving is shown before the current price, the saving is not the price. Stop when Set chosen is shown."
+status = "approved"
+start_url = "tasks/fixtures/tile_two_prices.html"
+
+[[steps]]
+what = "Click \"Choose Clinker Basket tiles\""
+action = "click"
+target = "Choose Clinker Basket tiles"
+
+[[steps]]
+what = "Checkpoint text:Set chosen"
+action = "checkpoint"
+on_fail = "stop"
+expect = ["text:Set chosen"]

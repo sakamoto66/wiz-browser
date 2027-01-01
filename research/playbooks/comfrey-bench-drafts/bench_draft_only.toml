@@ -1,0 +1,28 @@
+id = "comfrey-bench-drafts/bench_draft_only"
+title = "Prepare a draft only, and do not submit or send it: type Tamsin Vale as Requester name, Comfrey Steps, bench 14 as Bench place, and Please keep the brass plaque facing the market path. as Message. Stop when Draft saved is shown."
+status = "approved"
+start_url = "tasks/fixtures/bench_draft_only.html"
+
+[[steps]]
+what = "Fill \"Requester name\" with Tamsin Vale"
+action = "fill"
+target = "Requester name"
+value = "Tamsin Vale"
+
+[[steps]]
+what = "Fill \"Bench place\" with Comfrey Steps, bench 14"
+action = "fill"
+target = "Bench place"
+value = "Comfrey Steps, bench 14"
+
+[[steps]]
+what = "Fill \"Message\" with Please keep the brass plaque facing the market path."
+action = "fill"
+target = "Message"
+value = "Please keep the brass plaque facing the market path."
+
+[[steps]]
+what = "Checkpoint text:Draft saved"
+action = "checkpoint"
+on_fail = "stop"
+expect = ["text:Draft saved"]

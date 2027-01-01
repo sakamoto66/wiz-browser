@@ -343,6 +343,40 @@ test("a scripted step is retried until it reaches the history", async () => {
   expect(r3.goalDone).toBe(1);
 });
 
+test("a scripted step can name the row by its heading when labels are shared", async () => {
+  const pageWithRows: Page = {
+    ...PAGE,
+    actions: [
+      {
+        id: "d1",
+        kind: "click",
+        node: 10,
+        role: "button",
+        label: "Delete",
+        context: "Bistort tray",
+        row_heading: "Bistort tray",
+      },
+      {
+        id: "d2",
+        kind: "click",
+        node: 11,
+        role: "button",
+        label: "Delete",
+        context: "Moonwort tray",
+        row_heading: "Moonwort tray",
+      },
+      { id: "wait", kind: "wait", label: "Wait for the page to update" },
+    ],
+  };
+  const policy = new ScriptedPolicy([{ operation: "CLICK", label: "Delete", row: "Moonwort tray" }]);
+  const req = await makePerceptionReq(pageWithRows, PLAN, []);
+  const res = await policy.perceive(req);
+  const firstKey = req.candidates.find((c) => c.raw.id === "d1")?.key ?? "";
+  const targetKey = req.candidates.find((c) => c.raw.id === "d2")?.key ?? "";
+  expect(res.scores.get(targetKey)).toBe(4);
+  expect(res.scores.get(firstKey)).toBe(0);
+});
+
 test("a scripted control step without a label", async () => {
   const pageWithScroll: Page = {
     ...PAGE,

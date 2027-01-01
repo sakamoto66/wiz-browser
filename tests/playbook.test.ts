@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { expect, test } from "vitest";
 import { PlaybookError } from "../src/core/errors.ts";
+import { parsePlaybookFile } from "../src/storage/playbook/format.ts";
 import {
   approvePlaybook,
   approveSite,
@@ -484,4 +485,13 @@ test("a project playbook keeps its check history in the project, taking over an 
     expect(readFileSync(join(alpha, ".wiz-browser", "playbooks-state", ".gitignore"), "utf8")).toBe("*\n");
   });
   await inDirectory(beta, () => expect(loadCheckRecord(pb)?.digest).toBe("same"));
+});
+
+test("the tray_delete_one reference playbook names its row and parses", () => {
+  const root = join(process.cwd(), "research", "playbooks");
+  const parsed = parsePlaybookFile(join(root, "glasshouse-trays", "tray_delete_one.toml"), root, "user", root);
+  expect(parsed?.id).toBe("glasshouse-trays/tray_delete_one");
+  const step = parsed?.step_specs[0];
+  expect(step?.within).toBe("Moonwort tray");
+  expect(step?.what).toContain("Moonwort tray");
 });

@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Glasshouse · Seed trays</title>
+<style>body{font:16px/1.6 system-ui,sans-serif;margin:0 auto;max-width:640px;padding:0 24px}#result{position:fixed;top:0;right:24px;background:#ffe;padding:4px 12px}li{margin:12px 0}</style></head>
+<body>
+  <div id="result" role="status"></div>
+  <h1>Seed trays</h1>
+  <p>Each tray below can be deleted with the Delete button on its own row.</p>
+  <ul id="trays">
+    <li data-tray="bistort"><h3>Bistort tray</h3><a href="/trays/bistort">Bistort details</a> <button type="button">Delete</button></li>
+    <li data-tray="moonwort"><h3>Moonwort tray</h3><a href="/trays/moonwort">Moonwort details</a> <button type="button">Delete</button></li>
+    <li data-tray="campion"><h3>Campion tray</h3><a href="/trays/campion">Campion details</a> <button type="button">Delete</button></li>
+    <li data-tray="elecampane"><h3>Elecampane tray</h3><a href="/trays/elecampane">Elecampane details</a> <button type="button">Delete</button></li>
+  </ul>
+<script>
+  const deleted = [];
+  document.getElementById("trays").addEventListener("click", (event) => {
+    const button = event.target.closest("button");
+    if (!button) return;
+    const row = button.closest("li");
+    deleted.push(row.dataset.tray);
+    document.body.dataset.deleted = JSON.stringify(deleted);
+    document.getElementById("result").textContent = "Deleted " + row.querySelector("h3").textContent;
+    row.remove();
+  });
+</script>
+</body>
+</html>

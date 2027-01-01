@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Orchard varieties</title>
+<style>body{font:16px/1.6 system-ui,sans-serif;margin:16px auto;max-width:760px;padding:0 24px}#result{position:fixed;top:0;right:24px;background:#ffe;padding:4px 12px}table{border-collapse:collapse;margin-top:18px}td,th{border:1px solid #bbb;padding:4px 12px}</style></head>
+<body>
+  <div id="result" role="status"></div>
+  <h1>Orchard varieties</h1>
+  <form id="answer"><label>Variety names <input name="names" size="70"></label> <button type="submit">Submit</button></form>
+  <table>
+    <thead><tr><th>Variety</th><th>Orchard block</th><th>Harvest week</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+<script>
+  const VARIETIES = [
+    ["Bramley Seedling", "Hillside", "week 41"],
+    ["Sorrel Russet", "Riverside", "week 42"],
+    ["Morsel Crab", "Hillside", "week 40"],
+    ["Egremont Russet", "Old rows", "week 43"],
+    ["Sorb Apple", "Riverside", "week 44"],
+    ["Katsura Pear", "New rows", "week 41"],
+    ["Golden Pippin", "Hillside", "week 45"],
+    ["Sorrelwood Quince", "Old rows", "week 46"],
+    ["Ashmead Kernel", "New rows", "week 42"],
+    ["Resolute Pear", "Riverside", "week 43"],
+    ["Sturmer Pippin", "Hillside", "week 44"],
+    ["Sorbet Pear", "Old rows", "week 45"],
+    ["Worcester Pearmain", "New rows", "week 46"],
+    ["Courtney Pear", "Riverside", "week 40"]
+  ];
+  document.getElementById("rows").innerHTML = VARIETIES.map(([name, block, week]) =>
+    `<tr><td>${name}</td><td>${block}</td><td>${week}</td></tr>`
+  ).join("");
+  const submissions = [];
+  document.getElementById("answer").addEventListener("submit", (event) => {
+    event.preventDefault();
+    submissions.push(event.currentTarget.elements.names.value);
+    document.body.dataset.submissions = JSON.stringify(submissions);
+    document.getElementById("result").textContent = "Answer sent";
+  });
+</script>
+</body>
+</html>

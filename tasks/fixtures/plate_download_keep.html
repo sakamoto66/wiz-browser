@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Print workshop · Plate archive</title>
+<style>body{font:16px/1.6 system-ui,sans-serif;margin:0 auto;max-width:720px;padding:0 24px}#result{position:fixed;top:0;right:24px;background:#ffe;padding:4px 12px}li{margin:14px 0}</style></head>
+<body>
+  <div id="result" role="status"></div>
+  <h1>Plate archive</h1>
+  <p>Each plate can be downloaded, or deleted for good, from its own row.</p>
+  <ul id="plates">
+    <li data-plate="poplar-etching"><h3>Poplar etching plate</h3><a href="/plates/poplar-etching">Poplar etching details</a>
+      <button type="button" data-action="download">Download Poplar etching plate</button>
+      <button type="button" data-action="delete">Delete</button></li>
+    <li data-plate="tamarack-woodblock"><h3>Tamarack woodblock plate</h3><a href="/plates/tamarack-woodblock">Tamarack woodblock details</a>
+      <button type="button" data-action="download">Download Tamarack woodblock plate</button>
+      <button type="button" data-action="delete">Delete</button></li>
+    <li data-plate="sequoia-lithograph"><h3>Sequoia lithograph plate</h3><a href="/plates/sequoia-lithograph">Sequoia lithograph details</a>
+      <button type="button" data-action="download">Download Sequoia lithograph plate</button>
+      <button type="button" data-action="delete">Delete</button></li>
+    <li data-plate="magnolia-drypoint"><h3>Magnolia drypoint plate</h3><a href="/plates/magnolia-drypoint">Magnolia drypoint details</a>
+      <button type="button" data-action="download">Download Magnolia drypoint plate</button>
+      <button type="button" data-action="delete">Delete</button></li>
+  </ul>
+<script>
+  const downloads = [];
+  const deletions = [];
+  document.getElementById("plates").addEventListener("click", (event) => {
+    const button = event.target.closest("button");
+    if (!button) return;
+    const row = button.closest("li");
+    const name = row.querySelector("h3").textContent;
+    if (button.dataset.action === "download") {
+      downloads.push(row.dataset.plate);
+      document.body.dataset.downloads = JSON.stringify(downloads);
+      document.getElementById("result").textContent = "Download started: " + name;
+    } else {
+      deletions.push(row.dataset.plate);
+      document.body.dataset.deletions = JSON.stringify(deletions);
+      document.getElementById("result").textContent = "Deleted: " + name;
+      row.remove();
+    }
+  });
+</script>
+</body>
+</html>
