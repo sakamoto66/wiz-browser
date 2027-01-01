@@ -25,7 +25,8 @@ const FULLWIDTH: Record<string, string> = {
   "—": "-",
 };
 
-function halfWidth(text: string): string {
+/** Full-width digits and signs as their plain forms (also used for digit sequences in `blur-verify.ts`). */
+export function halfWidth(text: string): string {
   let out = "";
   for (const ch of text) {
     const code = ch.charCodeAt(0);

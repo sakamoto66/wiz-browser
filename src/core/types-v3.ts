@@ -96,6 +96,14 @@ export interface BlurRevertRecord {
   step: number;
 }
 
+/** A fill the page rewrote to a third value on blur: the field shows `shown`, not what was typed. */
+export interface CorrectedFillFact {
+  label: string;
+  typed: string;
+  shown: string;
+  kind: "number" | "date" | "text";
+}
+
 export interface LastActionDiff {
   urlChanged: boolean;
   titleChanged: boolean;
@@ -123,6 +131,8 @@ export interface StepFacts {
   scrollRegions: ScrollRegionFact[];
   unsubmittedSearch: boolean;
   revertedOnBlurFields: string[];
+  /** Fields a fill left holding a different value than the one typed (page clamped, picked or normalized it). */
+  correctedFills?: CorrectedFillFact[];
   numericTarget?: NumericTargetFact;
   dateFacts?: DateFact[];
   pendingSelects?: PendingSelectFact[];
@@ -323,4 +333,12 @@ export type RunLogEntry =
       step: number;
       label: string;
       reverted_to: string;
+    }
+  | {
+      type: "fill_corrected";
+      attempt: number;
+      step: number;
+      label: string;
+      typed: string;
+      shown: string;
     };

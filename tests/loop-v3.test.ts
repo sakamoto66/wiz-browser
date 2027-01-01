@@ -21,7 +21,8 @@ import { readEvents, tmpPath } from "./helpers.ts";
 
 describe("blur-verify & intoView", () => {
   test("blurVerifyAfterFill detects blur revert on non-combobox inputs and skips combobox/password fields", async () => {
-    const qty: Action = { id: "q", kind: "fill", node: 1, role: "spinbutton", label: "Quantity", value: "3" };
+    // `value` is what the field held before the fill (page-facts §4): typing 3 over 1 and seeing 1 is a revert.
+    const qty: Action = { id: "q", kind: "fill", node: 1, role: "spinbutton", label: "Quantity", value: "1" };
     const combo: Action = { id: "c", kind: "fill", node: 2, role: "combobox", label: "City", value: "Lis" };
     const pwd: Action = { id: "p", kind: "fill", node: 3, role: "password", label: "Password", value: "" };
 

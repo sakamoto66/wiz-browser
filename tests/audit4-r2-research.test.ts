@@ -1,7 +1,6 @@
 /** Regression tests for round 2 of the fourth audit: research runs from the command line to the number, and releases. */
 
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { ACPX_VERSION } from "../research/batch/acpx.ts";
@@ -38,7 +37,9 @@ function fake(run: (env: Record<string, string>) => string, more: Partial<Deps> 
       return { code: 0, killed: false };
     },
     runDir() {
-      const dir = mkdtempSync(join(tmpdir(), "wiz-browser-run-"));
+      // Nested under a per-test tmp dir, not the shared tmpdir root: research-batch.test.ts snapshots
+      // "wiz-browser-run-*" in the root and a dir created here mid-snapshot fails it (file-parallel race).
+      const dir = mkdtempSync(join(tmpPath(), "wiz-browser-run-"));
       return { dir, remove: () => rmSync(dir, { recursive: true, force: true }) };
     },
     researchWeb: async () => ({ base: "http://127.0.0.1:9", release: async () => {} }),

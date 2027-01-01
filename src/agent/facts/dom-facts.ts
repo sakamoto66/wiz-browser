@@ -255,6 +255,7 @@ export async function extractDomFacts(options: ExtractDomFactsOptions): Promise<
     /\breview/i.test(goal) &&
     !state.reviewsScanned &&
     candidates.some((c) => c.raw.kind === "click" && /\breviews?\b/i.test(String(c.raw.label ?? "")));
+  const correctedFills = state.correctedFillFacts?.() ?? [];
   const needsAscendingToggle =
     /\b(ascending|lowest|cheapest|least expensive)\b/i.test(goal) &&
     state.sortToggleCount(String(page.url ?? "")) < 2 &&
@@ -271,6 +272,7 @@ export async function extractDomFacts(options: ExtractDomFactsOptions): Promise<
     scrollRegions,
     unsubmittedSearch: state.searchBoxFilled && !state.searchSubmitted,
     revertedOnBlurFields: [...state.revertedFillLabels],
+    ...(correctedFills.length ? { correctedFills } : {}),
     ...(numericTarget ? { numericTarget } : {}),
     ...(dateFacts ? { dateFacts } : {}),
     ...(pendingSelects ? { pendingSelects } : {}),

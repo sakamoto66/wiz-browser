@@ -1,6 +1,6 @@
 /** Attempt-local mutable agent state with state-scoped failure memory (Layer 1). */
 
-import type { LastActionDiff } from "../core/types.ts";
+import type { CorrectedFillFact, LastActionDiff } from "../core/types.ts";
 import { CycleMemory } from "./cycles.ts";
 import type { ScanMode } from "./goal-intent.ts";
 
@@ -34,6 +34,8 @@ export class AgentState {
   readonly valueCache = new Map<string, string>();
   private readonly urlValueKeys = new Map<string, Set<string>>();
   readonly revertedFillLabels = new Set<string>();
+  /** Fields a fill left holding a third value (page-facts §4), by label; cleared when a later fill sticks. */
+  private readonly correctedFillByLabel = new Map<string, CorrectedFillFact>();
   readonly signInBlockedUrls = new Set<string>();
   /** Jev's reading of the goal, asked once a page calls for it (goal-intent.ts). */
   scanMode?: ScanMode | null;
@@ -195,6 +197,19 @@ export class AgentState {
   markRevertedFill(label: string): void {
     const clean = label.trim();
     if (clean) this.revertedFillLabels.add(clean);
+  }
+
+  noteCorrectedFill(fact: CorrectedFillFact): void {
+    const clean = fact.label.trim();
+    if (clean) this.correctedFillByLabel.set(clean, { ...fact, label: clean });
+  }
+
+  clearCorrectedFill(label: string): void {
+    this.correctedFillByLabel.delete(label.trim());
+  }
+
+  correctedFillFacts(): CorrectedFillFact[] {
+    return [...this.correctedFillByLabel.values()];
   }
 
   valueKey(label: unknown, placeholder?: unknown, url?: unknown): string {

@@ -8,7 +8,7 @@ import { dateShape } from "../core/value-shape.ts";
 import { validateUploadPath } from "../service/upload-path.ts";
 import { classifyActionRisk } from "./action-risk.ts";
 import type { Attempt } from "./attempt.ts";
-import { blurVerifyAfterFill } from "./blur-verify.ts";
+import { applyBlurOutcome, blurVerifyAfterFill } from "./blur-verify.ts";
 import { actionSig, addedOffscreenText, computeLastActionDiff } from "./facts/diff.ts";
 import { actionsIn, samePage } from "./guards.ts";
 import { type Actor, type AgentOptions, type AgentResult, STALE } from "./outcomes.ts";
@@ -328,15 +328,21 @@ export async function runStepExecution(
     run.throwIfAborted();
     nextPage = blur.page;
     run.onChange(nextPage);
-    if (blur.reverted && blur.record) {
-      state.markRevertedFill(blur.record.label);
-      const { label, revertedTo: reverted_to } = blur.record;
-      run.recorder.metric({ type: "blur_revert", attempt: run.number, step, label, reverted_to });
+    // A revert stops the step here; a corrected value continues with its fact recorded (see blur-verify).
+    const reverted = applyBlurOutcome({
+      blur,
+      state,
+      recorder: run.recorder,
+      attempt: run.number,
+      step,
+      label: String(act.label ?? "").trim(),
+    });
+    if (reverted) {
       if (ran) ran.page_changed = false;
       state.newlyAppearedSigs = new Set(computeLastActionDiff(before, nextPage).newlyAppearedSigs);
       return { page: nextPage, before, progressed: false };
     }
-    state.noteFill(act, choice.text, pageUrl);
+    state.noteFill(act, blur.observed ?? choice.text, pageUrl);
   } else if (act.kind === "click") state.noteClick(act, pageUrl);
   const progressed = noteActed(run, state, ran, act, sig, before, nextPage);
   return { page: nextPage, before, progressed };

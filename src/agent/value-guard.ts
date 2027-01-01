@@ -7,7 +7,7 @@
  */
 
 import { quote } from "../core/format.ts";
-import { readNumber } from "../core/quantity.ts";
+import { readDate, readNumber } from "../core/quantity.ts";
 import type { Action, ArbiterDecision, Page, Value } from "../core/types.ts";
 import { isFinalizingClick, verifyCommitWithJev, verifyExternalNavWithJev } from "./action-risk.ts";
 import { type Attempt, needsValue, pauseForHumanGate } from "./attempt.ts";
@@ -178,24 +178,41 @@ function shownUnder(page: Page, key: string): { source: "field" | "text"; values
   return { source: "text", values: texts };
 }
 
-/** First numeric value in `values` that disagrees with what `page` shows under the same label, or null. */
+/**
+ * First host value in `values` that disagrees with what `page` shows under the same label, or null.
+ * Numbers keep the one-reading rule above. Dates (page-facts §4) block only when no reading of the
+ * shown date is a reading of the wanted date: an a/b/year date shown in the field's own order compares
+ * equal under one of its readings, and asserting a mismatch then would stop a correct confirm.
+ */
 export function findNumericMismatch(page: Page, values: Value[]): NumericMismatch | null {
   if (!values.length) return null;
-  const wanted = new Map<string, { label: string; numbers: Map<number, string> }>();
+  const wanted = new Map<string, { label: string; numbers: Map<number, string>; dates: Map<string, string> }>();
   for (const { label, value } of values) {
     const readings = numbersOf(String(value));
-    if (!readings.length) continue;
+    const dates = readDate(String(value));
+    if (!readings.length && !dates.length) continue;
     const key = labelKey(label);
     if (!key) continue;
-    const entry = wanted.get(key) ?? { label, numbers: new Map<number, string>() };
+    const entry = wanted.get(key) ?? { label, numbers: new Map<number, string>(), dates: new Map<string, string>() };
     for (const num of readings) entry.numbers.set(num, String(value));
+    for (const iso of dates) entry.dates.set(iso, String(value));
     wanted.set(key, entry);
   }
-  for (const [key, { label, numbers }] of wanted) {
+  for (const [key, { label, numbers, dates }] of wanted) {
     const found = shownUnder(page, key);
-    const shown = found.values.filter((text) => numbersOf(text).length > 0);
-    if (!shown.length || shown.some((text) => numbersOf(text).some((num) => numbers.has(num)))) continue;
-    return { label, shown: shown[0], wanted: [...new Set(numbers.values())].join(" or "), source: found.source };
+    if (numbers.size) {
+      const shown = found.values.filter((text) => numbersOf(text).length > 0);
+      if (shown.length && !shown.some((text) => numbersOf(text).some((num) => numbers.has(num)))) {
+        return { label, shown: shown[0], wanted: [...new Set(numbers.values())].join(" or "), source: found.source };
+      }
+    }
+    if (dates.size) {
+      const shown = found.values.filter((text) => readDate(text).length > 0);
+      const matches = shown.some((text) => readDate(text).some((iso) => dates.has(iso)));
+      if (shown.length && !matches) {
+        return { label, shown: shown[0], wanted: [...new Set(dates.values())].join(" or "), source: found.source };
+      }
+    }
   }
   return null;
 }

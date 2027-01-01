@@ -92,10 +92,12 @@ flowchart TD
   - `unsubmittedSearch`: 検索欄への入力後、検索ボタン押下前であることを示す。
   - `activeDialog` / `signInGate` / `unseenCanvases` / `unseenFrames` / `tabsCount` / `documentBottomExcerpt`（`scrollHeight >= 4000` かつゴールが末尾・Appendix に言及する場合）。
   - `needsReviewsTab` / `needsAscendingToggle`: ゴールがレビューや昇順を求めるのに未達成のとき true。
-- **入力後 `blur` 検証（`src/agent/blur-verify.ts`）**: `FILL` 実行直後に `blurVerifyAfterFill` を走らせ、入力がページ側スクリプトで元に戻る（ステッパー連動欄など）場合にすぐ検知する。
+- **入力後 `blur` 検証（`src/agent/blur-verify.ts`）**: `FILL` 実行直後に `blurVerifyAfterFill` を走らせ、`classifyFillOutcome` で結果を5つに分ける（[ページの事実](page-facts.md#4-入力した値が残っているか)）。
   - `combobox`・`aria-autocomplete`・`aria-haspopup`・`aria-controls`・`aria-expanded`・`datalist` 付き欄はポップアップが閉じないよう `blur()` をスキップする。
-  - パスワード欄の値は読まない。
-  - 値が元に戻っていた場合、`revertedFillLabels` に登録し、メトリクス `blur_revert` を記録する。以後、Arbiter が当該欄への再入力に `-6.0` を課し、増減ボタン等へ切り替わる。
+  - パスワード欄の値は読まない。伏せ字で見えない欄は「不明」で巻き戻しにしない。
+  - 文字が同じ「残った」と、数・日付として同じ（`1000`→`1,000`、電話番号の桁区切りの変更を含む）「書式が変わった」は続ける。
+  - 入力前の値に戻った・空になった「戻された」は、`revertedFillLabels` に登録し、メトリクス `blur_revert` を記録する。以後、Arbiter が当該欄への再入力に `-6.0` を課し、増減ボタン等へ切り替わる。
+  - 第3の値に「直された」欄は続け、`correctedFills` として「欄は X、入力は Y」の事実を Jev へ出し、メトリクス `fill_corrected` を記録する。数か日付の欄がホストの `values` に対応する場合は、確定操作の前の数値・日付の不一致として止め（`value-guard.ts`）、理由をホストへ返す。文字の欄は止めない。
 
 ### Layer 2: Jev 並列 `score`/`noul` 知覚・2 段階ゾーンルーティング・Vision
 
