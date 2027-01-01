@@ -61,7 +61,7 @@ flowchart TD
     SZ --> L2P["6. Layer 2: policy.perceive（1回並列 Jev 呼出）"]
     L2P --> L3B["7. Layer 3b: decideWithArbiter"]
     L3B -->|"done"| VC{"verifyChecks あり？"}
-    VC -- "PASS / なし" --> FIN([finalizeDone])
+    VC -- "PASS / なし" --> FIN([complete])
     VC -- "FAIL（2回まで再試行）" --> S0
     L3B -->|"vision_fallback"| VF["VisionFallback.recover（最大2回/URL）"]
     L3B -->|"decline"| DEC["Decline.choose → 実行 / 停止"]
@@ -112,7 +112,7 @@ flowchart TD
 ### Layer 3: Fast-Path・決定論スキャナ・Arbiter
 
 - **Fast-Path（`src/agent/fast-path.ts`）**: Jev 呼び出し前に 0-Jev で以下を判定する。
-  1. **明示停止条件**: ゴール内の `Stop when ... is shown` が 2 ステップ目以降で画面本文に一致したら即 `GOAL_REPORTED`。
+  1. **明示停止条件**: ゴール内の `Stop when ... is shown` が 2 ステップ目以降で画面本文に一致したら、完了ではなく申告として `complete()`（`src/agent/completion.ts`）に渡す。残っている手順・`[person]`・最後のチェックポイントの検証を終えて初めて `GOAL_REPORTED` になる。
   2. **サインイン障壁**: `facts.signInGate` が真で、開始 URL と違うページにいるときは、goal に無関係な別の用事があるかを Jev の `noul` に聞き（`asksSeparateJobs`、0.7 以上、1 試行に 1 回）、あれば開始 URL へ戻す。壁へ進んだ操作（種類とラベル）は、この試行では Arbiter が却下する（`walledSigs`）。以後の `goal_done` は「サインインが要る部分を除いて」聞き、完了の詳細にはサインインしなかったページを書く（`withSkipped`）。それ以外は即 `NEEDS_HUMAN` で返す。
   3. **新規タブ自動切替**: 直前よりタブ数が増え、`tab` 操作が存在する場合は自動で最新タブへ切り替える（`read_only` 確認付き）。
   4. **無効送信ボタン用スクロール**: `disabledSubmitWithScroll` かつ残りスクロール可能な単一領域がある場合、その `scroll_element` を実行する。
@@ -135,7 +135,7 @@ flowchart TD
 - **鮮度確認と非リトライ**: `Browser.act` 実行直前に `fresh()` を確認する。変更操作の結果が曖昧な `MutationUncertain` ではリトライも再計画も行わず即 `UNCERTAIN` で停止する。
 - **`read_only` モード（最優先）**: `src/agent/readonly.ts` がフォーム送信（非 GET）、アップロード、フォーム外の未知ボタン、未承認の視覚クリック（`click_box`）を Form-Readiness ピボットや実行より先に拒否する。`Next Page` / `Previous Page` や `aria-expanded` 付きフィルタ・列表示切替、`Reset Filter` 等の明示的な閲覧 UI コントロールは `actions.js` で安全な閲覧操作として区別する。Fast-Path や 0-Jev スキャナ内でも同じ検査を通す。
 - **Form-Readiness Contract（`src/agent/value-guard.ts`）**: フォーム送信ボタン実行前に、同一領域内の「未消費の `plan.values` に対応する空欄」「ゴールが本文を引用している空の本文欄」「`required: true` の空欄」を検査する。未入力があれば送信を拒否し、ソフト警告で諦めるのではなく Layer 3 が直接その空欄への `FILL`（値解決→`aux_value`→不可なら `NEEDS_VALUE`）へピボットする。数値不一致時は確定クリックをハードブロックし、2 回拒否後に `ESCALATE` でホストへ返す。
-- **統一完了ゲートと変更不変条件（`src/agent/done-gate.ts`）**: Arbiter の `done` に加え、`aux_replan("done")`・`aux_visual_read("answer")`・`auto_scan` の完了申告もすべて `verifyBeforeFinalize` を通し、`[person]` ゲート・残ステップ・最後のチェックポイントを検証する。goal の停止文言（`Stop when … is shown`、`fast-path.ts`）と一覧→詳細巡回の完了は `finishIfMet`（`checkpoint.ts`）を通し、最後のチェックポイントを判定してから終える。変更を求めるゴール（`asksChange(goal)`）で変更操作が 1 回も実行されていない状態（`state.mutationsExecuted === 0` で、同じ試行の前の呼び出しにも変更がない）では、`aux_replan` / `aux_visual_read` による完了を拒否（再試行または `ESCALATE`）する。
+- **統一完了ゲートと変更不変条件（`src/agent/done-gate.ts`）**: 完了の申告はすべて `complete()`（`src/agent/completion.ts`）に渡し、そこだけが `GOAL_REPORTED` を作る。Arbiter の `done`（視覚確認はこの経路だけ）、`aux_replan("done")`・`aux_visual_read("answer")`・`auto_scan`（`verifyBeforeFinalize`、`done-gate.ts`）、goal の停止文言（`Stop when … is shown`、`fast-path.ts`）、一覧→詳細巡回、Playbook の手順の終了が申告する。`complete()` は順に、不明な変更（`uncertain_attempt`）、`[person]` ゲート、残ステップ（カーソル位置の未実行の操作を含む。文章だけの手順と Jev に渡した手順は数えない）、全件が要る一覧の保存済み `Coverage`（読み切れていなければ `escalate`。読むだけの作業は `list.complete: false` のまま `done`）、最後のチェックポイントと未達の `warn`、そして申告者が付けた視覚確認を検証する。変更を求めるゴール（`asksChange(goal)`）で変更操作が 1 回も実行されていない状態（`state.mutationsExecuted === 0` で、同じ試行の前の呼び出しにも変更がない）では、`aux_replan` / `aux_visual_read` による完了を拒否（再試行または `ESCALATE`）する。
 
 ### 停止条件
 

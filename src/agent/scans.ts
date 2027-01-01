@@ -9,7 +9,7 @@
 
 import type { Action, Page } from "../core/types.ts";
 import { hasScannableList, readEntireList, solveCollectList, solveLowestPrice } from "../scans/auto-scan.ts";
-import { formatScannedList } from "../scans/coverage.ts";
+import { coverageNotes, formatScannedList } from "../scans/coverage.ts";
 import type { Attempt } from "./attempt.ts";
 import { drilldownCheckKey, isSummaryPreviewWithFullListLink } from "./auto-drilldown.ts";
 import { runAuxAutoDrilldown } from "./aux-drilldown.ts";
@@ -17,7 +17,7 @@ import { runSectionScansWithAux, withAuxListExtract } from "./aux-luna.ts";
 import { verifyBeforeFinalize } from "./done-gate.ts";
 import { findOnLongPage } from "./find.ts";
 import { askedScan, asksChange, listOnThisPage } from "./goal-intent.ts";
-import type { AgentOptions, AgentResult } from "./outcomes.ts";
+import { type AgentOptions, type AgentResult, ESCALATE } from "./outcomes.ts";
 import type { AgentState } from "./state.ts";
 
 const NAVIGATE_LIST_CUE_RE = /\b(navigate to|go to|open|show)\b/i;
@@ -75,7 +75,29 @@ async function executeListScanMode(
   run.page = await browser.observe();
   run.throwIfAborted();
   run.onChange(run.page);
-  if (!res.ok) return null;
+  if (!res.ok) {
+    // The cheapest choice and collect-and-send need every row: a scan that stopped short
+    // escalates where it stands instead of handing a partial list back to the loop, where a
+    // mutating action could still be pressed on it (obligation 5). A read-only `read_list`
+    // that read nothing simply leaves the page to Jev.
+    if (mode !== "read_list" && !res.scan.coverage.complete) {
+      const list = formatScannedList(res.scan.rows, res.scan.coverage.complete, res.scan.pagesVisited, {
+        reasons: res.scan.coverage.reasons,
+        failed_details: res.scan.coverage.failed_details ?? [],
+      });
+      const notes = coverageNotes(res.scan.coverage)
+        .map((note, i) => `${res.scan.coverage.reasons[i]}: ${note}`)
+        .join("; ");
+      return {
+        done: run.finish(
+          ESCALATE,
+          `The list was not read to its end (${notes}; ${res.scan.coverage.rows} rows on ${res.scan.coverage.pages} page(s)), so choosing or submitting from it would miss rows that were never read.`,
+          { list },
+        ),
+      };
+    }
+    return null;
+  }
   const list =
     "list" in res && res.list
       ? res.list

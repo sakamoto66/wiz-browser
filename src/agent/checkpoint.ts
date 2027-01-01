@@ -5,12 +5,10 @@
 
 import type { CheckItemRecord, CheckVerdict, OnFail, Page } from "../core/types.ts";
 import { classifyActionRisk } from "./action-risk.ts";
-import { type Attempt, finalizeDone } from "./attempt.ts";
+import type { Attempt } from "./attempt.ts";
 import { clearWarning, recordWarning } from "./checkpoint-warnings.ts";
-import { pendingHumanStep } from "./human-gate.ts";
 import { type AgentOptions, type AgentResult, CHECK_FAILED, CHECK_INCONCLUSIVE, NEEDS_HUMAN } from "./outcomes.ts";
 import { evaluateStepPredicates } from "./playbook-step-helpers.ts";
-import type { AgentState } from "./state.ts";
 
 const MAX_FINAL_RETRIES = 2;
 
@@ -106,28 +104,4 @@ export async function runFinalCheckpoints(
   }
   commitBuffered();
   return { rejections };
-}
-
-/**
- * A finish decided outside the done gate (a goal's stop text, a list scan) still judges the final checkpoints.
- * Null when Jev is to work on.
- */
-export async function finishIfMet(
-  run: Attempt,
-  state: AgentState,
-  options: AgentOptions,
-  detail: string | null,
-  extra: Partial<AgentResult> = {},
-): Promise<AgentResult | null> {
-  if (run.plan.checkpoints?.length && !pendingHumanStep(run.plan)) {
-    const final = await runFinalCheckpoints(run, options, state.verifyRejections);
-    if (final.done) return final.done;
-    if (final.retry) {
-      state.verifyRejections = final.rejections;
-      run.tacticalHints.push(`Verification rejected premature completion: ${final.retry}`);
-      run.pushNote("verify", "CHECKPOINT", final.retry);
-      return null;
-    }
-  }
-  return finalizeDone(run, state, detail, extra);
 }

@@ -11,8 +11,8 @@ import type { DrilldownResult } from "../scans/drilldown.ts";
 import type { Attempt } from "./attempt.ts";
 import { drilledSummary, findDrilldownList, runJevAutoDrilldown, visitDetailPages } from "./auto-drilldown.ts";
 import { type AuxOptions, callAuxLlm, isAuxEnabled, parseJsonObject } from "./aux-client.ts";
-import { finishIfMet } from "./checkpoint.ts";
-import type { AgentOptions, AgentResult } from "./outcomes.ts";
+import { complete } from "./completion.ts";
+import { type AgentOptions, type AgentResult, ESCALATE } from "./outcomes.ts";
 import type { AgentState } from "./state.ts";
 
 const MAX_TSV_CHARS = 40_000;
@@ -199,8 +199,8 @@ async function finishOrReobserve(
   detail: string,
   extra: Partial<AgentResult>,
 ): Promise<DrilldownOutcome> {
-  const done = await finishIfMet(run, state, options, detail, extra);
-  return done ? { done } : { reobserve: true };
+  const out = await complete({ run, state, options, detail, extra });
+  return out.done ? { done: out.done } : { reobserve: true };
 }
 
 /** What the plan asked to happen with the aux answer. null when the answer does not carry it. */
@@ -223,8 +223,18 @@ async function applyResolved(
     return finishOrReobserve(run, state, options, summary, { drilldown: res, extracted });
   }
   if (after === "navigate_best" && typeof resolved.best_url === "string") {
-    // An unread row or an unopened detail may be the better item: never navigate on a partial list.
-    if (res.coverage && !res.coverage.complete) return null;
+    // An unread row or an unopened detail may be the better item: never navigate on a partial
+    // list, and do not hand the partial list back to the loop either — escalate (obligation 5).
+    if (res.coverage && !res.coverage.complete) {
+      const notes = res.coverage.reasons.join(", ");
+      return {
+        done: run.finish(
+          ESCALATE,
+          `The list was not read to its end (${notes}; ${res.coverage.rows} rows on ${res.coverage.pages} page(s)), so the best item cannot be chosen from it.`,
+          { drilldown: res },
+        ),
+      };
+    }
     if (!res.items.some((it) => it.url === resolved.best_url)) return null;
     await browser.goto?.(resolved.best_url);
     run.page = await browser.observe();

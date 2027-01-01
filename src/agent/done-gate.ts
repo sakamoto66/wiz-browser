@@ -1,18 +1,17 @@
 /**
- * Completion verification gate for `decision.kind === "done"`:
- * enforces pending `[person]` human gates, inline checkpoints, optional Aux Vision check,
- * Jev Vision verification, and visual goal answers before calling `finalizeDone`.
+ * Completion gates that build claims for `complete()` (completion.ts): the shared gate for
+ * non-Jev claims, Jev's `goal_done` with its visual check (obligation 7, this path only in
+ * stage 2), stall-only `aux_replan`, and stuck recovery. Creating the `GOAL_REPORTED`
+ * result itself is `complete()`'s alone.
  */
 
-import type { Page, PlanStep } from "../core/types.ts";
-import { type Attempt, finalizeDone, pauseForHumanGate } from "./attempt.ts";
+import type { Page } from "../core/types.ts";
+import type { Attempt } from "./attempt.ts";
 import { answerVisualQuestion, verifyVisualGoalDone } from "./auto-visual.ts";
 import type { AuxReplanState } from "./aux-luna.ts";
 import { type AuxVisualCtx, runAuxReplanStep, runAuxVisualDoneCheck, runAuxVisualStuck } from "./aux-visual.ts";
-import { runFinalCheckpoints } from "./checkpoint.ts";
-import { pendingHumanStep } from "./human-gate.ts";
-import { type AgentOptions, type AgentResult, CHECK_FAILED, STUCK } from "./outcomes.ts";
-import { applyJump, stopForStep, traceBase } from "./playbook-control.ts";
+import { complete, type VisualGateOutcome } from "./completion.ts";
+import { type AgentOptions, type AgentResult, STUCK } from "./outcomes.ts";
 import type { AgentState } from "./state.ts";
 
 export interface DoneGateOutcome {
@@ -24,7 +23,7 @@ export interface DoneGateOutcome {
 
 /**
  * Shared completion gate for non-Jev done claims (`aux_replan`, `aux_visual_read`, `auto_scan`):
- * enforces pending human gates, incomplete playbook steps, and the final checkpoints before finalizing.
+ * hands the claim to `complete()`, which enforces the remaining obligations before finishing.
  */
 export async function verifyBeforeFinalize(params: {
   run: Attempt;
@@ -35,85 +34,15 @@ export async function verifyBeforeFinalize(params: {
   verifyRejections?: number;
 }): Promise<DoneGateOutcome> {
   const { run, state, options, reason, extra } = params;
-  let verifyRejections = params.verifyRejections ?? state.verifyRejections;
-  const pendingHuman = pendingHumanStep(run.plan);
-  if (pendingHuman) {
-    return { done: pauseForHumanGate(run, pendingHuman, "playbook_human_done_gate"), verifyRejections };
-  }
-  const steps = run.plan.steps;
-  const cursor = run.plan.step_cursor ?? 0;
-  if (steps?.length && cursor < steps.length) {
-    const blocking = findBlockingStep(steps, cursor);
-    if (blocking) {
-      const current = steps[cursor];
-      if (!current.action && current.actor !== "human") {
-        if (!run.stepTraces.some((t) => t.index === cursor)) {
-          run.stepTraces.push({ ...traceBase(cursor, current), mode: "jev_fallback" });
-        }
-        const jump = applyJump(run.plan, steps, cursor, current.next);
-        if (jump === "$stop") {
-          return { done: stopForStep(run, cursor, current), verifyRejections };
-        }
-        const nextCursor = run.plan.step_cursor ?? cursor + 1;
-        const nextStep = steps[nextCursor];
-        if (nextStep) {
-          const msg = `Step #${cursor + 1} (${current.what}) completed; remaining step #${nextCursor + 1} (${nextStep.what}) must run before finishing.`;
-          run.pushNote("verify", "PHASE_ADVANCE", msg);
-          if (!isControlStep(nextStep)) {
-            run.tacticalHints.push(`Proceed to next step: ${nextStep.what}`);
-          }
-          return { retry: true, verifyRejections };
-        }
-      } else {
-        const msg = `Remaining step #${blocking.index + 1} (${blocking.step.what}) has not completed yet.`;
-        if (verifyRejections >= 2) {
-          return {
-            done: run.finish(CHECK_FAILED, `Premature completion rejected: ${msg}`),
-            verifyRejections,
-          };
-        }
-        verifyRejections += 1;
-        state.verifyRejections = verifyRejections;
-        run.tacticalHints.push(`Cannot finish yet: ${msg}`);
-        run.pushNote("verify", "STEPS_INCOMPLETE", msg);
-        return { retry: true, verifyRejections };
-      }
-    }
-  }
-  if (run.plan.checkpoints?.length) {
-    const final = await runFinalCheckpoints(run, options, verifyRejections);
-    if (final.done) return { done: final.done, verifyRejections };
-    if (final.retry) {
-      state.verifyRejections = final.rejections;
-      run.tacticalHints.push(`Verification rejected premature completion: ${final.retry}`);
-      run.pushNote("verify", "CHECKPOINT", final.retry);
-      return { retry: true, verifyRejections: final.rejections };
-    }
-  }
-  return { done: finalizeDone(run, state, reason, extra), verifyRejections };
-}
-
-function isControlStep(step: PlanStep): boolean {
-  return step.action === "checkpoint" || step.action === "stop" || step.action === "branch";
-}
-
-function findBlockingStep(steps: PlanStep[], cursor: number): { index: number; step: PlanStep } | null {
-  const current = steps[cursor];
-  if (!current) return null;
-  if (isControlStep(current)) {
-    return { index: cursor, step: current };
-  }
-  for (let i = cursor + 1; i < steps.length; i += 1) {
-    const step = steps[i];
-    if (
-      isControlStep(step) ||
-      step.action ||
-      (step.phase_index !== undefined && (current.phase_index === undefined || step.phase_index > current.phase_index))
-    ) {
-      return { index: i, step };
-    }
-  }
-  return null;
+  const out = await complete({
+    run,
+    state,
+    options,
+    detail: reason,
+    extra,
+    verifyRejections: params.verifyRejections ?? state.verifyRejections,
+  });
+  return { done: out.done, retry: out.retry, verifyRejections: out.verifyRejections };
 }
 
 /** Evaluates all completion gates before accepting `decision.kind === "done"`. */
@@ -128,38 +57,36 @@ export async function runDoneGate(params: {
   verifyRejections?: number;
 }): Promise<DoneGateOutcome> {
   const { run, state, options, visCtx, needsVisual, unseenCanvases, reason } = params;
-  const base = await verifyBeforeFinalize({
+  const visualGate = async (): Promise<VisualGateOutcome> => {
+    const av = await runAuxVisualDoneCheck(run, state, visCtx, needsVisual, unseenCanvases);
+    if (av.done) return { done: av.done, beforePage: av.beforePage };
+    if (av.candidateDone) {
+      return {
+        ok: true,
+        detail: av.candidateDone.reason,
+        extra: av.candidateDone.extra,
+        beforePage: av.beforePage,
+      };
+    }
+    if (av.retry) return { retry: true, beforePage: av.beforePage };
+    const vGate = await verifyVisualGoalDone(run, state, unseenCanvases);
+    if (!vGate.ok) {
+      run.tacticalHints.push(`Visual check rejected premature completion: ${vGate.reason}`);
+      run.pushNote("verify", "VISUAL_GATE", vGate.reason ?? "not met");
+      return { retry: true };
+    }
+    const visualAns = await answerVisualQuestion(run, state, run.page);
+    return visualAns ? { ok: true, extra: { visual: visualAns } } : { ok: true };
+  };
+  const out = await complete({
     run,
     state,
     options,
-    reason,
+    detail: reason,
     verifyRejections: params.verifyRejections ?? state.verifyRejections,
+    visualGate,
   });
-  const verifyRejections = base.verifyRejections;
-  if (base.retry) return base;
-  if (base.done && base.done.outcome !== "GOAL_REPORTED") return base;
-
-  const av = await runAuxVisualDoneCheck(run, state, visCtx, needsVisual, unseenCanvases);
-  if (av.done) return { done: av.done, beforePage: av.beforePage, verifyRejections };
-  if (av.candidateDone) {
-    return {
-      done: finalizeDone(run, state, av.candidateDone.reason, av.candidateDone.extra),
-      beforePage: av.beforePage,
-      verifyRejections,
-    };
-  }
-  if (av.retry) return { retry: true, beforePage: av.beforePage, verifyRejections };
-  const vGate = await verifyVisualGoalDone(run, state, unseenCanvases);
-  if (!vGate.ok) {
-    run.tacticalHints.push(`Visual check rejected premature completion: ${vGate.reason}`);
-    run.pushNote("verify", "VISUAL_GATE", vGate.reason ?? "not met");
-    return { retry: true, verifyRejections };
-  }
-  const visualAns = await answerVisualQuestion(run, state, run.page);
-  return {
-    done: visualAns ? finalizeDone(run, state, reason, { visual: visualAns }) : base.done,
-    verifyRejections,
-  };
+  return { done: out.done, retry: out.retry, beforePage: out.beforePage, verifyRejections: out.verifyRejections };
 }
 
 /** Runs stall-only `aux_replan` and routes any `done`/`answer` claim through `verifyBeforeFinalize`. */

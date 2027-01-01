@@ -18,22 +18,18 @@ import {
   type ZoneKind,
 } from "../core/types.ts";
 import type { AuxSelection } from "./aux-config.ts";
-import { warnedEnd } from "./checkpoint-warnings.ts";
 import { selectBalancedCandidates, summarizeZones } from "./facts/candidates.ts";
-import { withSkipped } from "./goal-intent.ts";
 import { actionsIn } from "./guards.ts";
-import { type PendingHumanGate, pendingHumanStep } from "./human-gate.ts";
+import type { PendingHumanGate } from "./human-gate.ts";
 import {
   type Actor,
   type AgentResult,
-  GOAL_REPORTED,
   JEV_FAILED,
   NEEDS_HUMAN,
   NEEDS_VALUE,
   READ_ONLY,
   UNCERTAIN,
 } from "./outcomes.ts";
-import type { AgentState } from "./state.ts";
 
 const PASSWORD_RE = /password|passwd|パスワード/i;
 export function throwIfAborted(signal?: AbortSignal): void {
@@ -178,21 +174,6 @@ export function pauseForHumanGate(run: Attempt, gate: PendingHumanGate, rule: st
   run.plan.awaiting_human_cursor = gate.index;
   run.recorder.event("fast_path", { attempt: run.number, rule, step: gate.index, target: gate.step.what });
   return run.finish(NEEDS_HUMAN, `Manual step required: ${gate.step.what}`);
-}
-
-export function finalizeDone(
-  run: Attempt,
-  state: AgentState,
-  detail: string | null,
-  extra: Partial<AgentResult> = {},
-): AgentResult {
-  const pendingHuman = pendingHumanStep(run.plan);
-  if (pendingHuman) return pauseForHumanGate(run, pendingHuman, "playbook_human_done_gate");
-  const warned = warnedEnd(run.plan);
-  if (warned) return run.finish(warned.outcome, warned.detail);
-  const mergedExtra =
-    !extra.extracted && state.scannedSectionData ? { ...extra, extracted: state.scannedSectionData } : extra;
-  return run.finish(GOAL_REPORTED, withSkipped(detail, state.signInBlockedUrls), mergedExtra);
 }
 
 export async function routeZonesIfLarge(

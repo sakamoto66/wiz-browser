@@ -7,13 +7,11 @@
 import type { Recorder } from "../core/metrics.ts";
 import type { Action, FastPathResult, Page, StepFacts } from "../core/types.ts";
 import type { Attempt } from "./attempt.ts";
-import { pauseForHumanGate } from "./attempt.ts";
-import { finishIfMet } from "./checkpoint.ts";
+import { complete } from "./completion.ts";
 import type { ExecuteChoice } from "./execute.ts";
 import { actionSig } from "./facts/diff.ts";
-import { pendingHumanStep } from "./human-gate.ts";
 import type { AgentOptions } from "./outcomes.ts";
-import { type Actor, type AgentResult, GOAL_REPORTED, NEEDS_HUMAN, READ_ONLY } from "./outcomes.ts";
+import { type Actor, type AgentResult, NEEDS_HUMAN, READ_ONLY } from "./outcomes.ts";
 import type { AgentState } from "./state.ts";
 
 export interface FastPathInput {
@@ -27,8 +25,6 @@ export interface FastPathInput {
   signInBlockedUrls?: Set<string>;
   /** Asked at a sign-in wall only: whether the goal holds another job to go on with. */
   separateJobs?: () => Promise<boolean>;
-  /** Next uncompleted `actor === "human"` step, if any (blocks `explicit_stop` completion). */
-  pendingHuman?: { index: number; what: string } | null;
   /** Suppresses `explicit_stop` after final checkpoints already rejected it on this attempt. */
   suppressExplicitStop?: boolean;
   refuse?: ((action: Action) => string | null) | null;
@@ -53,8 +49,7 @@ function findScrollElementAction(actions: Action[], regionId: string): Action | 
 
 /** Evaluates deterministic Layer 3a fast-path rules before calling Jev Layer 2. */
 export async function evaluateFastPath(input: FastPathInput): Promise<FastPathResult> {
-  const { browser, page, prevPage, facts, goal, startUrl, step, signInBlockedUrls, pendingHuman, refuse, recorder } =
-    input;
+  const { browser, page, prevPage, facts, goal, startUrl, step, signInBlockedUrls, refuse, recorder } = input;
   const attempt = input.attempt ?? 1;
   const actions = (page.actions ?? []) as Action[];
 
@@ -71,18 +66,11 @@ export async function evaluateFastPath(input: FastPathInput): Promise<FastPathRe
         .toLowerCase()
         .includes(needle)
     ) {
-      if (pendingHuman) {
-        return {
-          handled: true,
-          rule: "playbook_human",
-          outcome: NEEDS_HUMAN,
-          detail: `Manual step required: ${pendingHuman.what}`,
-        };
-      }
+      // A claim, not a finish: `complete()` judges the remaining obligations (a person's
+      // step, steps still to run, the final checkpoints) before anything ends done.
       return {
         handled: true,
         rule: "explicit_stop",
-        outcome: GOAL_REPORTED,
         detail: `stop condition matched: ${stopMatch[1]}`,
       };
     }
@@ -179,7 +167,6 @@ export async function runFastPathIfReady(params: {
 }): Promise<{ done?: AgentResult; handled?: boolean; page?: Page; before?: Page }> {
   const { run, state, prevPage, facts, startUrl, step, separateJobs, refuse, reobserve, execStep, onAttemptedChoice } =
     params;
-  const pendingHuman = pendingHumanStep(run.plan);
   const fp = await evaluateFastPath({
     browser: run.browser,
     page: run.page,
@@ -190,7 +177,6 @@ export async function runFastPathIfReady(params: {
     step,
     signInBlockedUrls: state.signInBlockedUrls,
     separateJobs,
-    pendingHuman: pendingHuman ? { index: pendingHuman.index, what: pendingHuman.step.what } : null,
     suppressExplicitStop: state.explicitStopRejected,
     refuse,
     recorder: run.recorder,
@@ -206,14 +192,18 @@ export async function runFastPathIfReady(params: {
     rule: fp.rule ?? "unknown",
     ...(fp.outcome ? { outcome: fp.outcome } : {}),
   });
-  if (fp.rule === "playbook_human" && pendingHuman) {
-    return { done: pauseForHumanGate(run, pendingHuman, "playbook_human_explicit_stop") };
-  }
-  if (fp.outcome === GOAL_REPORTED) {
+  if (fp.rule === "explicit_stop") {
     const before = run.page;
-    const done = await finishIfMet(run, state, params.options, fp.detail ?? null);
-    if (done) return { done };
-    if (fp.rule === "explicit_stop") state.explicitStopRejected = true;
+    const out = await complete({
+      run,
+      state,
+      options: params.options,
+      detail: fp.detail ?? null,
+      verifyRejections: state.verifyRejections,
+    });
+    if (out.done) return { done: out.done };
+    // Sent back to work: do not claim the same stop text again this attempt.
+    state.explicitStopRejected = true;
     return run.page !== before ? { handled: true, page: run.page, before } : { handled: true };
   }
   if (fp.outcome) return { done: run.finish(fp.outcome, fp.detail ?? null) };
