@@ -6,6 +6,7 @@
 import type { Actor } from "../agent/outcomes.ts";
 import { sleep } from "../core/format.ts";
 import { type Action, type Coverage, type CoverageReason, type Page, type Plan, StalePage } from "../core/types.ts";
+import { bottomStaysPut } from "./auto-scan-pages.ts";
 import { buildCoverage, endEvidence, saveCoverage } from "./coverage.ts";
 import { readPagerFacts } from "./pager-facts.ts";
 
@@ -238,7 +239,8 @@ export async function scanPaginatedSectionIfPresent(
   let finished = false;
   let statedTotal: number | undefined;
 
-  const startFacts = await readPagerFacts(browser);
+  const unreadPager = () => reasons.add("read_failed");
+  const startFacts = await readPagerFacts(browser, unreadPager);
   if (startFacts) {
     if (startFacts.statedTotal !== null) statedTotal = startFacts.statedTotal;
     const notFromStart =
@@ -246,12 +248,13 @@ export async function scanPaginatedSectionIfPresent(
     if (notFromStart) reasons.add("not_from_start");
   }
 
-  /** End-of-list evidence at the current page, from the pager facts; falls back to "no next control". */
   const checkEvidence = async (hasNextHint: boolean): Promise<void> => {
-    const f = await readPagerFacts(browser);
+    const f = await readPagerFacts(browser, unreadPager);
     if (f) {
       if (f.statedTotal !== null) statedTotal = f.statedTotal;
-      if (endEvidence(f, { arrivedViaNext, rowsCount: seen.size })) evidence = true;
+      const kind = endEvidence(f, { arrivedViaNext, rowsCount: seen.size });
+      if (kind === "no_parts" && !(await bottomStaysPut(browser, refuse))) reasons.add("scroll_limit");
+      else if (kind) evidence = true;
       else if (f.statedTotal !== null && f.statedTotal !== seen.size) reasons.add("total_mismatch");
       else reasons.add("pager_unrecognized");
       return;
@@ -311,6 +314,7 @@ export async function scanPaginatedSectionIfPresent(
     if (!clicked.ok) {
       if (clicked.readOnlyDetail) {
         const coverage = buildCoverage({ reasons: ["read_only"], pages, rows: seen.size });
+        saveCoverage(opts.plan, startUrl, opts.goal ?? "", coverage, Boolean(opts.goal?.trim()));
         return {
           scanned: false,
           kind,
@@ -331,9 +335,7 @@ export async function scanPaginatedSectionIfPresent(
   if (!finished) reasons.add("page_limit");
   if (statedTotal !== undefined && statedTotal !== seen.size) reasons.add("total_mismatch");
 
-  if (pages > 1) {
-    await returnToPageOne(browser, startUrl, kind, refuse);
-  }
+  if (pages > 1) await returnToPageOne(browser, startUrl, kind, refuse);
 
   const coverage = buildCoverage({
     reasons: [...reasons],

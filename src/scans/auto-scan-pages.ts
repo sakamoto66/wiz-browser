@@ -145,3 +145,37 @@ export async function scrollToTargetY(
   }
   return { ok: true };
 }
+
+/** The page's height, list rows and window position, to tell whether anything more arrived. */
+export const LIST_SIZE_JS = `(() => {
+  const SEP = "__listSize";
+  void SEP;
+  return { h: Math.max(document.documentElement.scrollHeight, document.body.scrollHeight), rows: document.querySelectorAll('table tr, [role="row"], article, .card, .item, [role="listitem"], main li').length, y: window.scrollY, vh: window.innerHeight };
+})()`;
+
+interface ListSize {
+  h: number;
+  rows: number;
+  y: number;
+  vh: number;
+}
+
+/**
+ * The second half of the "no pager parts" evidence: the window is at its bottom and nothing more
+ * arrives there. False when it cannot be told. The window is put back where it was.
+ */
+export async function bottomStaysPut(browser: Actor, refuse: RefuseFn | null = null): Promise<boolean> {
+  const read = async () => (await browser.evaluate?.(LIST_SIZE_JS)) as ListSize | null | undefined;
+  const before = await read();
+  if (!before) return false;
+  const atBottom = before.y + before.vh >= before.h - 4;
+  if (!atBottom && !(await scrollToTargetY(browser, before.h - before.vh, refuse)).ok) return false;
+  let grew = false;
+  for (let i = 0; i < 3 && !grew; i++) {
+    await sleep(260);
+    const now = await read();
+    grew = !now || now.h > before.h + 4 || now.rows > before.rows;
+  }
+  if (!atBottom) await scrollToTargetY(browser, before.y, refuse);
+  return !grew;
+}

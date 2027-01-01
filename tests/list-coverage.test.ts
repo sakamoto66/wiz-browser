@@ -510,6 +510,184 @@ describe("paginated-section coverage", () => {
   });
 });
 
+describe("review fixes: nothing is complete without proof", () => {
+  const recorder = () =>
+    ({
+      call: () => {},
+      flushCalls: (source: { calls: unknown[] }) => (source.calls.length = 0),
+      event: () => {},
+      metric: () => {},
+      close: () => {},
+    }) as unknown as Recorder;
+  const LIST = "https://shop.test/list";
+  const link = (name: string, href: string) => ({
+    row: `${name} row`,
+    list: "TBODY.>TR.",
+    bare: false,
+    links: [{ href, name: "View", at: "a:1" }],
+  });
+
+  function drill(
+    rows: ReturnType<typeof link>[],
+    over: Partial<Record<"pager" | "size" | "next", () => unknown>> = {},
+  ) {
+    let at = LIST;
+    const gotos: string[] = [];
+    const driver = {
+      observe: async () => ({ url: at, actions: [], scroll: { y: 0, height: 600 } }),
+      fresh: async () => true,
+      act: async () => {},
+      goto: async (url: string) => {
+        gotos.push(url);
+        at = url;
+      },
+      evaluate: async (js: string) => {
+        if (js.includes("__pagerFacts")) return over.pager ? over.pager() : facts({});
+        if (js.includes("__listSize")) return over.size ? over.size() : { h: 600, rows: 1, y: 0, vh: 600 };
+        if (at === LIST) return js.includes("rel") ? (over.next?.() ?? null) : rows;
+        return { url: at, title: "", fields: {} };
+      },
+    } as unknown as Driver;
+    return { driver, gotos };
+  }
+  const plan = () => ({ goal: "g", values: [], steps: [] }) as Plan;
+  const scanDrill = (driver: Driver) =>
+    drilldownScan(driver, null, plan(), { linkText: "View", maxItems: 10 }, recorder());
+
+  test("a live next control overrides the no-parts evidence", async () => {
+    let page = 1;
+    const browser = fakeList({
+      rows: () => (page === 1 ? [row("a", "A", 3)] : [row("b", "B", 4)]),
+      actions: () => (page === 1 ? [{ id: "next", kind: "click", node: 2, label: "Next →" }] : []),
+      act: (a) => {
+        if (a.label === "Next →") page = 2;
+      },
+      pager: () => facts({}),
+    });
+    const scan = await scanEntireList(browser, 5);
+    expect(scan.pagesVisited).toBe(2);
+    expect(scan.complete).toBe(true);
+  });
+
+  test("a Next away from the list is not pressed on a numbered last page", async () => {
+    let presses = 0;
+    const browser = fakeList({
+      rows: () => [row("a", "A", 3)],
+      actions: () => [{ id: "next", kind: "click", node: 2, label: "Next" }],
+      act: (a) => {
+        if (a.label === "Next") presses += 1;
+      },
+      pager: () => facts({ currentPage: 1, maxPage: 1, numbers: [0, 1], hasNumberSequence: true, partsPresent: true }),
+    });
+    const scan = await scanEntireList(browser, 5);
+    expect(presses).toBe(0);
+    expect(scan.complete).toBe(true);
+  });
+
+  test("a Show more away from the list does not undo a drilldown's last page", async () => {
+    const { driver } = drill([link("One", "https://shop.test/1")], {
+      pager: () => facts({ currentPage: 2, maxPage: 2, numbers: [1, 2], hasNumberSequence: true, partsPresent: true }),
+      next: () => ({ name: "Show more", href: null }),
+    });
+    const res = await scanDrill(driver);
+    expect(res.coverage.reasons).not.toContain("pager_unrecognized");
+  });
+
+  test("the time budget running out on a Load more is time_limit and marks nothing", async () => {
+    const browser = fakeList({
+      rows: () => [row("a", "A", 3)],
+      actions: () => [{ id: "more", kind: "click", node: 1, label: "Load more" }],
+      act: () => {},
+      pager: () => facts({ hasLoadMore: true, partsPresent: true }),
+    });
+    const plan = { goal: "g", values: [], steps: [] } as Plan;
+    const scan = await scanEntireList(browser, 5, null, { maxMs: 400, plan, goal: "g" });
+    expect(scan.coverage.reasons).toEqual(["time_limit"]);
+    expect(wasUnresponsive(plan, "https://x.test/list", "g", "Load more")).toBe(false);
+  }, 15_000);
+
+  test("unreadable pager facts are read_failed, not the end of the list", async () => {
+    const browser = fakeList({
+      rows: () => [row("a", "A", 3)],
+      actions: () => [],
+      act: () => {},
+      pager: () => {
+        throw new Error("evaluate boom");
+      },
+    });
+    const scan = await scanEntireList(browser, 5);
+    expect(scan.complete).toBe(false);
+    expect(scan.coverage.reasons).toEqual(["read_failed"]);
+    const { driver } = drill([link("One", "https://shop.test/1")], {
+      pager: () => {
+        throw new Error("evaluate boom");
+      },
+    });
+    const res = await scanDrill(driver);
+    expect(res.coverage).toMatchObject({ complete: false, reasons: ["read_failed"] });
+  });
+
+  test("rows that only link off the allowed origin are counted, not dropped", async () => {
+    const { driver } = drill([link("One", "https://other.test/1"), link("Two", "https://other.test/2")]);
+    const res = await scanDrill(driver);
+    expect(res.coverage).toMatchObject({ complete: false, reasons: ["row_unreadable"], unreadable_rows: 2 });
+  });
+
+  test("no pager parts is not the end when the page grows at its bottom", async () => {
+    let reads = 0;
+    const { driver } = drill([link("One", "https://shop.test/1")], {
+      size: () => ({ h: 600 + 400 * reads++, rows: 1, y: 0, vh: 600 }),
+    });
+    const res = await scanDrill(driver);
+    expect(res.coverage).toMatchObject({ complete: false, reasons: ["scroll_limit"] });
+  });
+
+  test("a download-like net::ERR_ABORTED is one detail's failure", async () => {
+    const { driver } = drill([link("Bad", "https://shop.test/bad"), link("Ok", "https://shop.test/ok")]);
+    const goto = driver.goto?.bind(driver);
+    driver.goto = async (url: string) => {
+      await goto?.(url);
+      if (url.endsWith("/bad")) throw new Error("page.goto: net::ERR_ABORTED at https://shop.test/bad");
+    };
+    const res = await scanDrill(driver);
+    expect(res.items.map((i) => i.url)).toEqual(["https://shop.test/ok"]);
+    expect(res.failed_details?.map((f) => f.url)).toEqual(["https://shop.test/bad"]);
+  });
+
+  test("a detail that was reached but could not be read is not requested again", async () => {
+    const { driver, gotos } = drill([link("Bad", "https://shop.test/cart/add/42")]);
+    const evaluate = driver.evaluate.bind(driver);
+    driver.evaluate = async (js: string) => {
+      if (gotos.at(-1)?.endsWith("/42")) throw new Error("extract boom");
+      return evaluate(js);
+    };
+    const res = await scanDrill(driver);
+    expect(res.failed_details).toHaveLength(1);
+    expect(gotos.filter((u) => u.endsWith("/42"))).toHaveLength(1);
+  });
+
+  test("a read-only refusal in a section scan still saves its coverage", async () => {
+    const browser: Actor = {
+      observe: async () => ({
+        url: "https://shop.test/orders",
+        title: "Orders",
+        actions: [{ id: "next", kind: "click", node: 1, label: "Next" }],
+      }),
+      fresh: async () => true,
+      act: async () => {},
+      evaluate: async (js: string) => {
+        if (js.includes("__pagerFacts")) return facts({});
+        if (js.includes("orders-history")) return [{ key: "o1", line: "#1" }];
+        if (js.includes("action.next")) return { label: "Next", title: "Next" };
+        return 1;
+      },
+    };
+    const saved = plan();
+    await scanPaginatedSectionIfPresent(browser, "orders", () => "no presses", 80, { plan: saved, goal: "g" });
+    expect(savedCoverage(saved, "https://shop.test/orders", "g")?.coverage.reasons).toEqual(["read_only"]);
+  });
+});
+
 describe("recorder import sanity", () => {
   test("tmp recorder path joins", () => {
     expect(join("a", "b.jsonl")).toContain("b.jsonl");

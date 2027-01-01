@@ -34,6 +34,8 @@ async function detailTables(browser: Driver, options: TableOptions): Promise<Det
 export function isFatalVisitError(error: unknown): boolean {
   if (error instanceof CliExit) return true;
   const message = error instanceof Error ? error.message : String(error);
+  // A network error (net::ERR_ABORTED on a download, ERR_CONNECTION_CLOSED) is that one page's failure.
+  if (/net::ERR_/.test(message)) return false;
   return /abort|disconnect|target closed|browser.*closed|connection.*closed/i.test(message);
 }
 
@@ -56,8 +58,8 @@ function hasOperationQuery(href: string): boolean {
 /**
  * Visits each chosen link, reads its fields, and returns to the list page. One detail that cannot be
  * opened is recorded and skipped, not fatal; three failures in a row stop the visits with what was read.
- * A verified detail link (and the return to the list) is tried once more after a failure; an uncertain
- * link, or one whose query names an operation, is not.
+ * A verified detail link is tried once more when the move to it failed (so is the return to the list); a
+ * page that was reached is not requested again, nor is an uncertain link or one whose query names an operation.
  */
 export async function visitDetails(
   browser: Driver,
@@ -73,8 +75,11 @@ export async function visitDetails(
     throw new Error("This browser engine does not support URL navigation for drilldown");
   }
   const navigate = browser.goto?.bind(browser);
+  let reached = false;
   const readOne = async (candidate: Visit): Promise<DrilldownItem> => {
+    reached = false;
     await navigate?.(candidate.href);
+    reached = true;
     const extracted = (await browser.evaluate(detailExtractExpression(Boolean(pickFields)))) as Detail;
     const detail: Detail = { ...extracted, fields: extracted?.fields ?? {} };
     const read = tables ? await detailTables(browser, tables) : null;
@@ -97,7 +102,7 @@ export async function visitDetails(
         consecutiveFailures = 0;
       } catch (error) {
         if (isFatalVisitError(error)) throw error;
-        const mayRetry = !candidate.uncertain && !hasOperationQuery(candidate.href);
+        const mayRetry = !reached && !candidate.uncertain && !hasOperationQuery(candidate.href);
         if (mayRetry) {
           try {
             items.push(await readOne(candidate));

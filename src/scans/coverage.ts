@@ -135,6 +135,7 @@ export function endEvidence(
 ): EndEvidence_kind | null {
   if (facts.hasNextShape && facts.nextDisabled) return "disabled";
   if (
+    !facts.hasNextShape &&
     facts.currentPage !== null &&
     facts.maxPage !== null &&
     facts.currentPage >= facts.maxPage &&

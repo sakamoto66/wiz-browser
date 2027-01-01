@@ -216,7 +216,8 @@ async function applyResolved(
 ): Promise<DrilldownOutcome | null> {
   const { browser, plan } = run;
   if (after === "answer" && typeof resolved.answer === "string" && resolved.answer.trim()) {
-    const truncated = res.truncated || Boolean(res.next_control) || tsvText.length > MAX_TSV_CHARS;
+    const truncated =
+      res.truncated || res.coverage?.complete === false || Boolean(res.next_control) || tsvText.length > MAX_TSV_CHARS;
     const extracted = `[drilldown: ${summary}; truncated=${truncated}]\n\n${resolved.answer.trim()}`;
     run.pushNote("recovery", "AUX_DRILLDOWN_ANSWER", summary);
     return finishOrReobserve(run, state, options, summary, { drilldown: res, extracted });

@@ -7,6 +7,7 @@ import {
   type ActStepResult,
   findAct,
   isMarkedOff,
+  LIST_SIZE_JS,
   ownClick,
   type ReadOnlyOutcome,
   type RefuseFn,
@@ -108,16 +109,20 @@ export async function scanEntireList(
       startUrl,
       complete: coverage.complete,
       coverage,
-      ...(outcome ? { outcome, detail } : {}),
+      ...(outcome ? { outcome } : {}),
+      ...(detail ? { detail } : {}),
     };
   };
   const finishRes = (r: ActStepResult) =>
     finish(r.ok || r.outcome !== READ_ONLY ? undefined : READ_ONLY, r.ok ? undefined : r.detail);
   const extractJs = extractRowsScript({ requireMetric: options.requireMetric ?? true });
-  const AFTER_WAIT_JS = `({ h: Math.max(document.documentElement.scrollHeight, document.body.scrollHeight), rows: document.querySelectorAll('table tr, [role="row"], article, .card, .item, [role="listitem"], main li').length })`;
+  const unreadPager = () => reasons.add("read_failed");
 
   /** Waits for a pressed load-more control to add rows; while it stays off or loading, up to the extended cap from the press. */
-  const waitForLoadMoreGrowth = async (beforeSize: number, beforeSnapRows: number): Promise<boolean> => {
+  const waitForLoadMoreGrowth = async (
+    beforeSize: number,
+    beforeSnapRows: number,
+  ): Promise<"grew" | "unchanged" | "out_of_time"> => {
     const baseWait = options.loadMoreWaitMs ?? LOAD_MORE_WAIT_MS;
     const pressedAt = Date.now();
     const extendedLimit = pressedAt + (options.loadMoreWaitMs ? baseWait * 3 : LOAD_MORE_EXTENDED_MS);
@@ -126,12 +131,12 @@ export async function scanEntireList(
       await sleep(120);
       const snap = (await browser.evaluate?.(extractJs)) as { rows?: ScannedRow[] } | null;
       for (const r of snap?.rows ?? []) if (!rowsByKey.has(r.key)) rowsByKey.set(r.key, r);
-      if (rowsByKey.size > beforeSize || (snap?.rows?.length ?? 0) > beforeSnapRows) return true;
-      const factsNow = await readPagerFacts(browser);
+      if (rowsByKey.size > beforeSize || (snap?.rows?.length ?? 0) > beforeSnapRows) return "grew";
+      const factsNow = await readPagerFacts(browser, unreadPager);
       if (factsNow?.loadMoreDisabled) limit = Math.max(limit, extendedLimit);
-      if (deadline && Date.now() >= deadline) return false;
+      if (deadline && Date.now() >= deadline) return "out_of_time";
     }
-    return false;
+    return "unchanged";
   };
 
   for (let pageIdx = 0; pageIdx < maxPages; pageIdx++) {
@@ -145,7 +150,7 @@ export async function scanEntireList(
     const reset = await resetInnerScroll(browser);
     if (reset?.found && !reset.atTop) reasons.add("not_from_start");
     if (pageIdx === 0) {
-      const startFacts = await readPagerFacts(browser);
+      const startFacts = await readPagerFacts(browser, unreadPager);
       if (startFacts) {
         if (startFacts.statedTotal !== null) statedTotal = startFacts.statedTotal;
         const notFromStart =
@@ -194,7 +199,7 @@ export async function scanEntireList(
       for (const r of snap.rows) if (!rowsByKey.has(r.key)) rowsByKey.set(r.key, r);
       if (rowsByKey.size > known) sameBottomCount = 0; // More rows arrived: the end is not reached yet.
 
-      lastFacts = await readPagerFacts(browser);
+      lastFacts = await readPagerFacts(browser, unreadPager);
       if (lastFacts?.statedTotal !== null && lastFacts?.statedTotal !== undefined) {
         statedTotal = lastFacts.statedTotal;
       }
@@ -223,7 +228,13 @@ export async function scanEntireList(
           if (!clickRes.ok && !clickRes.stale) return finishRes(clickRes);
           if (!clickRes.ok) continue;
           loadMoreClicks += 1;
-          if (!(await waitForLoadMoreGrowth(beforeSize, snap.rows.length))) {
+          const growth = await waitForLoadMoreGrowth(beforeSize, snap.rows.length);
+          // The budget ran out mid-wait: that says nothing about the control, so it is not marked.
+          if (growth === "out_of_time") {
+            hitDeadline = true;
+            break;
+          }
+          if (growth === "unchanged") {
             markUnresponsive(options.plan, startUrl, goal, moreLabel);
             reasons.add("next_unresponsive");
             stopScan = true;
@@ -237,9 +248,9 @@ export async function scanEntireList(
           reachedEnd = true;
           break;
         }
-        const beforeWait = (await browser.evaluate(AFTER_WAIT_JS)) as { h: number; rows: number } | null;
+        const beforeWait = (await browser.evaluate(LIST_SIZE_JS)) as { h: number; rows: number } | null;
         await sleep(260);
-        const afterWait = (await browser.evaluate(AFTER_WAIT_JS)) as { h: number; rows: number } | null;
+        const afterWait = (await browser.evaluate(LIST_SIZE_JS)) as { h: number; rows: number } | null;
         if (
           afterWait &&
           (afterWait.h > snap.scrollHeight + 4 || (beforeWait !== null && afterWait.rows > beforeWait.rows))
@@ -278,7 +289,7 @@ export async function scanEntireList(
 
     const pageNow = await browser.observe();
     const nextAction = findAct(pageNow, (a) => ownClick(a, NEXT_PAGE_RE));
-    const factsEnd = (await readPagerFacts(browser)) ?? lastFacts;
+    const factsEnd = (await readPagerFacts(browser, unreadPager)) ?? lastFacts;
     if (factsEnd?.statedTotal !== null && factsEnd?.statedTotal !== undefined) {
       statedTotal = factsEnd.statedTotal;
     }
@@ -286,7 +297,9 @@ export async function scanEntireList(
     if (endDisabled) kind = "disabled";
     else if (factsEnd) kind = endEvidence(factsEnd, { arrivedViaNext, rowsCount: rowsByKey.size });
     else if (!nextAction) kind = "no_parts";
-    if (kind === "disabled" && nextAction && !(await isMarkedOff(browser, nextAction))) kind = null;
+    // A next control that can still be pressed overrides the evidence: press it and see. Not on a numbered
+    // last page, which is only found when the list's own pager has no next: that one is something else's.
+    if (kind && kind !== "numbered_last" && nextAction && !(await isMarkedOff(browser, nextAction))) kind = null;
     if (kind) {
       evidence = true;
       break;

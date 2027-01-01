@@ -50,12 +50,16 @@ const asFacts = (raw: unknown): PagerFacts | null => {
   };
 };
 
-/** The pager facts of the current page, or null when the browser cannot tell (no evaluate, odd reply). */
-export async function readPagerFacts(browser: Actor): Promise<PagerFacts | null> {
+/**
+ * The pager facts of the current page, or null when the browser cannot tell (no evaluate, odd reply).
+ * `onFail` hears of a page that threw on being read: that proves nothing about the end of the list.
+ */
+export async function readPagerFacts(browser: Actor, onFail?: () => void): Promise<PagerFacts | null> {
   if (!browser.evaluate) return null;
   try {
     return asFacts(await browser.evaluate(PAGER_FACTS_JS));
   } catch {
+    onFail?.();
     return null;
   }
 }
@@ -128,7 +132,7 @@ const PAGER_FACTS_JS = `(() => {
   };
   const controls = [...scope.querySelectorAll('a[href], button, [role="button"], [role="link"]')].filter(inScope);
   const regions = [...scope.querySelectorAll(pagerRegionSel)].filter(inScope);
-  const nextRe = /^(?:(?:page\\s+)?next(?:\\s+page)?|next page|page next|次のページ|次へ|次|›|»|>|→)$/i;
+  const nextRe = /^(?:(?:(?:page\\s+)?next(?:\\s+page)?|page next|次のページ|次へ|次)(?:\\s*[→>»›])?|›|»|>|→)$/i;
   const prevRe = /^(?:previous(?:\\s+page)?|prev(?:ious)?|前のページ|前へ|前|‹|«|<)$/i;
   const moreRe = /^(?:load more|show more|view more|もっと見る|さらに表示).*$/i;
   let hasNextShape = false, nextDisabled = false, hasPrev = false, prevDisabled = false;
@@ -177,7 +181,7 @@ const PAGER_FACTS_JS = `(() => {
   const maxPage = hasNumberSequence ? Math.max(...numbers) : null;
   let statedTotal = null;
   const scopeText = (scope.innerText || "").slice(0, 20000);
-  const tm = /全\\s*(\\d{1,3}(?:,\\d{3})+|\\d+)\\s*件|(\\d{1,3}(?:,\\d{3})+|\\d+)\\s*(?:results|items|件の結果)\\b/i.exec(scopeText);
+  const tm = /全\\s*(\\d{1,3}(?:,\\d{3})+|\\d+)\\s*件|(\\d{1,3}(?:,\\d{3})+|\\d+)\\s*(?:(?:results|items)\\b(?!\\s*(?:per\\b|\\/))|件の結果)/i.exec(scopeText);
   if (tm) statedTotal = Number((tm[1] || tm[2]).replace(/,/g, ""));
   // An inner scroll box holding the rows.
   let innerScroll = { found: false, atTop: true, atBottom: true };
@@ -201,15 +205,19 @@ const PAGER_FACTS_JS = `(() => {
   };
 })()`;
 
+/** The first list row that is shown: a hidden template row sits in no scroll box. */
+const FIRST_SHOWN_ROW_JS = `const firstRow = [...document.querySelectorAll('table tr, [role="row"], article, .card, .item, [role="listitem"], main li')]
+    .find((el) => el.getClientRects().length && getComputedStyle(el).visibility !== "hidden") || null;`;
+
 /** Scrolls the box holding the first list row down one screen, and says whether its bottom is reached. */
 const SCROLL_INNER_BOX_JS = `(() => {
   const SEP = "__innerScrollDown";
   void SEP;
-  const firstRow = document.querySelector('table tr, [role="row"], article, .card, .item, [role="listitem"], main li');
+  ${FIRST_SHOWN_ROW_JS}
   for (let el = firstRow; el && el !== document.body; el = el.parentElement) {
     const overflowY = getComputedStyle(el).overflowY;
     if ((overflowY === "auto" || overflowY === "scroll") && el.scrollHeight > el.clientHeight + 4) {
-      el.scrollTop += Math.max(100, Math.floor(el.clientHeight * 0.7));
+      el.scrollBy({ top: Math.max(100, Math.floor(el.clientHeight * 0.7)), behavior: "instant" });
       return { found: true, atBottom: el.scrollTop + el.clientHeight >= el.scrollHeight - 4 };
     }
   }
@@ -220,11 +228,11 @@ const SCROLL_INNER_BOX_JS = `(() => {
 const RESET_INNER_SCROLL_JS = `(() => {
   const SEP = "__resetInnerScroll";
   void SEP;
-  const firstRow = document.querySelector('table tr, [role="row"], article, .card, .item, [role="listitem"], main li');
+  ${FIRST_SHOWN_ROW_JS}
   for (let el = firstRow; el && el !== document.body; el = el.parentElement) {
     const overflowY = getComputedStyle(el).overflowY;
     if ((overflowY === "auto" || overflowY === "scroll") && el.scrollHeight > el.clientHeight + 4) {
-      el.scrollTop = 0;
+      el.scrollTo({ top: 0, behavior: "instant" });
       return { found: true, atTop: el.scrollTop <= 4 };
     }
   }

@@ -13,6 +13,7 @@ import { Recorder } from "../../src/core/metrics.ts";
 import type { Plan } from "../../src/core/types.ts";
 import { readEntireList, scanEntireList } from "../../src/scans/auto-scan.ts";
 import { drilldownScan } from "../../src/scans/drilldown.ts";
+import { readPagerFacts } from "../../src/scans/pager-facts.ts";
 import { ROOT, tmpPath } from "../helpers.ts";
 
 let browser: Browser | null = null;
@@ -149,4 +150,62 @@ test("drilldown keeps the readable details when one detail page cannot be opened
   } finally {
     recorder.close();
   }
+}, 60_000);
+
+/** Pages of five rows with a pager `pager(page)`; #next turns the page. */
+const paged = (pages: number, pager: string, extra = "") =>
+  dataUrl(`<!doctype html><meta charset=utf-8><main><h1>Results</h1>${extra}
+<table><tbody id="rows"></tbody></table><div id="wrap"></div></main><script>
+let page = 1;
+const render = () => {
+  document.getElementById("rows").innerHTML = Array.from({ length: 5 }, (_, i) =>
+    "<tr><td>Item p" + page + " r" + i + "</td><td>in stock " + i + "</td></tr>").join("");
+  document.getElementById("wrap").innerHTML = (${pager})(page, ${pages});
+  document.getElementById("next")?.addEventListener("click", (e) => { e.preventDefault(); page += 1; render(); });
+};
+render();
+</script>`);
+
+for (const [name, pager, extra] of [
+  ["Next → outside a pager", `(p, n) => p < n ? '<a href="#" id="next">Next →</a>' : ""`, ""],
+  [
+    "Next → in a pagination nav",
+    `(p, n) => '<nav class="pagination">' + (p < n ? '<a href="#" id="next">Next →</a>' : "") + "</nav>"`,
+    "",
+  ],
+  [
+    "a number window ending at the current page",
+    `(p) => '<nav class="pagination">' + Array.from({ length: p }, (_, i) => '<a href="#"' + (i + 1 === p ? ' aria-current="page"' : "") + ">" + (i + 1) + "</a>").join("") + (p < 4 ? '<a href="#" id="next">Next</a>' : "") + "</nav>"`,
+    "",
+  ],
+  [
+    "a page-size text that looks like a total",
+    `(p, n) => p < n ? '<a href="#" id="next">Next</a>' : ""`,
+    "<p>Show 5 items per page</p>",
+  ],
+] as const) {
+  test(`a live next control is followed: ${name}`, async () => {
+    browser = await Browser.open(paged(4, pager, extra));
+    const { list } = await readEntireList(browser);
+    expect(list).toMatchObject({ complete: true, count: 20, pages: 4, reasons: [] });
+  }, 60_000);
+}
+
+test("a hidden template row and smooth scrolling do not break an inner scroll box", async () => {
+  const page = dataUrl(`<!doctype html><meta charset=utf-8><h1>Boxed</h1>
+<table style="display:none"><tbody><tr><td>template</td></tr></tbody></table>
+<div id="box" style="height:180px;overflow-y:auto;width:300px;scroll-behavior:smooth"><table><tbody>
+${Array.from({ length: 20 }, (_, i) => `<tr><td>Box item ${i}</td><td>in stock ${i}</td></tr>`).join("")}
+</tbody></table></div><script>document.getElementById("box").scrollTo({ top: 240, behavior: "instant" });</script>`);
+  browser = await Browser.open(page);
+  const scan = await scanEntireList(browser, 5, null, { requireMetric: false });
+  expect(scan.coverage).toMatchObject({ complete: true, reasons: [] });
+}, 60_000);
+
+test("a Japanese 件の結果 total is read", async () => {
+  browser = await Browser.open(
+    dataUrl(`<!doctype html><meta charset=utf-8><main><p>123件の結果</p>
+<table><tbody><tr><td>one</td></tr></tbody></table></main>`),
+  );
+  expect((await readPagerFacts(browser))?.statedTotal).toBe(123);
 }, 60_000);

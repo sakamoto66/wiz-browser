@@ -8,6 +8,7 @@
 import type { Driver } from "../browser/driver.ts";
 import type { Recorder } from "../core/metrics.ts";
 import type { CoverageReason, Page, Plan } from "../core/types.ts";
+import { bottomStaysPut } from "./auto-scan-pages.ts";
 import { buildCoverage, endEvidence, saveCoverage, truncatedFor } from "./coverage.ts";
 import { fallbackDateMatchedRows } from "./drilldown/date-match.ts";
 import { fieldPicker } from "./drilldown/field-picker.ts";
@@ -36,6 +37,7 @@ export type {
   RowFilter,
 } from "./drilldown/types.ts";
 
+const MORE_NAME_RE = /^(load more|show more|もっと見る)/i;
 const BATCH = 40;
 const MAX_COLLECT_ROWS = 500;
 export const DEFAULT_MAX_ITEMS = 20;
@@ -70,18 +72,31 @@ function freshRows(
   const linkText = options.linkText?.trim() || null;
   const fresh: ListRow[] = [];
   let linkless = 0;
+  /** Rows whose only links may not be visited: they were read, but nothing opens them. */
+  const outside: ListRow[] = [];
   for (const found of (Array.isArray(raw) ? raw : []) as ListRow[]) {
     if (!found?.links?.length && !found.bare && !found.side) {
       linkless += 1;
       continue;
     }
     const links = (found?.links ?? []).filter((l) => isAllowedDetailUrl(l.href, listUrl, options.allowedDomains));
-    if (!links.length) continue;
+    if (!links.length) {
+      if (found.links?.length && !found.side && !found.bare) outside.push(found);
+      continue;
+    }
     // With --link-text the first link is the one to visit, so it alone tells rows apart.
     const key = JSON.stringify(linkText || found.bare ? links[0].href : links.map((l) => l.href));
     if (seen.has(key)) continue;
     seen.add(key);
     fresh.push({ ...found, links });
+  }
+  // Only rows of the list itself count (an advertisement elsewhere does not), or all when nothing can be opened.
+  const lists = new Set(fresh.map((row) => row.list));
+  for (const row of outside) {
+    const key = JSON.stringify(row.links.map((l) => l.href));
+    if (seen.has(key) || (lists.size && !lists.has(row.list))) continue;
+    seen.add(key);
+    linkless += 1;
   }
   return { fresh, linkless };
 }
@@ -260,9 +275,16 @@ export async function drilldownScan(
 
   // Left over when the limit stopped the reading, or when more of the list needs a press.
   const next = await nextControl(browser);
-  const facts = await readPagerFacts(browser);
+  const facts = await readPagerFacts(browser, () => reasons.add("read_failed"));
   const evidenceKind = facts ? endEvidence(facts, { arrivedViaNext: pages > 0, rowsCount: totalSeen }) : null;
-  const hasEvidence = facts ? evidenceKind !== null : endedNaturally && !next;
+  // A next control that is not marked off overrides the evidence, and
+  // "no pager parts" also needs the bottom of the page to stay put.
+  // A load-more found anywhere on the page, or a next beside a numbered last page, is something else's.
+  const liveNext =
+    next !== null && !facts?.nextDisabled && evidenceKind !== "numbered_last" && !MORE_NAME_RE.test(next.name);
+  const grows = evidenceKind === "no_parts" && !liveNext && endedNaturally && !(await bottomStaysPut(browser));
+  const byFacts = evidenceKind !== null && !liveNext && !grows;
+  const hasEvidence = facts ? byFacts : endedNaturally && !next;
   if (!toVisit.length && pages && listUrl) await browser.goto?.(listUrl);
 
   const { items, failed } = await visitDetails(browser, toVisit, listUrl, listPage, pickFields, options.tables ?? null);
@@ -270,7 +292,8 @@ export async function drilldownScan(
   const unreadableRows = linklessRows + skipped;
   if (unreadableRows > 0) reasons.add("row_unreadable");
   if (!hasEvidence) {
-    if (hitPageLimit) reasons.add("page_limit");
+    if (grows) reasons.add("scroll_limit");
+    else if (hitPageLimit) reasons.add("page_limit");
     else if (hitRowLimit) reasons.add("row_limit");
     else if (pending.length > 0 || stoppedByMaxItems) reasons.add("row_limit");
     else if (facts?.statedTotal != null && facts.statedTotal !== totalSeen) reasons.add("total_mismatch");
