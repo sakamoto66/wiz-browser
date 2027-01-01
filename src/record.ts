@@ -120,8 +120,10 @@ export async function startRecording(
     if (data.kind === "action" && fields.operation === "fill" && typeof fields.value === "string" && fields.value) {
       const label = typeof fields.label === "string" ? fields.label : "";
       if (fields.value !== "<redacted>") {
-        typed.addValue(label || "value", fields.value);
-        fields.value = label ? `{${label}}` : "<redacted>";
+        // A field name that holds an earlier typed value cannot name this one: it would carry it along.
+        const name = label && typed.label(label) === label ? label : "value";
+        typed.addValue(name, fields.value);
+        fields.value = label ? `{${name}}` : "<redacted>";
       }
     }
     // A value typed before can name a control, a heading or an option.

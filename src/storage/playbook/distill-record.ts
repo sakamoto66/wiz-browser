@@ -15,6 +15,8 @@ interface Recording {
   unsupportedCount: number;
   redactedCount: number;
   keyOf: ReturnType<typeof paramKeys>;
+  /** The param of each filled field, by the name the recording writes for its value. */
+  fields: Map<string, string>;
   lastOp: string | null;
   lastFillStep: { label: string; index: number } | null;
   /** The Enter key whose step is the last one so far. */
@@ -33,6 +35,7 @@ function addFill(rec: Recording, ev: LogEvent, label: string): void {
   if (rec.lastFillStep && rec.lastFillStep.label === label && label) return;
   const key = rec.keyOf.fill(label);
   rec.params[key] = `Value for ${label || key}`;
+  rec.fields.set(label || "value", key);
   rec.steps.push(`Fill "${label || key}" with {${key}}`);
   rec.lastFillStep = { label, index: rec.steps.length - 1 };
 }
@@ -135,6 +138,7 @@ export function distillRecordEvents(id: string, events: LogEvent[], options: Dis
     unsupportedCount: 0,
     redactedCount: 0,
     keyOf: paramKeys(),
+    fields: new Map(),
     lastOp: null,
     lastFillStep: null,
     enter: null,
@@ -148,13 +152,14 @@ export function distillRecordEvents(id: string, events: LogEvent[], options: Dis
   }
 
   // The recording names a typed value by its field, wherever it shows up again; the draft names that param.
-  const filled = new Set(events.filter((ev) => ev.operation === "fill").map((ev) => cleanLabel(ev.label)));
+  // The key a fill step has just declared (`with {key}`) is already a param and is not renamed.
   const steps = rec.steps.map((step) =>
-    step.replace(/\{([^{}]+)\}/g, (whole, name: string) => {
-      if (!filled.has(name)) return whole;
-      const key = rec.keyOf.fill(name);
-      rec.params[key] ??= `Value for ${name}`;
-      return `{${key}}`;
+    step.replace(/(?<!^Fill ".*" with )\{([^{}]+)\}/g, (whole, name: string) => {
+      const key = rec.fields.get(cleanLabel(name));
+      if (key) return `{${key}}`;
+      // A field without a label has no fill step to name: the value is asked for on its own.
+      if (name === "value") rec.params.value ??= "Value for value";
+      return whole;
     }),
   );
 

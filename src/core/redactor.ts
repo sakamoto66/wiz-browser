@@ -145,8 +145,9 @@ export class Redactor {
   private kept: RegExp | null = null;
 
   addValue(name: string, value: string): void {
-    if (!name || !value || this.values.has(value) || this.secrets.has(value)) return;
-    this.values.set(value, `{${name}}`);
+    if (!value || this.values.has(value) || this.secrets.has(value)) return;
+    // A field without a label still holds a value to mask.
+    this.values.set(value, `{${name || "value"}}`);
     this.pattern = null;
   }
 

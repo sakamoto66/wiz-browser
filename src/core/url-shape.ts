@@ -39,7 +39,7 @@ const EMAIL_SEGMENT = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 function encodeQueryValue(masked: string): string {
   return masked
     .split(PLACEHOLDER)
-    .map((part, i) => (i % 2 === 1 ? part : encodeURIComponent(part)))
+    .map((part, i) => (i % 2 === 1 ? part : encodeURIComponent(part.replace(/\p{Surrogate}/gu, "\uFFFD"))))
     .join("");
 }
 

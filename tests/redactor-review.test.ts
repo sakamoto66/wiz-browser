@@ -71,8 +71,13 @@ test("the matched text is normalized too, and a lone surrogate does not throw", 
 test("a path segment holding a registered value is not kept in site memory", () => {
   const redactor = known({ who: "jane" });
   expect(pageShape("https://s.test/u/mr-jane-doe", redactor)?.shape).toBe("/u/:x");
-  const raw = { host: "s.test", pages: { "/u/mr-jane-doe": { seen: 1, transitions: {} } } };
-  expect(Object.keys(migrateMemory(raw, "s.test", redactor).memory.pages)).toEqual(["/u/:x"]);
+});
+
+test("a value inside a stored key does not merge pages on disk", () => {
+  const pages = { "/shopping-cart": { seen: 1, transitions: {} }, "/cart-summary": { seen: 1, transitions: {} } };
+  const { memory, changed } = migrateMemory({ host: "s.test", pages }, "s.test", known({ item: "cart" }));
+  expect(Object.keys(memory.pages)).toEqual(["/shopping-cart", "/cart-summary"]);
+  expect(changed).toBe(false);
 });
 
 test("a structural key exempts a word, not everything under it", () => {
@@ -203,5 +208,65 @@ test("a host's title and stop_if are masked in a draft saved from the session", 
     stop_if: [{ when: ["text:DpPerson9"], reason: "DpPerson9 appears" }],
   });
   const path = (reply as { playbook: { path: string } }).playbook.path;
+  expect(readFileSync(path, "utf8")).not.toContain("DpPerson9");
+});
+
+test("a lone surrogate beside a registered value in a query does not throw", () => {
+  const url = "https://x.test/?q=\ud800DpPerson9";
+  expect(known({ who: "DpPerson9" }).url(url)).not.toContain("DpPerson9");
+});
+
+test("a value whose name is empty is still registered", () => {
+  expect(known({ "": "DpPerson9" }).text("typed DpPerson9")).toBe("typed {value}");
+});
+
+const distilled = (events: Record<string, unknown>[]) => {
+  const log = join(tmpPath(), "record.jsonl");
+  const all = [{ type: "record_start", url: "https://x.test/" }, ...events];
+  writeFileSync(log, all.map((event) => JSON.stringify(event)).join("\n"));
+  return distillFromLog({ id: "d", logPath: log }).spec;
+};
+
+test("a fill keeps its own param when another field has a similar name", () => {
+  const spec = distilled([
+    { type: "action", operation: "fill", label: "Name", value: "{Name}" },
+    { type: "action", operation: "fill", label: "name", value: "{name}" },
+    { type: "action", operation: "click", role: "button", label: "{Name}" },
+  ]);
+  expect(spec.steps).toEqual(['Fill "Name" with {name}', 'Fill "name" with {name_2}', 'Click "{name}"']);
+});
+
+test("a masked button name that has the word with before it is renamed too", () => {
+  const spec = distilled([
+    { type: "action", operation: "fill", label: "Name", value: "{Name}" },
+    { type: "action", operation: "click", role: "button", label: "Continue with {Name}" },
+  ]);
+  expect(spec.steps).toEqual(['Fill "Name" with {name}', 'Click "Continue with {name}"']);
+});
+
+test("the value of a field without a label names that field's param", () => {
+  const spec = distilled([
+    { type: "action", operation: "fill", label: "", value: "<redacted>" },
+    { type: "action", operation: "click", role: "option", label: "{value}" },
+  ]);
+  expect(spec.steps).toEqual(["[person] Enter secret value", 'Click "{value}"']);
+  expect(Object.keys(spec.params)).toEqual(["value"]);
+});
+
+test("a field name holding an earlier typed value does not carry it into the value placeholder", async () => {
+  let receive: (source: unknown, event: unknown) => void = () => {};
+  const context = {
+    exposeBinding: async (_name: string, fn: typeof receive) => {
+      receive = fn;
+    },
+    addInitScript: async () => {},
+    on: () => {},
+  };
+  const path = join(tmpPath(), "record.jsonl");
+  const recorder = new Recorder(path);
+  await startRecording({ context, page: { goto: async () => {} } } as never, "https://x.test/", recorder);
+  receive(null, { kind: "action", operation: "fill", label: "Code", value: "DpPerson9" });
+  receive(null, { kind: "action", operation: "fill", label: "DpPerson9 again", value: "DpOther99" });
+  recorder.close();
   expect(readFileSync(path, "utf8")).not.toContain("DpPerson9");
 });
