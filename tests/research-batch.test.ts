@@ -125,6 +125,8 @@ interface Behavior {
   code?: number | null;
   killed?: boolean;
   error?: string;
+  /** Why the log of a launched run was not kept. */
+  logError?: string;
   text?: string;
   /** The usage acpx's result reports; the default when absent. */
   usage?: Record<string, number>;
@@ -160,7 +162,8 @@ function fake(verified: Record<string, boolean>, behave: (call: Call) => Behavio
       leaveRun(run.env, call.home, verified);
       mkdirSync(dirname(run.log), { recursive: true });
       writeFileSync(run.log, `${acpxLog(how.text ?? "done", "end_turn", how.usage ?? null).join("\n")}\n`);
-      return { code: how.code === undefined ? 0 : how.code, killed: how.killed ?? false };
+      const logError = how.logError ? { logError: how.logError } : {};
+      return { code: how.code === undefined ? 0 : how.code, killed: how.killed ?? false, ...logError };
     },
     runDir(settings, files: RunFile[] | ((dir: string) => RunFile[]) = []) {
       const dir = mkdtempSync(join(tmpdir(), "wiz-browser-run-"));
@@ -715,6 +718,14 @@ describe("research/batch.ts", () => {
     expect(row).toMatchObject({ verified: null, status: null, end_reason: reason, exit_code: how.code ?? null });
     expect(host.output).toContain("VERIFY ok=0 ng=1 pending=0 (1 run(s))");
     expect(host.output.some((line) => line.startsWith("NEEDS_INPUT"))).toBe(reason === "needs_input");
+  });
+
+  it("keeps why a launched run ended when its log was not kept, and records the reason", async () => {
+    const out = tmpPath();
+    const host = fake({}, () => ({ code: null, killed: true, logError: "the acpx log was removed" }));
+    await batch(args(out), host.deps);
+    const [row] = readEvents(join(out, "results.jsonl"));
+    expect(row).toMatchObject({ end_reason: "timeout", error: "the acpx log was removed" });
   });
 
   it("takes a host run_end as the end whatever the exit code says, and keeps acpx's error", async () => {

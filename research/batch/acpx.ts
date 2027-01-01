@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { hostEnvNames } from "./agents/index.ts";
 import { quote } from "./agents/shared.ts";
+import { maskSecrets, type Secret } from "./redact.ts";
 import { jsonLines } from "./shared.ts";
 import type { Job, Json, Options, RunFile, TaskSource, UsageCounts, Workspace } from "./types.ts";
 
@@ -79,11 +80,14 @@ const API_KEYS = new RegExp(`(${JSON_ESCAPE.source}|\\b)${API_KEY_TEXT.source}`,
 
 /**
  * A line of acpx's JSON output as it may be stored: the host's account line, which names the account's email and
- * organization, is dropped, and any other email is masked. Null drops the line.
+ * organization, is dropped, the run's own keys are masked by value, and any other email or key by shape. Null drops
+ * the line.
  */
-export function redactLine(line: string): string | null {
+export function redactLine(line: string, secrets: readonly Secret[] = []): string | null {
   if (line.includes('"_auth/status_update"')) return null;
-  return line.replace(EMAILS, (_found, escaped?: string) => escaped ?? "[email]").replace(API_KEYS, "$1[key]");
+  return maskSecrets(line, secrets)
+    .replace(EMAILS, (_found, escaped?: string) => escaped ?? "[email]")
+    .replace(API_KEYS, "$1[key]");
 }
 
 /** What a run's acpx log says. */

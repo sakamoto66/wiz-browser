@@ -167,7 +167,8 @@ export async function extractFacts(options: {
       limitMs: FACTS_LIMIT_MS,
     });
     const log = readAcpxLog(options.logPath);
-    if (exit.error) return { facts: [], error: exit.error, usage: log.usage };
+    const failure = exit.error ?? exit.logError;
+    if (failure) return { facts: [], error: failure, usage: log.usage };
     if (exit.killed) return { facts: [], error: "facts extraction timed out", usage: log.usage };
     if (exit.code !== 0) {
       return {

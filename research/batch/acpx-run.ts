@@ -1,29 +1,66 @@
 /** The process side of a run: `acpx exec` in its own process group, its output kept without account names. */
 
 import { type ChildProcess, spawn } from "node:child_process";
-import { createWriteStream } from "node:fs";
+import { createWriteStream, readdirSync, renameSync, rmSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { finished } from "node:stream/promises";
 import { StringDecoder } from "node:string_decoder";
+import { alive } from "../../src/engines/process.ts";
 import { ACPX_VERSION, lastMessage, redactLine, removeLiveRunDirs } from "./acpx.ts";
+import { cutChecker, leakedSecrets, maskSecrets, type Secret, secretsOf } from "./redact.ts";
 import type { AcpxExit } from "./types.ts";
 
 const KILL_AFTER_MS = 10_000;
+
+/** The logs being written, under their temporary names. */
+const unchecked = new Set<string>();
+
+/** Removes the unchecked logs of batches that were killed before they could check them. */
+function removeLeftovers(dir: string): void {
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    const pid = /\.partial-(\d+)$/.exec(name)?.[1];
+    if (pid && !alive(Number(pid))) rmSync(join(dir, name), { force: true });
+  }
+}
 
 /**
  * Writes what it is given as lines, through redactLine, to a new file (an earlier run's log is not kept). A chunk may
  * end inside a character or a line: the rest waits for the next chunk, and `end` writes the last line. `seen` gets each
  * line as it came, for what must be read before the masking; it is not to be stored.
+ *
+ * The file has a temporary name until `end` has found none of the `secrets` in it, also across the host's messages.
+ * `end` answers the names of those it did find, and then the file is removed instead of named.
  */
 export function redactedWriter(
   file: string,
   seen?: (line: string) => void,
-): { write(chunk: Buffer | string): void; end(): Promise<void> } {
-  const stream = createWriteStream(file, { flags: "w", mode: 0o600 });
+  secrets: readonly Secret[] = [],
+): { write(chunk: Buffer | string): void; end(): Promise<string[]> } {
+  removeLeftovers(dirname(file));
+  rmSync(file, { force: true });
+  const partial = `${file}.partial-${process.pid}`;
+  unchecked.add(partial);
+  const stream = createWriteStream(partial, { flags: "w", mode: 0o600 });
+  // A failed write is answered by `end`; unhandled here, it would stop the whole batch.
+  stream.on("error", () => {});
   const decoder = new StringDecoder("utf8");
   let rest = "";
+  // Fed the lines as they came: the masking may hide one part of a key cut in two and leave the other.
+  const cut = cutChecker(secrets);
+  const whole = new Set<string>();
   const emit = (line: string) => {
     seen?.(line);
-    const kept = redactLine(line);
-    if (kept !== null) stream.write(`${kept}\n`);
+    cut.add(line);
+    const kept = redactLine(line, secrets);
+    if (kept === null) return;
+    for (const name of leakedSecrets(kept, secrets)) whole.add(name);
+    stream.write(`${kept}\n`);
   };
   return {
     write(chunk) {
@@ -31,11 +68,24 @@ export function redactedWriter(
       rest = lines.pop() ?? "";
       lines.forEach(emit);
     },
-    end() {
+    async end() {
       rest += decoder.end();
       if (rest) emit(rest);
       rest = "";
-      return new Promise((done) => stream.end(done));
+      try {
+        stream.end();
+        await finished(stream);
+        const leaked = [...new Set([...whole, ...cut.names()])];
+        if (leaked.length) rmSync(partial, { force: true });
+        else renameSync(partial, file);
+        return leaked;
+      } catch (error) {
+        // A log that could not be checked or named is not kept.
+        rmSync(partial, { force: true });
+        throw error;
+      } finally {
+        unchecked.delete(partial);
+      }
     },
   };
 }
@@ -68,6 +118,7 @@ function installStopHandlers(): void {
     process.once(name, () => {
       for (const child of running) stopGroup(child);
       removeLiveRunDirs();
+      for (const partial of unchecked) rmSync(partial, { force: true });
       process.exit(name === "SIGINT" ? 130 : 143);
     });
   }
@@ -86,14 +137,19 @@ export function runAcpx(args: string[], run: AcpxRun, spawnFn: typeof spawn = sp
   return new Promise<AcpxExit>((done) => {
     // The answer is read from the message as the host wrote it: a masked address would be a wrong answer.
     const message = lastMessage();
-    const out = redactedWriter(run.log, (line) => {
-      try {
-        message.add(JSON.parse(line));
-      } catch {
-        // Not a protocol message.
-      }
-    });
-    const err = redactedWriter(`${run.log}.stderr`);
+    const secrets = secretsOf(run.env);
+    const out = redactedWriter(
+      run.log,
+      (line) => {
+        try {
+          message.add(JSON.parse(line));
+        } catch {
+          // Not a protocol message.
+        }
+      },
+      secrets,
+    );
+    const err = redactedWriter(`${run.log}.stderr`, undefined, secrets);
     // Its own group, so that the host and its tools stop with it.
     const child = spawnFn("npx", ["-y", `acpx@${ACPX_VERSION}`, ...args], {
       cwd: run.cwd,
@@ -117,10 +173,15 @@ export function runAcpx(args: string[], run: AcpxRun, spawnFn: typeof spawn = sp
       clearTimeout(timer);
       cancel();
       running.delete(child);
-      await Promise.all([out.end(), err.end()]);
-      // The last two messages: the answer may end the one before a short closing line.
-      const said = message.recent();
-      done({ code, killed, ...(said ? { said } : {}), ...(error ? { error } : {}) });
+      const ended = await Promise.allSettled([out.end(), err.end()]);
+      const leaked = [...new Set(ended.flatMap((one) => (one.status === "fulfilled" ? one.value : [])))];
+      const failed = ended.find((one) => one.status === "rejected");
+      let logError = leaked.length ? `the acpx log still held ${leaked.join(", ")} and was removed` : undefined;
+      if (failed) logError = maskSecrets(`could not finish the acpx log: ${failed.reason}`, secrets);
+      // The last two messages: the answer may end the one before a short closing line. It is stored too (an answer
+      // file), so the run's keys are masked in it; an address in it stays.
+      const said = maskSecrets(message.recent(), secrets);
+      done({ code, killed, ...(said ? { said } : {}), ...(error ? { error } : {}), ...(logError ? { logError } : {}) });
     };
     child.on("error", (error) => void finish(null, error.message));
     child.on("close", (code) => void finish(code));
