@@ -1,12 +1,17 @@
 /** Stage 1b (page-facts design §4): a fill is judged by what the field shows, not by character equality:
  * kept / reformatted (same number or date, phone digits regrouped) / reverted to the pre-fill value or
  * empty / corrected to a third value / unknown (masked). A corrected number or date blocks confirming
- * only when a host `values` entry names that field; a corrected text field never does. */
+ * only when a host `values` entry names that field; a corrected text field never does. A corrected fill
+ * is not entered as filled (the field can be filled again, and its candidate says what it corrected to)
+ * unless the same value was already corrected in that field once before. */
 
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { decideWithArbiter } from "../src/agent/arbiter.ts";
+import { Attempt } from "../src/agent/attempt.ts";
 import { blurVerifyAfterFill, classifyFillOutcome } from "../src/agent/blur-verify.ts";
+import { runStepExecution } from "../src/agent/execute.ts";
+import { buildAllUsableCandidates } from "../src/agent/facts/candidates.ts";
 import { extractDomFacts } from "../src/agent/facts/dom-facts.ts";
 import { type Actor, Budget, runAgent } from "../src/agent/index.ts";
 import { AgentState } from "../src/agent/state.ts";
@@ -238,5 +243,164 @@ describe("runAgent with a field that rewrites the typed value", () => {
     expect(res.outcome).toBe("GOAL_REPORTED");
     expect(seenFacts.every((f) => !f.correctedFills?.length)).toBe(true);
     expect(readEvents(log).some((e) => e.type === "blur_revert")).toBe(false);
+  });
+});
+
+describe("a corrected fill is not entered as filled, so the field can be filled again", () => {
+  test("a date typed into the nights field is corrected, then the same field accepts the right value", async () => {
+    let shown = "";
+    const fills: string[] = [];
+    const seenSummaries: string[] = [];
+    const nights: Action = { id: "n", kind: "fill", node: 1, role: "spinbutton", label: "Nights", value: "" };
+    const page = (): Page =>
+      ({
+        url: "https://hotel.test/book",
+        title: "Book",
+        text: `Nights: ${shown}`,
+        marker: [shown],
+        actions: [{ ...nights, value: shown }],
+      }) as Page;
+    const browser: Actor = {
+      observe: async () => page(),
+      evaluate: async () => "blurred",
+      fresh: async () => true,
+      act: async (a: Action, _p: Page, text?: string | null) => {
+        if (a.kind !== "fill") return;
+        const typed = String(text ?? "");
+        fills.push(typed);
+        // A numeric field keeps only the digits of what was typed into it.
+        shown = typed.replaceAll("/", "").replaceAll("-", "");
+      },
+    };
+    const policy: Policy = {
+      name: "stub",
+      calls: [],
+      config: () => ({}),
+      perceive: async (req: PerceptionRequest) => {
+        seenSummaries.push(...req.candidates.map((c) => c.summary));
+        const scores = new Map<string, number>();
+        for (const c of req.candidates) scores.set(c.key, c.raw.label === "Nights" ? 4 : 0);
+        return {
+          goalDone: shown === "2" ? 0.95 : 0,
+          hasBlocker: 0,
+          scores,
+          destructive: new Map(),
+          // First the mistaken date; after the correction, no fillValue: the plan value must resolve
+          // (a cached corrected value would be typed again instead).
+          fillValue: shown === "" ? "2027/01/15" : null,
+          confidence: 0.9,
+        };
+      },
+    };
+    const log = join(tmpPath(), "fill-corrected-refill.jsonl");
+    const recorder = new Recorder(log);
+    const res = await runAgent(
+      browser,
+      policy,
+      { goal: "Book the stay", values: [{ label: "Nights", value: "2" }] },
+      recorder,
+      new Budget(8, 16),
+    );
+    recorder.close();
+    expect(res.outcome).toBe("GOAL_REPORTED");
+    expect(fills).toEqual(["2027/01/15", "2"]);
+    expect(seenSummaries.some((s) => s.includes('corrected_to="20270115"'))).toBe(true);
+    expect(seenSummaries.every((s) => !s.includes("REVERTED_ON_BLUR_DO_NOT_TYPE"))).toBe(true);
+    expect(readEvents(log).some((e) => e.type === "blur_revert")).toBe(false);
+  });
+
+  test("the candidate for a corrected field says what it corrected to, without a do-not-type mark", () => {
+    const actions: Action[] = [
+      { id: "n", kind: "fill", node: 1, role: "spinbutton", label: "Nights", value: "20270115" },
+    ];
+    const corrected = new Map([
+      ["Nights", { label: "Nights", typed: "2027/01/15", shown: "20270115", kind: "text" as const }],
+    ]);
+    const candidates = buildAllUsableCandidates(actions, "Book the stay", new Set(), new Map(), new Set(), corrected);
+    const nights = candidates.find((c) => c.raw.label === "Nights");
+    expect(nights?.summary).toContain('corrected_from="2027/01/15"');
+    expect(nights?.summary).toContain('corrected_to="20270115"');
+    expect(nights?.summary).not.toContain("REVERTED_ON_BLUR_DO_NOT_TYPE");
+    expect(nights?.revertedOnBlur).toBeUndefined();
+  });
+
+  test("the same value corrected twice in one field is entered as filled from the second time", async () => {
+    let shown = "";
+    const page = (): Page =>
+      ({
+        url: "https://shop.test/item",
+        title: "Item",
+        text: `Quantity: ${shown}`,
+        marker: [shown],
+        actions: [{ id: "q", kind: "fill", node: 1, role: "spinbutton", label: "Quantity", value: shown }],
+      }) as Page;
+    const browser: Actor = {
+      observe: async () => page(),
+      evaluate: async () => "blurred",
+      fresh: async () => true,
+      act: async (a: Action, _p: Page, text?: string | null) => {
+        if (a.kind === "fill") shown = String(Math.min(Number(text ?? 0), 10));
+      },
+    };
+    const policy: Policy = {
+      name: "stub",
+      calls: [],
+      config: () => ({}),
+      perceive: async () => ({
+        goalDone: 0,
+        hasBlocker: 0,
+        scores: new Map(),
+        destructive: new Map(),
+        fillValue: null,
+        confidence: 0,
+      }),
+    };
+    const recorder = new Recorder(join(tmpPath(), "fill-corrected-twice.jsonl"));
+    const run = new Attempt({
+      browser,
+      policy,
+      plan: { goal: "Set Quantity", values: [] },
+      recorder,
+      history: [],
+      onChange: () => {},
+      page: page(),
+      decisions: 0,
+      started: performance.now(),
+    });
+    const state = new AgentState();
+    const url = "https://shop.test/item";
+    // The field is empty again before each fill below, so each fill is corrected on its own terms.
+    const fillValue = async (text: string) => {
+      shown = "";
+      run.page = page();
+      const action = (run.page.actions as Action[])[0];
+      const res = await runStepExecution(
+        run,
+        state,
+        { operation: "FILL", action, text },
+        "fill:Quantity",
+        run.history.length + 1,
+        "test",
+        [],
+        {},
+      );
+      run.page = res.page;
+      return res;
+    };
+
+    await fillValue("99");
+    // First correction: not entered — nothing cached as this field's value.
+    expect(state.getCachedValue("Quantity", "", url)).toBeUndefined();
+    expect(state.correctedFillFacts()).toEqual([{ label: "Quantity", typed: "99", shown: "10", kind: "number" }]);
+
+    await fillValue("100");
+    // A different corrected value does not count toward the repeat: still not entered.
+    expect(state.getCachedValue("Quantity", "", url)).toBeUndefined();
+
+    await fillValue("99");
+    // Second correction of the same value: entered as filled now, and the fact is kept.
+    expect(state.getCachedValue("Quantity", "", url)).toBe("10");
+    expect(state.correctedFillFacts()).toEqual([{ label: "Quantity", typed: "99", shown: "10", kind: "number" }]);
+    recorder.close();
   });
 });

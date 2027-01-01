@@ -36,6 +36,8 @@ export class AgentState {
   readonly revertedFillLabels = new Set<string>();
   /** Fields a fill left holding a third value (page-facts §4), by label; cleared when a later fill sticks. */
   private readonly correctedFillByLabel = new Map<string, CorrectedFillFact>();
+  /** Corrections per field-by-typed-value: the second identical correction counts as entered (see execute). */
+  private readonly correctedFillCounts = new Map<string, number>();
   readonly signInBlockedUrls = new Set<string>();
   /** Jev's reading of the goal, asked once a page calls for it (goal-intent.ts). */
   scanMode?: ScanMode | null;
@@ -201,11 +203,23 @@ export class AgentState {
 
   noteCorrectedFill(fact: CorrectedFillFact): void {
     const clean = fact.label.trim();
-    if (clean) this.correctedFillByLabel.set(clean, { ...fact, label: clean });
+    if (!clean) return;
+    this.correctedFillByLabel.set(clean, { ...fact, label: clean });
+    const key = `${clean}\n${fact.typed}`;
+    this.correctedFillCounts.set(key, (this.correctedFillCounts.get(key) ?? 0) + 1);
+  }
+
+  /** How often this exact value was corrected in this field; 2 or more means the caller stops re-entering it. */
+  correctedFillCount(label: string, typed: string): number {
+    return this.correctedFillCounts.get(`${label.trim()}\n${typed}`) ?? 0;
   }
 
   clearCorrectedFill(label: string): void {
-    this.correctedFillByLabel.delete(label.trim());
+    const clean = label.trim();
+    this.correctedFillByLabel.delete(clean);
+    for (const key of [...this.correctedFillCounts.keys()]) {
+      if (key.startsWith(`${clean}\n`)) this.correctedFillCounts.delete(key);
+    }
   }
 
   correctedFillFacts(): CorrectedFillFact[] {

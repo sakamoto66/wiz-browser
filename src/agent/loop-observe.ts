@@ -34,6 +34,7 @@ export async function observeStep(ctx: LoopContext): Promise<Observation> {
     state.newlyAppearedSigs,
     state.noEffectCount,
     state.revertedFillLabels,
+    new Map(state.correctedFillFacts().map((f) => [f.label.trim(), f])),
   );
   const candidates = selectBalancedCandidates(usable, plan.goal, 34);
   const facts = await extractDomFacts({

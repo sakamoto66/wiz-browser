@@ -180,13 +180,20 @@ export async function blurVerifyAfterFill(
 export interface FillOutcomeState {
   markRevertedFill(label: string): void;
   noteCorrectedFill(fact: CorrectedFillFact): void;
+  correctedFillCount(label: string, typed: string): number;
   clearCorrectedFill(label: string): void;
 }
 
 /**
- * Records a blur outcome in state and the run log. Returns true only for a revert, whose caller
- * stops the step there; a corrected value continues (the fact, not a stop, is the point), and a
- * kept or reformatted value clears any earlier corrected fact for the field.
+ * Records a blur outcome in state and the run log, and says what the caller may do next:
+ * - "reverted": the caller stops the step there, as before.
+ * - "corrected": a first correction of this value in this field. The caller must not enter the
+ *   fill as filled (no `noteFill`): the field still needs its real value, and marking it entered
+ *   is what kept a mistaken fill stuck in the field (hotel_reserve regression on PR #514).
+ * - "entered": every other outcome, and a repeat correction of the same value in the same field
+ *   (from the second time, entering as filled is what stops the loop, e.g. 99 asked of a max-10
+ *   field; the fact stays, so a confirming press is still stopped by the value guard).
+ * A kept or reformatted value clears any earlier corrected fact for the field.
  */
 export function applyBlurOutcome(args: {
   blur: BlurVerifyResult;
@@ -195,7 +202,7 @@ export function applyBlurOutcome(args: {
   attempt: number;
   step: number;
   label: string;
-}): boolean {
+}): "reverted" | "corrected" | "entered" {
   const { blur, state, recorder, attempt, step } = args;
   if (blur.reverted && blur.record) {
     state.markRevertedFill(blur.record.label);
@@ -207,14 +214,14 @@ export function applyBlurOutcome(args: {
       label: blur.record.label,
       reverted_to: blur.record.revertedTo,
     });
-    return true;
+    return "reverted";
   }
   if (blur.corrected) {
     state.noteCorrectedFill(blur.corrected);
     const c = blur.corrected;
     recorder.metric({ type: "fill_corrected", attempt, step, label: c.label, typed: c.typed, shown: c.shown });
-    return false;
+    return state.correctedFillCount(c.label, c.typed) >= 2 ? "entered" : "corrected";
   }
   if (blur.outcome === "kept" || blur.outcome === "reformatted") state.clearCorrectedFill(args.label);
-  return false;
+  return "entered";
 }

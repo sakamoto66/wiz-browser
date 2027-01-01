@@ -1,6 +1,6 @@
 /** Semantic UI zone classification, candidate deduplication, and control-balanced selection (Layer 1). */
 
-import type { Action, ActionCandidate, ZoneKind } from "../../core/types.ts";
+import type { Action, ActionCandidate, CorrectedFillFact, ZoneKind } from "../../core/types.ts";
 import { actionSig } from "./diff.ts";
 import { observedMeta } from "./observed-meta.ts";
 
@@ -113,6 +113,7 @@ function formatSummary(
   dupIndex?: number,
   observed = true,
   showRow = true,
+  corrected?: CorrectedFillFact,
 ): string {
   const meta: string[] = [];
   if (action.role) meta.push(`role=${String(action.role)}`);
@@ -134,6 +135,11 @@ function formatSummary(
   if (action.context) meta.push(`ctx=${JSON.stringify(String(action.context).slice(0, 60))}`);
   if (failCount > 0) meta.push(`FAILED_${failCount}x`);
   if (revertedOnBlur) meta.push("REVERTED_ON_BLUR_DO_NOT_TYPE");
+  // What the field corrected a fill to, so the next fill can put the field right; never a do-not-type mark.
+  if (corrected) {
+    meta.push(`corrected_from=${JSON.stringify(corrected.typed.slice(0, 50))}`);
+    meta.push(`corrected_to=${JSON.stringify(corrected.shown.slice(0, 50))}`);
+  }
   if (action.token_remove) meta.push("SELECTED_CHIP_REMOVE");
   if (action.code_editor) meta.push("CODE_EDITOR_REPLACES_ALL");
   const kindLabel = String(action.kind ?? "action").toUpperCase();
@@ -148,6 +154,7 @@ export function buildAllUsableCandidates(
   newlyAppearedSigs: ReadonlySet<string> = new Set(),
   noEffectCount: ReadonlyMap<string, number> = new Map(),
   revertedLabels: ReadonlySet<string> = new Set(),
+  correctedFills: ReadonlyMap<string, CorrectedFillFact> = new Map(),
 ): ActionCandidate[] {
   const goalTokens = tokenize(goal);
   const goalLower = goal.toLowerCase();
@@ -197,6 +204,7 @@ export function buildAllUsableCandidates(
     const newlyRevealed = newlyAppearedSigs.has(sig);
     const failCount = noEffectCount.get(sig) ?? 0;
     const revertedOnBlur = action.kind === "fill" && revertedLabels.has(labelStr.trim());
+    const corrected = action.kind === "fill" ? correctedFills.get(labelStr.trim()) : undefined;
     let dupIndex: number | undefined;
     if (action.kind !== "select" && action.context) {
       const dk = dupKeyOf(action);
@@ -211,8 +219,8 @@ export function buildAllUsableCandidates(
       sig,
       zone: classifyZone(action),
       raw: action,
-      summary: formatSummary(action, newlyRevealed, failCount, revertedOnBlur, dupIndex, true, showRow),
-      judgeText: formatSummary(action, newlyRevealed, failCount, revertedOnBlur, dupIndex, false, showRow),
+      summary: formatSummary(action, newlyRevealed, failCount, revertedOnBlur, dupIndex, true, showRow, corrected),
+      judgeText: formatSummary(action, newlyRevealed, failCount, revertedOnBlur, dupIndex, false, showRow, corrected),
       ...(newlyRevealed ? { newlyRevealed: true } : {}),
       ...(failCount > 0 ? { failCount } : {}),
       ...(revertedOnBlur ? { revertedOnBlur: true } : {}),

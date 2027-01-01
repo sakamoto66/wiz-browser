@@ -328,8 +328,8 @@ export async function runStepExecution(
     run.throwIfAborted();
     nextPage = blur.page;
     run.onChange(nextPage);
-    // A revert stops the step here; a corrected value continues with its fact recorded (see blur-verify).
-    const reverted = applyBlurOutcome({
+    // A revert stops the step here; a first correction continues but is not entered as filled (see blur-verify).
+    const outcome = applyBlurOutcome({
       blur,
       state,
       recorder: run.recorder,
@@ -337,12 +337,12 @@ export async function runStepExecution(
       step,
       label: String(act.label ?? "").trim(),
     });
-    if (reverted) {
+    if (outcome === "reverted") {
       if (ran) ran.page_changed = false;
       state.newlyAppearedSigs = new Set(computeLastActionDiff(before, nextPage).newlyAppearedSigs);
       return { page: nextPage, before, progressed: false };
     }
-    state.noteFill(act, blur.observed ?? choice.text, pageUrl);
+    if (outcome === "entered") state.noteFill(act, blur.observed ?? choice.text, pageUrl);
   } else if (act.kind === "click") state.noteClick(act, pageUrl);
   const progressed = noteActed(run, state, ran, act, sig, before, nextPage);
   return { page: nextPage, before, progressed };
