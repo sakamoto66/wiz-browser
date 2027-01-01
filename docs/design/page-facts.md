@@ -132,7 +132,7 @@ interface FieldTargetFact {
 
 - 日付の値をコードが直すときは、`readDate` で1つに決まることを条件にする。決まらなければ `needs_value` で、書式を示してホストに聞く。
 - `unsupportedFields` は、ホストへの返答には常に入れる。Jev には、必須の欄があるときだけ `computed_facts` で渡す（`page` に置くと `compactPage` が落とす）。
-- 日付、時刻、`range` の欄は、文字の入力では値が入らない見込みである。`<select>` と同じように、値を設定して `input` と `change` を送る専用の操作にする。実装の前に実ブラウザで確かめる。
+- 日付、時刻、`range` の欄は、文字の入力では値が入らない見込みである。`<select>` と同じように、値を設定して `input` と `change` を送る専用の操作にする。この操作も `Browser.act` を通して鮮度を確かめ、[関門](press-safety.md#5-関門pressgate)の変更操作の列挙と[押した記録](press-safety.md#4-押した記録pressledger)の対象に含める。実装の前に実ブラウザで確かめる。
 - パスワード欄は、今までどおり候補にも `unsupportedFields` にも値を出さない。
 
 ## 段階

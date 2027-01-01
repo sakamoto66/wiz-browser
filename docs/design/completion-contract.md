@@ -75,13 +75,13 @@ flowchart TD
     E["目的文の Stop when"] --> C
     P["Playbook の手順の終了"] --> C
     C["complete（申告）"] --> O{"残っている義務"}
-    O -->|"人の作業"| H([needs_human])
     O -->|"結果の分からない操作"| U([uncertain])
+    O -->|"人の作業"| H([needs_human])
     O -->|"手順がまだ"| W(["作業を続ける（2回まで）"])
     O -->|"変更がまだ"| M(["1回差し戻し、次は escalate"])
     O -->|"一覧を読み切れていない"| X([escalate])
-    O -->|"見た目の確認がまだ"| V(["1回だけ差し戻す"])
     O -->|"checkpoint が不合格・未達の warn"| F(["on_fail に従う<br/>warn は check_failed / check_inconclusive"])
+    O -->|"見た目の確認がまだ"| V(["1回だけ差し戻す"])
     O -->|"なし"| OK([done])
     classDef jev fill:#cfe2ff,stroke:#1f6feb,color:#000
     classDef logic fill:#eceff1,stroke:#607d8b,color:#000
