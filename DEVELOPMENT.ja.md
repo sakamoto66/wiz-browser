@@ -146,17 +146,17 @@ npm run test:unit        # vitest `unit` プロジェクト（`tests/*.test.ts`�
 npm run test:browser     # vitest `browser` プロジェクト（`tests/browser/**/*.test.ts`、実 Chrome 使用）
 npm test                 # vitest（`unit` + `browser`、Linux Chrome 使用、有料 API 呼び出しなし）
 npm run test:coverage    # coverage/index.html（`unit` と `browser` の合算。しきい値は下）
-npm run test:coverage:research   # coverage/research/（`research/` のファイル。報告のみでしきい値なし）
 npm run build && npm run check:package   # npm 配布物の内容検証
 npm run smoke -- --task hotel_filter     # モデルなしの SCRIPT スモーク実行
 npm run verify:tasks     # 全タスクのモデルなしスモーク実行（`research/smoke.ts --all`）
 ```
 
 - pre-commit フック（`.githooks/pre-commit`）では `npm run check` と `npm run test:unit` が走り、GitHub Actions（`check.yml`）と `release.yml` では `unit` と `browser` の両プロジェクト（`npm test` / `npm run test:coverage`）が必ず走ります。`--no-verify` で回避しないでください。
-- カバレッジの合格ラインは `unit` と `browser` の合算で lines・statements・functions・branches とも 70%（`vitest.config.ts`）で、下回ると CI が失敗します。
-- `research/` のカバレッジは補助レポートだけです。`npm run test:coverage:research` はテストをもう一度走らせ、CI はしきい値なしで表をジョブサマリーに書きます。上の 70% には含めません。
+- カバレッジの合格ラインは `unit` と `browser` の合算で、`src/` の lines・statements・functions・branches とも 70%（`vitest.config.ts`）です。下回ると CI が失敗します。
+- `research/` のカバレッジは同じ実行で測る補助レポートで、上の 70% には含めません。CI はジョブサマリーに別の表を書きます。テキストと HTML のレポートの合計は `src/` と `research/` を合わせた値です。
+- CI は4つの `shard` ジョブでテストを分担し、`test` ジョブが `vitest --merge-reports` で結果とカバレッジを合算して合格ラインを判定します。分割中のジョブは `COVERAGE_SHARD` を設定し、判定しません。
 
-CI がテストを省くとき（`check.yml` の `test` ジョブ）：
+CI がテストを省くとき（`check.yml` の `mode` ジョブが決めます）：
 
 - ルートの `*.md` と `docs/` だけを変える PR は `unit` のみを実行します。
 - `main` への push は、マージ後のツリーが PR の先頭と同じならテストを省きます。

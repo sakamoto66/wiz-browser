@@ -3,7 +3,7 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { runAgent } from "../../src/agent/index.ts";
 import { Browser } from "../../src/browser/index.ts";
 import { Recorder } from "../../src/core/metrics.ts";
@@ -114,6 +114,8 @@ const runPlaybook = (spec: PlaybookSpec) =>
 const PLACED = { what: "Placed", actor: "agent", action: "checkpoint", expect: ["text:Order placed"] };
 
 test("an order whose page keeps reloading for a while is neither sent again nor told to Jev as not pressed", async () => {
+  // The real quiet time: a shorter one can end between two reloads on a slow machine, on the "Processing" page.
+  vi.stubEnv("WIZ_BROWSER_SETTLE_QUIET_MS", "150");
   busyFor = 4_000;
   expect((await runPlaybook(orderPlaybook({}, [PLACED]))).status).toBe("done");
   expect(sent).toEqual(["/order"]);
