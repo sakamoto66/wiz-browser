@@ -7,6 +7,7 @@
  */
 
 import { quote } from "../core/format.ts";
+import { readNumber } from "../core/quantity.ts";
 import type { Action, ArbiterDecision, Page, Value } from "../core/types.ts";
 import { isFinalizingClick, verifyCommitWithJev, verifyExternalNavWithJev } from "./action-risk.ts";
 import { type Attempt, needsValue, pauseForHumanGate } from "./attempt.ts";
@@ -20,9 +21,6 @@ export { isFinalizingClick };
 
 /** Refused finalizing clicks per attempt before handing a numeric mismatch back to the host. */
 const MAX_REFUSALS = 2;
-
-/** A number with an optional short unit or currency sign, and nothing else: "3", "22 °C", "$1,200", "3個". */
-const NUMBER_RE = /^[¥$€£]?\s*(-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*(?:[%°℃℉]\s*[CF]?|[^\d\s.,:/-]{1,4})?$/;
 
 const POSTING_BUTTON_RE = /^(create\b.*|submit\b.*|post|publish)$/i;
 const NON_SUBMIT_FILTER_RE = /^(?:search|find|filter|apply\s+filters?|reset\s+filters?|cancel|close)\b/i;
@@ -136,11 +134,11 @@ export interface NumericMismatch {
   source: "field" | "text";
 }
 
-function numberIn(text: string): number | null {
-  // Full-width digits, commas and yen signs count as their plain forms, as in the checks.
-  const found = NUMBER_RE.exec(text.normalize("NFKC").trim());
-  return found ? Number(found[1].replaceAll(",", "")) : null;
-}
+/**
+ * The one reading the commit-blocking check uses. A text with two readings (1.299) keeps the decimal one,
+ * so that a second reading never lets a confirm button through (page-facts design §1).
+ */
+const numbersOf = (text: string): number[] => readNumber(text).values.slice(0, 1);
 
 /** One spelling per field name: case, spaces and a trailing required mark or colon do not make another field. */
 export const labelKey = (label: string): string =>
@@ -185,19 +183,19 @@ export function findNumericMismatch(page: Page, values: Value[]): NumericMismatc
   if (!values.length) return null;
   const wanted = new Map<string, { label: string; numbers: Map<number, string> }>();
   for (const { label, value } of values) {
-    const num = numberIn(String(value));
-    if (num === null) continue;
+    const readings = numbersOf(String(value));
+    if (!readings.length) continue;
     const key = labelKey(label);
     if (!key) continue;
     const entry = wanted.get(key) ?? { label, numbers: new Map<number, string>() };
-    entry.numbers.set(num, String(value));
+    for (const num of readings) entry.numbers.set(num, String(value));
     wanted.set(key, entry);
   }
   for (const [key, { label, numbers }] of wanted) {
     const found = shownUnder(page, key);
-    const shown = found.values.filter((text) => numberIn(text) !== null);
-    if (!shown.length || shown.some((text) => numbers.has(numberIn(text) as number))) continue;
-    return { label, shown: shown[0], wanted: [...numbers.values()].join(" or "), source: found.source };
+    const shown = found.values.filter((text) => numbersOf(text).length > 0);
+    if (!shown.length || shown.some((text) => numbersOf(text).some((num) => numbers.has(num)))) continue;
+    return { label, shown: shown[0], wanted: [...new Set(numbers.values())].join(" or "), source: found.source };
   }
   return null;
 }

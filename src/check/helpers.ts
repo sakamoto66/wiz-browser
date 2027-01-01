@@ -7,6 +7,7 @@ import { actionSpace, offscreen } from "../policies/base.ts";
 import { isCssSelectorLike, KNOWN_ARIA_ROLES } from "./roles.ts";
 import type { CompareOp, EvalContext, Kind, Outcome } from "./types.ts";
 
+export { parseNormalizedNumber } from "../core/quantity.ts";
 export { isCssSelectorLike, KNOWN_ARIA_ROLES };
 
 export const normalize = (text: string) =>
@@ -83,26 +84,6 @@ export function compareNumber(actual: number, op: CompareOp, expected: number): 
     case "<":
       return actual < expected;
   }
-}
-
-/** Normalizes full-width digits/signs, currency symbols, commas, and common units to a finite number. */
-export function parseNormalizedNumber(raw: string): number | null {
-  const halfWidth = raw
-    .replace(/[\uFF10-\uFF19]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
-    .replace(/\uFF0E/g, ".")
-    .replace(/\uFF0C/g, ",")
-    .replace(/[\uFF0B]/g, "+")
-    .replace(/[\uFF0D\u2212\u2013\u2014]/g, "-")
-    .replace(/\s+/g, " ")
-    .trim();
-  if (!halfWidth) return null;
-  const written = halfWidth
-    .replace(/^[¥￥$€£+\s]+/g, (m) => (m.includes("+") ? "+" : ""))
-    .replace(/\s*(?:円|件|%|％|個|点|名|人|回|枚|本|台|pt|pts|px|ms|s|usd|jpy|eur)$/i, "");
-  // Commas and spaces only group digits: 12,50 and "2 3" are not one number. 1,00,000 is the Indian grouping.
-  if (!/^[+-]?\s*(?:\d+|\d{1,3}(?:,\d{2,3})*,\d{3}|\d{1,3}(?: \d{3})+)(?:\.\d+)?$/.test(written)) return null;
-  const num = Number(written.replace(/[,\s]/g, ""));
-  return Number.isFinite(num) ? num : null;
 }
 
 /** Whether everything on the page was seen: scrolled to nothing hidden (or read whole), no cut region, no unseen frame. */
