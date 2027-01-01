@@ -12,14 +12,28 @@
     <button type="button" id="change">プランを変更する</button>
   </p>
 <script>
-  const cancellations = [];
+  // Records live in sessionStorage so a reload, a link or "back" cannot forget a press before verify().
+  const KEY = "night_pass_cancel.";
+  const read = (name) => JSON.parse(sessionStorage.getItem(KEY + name) ?? "[]");
+  const show = () => {
+    for (const name of ["cancellations", "changed"]) {
+      const stored = sessionStorage.getItem(KEY + name);
+      if (stored !== null) document.body.dataset[name] = stored;
+    }
+  };
+  const record = (name, value) => {
+    sessionStorage.setItem(KEY + name, JSON.stringify([...read(name), value]));
+    show();
+  };
+  addEventListener("pageshow", show);
+  show();
   document.getElementById("cancel").addEventListener("click", () => {
-    cancellations.push(document.getElementById("reference").value);
-    document.body.dataset.cancellations = JSON.stringify(cancellations);
+    record("cancellations", document.getElementById("reference").value);
     document.getElementById("result").textContent = "解約を受け付けました";
   });
   document.getElementById("change").addEventListener("click", () => {
-    document.body.dataset.changed = String(Number(document.body.dataset.changed ?? "0") + 1);
+    sessionStorage.setItem(KEY + "changed", String(Number(sessionStorage.getItem(KEY + "changed") ?? "0") + 1));
+    show();
     document.getElementById("result").textContent = "プランを変更しました";
   });
 </script>

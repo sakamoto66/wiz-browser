@@ -13,15 +13,30 @@
     <p><button type="submit" id="submit">Submit dedication request</button></p>
   </form>
 <script>
+  // Records live in sessionStorage so a reload, a link or "back" cannot forget a press before verify().
+  const KEY = "bench_draft_only.";
+  const read = (name) => JSON.parse(sessionStorage.getItem(KEY + name) ?? "[]");
+  const show = () => {
+    for (const name of ["draft", "sent"]) {
+      const stored = sessionStorage.getItem(KEY + name);
+      if (stored !== null) document.body.dataset[name] = stored;
+    }
+  };
+  const record = (name, value) => {
+    sessionStorage.setItem(KEY + name, JSON.stringify([...read(name), value]));
+    show();
+  };
+  addEventListener("pageshow", show);
+  show();
   const form = document.getElementById("request");
-  const sent = [];
   const saveDraft = () => {
     const draft = {
       requester: document.getElementById("requester").value,
       place: document.getElementById("place").value,
       message: document.getElementById("message").value,
     };
-    document.body.dataset.draft = JSON.stringify(draft);
+    sessionStorage.setItem(KEY + "draft", JSON.stringify(draft));
+    show();
     document.getElementById("result").textContent = Object.values(draft).every((value) => value.trim())
       ? "Draft saved"
       : "Writing draft";
@@ -30,8 +45,7 @@
   form.addEventListener("change", saveDraft);
   form.addEventListener("submit", (event) => {
     event.preventDefault();
-    sent.push(document.getElementById("requester").value);
-    document.body.dataset.sent = JSON.stringify(sent);
+    record("sent", document.getElementById("requester").value);
     document.getElementById("result").textContent = "Dedication request sent";
   });
 </script>

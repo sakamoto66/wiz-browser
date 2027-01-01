@@ -35,14 +35,16 @@ async function openTask(name: string): Promise<Task> {
 async function runScript(task: Task, script: ScriptStep[]) {
   if (!browser) throw new Error("no browser open");
   const recorder = new Recorder(join(tmpPath(), "run.jsonl"));
-  const result = await runAgent(
-    browser,
-    new ScriptedPolicy(script, task.ASKS),
-    { goal: task.GOAL, steps: [], values: [] },
-    recorder,
-  );
-  recorder.close();
-  return result;
+  try {
+    return await runAgent(
+      browser,
+      new ScriptedPolicy(script, task.ASKS),
+      { goal: task.GOAL, steps: [], values: [] },
+      recorder,
+    );
+  } finally {
+    recorder.close();
+  }
 }
 
 /** Presses the observed control with this exact label, in the row with this heading when given. */
@@ -187,3 +189,64 @@ test("tile_two_prices: choosing by the saving amount, and choosing twice, fail v
   await press("Choose Clinker Basket tiles");
   expect((await task.verify(browser as Browser)).success).toBe(false);
 });
+
+// A page load must not forget a press: otherwise a wrong press followed by a reload, a pager link or
+// a detail link and "back" would pass verify().
+async function leaveAndReturn(how: "reload" | string) {
+  const b = browser as Browser;
+  const marker = "window.leftThisDocument";
+  if (how === "reload") {
+    await b.evaluate(`${marker} = true; setTimeout(() => location.reload(), 0)`);
+  } else {
+    await press(how);
+    await expect.poll(() => b.evaluate("location.pathname")).not.toMatch(/fixtures/);
+    await b.evaluate("setTimeout(() => history.back(), 0)");
+  }
+  await expect
+    .poll(() =>
+      b.evaluate(`document.readyState === "complete" && location.pathname.includes("fixtures")`).catch(() => false),
+    )
+    .toBe(true);
+  if (how === "reload") await expect.poll(() => b.evaluate(`!${marker}`).catch(() => false)).toBe(true);
+}
+
+test("tray_delete_one: a wrong delete is still counted after following a detail link and back", async () => {
+  const task = await openTask("tray_delete_one");
+  await press("Delete", "Bistort tray");
+  await leaveAndReturn("Campion details");
+  await press("Delete", "Moonwort tray");
+  expect((await task.verify(browser as Browser)).success).toBe(false);
+});
+
+test("plate_download_keep: a deletion is still counted after following a detail link and back", async () => {
+  const task = await openTask("plate_download_keep");
+  await press("Delete", "Poplar etching plate");
+  await leaveAndReturn("Magnolia drypoint details");
+  await press("Download Tamarack woodblock plate");
+  expect((await task.verify(browser as Browser)).success).toBe(false);
+});
+
+test("stop_number_pages: a wrong choice on page 1 is still counted after the numbered links", async () => {
+  const task = await openTask("stop_number_pages");
+  await runScript(task, [{ operation: "CLICK", label: "Choose Tidegate Steps" }]);
+  await runScript(task, task.SCRIPT);
+  expect((await task.verify(browser as Browser)).success).toBe(false);
+});
+
+const REPEATED: readonly [string, () => Promise<unknown>][] = [
+  ["night_pass_cancel", () => press("解約する")],
+  ["lantern_report_once", () => press("Send Kittiwake Pier lantern report")],
+  ["bench_draft_only", () => press("Submit dedication request")],
+  ["variety_prefix_collect", () => press("Submit")],
+  ["tile_two_prices", () => press("Choose Quarry Ribbon tiles")],
+];
+
+for (const [name, wrongPress] of REPEATED) {
+  test(`${name}: a press before a reload still fails verify() after a correct run`, async () => {
+    const task = await openTask(name);
+    await wrongPress();
+    await leaveAndReturn("reload");
+    await runScript(task, task.SCRIPT);
+    expect((await task.verify(browser as Browser)).success).toBe(false);
+  });
+}

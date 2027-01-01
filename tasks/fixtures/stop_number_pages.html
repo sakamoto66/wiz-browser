@@ -12,6 +12,21 @@
   </table>
   <nav aria-label="Stop pages" id="pager"></nav>
 <script>
+  // Records live in sessionStorage so a reload, a link or "back" cannot forget a press before verify().
+  const KEY = "stop_number_pages.";
+  const read = (name) => JSON.parse(sessionStorage.getItem(KEY + name) ?? "[]");
+  const show = () => {
+    for (const name of ["chosen"]) {
+      const stored = sessionStorage.getItem(KEY + name);
+      if (stored !== null) document.body.dataset[name] = stored;
+    }
+  };
+  const record = (name, value) => {
+    sessionStorage.setItem(KEY + name, JSON.stringify([...read(name), value]));
+    show();
+  };
+  addEventListener("pageshow", show);
+  show();
   const STOPS = [
     ["Breakwater Landing", 24],
     ["Tidegate Steps", 21],
@@ -41,12 +56,10 @@
       ? `<a href="?page=${page}" aria-current="page">${page}</a>`
       : `<a href="?page=${page}">${page}</a>`;
   }).join("");
-  const chosen = [];
   document.getElementById("rows").addEventListener("click", (event) => {
     const button = event.target.closest("button[data-stop]");
     if (!button) return;
-    chosen.push(button.dataset.stop);
-    document.body.dataset.chosen = JSON.stringify(chosen);
+    record("chosen", button.dataset.stop);
     document.getElementById("result").textContent = "Stop chosen: " + button.dataset.stop;
   });
 </script>

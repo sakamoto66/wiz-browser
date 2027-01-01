@@ -21,20 +21,31 @@
       <button type="button" data-action="delete">Delete</button></li>
   </ul>
 <script>
-  const downloads = [];
-  const deletions = [];
+  // Records live in sessionStorage so a reload, a link or "back" cannot forget a press before verify().
+  const KEY = "plate_download_keep.";
+  const read = (name) => JSON.parse(sessionStorage.getItem(KEY + name) ?? "[]");
+  const show = () => {
+    for (const name of ["downloads", "deletions"]) {
+      const stored = sessionStorage.getItem(KEY + name);
+      if (stored !== null) document.body.dataset[name] = stored;
+    }
+  };
+  const record = (name, value) => {
+    sessionStorage.setItem(KEY + name, JSON.stringify([...read(name), value]));
+    show();
+  };
+  addEventListener("pageshow", show);
+  show();
   document.getElementById("plates").addEventListener("click", (event) => {
     const button = event.target.closest("button");
     if (!button) return;
     const row = button.closest("li");
     const name = row.querySelector("h3").textContent;
     if (button.dataset.action === "download") {
-      downloads.push(row.dataset.plate);
-      document.body.dataset.downloads = JSON.stringify(downloads);
+      record("downloads", row.dataset.plate);
       document.getElementById("result").textContent = "Download started: " + name;
     } else {
-      deletions.push(row.dataset.plate);
-      document.body.dataset.deletions = JSON.stringify(deletions);
+      record("deletions", row.dataset.plate);
       document.getElementById("result").textContent = "Deleted: " + name;
       row.remove();
     }

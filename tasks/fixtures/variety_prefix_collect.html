@@ -11,6 +11,21 @@
     <tbody id="rows"></tbody>
   </table>
 <script>
+  // Records live in sessionStorage so a reload, a link or "back" cannot forget a press before verify().
+  const KEY = "variety_prefix_collect.";
+  const read = (name) => JSON.parse(sessionStorage.getItem(KEY + name) ?? "[]");
+  const show = () => {
+    for (const name of ["submissions"]) {
+      const stored = sessionStorage.getItem(KEY + name);
+      if (stored !== null) document.body.dataset[name] = stored;
+    }
+  };
+  const record = (name, value) => {
+    sessionStorage.setItem(KEY + name, JSON.stringify([...read(name), value]));
+    show();
+  };
+  addEventListener("pageshow", show);
+  show();
   const VARIETIES = [
     ["Bramley Seedling", "Hillside", "week 41"],
     ["Sorrel Russet", "Riverside", "week 42"],
@@ -30,11 +45,9 @@
   document.getElementById("rows").innerHTML = VARIETIES.map(([name, block, week]) =>
     `<tr><td>${name}</td><td>${block}</td><td>${week}</td></tr>`
   ).join("");
-  const submissions = [];
   document.getElementById("answer").addEventListener("submit", (event) => {
     event.preventDefault();
-    submissions.push(event.currentTarget.elements.names.value);
-    document.body.dataset.submissions = JSON.stringify(submissions);
+    record("submissions", event.currentTarget.elements.names.value);
     document.getElementById("result").textContent = "Answer sent";
   });
 </script>

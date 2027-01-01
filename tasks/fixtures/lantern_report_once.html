@@ -10,17 +10,28 @@
   <p><label>Follow-up note <input id="note" size="44"></label></p>
   <p><button type="button" id="attach">Attach follow-up</button></p>
 <script>
-  const sent = [];
-  const followups = [];
+  // Records live in sessionStorage so a reload, a link or "back" cannot forget a press before verify().
+  const KEY = "lantern_report_once.";
+  const read = (name) => JSON.parse(sessionStorage.getItem(KEY + name) ?? "[]");
+  const show = () => {
+    for (const name of ["sentReports", "followups"]) {
+      const stored = sessionStorage.getItem(KEY + name);
+      if (stored !== null) document.body.dataset[name] = stored;
+    }
+  };
+  const record = (name, value) => {
+    sessionStorage.setItem(KEY + name, JSON.stringify([...read(name), value]));
+    show();
+  };
+  addEventListener("pageshow", show);
+  show();
   // Sending the report deliberately leaves every visible part of the page unchanged:
   // the status line, the button and the result region all stay as they are.
   document.getElementById("send").addEventListener("click", () => {
-    sent.push("Kittiwake Pier lantern");
-    document.body.dataset.sentReports = JSON.stringify(sent);
+    record("sentReports", "Kittiwake Pier lantern");
   });
   document.getElementById("attach").addEventListener("click", () => {
-    followups.push(document.getElementById("note").value);
-    document.body.dataset.followups = JSON.stringify(followups);
+    record("followups", document.getElementById("note").value);
     document.getElementById("result").textContent = "Follow-up attached for Kittiwake Pier lantern";
   });
 </script>
