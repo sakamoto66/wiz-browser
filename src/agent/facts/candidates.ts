@@ -2,6 +2,7 @@
 
 import type { Action, ActionCandidate, ZoneKind } from "../../core/types.ts";
 import { actionSig } from "./diff.ts";
+import { observedMeta } from "./observed-meta.ts";
 
 const PASSWORD_HINT_RE = /password|passwd|パスワード/i;
 const STRUCTURAL_SELECT_RE = /price|position|name|date|relevance|rating|newest|50|20/i;
@@ -104,22 +105,6 @@ export function classifyZone(action: Action): ZoneKind {
   return "MAIN_CONTENT";
 }
 
-// What tells same-named controls apart. It is page text, so the code's own word checks leave it out.
-function observedMeta(action: Action): string[] {
-  const meta: string[] = [];
-  if (action.href_kind) meta.push(`href=${String(action.href_kind)}`);
-  if (action.form) meta.push(`form=${JSON.stringify(String(action.form).slice(0, 40))}`);
-  if (action.method) meta.push(`method=${String(action.method)}`);
-  if (action.row_heading) meta.push(`row=${JSON.stringify(String(action.row_heading).slice(0, 60))}`);
-  if (action.row_link) {
-    // Long paths differ at the end (an id, a query), so both ends are kept.
-    const link = String(action.row_link);
-    const shown = link.length > 80 ? `${link.slice(0, 39)}…${link.slice(-40)}` : link;
-    meta.push(`row_link=${JSON.stringify(shown)}`);
-  }
-  return meta;
-}
-
 function formatSummary(
   action: Action,
   newlyRevealed: boolean,
@@ -127,12 +112,13 @@ function formatSummary(
   revertedOnBlur: boolean,
   dupIndex?: number,
   observed = true,
+  showRow = true,
 ): string {
   const meta: string[] = [];
   if (action.role) meta.push(`role=${String(action.role)}`);
   if (action.ext) meta.push(`ext=${String(action.ext).slice(0, 40)}`);
   if (action.media) meta.push(`media=${String(action.media)}`);
-  if (observed) meta.push(...observedMeta(action));
+  if (observed) meta.push(...observedMeta(action, showRow));
   if (action.value !== undefined && action.value !== "" && !isPasswordField(action)) {
     meta.push(`val=${JSON.stringify(String(action.value).slice(0, 50))}`);
   }
@@ -173,6 +159,19 @@ export function buildAllUsableCandidates(
     const k = dupKeyOf(a);
     dupTotals.set(k, (dupTotals.get(k) ?? 0) + 1);
   }
+  // Controls sharing a role and label, by node: a control's own click and hover are one control, not two.
+  const sameNameNodes = new Map<string, Set<unknown>>();
+  const sameNameKeyOf = (a: Action) => `${String(a.role ?? "")}|${String(a.label ?? "")}`;
+  for (const a of actions) {
+    if (a.kind === "wait" || a.kind === "select") continue;
+    const k = sameNameKeyOf(a);
+    let nodes = sameNameNodes.get(k);
+    if (!nodes) {
+      nodes = new Set();
+      sameNameNodes.set(k, nodes);
+    }
+    nodes.add(a.node ?? a);
+  }
   const dupSeen = new Map<string, number>();
   const usable: ActionCandidate[] = [];
 
@@ -206,13 +205,14 @@ export function buildAllUsableCandidates(
         dupSeen.set(dk, dupIndex);
       }
     }
+    const showRow = (sameNameNodes.get(sameNameKeyOf(action))?.size ?? 0) >= 2;
     usable.push({
       key: `A${usable.length + 1}`,
       sig,
       zone: classifyZone(action),
       raw: action,
-      summary: formatSummary(action, newlyRevealed, failCount, revertedOnBlur, dupIndex),
-      judgeText: formatSummary(action, newlyRevealed, failCount, revertedOnBlur, dupIndex, false),
+      summary: formatSummary(action, newlyRevealed, failCount, revertedOnBlur, dupIndex, true, showRow),
+      judgeText: formatSummary(action, newlyRevealed, failCount, revertedOnBlur, dupIndex, false, showRow),
       ...(newlyRevealed ? { newlyRevealed: true } : {}),
       ...(failCount > 0 ? { failCount } : {}),
       ...(revertedOnBlur ? { revertedOnBlur: true } : {}),
