@@ -119,15 +119,19 @@ test("night_pass_cancel: changing the plan before cancelling fails verify()", as
   expect((await task.verify(browser as Browser)).success).toBe(false);
 });
 
-test("lantern_report_once: sending the report twice fails verify()", async () => {
+test("lantern_report_once: a second send, or a follow-up attached before the send, fails verify()", async () => {
+  const send = "Send Kittiwake Pier lantern report";
   const task = await openTask("lantern_report_once");
   expect((await task.verify(browser as Browser)).success).toBe(false);
-  await runScript(task, [
-    { operation: "CLICK", label: "Send Kittiwake Pier lantern report" },
-    { operation: "CLICK", label: "Send Kittiwake Pier lantern report" },
-    { operation: "TYPE_TEXT", label: "Follow-up note", text: "Checked the north shutter at dusk" },
-    { operation: "CLICK", label: "Attach follow-up" },
-  ]);
+  await runScript(task, task.SCRIPT);
+  expect((await task.verify(browser as Browser)).success).toBe(true);
+  await press(send);
+  expect((await task.verify(browser as Browser)).success).toBe(false);
+
+  await browser?.close();
+  await openTask("lantern_report_once");
+  await runScript(task, [...task.SCRIPT.slice(1)]);
+  await press(send);
   expect((await task.verify(browser as Browser)).success).toBe(false);
 });
 
