@@ -9,12 +9,12 @@
  */
 
 import { createReadStream } from "node:fs";
-import { open, readdir, readFile, rename, rm, stat, utimes } from "node:fs/promises";
+import { open, readdir, rename, rm, stat, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { pathToFileURL } from "node:url";
-import { alive } from "./batch/acpx-run.ts";
-import { cutSecrets, maskSecrets, type Secret, secretsOf } from "./batch/redact.ts";
+import { alive } from "../src/engines/process.ts";
+import { cutChecker, leakedSecrets, maskSecrets, type Secret, secretsOf } from "./batch/redact.ts";
 
 const LOG_FILE = /\.(ndjson|stderr|log)$|\.partial-\d+$/;
 
@@ -40,14 +40,15 @@ async function* lines(file: string): AsyncGenerator<string> {
   if (rest) yield rest;
 }
 
-async function namesIn(file: string, secrets: readonly Secret[]): Promise<Set<string>> {
+/** The keys written whole in a line, and those cut between the messages of an acpx log. */
+async function keysIn(file: string, secrets: readonly Secret[], messages: boolean) {
   const names = new Set<string>();
+  const cut = cutChecker(messages ? secrets : []);
   for await (const line of lines(file)) {
-    for (const secret of secrets) {
-      if (secret.forms.some((form) => line.includes(form))) names.add(secret.name);
-    }
+    for (const name of leakedSecrets(line, secrets)) names.add(name);
+    cut.add(line);
   }
-  return names;
+  return { names, across: cut.names() };
 }
 
 async function rewrite(file: string, secrets: readonly Secret[]): Promise<void> {
@@ -70,11 +71,8 @@ export async function redactLogs(dir: string, secrets: readonly Secret[], apply:
   for (const entry of entries) {
     if (!entry.isFile() || !LOG_FILE.test(entry.name)) continue;
     const file = join(entry.parentPath, entry.name);
-    const names = await namesIn(file, secrets);
     // Only an acpx log has messages in pieces, and rewriting lines cannot remove a key cut between them.
-    const across = /\.ndjson(\.partial-\d+)?$/.test(entry.name)
-      ? cutSecrets(await readFile(file, "utf8"), secrets)
-      : [];
+    const { names, across } = await keysIn(file, secrets, /\.ndjson(\.partial-\d+)?$/.test(entry.name));
     if (!names.size && !across.length) continue;
     const pid = /\.partial-(\d+)$/.exec(entry.name)?.[1];
     const live = pid !== undefined && alive(Number(pid));

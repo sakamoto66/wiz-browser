@@ -149,6 +149,9 @@ npm run batch -- --tasks A,B --arms wiz,chrome --model MODEL --out DIR [--repeat
 ログ:
 
 - 保存する acpx のログでは、アカウントのメールアドレスと組織名を含む `_auth/status_update` の行を落とし、他のメールアドレスは `[email]` に置換します。組織名が他の行に出ないことは未確認です。
+- 子に渡す `*_API_KEY` の値（8文字以上）は `[secret:名前]` に置換し、ほかのキー形式の文字列は `[key]` に置換します。stderr も同じです。
+- ログは `.partial-PID` の名前で書き、メッセージや出力の区切りをまたいでもキーが残っていないことを確かめてから本来の名前にします。残っていれば消して、結果行に `error` を記録します（成否は `verify()` のままです）。中断した実行のログは残りません。強制終了で残った一時ファイルは、同じフォルダに次に書くときに消します。
+- 既存のログは `node research/redact-logs.ts [--apply] [DIR]` で、今の環境変数のキーを使って調べます（キーを作り直す前に実行します）。対象は `.ndjson`・`.stderr`・`.log`・`.partial-PID` だけで、`agent_response.json`・`results.jsonl`・`wiz-browser.jsonl`・HAR は調べません。
 
 並列と出力:
 

@@ -1224,4 +1224,32 @@ describe("train helpers", () => {
     expect(res.facts).toEqual([]);
     expect(res.error).toContain("timed out");
   });
+
+  it("takes no facts from a run whose log was not kept", async () => {
+    const host = fakeDeps(() => ({}));
+    const res = await extractFacts({
+      adapter: {
+        name: "claude",
+        defaultModel: "m",
+        confirmed: true,
+        mcp: "acpx",
+        profile: () => "lean",
+        launch: () => ({ args: ["--agent", "fake"], adapter: "fake", pinned: false, host: null }),
+        isolation: () => ({ applied: {}, not_applied: {} }),
+      },
+      model: "m",
+      deps: {
+        ...host.deps,
+        async acpx() {
+          return { code: 0, killed: false, said: '{"facts": ["x"]}', logError: "the acpx log was removed" };
+        },
+      },
+      goal: "Goal",
+      failureSummary: "Fail",
+      attempt1Steps: [],
+      attempt2Steps: [],
+      logPath: join(tmpPath(), "facts.ndjson"),
+    });
+    expect(res).toMatchObject({ facts: [], error: "the acpx log was removed" });
+  });
 });

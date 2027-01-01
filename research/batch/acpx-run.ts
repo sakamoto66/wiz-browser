@@ -1,27 +1,19 @@
 /** The process side of a run: `acpx exec` in its own process group, its output kept without account names. */
 
 import { type ChildProcess, spawn } from "node:child_process";
-import { createWriteStream, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { createWriteStream, readdirSync, renameSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { finished } from "node:stream/promises";
 import { StringDecoder } from "node:string_decoder";
+import { alive } from "../../src/engines/process.ts";
 import { ACPX_VERSION, lastMessage, redactLine, removeLiveRunDirs } from "./acpx.ts";
-import { cutSecrets, leakedSecrets, maskSecrets, type Secret, secretsOf } from "./redact.ts";
+import { cutChecker, leakedSecrets, maskSecrets, type Secret, secretsOf } from "./redact.ts";
 import type { AcpxExit } from "./types.ts";
 
 const KILL_AFTER_MS = 10_000;
 
 /** The logs being written, under their temporary names. */
 const unchecked = new Set<string>();
-
-export const alive = (pid: number) => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
-  }
-};
 
 /** Removes the unchecked logs of batches that were killed before they could check them. */
 function removeLeftovers(dir: string): void {
@@ -59,13 +51,16 @@ export function redactedWriter(
   stream.on("error", () => {});
   const decoder = new StringDecoder("utf8");
   let rest = "";
-  // The messages' pieces as they came: the masking may hide one part of a key cut in two and leave the other.
-  const pieces: string[] = [];
+  // Fed the lines as they came: the masking may hide one part of a key cut in two and leave the other.
+  const cut = cutChecker(secrets);
+  const whole = new Set<string>();
   const emit = (line: string) => {
     seen?.(line);
-    if (secrets.length && line.includes("_chunk")) pieces.push(line);
+    cut.add(line);
     const kept = redactLine(line, secrets);
-    if (kept !== null) stream.write(`${kept}\n`);
+    if (kept === null) return;
+    for (const name of leakedSecrets(kept, secrets)) whole.add(name);
+    stream.write(`${kept}\n`);
   };
   return {
     write(chunk) {
@@ -80,12 +75,10 @@ export function redactedWriter(
       try {
         stream.end();
         await finished(stream);
-        const leaked = secrets.length
-          ? [...leakedSecrets(readFileSync(partial, "utf8"), secrets), ...cutSecrets(pieces.join("\n"), secrets)]
-          : [];
+        const leaked = [...new Set([...whole, ...cut.names()])];
         if (leaked.length) rmSync(partial, { force: true });
         else renameSync(partial, file);
-        return [...new Set(leaked)];
+        return leaked;
       } catch (error) {
         // A log that could not be checked or named is not kept.
         rmSync(partial, { force: true });
@@ -183,12 +176,12 @@ export function runAcpx(args: string[], run: AcpxRun, spawnFn: typeof spawn = sp
       const ended = await Promise.allSettled([out.end(), err.end()]);
       const leaked = [...new Set(ended.flatMap((one) => (one.status === "fulfilled" ? one.value : [])))];
       const failed = ended.find((one) => one.status === "rejected");
-      let removed = leaked.length ? `the acpx log still held ${leaked.join(", ")} and was removed` : error;
-      if (failed) removed = maskSecrets(`could not finish the acpx log: ${failed.reason}`, secrets);
+      let logError = leaked.length ? `the acpx log still held ${leaked.join(", ")} and was removed` : undefined;
+      if (failed) logError = maskSecrets(`could not finish the acpx log: ${failed.reason}`, secrets);
       // The last two messages: the answer may end the one before a short closing line. It is stored too (an answer
       // file), so the run's keys are masked in it; an address in it stays.
       const said = maskSecrets(message.recent(), secrets);
-      done({ code, killed, ...(said ? { said } : {}), ...(removed ? { error: removed } : {}) });
+      done({ code, killed, ...(said ? { said } : {}), ...(error ? { error } : {}), ...(logError ? { logError } : {}) });
     };
     child.on("error", (error) => void finish(null, error.message));
     child.on("close", (code) => void finish(code));

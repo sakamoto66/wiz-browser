@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { redactedWriter, runAcpx } from "../research/batch/acpx-run.ts";
-import { leakedSecrets, maskSecrets, secretsOf } from "../research/batch/redact.ts";
+import { cutChecker, maskSecrets, secretsOf } from "../research/batch/redact.ts";
 import { redactLogs } from "../research/redact-logs.ts";
 
 const made: string[] = [];
@@ -72,8 +72,13 @@ describe("research/batch/redact.ts", () => {
 
   it("finds a key split over two messages", () => {
     const log = `${chunk(KEY.slice(0, 9))}\n${chunk(KEY.slice(9))}\n`;
-    expect(leakedSecrets(log, secrets)).toEqual(["TYPESAFE_API_KEY"]);
-    expect(leakedSecrets(`${chunk("nothing here")}\n`, secrets)).toEqual([]);
+    const found = (text: string) => {
+      const checker = cutChecker(secrets);
+      for (const line of text.split("\n")) checker.add(line);
+      return checker.names();
+    };
+    expect(found(log)).toEqual(["TYPESAFE_API_KEY"]);
+    expect(found(`${chunk("nothing here")}\n`)).toEqual([]);
   });
 });
 
@@ -126,6 +131,27 @@ describe("the acpx log writer with secrets", () => {
     await expect(writer.end()).rejects.toThrow("ENOENT");
   });
 
+  it("finds a key cut between two updates of a tool call's output", async () => {
+    const delta = (id: string, data: string) =>
+      JSON.stringify({
+        method: "session/update",
+        params: {
+          update: { sessionUpdate: "tool_call_update", toolCallId: id, _meta: { terminal_output_delta: { data } } },
+        },
+      });
+    // Another call's output comes between the two.
+    const log = `${delta("a", `out ${KEY.slice(0, 9)}`)}\n${delta("b", "other")}\n${delta("a", KEY.slice(9))}\n`;
+    const dir = tmpPath();
+    const writer = redactedWriter(join(dir, "log"), undefined, secrets);
+    writer.write(log);
+    expect(await writer.end()).toEqual(["TYPESAFE_API_KEY"]);
+    expect(readdirSync(dir)).toEqual([]);
+    write(join(dir, "old.ndjson"), log);
+    expect(await redactLogs(dir, secrets, false)).toEqual([
+      { file: join(dir, "old.ndjson"), names: ["TYPESAFE_API_KEY"], split: true },
+    ]);
+  });
+
   it("removes what a dead batch left, and not what a live one is writing", async () => {
     const dir = tmpPath();
     writeFileSync(join(dir, "a.partial-999999999"), KEY);
@@ -146,7 +172,9 @@ describe("the acpx log writer with secrets", () => {
     child.stderr.emit("data", Buffer.from(`warn ${KEY}\n`));
     child.emit("close", 0);
     const exit = await done;
-    expect(exit.error).toBe("the acpx log still held TYPESAFE_API_KEY and was removed");
+    expect(exit.logError).toBe("the acpx log still held TYPESAFE_API_KEY and was removed");
+    // The run did start, so this is not why it ended.
+    expect(exit.error).toBeUndefined();
     expect(existsSync(file)).toBe(false);
     expect(readFileSync(`${file}.stderr`, "utf8")).toBe("warn [secret:TYPESAFE_API_KEY]\n");
   });
@@ -179,7 +207,7 @@ describe("the answer and the failures of a run", () => {
     mkdirSync(join(dir, "log"));
     child.stdout.emit("data", Buffer.from(`${chunk("hello")}\n`));
     child.emit("close", 0);
-    expect((await done).error).toContain("could not finish the acpx log");
+    expect((await done).logError).toContain("could not finish the acpx log");
     expect(readdirSync(dir).sort()).toEqual(["log", "log.stderr"]);
   });
 });

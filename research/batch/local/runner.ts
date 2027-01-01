@@ -308,6 +308,6 @@ export async function runTask(
     log: end?.log ?? null,
     ...(untracked.length > 0 ? { untracked_logs: untracked } : {}),
     ...(said.error ? { acpx_error: said.error } : {}),
-    ...(error ? { error } : {}),
+    ...((error ?? exit.logError) ? { error: error ?? exit.logError } : {}),
   };
 }

@@ -43,35 +43,51 @@ export function maskSecrets(text: string, secrets: readonly Secret[]): string {
   return masked;
 }
 
-/** The text of the protocol's chunks, joined by kind: a message arrives in pieces, and a key may be cut between two. */
-function joinedChunks(log: string): string[] {
-  const joined = new Map<string, string>();
-  for (const line of log.split("\n")) {
-    if (!line.includes("_chunk")) continue;
-    try {
-      const update = JSON.parse(line)?.params?.update;
-      const kind = update?.sessionUpdate;
-      const text = update?.content?.text;
-      if (typeof kind === "string" && typeof text === "string") joined.set(kind, (joined.get(kind) ?? "") + text);
-    } catch {
-      // Not a protocol message.
-    }
-  }
-  return [...joined.values()];
-}
+/** True when a key is written whole in the text. */
+const holds = ({ forms }: Secret, text: string) => forms.some((form) => text.includes(form));
 
-/** The names of the keys still in a log, in a line or across its messages. */
-export function leakedSecrets(log: string, secrets: readonly Secret[]): string[] {
-  const texts = [log, ...joinedChunks(log)];
-  return secrets
-    .filter(({ forms }) => forms.some((form) => texts.some((text) => text.includes(form))))
-    .map(({ name }) => name);
+/** The names of the keys written whole in the text. */
+export const leakedSecrets = (text: string, secrets: readonly Secret[]): string[] =>
+  secrets.filter((secret) => holds(secret, text)).map(({ name }) => name);
+
+/** Every string of a message, with the path it is under. */
+function* strings(value: unknown, path: string): Generator<[string, string]> {
+  if (typeof value === "string") yield [path, value];
+  else if (value && typeof value === "object") {
+    for (const [key, inner] of Object.entries(value)) yield* strings(inner, `${path}.${key}`);
+  }
 }
 
 /**
- * The names of the keys cut between messages in a log whose lines are as the host wrote them. Each key is looked for
- * with only its own whole occurrences masked, so that another key that is a part of it does not hide it.
+ * Looks for keys cut between the messages of a log, given its lines one at a time as the host wrote them. A message or
+ * a tool's output arrives in pieces, so the strings at the same place of one kind of update (of one tool call) are
+ * joined, keeping only as much as a key could reach back over. Each key is looked for with only its own whole
+ * occurrences masked, so that another key that is a part of it does not hide it.
  */
-export function cutSecrets(log: string, secrets: readonly Secret[]): string[] {
-  return secrets.flatMap((secret) => leakedSecrets(maskSecrets(log, [secret]), [secret]));
+export function cutChecker(secrets: readonly Secret[]): { add(line: string): void; names(): string[] } {
+  const found = new Set<string>();
+  const tails = new Map<string, string>();
+  const keep = secrets.map(({ forms }) => Math.max(...forms.map((form) => form.length)) - 1);
+  return {
+    add(line) {
+      if (!secrets.length) return;
+      let params: { update?: { sessionUpdate?: unknown; toolCallId?: unknown } } | undefined;
+      let method: unknown;
+      try {
+        ({ params, method } = JSON.parse(line) ?? {});
+      } catch {
+        return;
+      }
+      const kind = `${params?.update?.sessionUpdate ?? method} ${params?.update?.toolCallId ?? ""}`;
+      for (const [path, text] of strings(params, "")) {
+        secrets.forEach((secret, i) => {
+          const at = `${i} ${kind} ${path}`;
+          const joined = (tails.get(at) ?? "") + maskSecrets(text, [secret]);
+          if (holds(secret, joined)) found.add(secret.name);
+          tails.set(at, joined.slice(-keep[i]));
+        });
+      }
+    },
+    names: () => [...found],
+  };
 }
