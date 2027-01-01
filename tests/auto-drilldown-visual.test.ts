@@ -493,6 +493,7 @@ describe("aux-drilldown, aux-visual, and do-extract (opt-in Aux LLM)", () => {
       matched: 1,
       visited: 1,
       truncated: false,
+      coverage: { complete: true, reasons: [], pages: 1, rows: 1 },
       items: [{ row: "Item 1", url: "http://shop.test/1", title: "One", fields: { Price: "$10" } }],
     });
     expect(existsSync(ddSaved.file)).toBe(true);

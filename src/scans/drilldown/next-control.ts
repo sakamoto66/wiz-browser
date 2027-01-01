@@ -1,5 +1,9 @@
 /** The page script that finds the control for the next part of a list: a next-page link or a load-more button. */
 
+import type { Driver } from "../../browser/driver.ts";
+import { hostAllowed } from "../../core/hosts.ts";
+import type { Page } from "../../core/types.ts";
+
 export interface NextControl {
   name: string;
   /** The page the control links to, or null for one that only a press would work. */
@@ -34,4 +38,40 @@ export function nextControlExpression(): string {
     return more;
   };
   return `(${fn.toString()})()`;
+}
+
+/** Validates that a detail href stays within the same origin (or configured allowed_domains) and safe schemes. */
+export function isAllowedDetailUrl(href: string, listUrl: string, allowedDomains?: string[] | null): boolean {
+  let target: URL;
+  let base: URL;
+  try {
+    base = new URL(listUrl);
+    target = new URL(href, base);
+  } catch {
+    return false;
+  }
+  if (!["http:", "https:", "file:"].includes(target.protocol)) return false;
+  if (target.protocol !== base.protocol) return false;
+  if (allowedDomains?.length) return hostAllowed(target.href, allowedDomains);
+  if (target.protocol === "file:") return true;
+  return target.origin === base.origin;
+}
+
+export const nextControl = async (browser: Driver): Promise<NextControl | null> => {
+  const found = (await browser.evaluate(nextControlExpression())) as NextControl | null;
+  return typeof found?.name === "string" ? found : null;
+};
+
+/** Opens the page a next-page link leads to, by GET: nothing is pressed. Null when there is no such link to follow. */
+export async function followNext(
+  browser: Driver,
+  listUrl: string,
+  opened: Set<string>,
+  allowedDomains?: string[] | null,
+): Promise<Page | null> {
+  const href = typeof browser.goto === "function" ? (await nextControl(browser))?.href : null;
+  if (!href || opened.has(href) || !isAllowedDetailUrl(href, listUrl, allowedDomains)) return null;
+  opened.add(href);
+  await browser.goto?.(href);
+  return await browser.observe();
 }

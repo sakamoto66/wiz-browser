@@ -6,20 +6,16 @@
  */
 
 import type { Driver } from "../browser/driver.ts";
-import { hostAllowed } from "../core/hosts.ts";
 import type { Recorder } from "../core/metrics.ts";
-import type { Page, Plan } from "../core/types.ts";
-import * as extract from "../extract/index.ts";
+import type { CoverageReason, Page, Plan } from "../core/types.ts";
+import { bottomStaysPut } from "./auto-scan-pages.ts";
+import { boxUnread, buildCoverage, endEvidence, saveCoverage, truncatedFor } from "./coverage.ts";
 import { fallbackDateMatchedRows } from "./drilldown/date-match.ts";
-import { detailExtractExpression } from "./drilldown/detail-extract.ts";
 import { fieldPicker } from "./drilldown/field-picker.ts";
 import { linkPicker } from "./drilldown/link-picker.ts";
 import { listLinksExpression } from "./drilldown/list-links.ts";
-import { type NextControl, nextControlExpression } from "./drilldown/next-control.ts";
+import { followNext, isAllowedDetailUrl, nextControl } from "./drilldown/next-control.ts";
 import {
-  type Detail,
-  type DetailTables,
-  type DrilldownItem,
   type DrilldownResult,
   type FieldJudge,
   type LinkChooser,
@@ -27,7 +23,9 @@ import {
   NOUL_YES,
   type RowFilter,
 } from "./drilldown/types.ts";
+import { isFatalVisitError, type TableOptions, type Visit, visitDetails } from "./drilldown/visit.ts";
 import { type LoadMore, MAX_PAGES } from "./list-scanner.ts";
+import { readPagerFacts } from "./pager-facts.ts";
 
 export type {
   DrilldownResult,
@@ -39,6 +37,7 @@ export type {
   RowFilter,
 } from "./drilldown/types.ts";
 
+const MORE_NAME_RE = /^(load more|show more|もっと見る)/i;
 const BATCH = 40;
 const MAX_COLLECT_ROWS = 500;
 export const DEFAULT_MAX_ITEMS = 20;
@@ -60,78 +59,46 @@ export interface DrilldownOptions {
   attempt?: number;
 }
 
-type TableOptions = Pick<extract.Options, "within" | "columns" | "index" | "rows">;
-
-/** The tables of the page the browser is on. */
-async function detailTables(browser: Driver, options: TableOptions): Promise<DetailTables> {
-  const raw = (await browser.evaluate(extract.expression("table", options.within))) as extract.Raw;
-  const built = extract.build("table", raw, { ...options, expectCount: null });
-  return {
-    result: built.result,
-    ...(built.reason === "stale" ? { stale: true as const } : {}),
-    records: built.records.map((record) => record.values),
-    ...(built.missingColumns.length ? { missing_columns: built.missingColumns } : {}),
-    ...(built.notes.length ? { notes: built.notes } : {}),
-  };
-}
-
-/** Validates that a detail href stays within the same origin (or configured allowed_domains) and safe schemes. */
-function isAllowedDetailUrl(href: string, listUrl: string, allowedDomains?: string[] | null): boolean {
-  let target: URL;
-  let base: URL;
-  try {
-    base = new URL(listUrl);
-    target = new URL(href, base);
-  } catch {
-    return false;
-  }
-  if (!["http:", "https:", "file:"].includes(target.protocol)) return false;
-  if (target.protocol !== base.protocol) return false;
-  if (allowedDomains?.length) return hostAllowed(target.href, allowedDomains);
-  if (target.protocol === "file:") return true;
-  return target.origin === base.origin;
-}
-
-/** A matched row's link to visit. */
-interface Visit {
-  row: string;
-  href: string;
-  uncertain: boolean;
-}
-
-/** The rows of the page not seen before, with only the links that may be visited. */
-function freshRows(raw: unknown, seen: Set<string>, listUrl: string, options: DrilldownOptions): ListRow[] {
+/**
+ * The rows of the page not seen before, with only the links that may be visited. Rows in the same
+ * sequence that carry no link at all are counted apart: they were read, but nothing opens them.
+ */
+function freshRows(
+  raw: unknown,
+  seen: Set<string>,
+  listUrl: string,
+  options: DrilldownOptions,
+): { fresh: ListRow[]; linkless: number } {
   const linkText = options.linkText?.trim() || null;
   const fresh: ListRow[] = [];
+  let linkless = 0;
+  /** Rows whose only links may not be visited: they were read, but nothing opens them. */
+  const outside: ListRow[] = [];
   for (const found of (Array.isArray(raw) ? raw : []) as ListRow[]) {
+    if (!found?.links?.length && !found.bare && !found.side) {
+      linkless += 1;
+      continue;
+    }
     const links = (found?.links ?? []).filter((l) => isAllowedDetailUrl(l.href, listUrl, options.allowedDomains));
-    if (!links.length) continue;
+    if (!links.length) {
+      if (found.links?.length && !found.side && !found.bare) outside.push(found);
+      continue;
+    }
     // With --link-text the first link is the one to visit, so it alone tells rows apart.
     const key = JSON.stringify(linkText || found.bare ? links[0].href : links.map((l) => l.href));
     if (seen.has(key)) continue;
     seen.add(key);
     fresh.push({ ...found, links });
   }
-  return fresh;
-}
-
-const nextControl = async (browser: Driver): Promise<NextControl | null> => {
-  const found = (await browser.evaluate(nextControlExpression())) as NextControl | null;
-  return typeof found?.name === "string" ? found : null;
-};
-
-/** Opens the page a next-page link leads to, by GET: nothing is pressed. Null when there is no such link to follow. */
-async function followNext(
-  browser: Driver,
-  listUrl: string,
-  opened: Set<string>,
-  allowedDomains?: string[] | null,
-): Promise<Page | null> {
-  const href = typeof browser.goto === "function" ? (await nextControl(browser))?.href : null;
-  if (!href || opened.has(href) || !isAllowedDetailUrl(href, listUrl, allowedDomains)) return null;
-  opened.add(href);
-  await browser.goto?.(href);
-  return await browser.observe();
+  // Only rows of the list itself count (an advertisement elsewhere does not), or all when nothing can be opened.
+  const lists = new Set(fresh.map((row) => row.list));
+  for (const row of outside) {
+    const key = JSON.stringify(row.links.map((l) => l.href));
+    if (seen.has(key) || (lists.size && !lists.has(row.list))) continue;
+    seen.add(key);
+    linkless += 1;
+  }
+  return { fresh, linkless };
 }
 
 /** Without --link-text, rows in side columns are left out, unless the page has no other rows. */
@@ -183,45 +150,6 @@ async function matchingRows(
   return fallbackDateMatchedRows(match, rows);
 }
 
-/** Visits each chosen link, reads its fields, and returns to the list page, also after a failure. */
-async function visitDetails(
-  browser: Driver,
-  toVisit: Visit[],
-  listUrl: string,
-  listPage: Page,
-  pickFields: ReturnType<typeof fieldPicker> | null,
-  tables: TableOptions | null,
-): Promise<DrilldownItem[]> {
-  const items: DrilldownItem[] = [];
-  if (toVisit.length > 0 && !browser.goto) {
-    throw new Error("This browser engine does not support URL navigation for drilldown");
-  }
-  const navigate = browser.goto?.bind(browser);
-  try {
-    for (const candidate of toVisit) {
-      await navigate?.(candidate.href);
-      const extracted = (await browser.evaluate(detailExtractExpression(Boolean(pickFields)))) as Detail;
-      const detail: Detail = { ...extracted, fields: extracted?.fields ?? {} };
-      const read = tables ? await detailTables(browser, tables) : null;
-      items.push({
-        row: candidate.row,
-        url: detail.url ?? candidate.href,
-        title: detail.title ?? "",
-        ...(pickFields
-          ? await pickFields(detail, listPage)
-          : { fields: detail.fields, ...(detail.snippet && !read?.records.length ? { snippet: detail.snippet } : {}) }),
-        ...(read ? { tables: read } : {}),
-        ...(candidate.uncertain ? { link_uncertain: true as const } : {}),
-      });
-    }
-  } finally {
-    if (toVisit.length > 0 && listUrl) {
-      await navigate?.(listUrl).catch(() => {});
-    }
-  }
-  return items;
-}
-
 /** Collects candidate links across the current list (and optional --more pages), filters via Jev, and visits detail pages read-only. */
 export async function drilldownScan(
   browser: Driver,
@@ -253,6 +181,12 @@ export async function drilldownScan(
   let skipped = 0;
   let pages = 0;
   let skippedSide = 0;
+  let linklessRows = 0;
+  const reasons = new Set<CoverageReason>();
+  let hitRowLimit = false;
+  let hitPageLimit = false;
+  let stoppedByMaxItems = false;
+  let endedNaturally = false;
   const opened = new Set([listUrl]);
 
   const pickPending = async () => {
@@ -269,25 +203,54 @@ export async function drilldownScan(
 
   while (true) {
     const raw = await browser.evaluate(listLinksExpression(linkText));
+    if (!Array.isArray(raw)) {
+      reasons.add("read_failed");
+      break;
+    }
     const found = freshRows(raw, seenRows, listUrl, options);
-    const fresh = mainRows(found, linkText);
-    skippedSide += found.length - fresh.length;
+    linklessRows += found.linkless;
+    const fresh = mainRows(found.fresh, linkText);
+    skippedSide += found.fresh.length - fresh.length;
     totalSeen += fresh.length;
     for (const row of fresh) links.see(row);
 
     if (match) {
       collected.push(...fresh);
-      if (totalSeen >= MAX_COLLECT_ROWS || pages >= MAX_PAGES) break;
+      if (totalSeen >= MAX_COLLECT_ROWS) {
+        hitRowLimit = true;
+        break;
+      }
+      if (pages >= MAX_PAGES) {
+        hitPageLimit = true;
+        break;
+      }
     } else {
       matched += fresh.length;
       pending.push(...fresh);
       await pickPending();
-      if (toVisit.length >= maxItems || pages >= MAX_PAGES) break;
+      if (toVisit.length >= maxItems) {
+        stoppedByMaxItems = true;
+        break;
+      }
+      if (pages >= MAX_PAGES) {
+        hitPageLimit = true;
+        break;
+      }
     }
-    const loaded = options.loadMore
-      ? await options.loadMore(page)
-      : await followNext(browser, listUrl, opened, options.allowedDomains);
-    if (!loaded) break;
+    let loaded: Page | null;
+    try {
+      loaded = options.loadMore
+        ? await options.loadMore(page)
+        : await followNext(browser, listUrl, opened, options.allowedDomains);
+    } catch (error) {
+      if (isFatalVisitError(error)) throw error;
+      reasons.add("read_failed");
+      break;
+    }
+    if (!loaded) {
+      endedNaturally = true;
+      break;
+    }
     pages += 1;
     page = loaded;
   }
@@ -312,9 +275,43 @@ export async function drilldownScan(
 
   // Left over when the limit stopped the reading, or when more of the list needs a press.
   const next = await nextControl(browser);
+  const facts = await readPagerFacts(browser, () => reasons.add("read_failed"));
+  const evidenceKind = facts ? endEvidence(facts, { arrivedViaNext: pages > 0, rowsCount: totalSeen }) : null;
+  // A next control that is not marked off overrides the evidence, and
+  // "no pager parts" also needs the bottom of the page to stay put.
+  // A load-more found anywhere on the page, or a next beside a numbered last page, is something else's.
+  const liveNext =
+    next !== null && !facts?.nextDisabled && evidenceKind !== "numbered_last" && !MORE_NAME_RE.test(next.name);
+  const grows = evidenceKind === "no_parts" && !liveNext && endedNaturally && !(await bottomStaysPut(browser));
+  const byFacts = evidenceKind !== null && !liveNext && !grows;
+  const hasEvidence = facts ? byFacts : endedNaturally && !next;
   if (!toVisit.length && pages && listUrl) await browser.goto?.(listUrl);
 
-  const items = await visitDetails(browser, toVisit, listUrl, listPage, pickFields, options.tables ?? null);
+  const { items, failed } = await visitDetails(browser, toVisit, listUrl, listPage, pickFields, options.tables ?? null);
+  if (failed.length) reasons.add("detail_failed");
+  const unreadableRows = linklessRows + skipped;
+  if (unreadableRows > 0) reasons.add("row_unreadable");
+  if (!hasEvidence) {
+    if (grows || (facts && boxUnread(facts))) reasons.add("scroll_limit");
+    else if (hitPageLimit) reasons.add("page_limit");
+    else if (hitRowLimit) reasons.add("row_limit");
+    else if (pending.length > 0 || stoppedByMaxItems) reasons.add("row_limit");
+    else if (facts?.statedTotal != null && facts.statedTotal !== totalSeen) reasons.add("total_mismatch");
+    else reasons.add("pager_unrecognized");
+  } else if (pending.length > 0) {
+    reasons.add("row_limit");
+  }
+  if (facts?.statedTotal != null && !skippedSide && facts.statedTotal !== totalSeen) reasons.add("total_mismatch");
+  const coverage = buildCoverage({
+    reasons: [...reasons],
+    pages: pages + 1,
+    rows: totalSeen,
+    ...(facts?.statedTotal != null ? { stated_total: facts.statedTotal } : {}),
+    ...(unreadableRows > 0 ? { unreadable_rows: unreadableRows } : {}),
+    ...(failed.length ? { failed_details: failed } : {}),
+  });
+  coverage.complete = hasEvidence && reasons.size === 0;
+  saveCoverage(plan, listUrl, plan.goal, coverage, match !== null);
 
   const result: DrilldownResult = {
     list_url: listUrl,
@@ -322,7 +319,9 @@ export async function drilldownScan(
     seen: totalSeen,
     matched,
     visited: items.length,
-    truncated: pending.length > 0,
+    truncated: truncatedFor(coverage.reasons, pending.length > 0),
+    coverage,
+    ...(failed.length ? { failed_details: failed } : {}),
     ...(skipped ? { skipped_no_link: skipped } : {}),
     ...(skippedSide ? { skipped_side: skippedSide } : {}),
     ...(next ? { next_control: next.name, ...(next.href ? { next_is_link: true as const } : {}) } : {}),
@@ -337,6 +336,8 @@ export async function drilldownScan(
     truncated: result.truncated,
     ...(skipped ? { skipped_no_link: skipped } : {}),
     ...(skippedSide ? { skipped_side: skippedSide } : {}),
+    ...(coverage.reasons.length ? { coverage_reasons: coverage.reasons.join(",") } : {}),
+    ...(failed.length ? { failed_details: failed.length } : {}),
     ...(result.next_control !== undefined ? { next_control: result.next_control } : {}),
     ...(links.overLimit() ? { link_limit_rows: links.overLimit() } : {}),
     ...(result.pages !== undefined ? { pages: result.pages } : {}),

@@ -12,6 +12,7 @@ import { writeFileAtomic } from "../core/fs.ts";
 import type { Recorder } from "../core/metrics.ts";
 import type { Page } from "../core/types.ts";
 import * as extract from "../extract/index.ts";
+import { coverageNotes } from "../scans/coverage.ts";
 import { preview, tableFile } from "../scans/drilldown/table-file.ts";
 import type { DrilldownResult } from "../scans/drilldown/types.ts";
 import { resultDir, sweepResultDirs } from "../storage/result-files.ts";
@@ -67,7 +68,7 @@ export function saveDoDrilldown(
   const control = res.next_control;
   const notes = [
     ...(control ? [`only part of the list was read: it has a "${control}" control`] : []),
-    ...(res.truncated ? ["truncated at max_items"] : []),
+    ...coverageNotes(res.coverage),
     ...(res.skipped_side ? [`${res.skipped_side} row(s) in side columns were left out`] : []),
     whole
       ? `all ${count} row(s) are in preview`

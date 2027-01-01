@@ -78,7 +78,7 @@ export async function runSectionScansWithAux(
   for (const [kind, runIt, doneAfter] of checks) {
     const scanKey = `${kind}\n${pageUrl}`;
     if (!runIt || plan.scanned?.includes(scanKey)) continue;
-    const sec = await scanPaginatedSectionIfPresent(browser, kind, refuse);
+    const sec = await scanPaginatedSectionIfPresent(browser, kind, refuse, undefined, { plan, goal: plan.goal });
     run.throwIfAborted();
     if (sec.readOnlyDetail) return { readOnly: { kind, detail: sec.readOnlyDetail } };
     if (!sec.scanned) continue;

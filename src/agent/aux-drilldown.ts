@@ -216,12 +216,15 @@ async function applyResolved(
 ): Promise<DrilldownOutcome | null> {
   const { browser, plan } = run;
   if (after === "answer" && typeof resolved.answer === "string" && resolved.answer.trim()) {
-    const truncated = res.truncated || Boolean(res.next_control) || tsvText.length > MAX_TSV_CHARS;
+    const truncated =
+      res.truncated || res.coverage?.complete === false || Boolean(res.next_control) || tsvText.length > MAX_TSV_CHARS;
     const extracted = `[drilldown: ${summary}; truncated=${truncated}]\n\n${resolved.answer.trim()}`;
     run.pushNote("recovery", "AUX_DRILLDOWN_ANSWER", summary);
     return finishOrReobserve(run, state, options, summary, { drilldown: res, extracted });
   }
   if (after === "navigate_best" && typeof resolved.best_url === "string") {
+    // An unread row or an unopened detail may be the better item: never navigate on a partial list.
+    if (res.coverage && !res.coverage.complete) return null;
     if (!res.items.some((it) => it.url === resolved.best_url)) return null;
     await browser.goto?.(resolved.best_url);
     run.page = await browser.observe();

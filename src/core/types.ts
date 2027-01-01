@@ -163,6 +163,8 @@ export interface Plan {
   whole_urls?: string[];
   /** List scans that pressed or sent for a goal, so a later call does not do it again; never sent to Jev. */
   scanned?: string[];
+  /** How far each list scan got, by URL and goal. Kept even when the scan failed; never sent to Jev. */
+  list_coverage?: import("./types-v3.ts").SavedCoverage[];
   /** URLs where viewport-first already fell back to the whole page in this session; never sent to Jev. */
   missed_viewport_urls?: string[];
 }

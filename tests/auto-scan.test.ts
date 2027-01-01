@@ -204,6 +204,9 @@ describe("auto-scan unit tests", () => {
       pages: 2,
       count: 3,
       items: ["Alpha 200 GB €30", "Tuff 200 GB €11", "Basalt 50 GB €27"],
+      reasons: [],
+      featured_rows: 0,
+      failed_details: [],
     });
 
     // Read-only refusal when clicking Load more
@@ -223,7 +226,7 @@ describe("auto-scan unit tests", () => {
   });
 
   test("formatScannedList appends item href when present for downstream aux_extract inspection", async () => {
-    const { formatScannedList } = await import("../src/scans/auto-scan-rows.ts");
+    const { formatScannedList } = await import("../src/scans/coverage.ts");
     const list = formatScannedList(
       [
         { text: "Sony WH-1000XM5 $349.99", inFeatured: false, href: "http://shop.test/p1" },

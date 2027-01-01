@@ -9,7 +9,7 @@
 
 import type { Action, Page } from "../core/types.ts";
 import { hasScannableList, readEntireList, solveCollectList, solveLowestPrice } from "../scans/auto-scan.ts";
-import { formatScannedList } from "../scans/auto-scan-rows.ts";
+import { formatScannedList } from "../scans/coverage.ts";
 import type { Attempt } from "./attempt.ts";
 import { drilldownCheckKey, isSummaryPreviewWithFullListLink } from "./auto-drilldown.ts";
 import { runAuxAutoDrilldown } from "./aux-drilldown.ts";
@@ -56,10 +56,10 @@ async function executeListScanMode(
   plan.scanned = [...(plan.scanned ?? []), key]; // Before pressing: an uncertain press is never made again.
   const res =
     mode === "lowest_price"
-      ? await solveLowestPrice(browser, refuse, plan.goal)
+      ? await solveLowestPrice(browser, refuse, plan.goal, { plan })
       : mode === "collect"
-        ? await solveCollectList(browser, plan.goal, refuse)
-        : await readEntireList(browser, refuse);
+        ? await solveCollectList(browser, plan.goal, refuse, { plan })
+        : await readEntireList(browser, refuse, undefined, { plan, goal: plan.goal });
   if (!res.ok && !res.outcome) plan.scanned = plan.scanned.filter((done) => done !== key); // Nothing was pressed or sent.
   run.throwIfAborted();
   const matched = "matches" in res ? res.matches.length : undefined;
@@ -77,7 +77,12 @@ async function executeListScanMode(
   run.onChange(run.page);
   if (!res.ok) return null;
   const list =
-    "list" in res && res.list ? res.list : formatScannedList(res.scan.rows, res.scan.complete, res.scan.pagesVisited);
+    "list" in res && res.list
+      ? res.list
+      : formatScannedList(res.scan.rows, res.scan.complete, res.scan.pagesVisited, {
+          reasons: res.scan.coverage.reasons,
+          failed_details: res.scan.coverage.failed_details ?? [],
+        });
   // One row is not a list (a product page read as one, say), so reading it does not finish the goal.
   if (mode === "read_list" && list.count <= 1 && list.pages <= 1) return null;
   const chosen = "chosen" in res && res.chosen ? `; selected ${res.chosen.name}` : "";

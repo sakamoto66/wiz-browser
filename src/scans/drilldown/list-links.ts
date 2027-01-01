@@ -77,6 +77,17 @@ export function listLinksExpression(linkText: string | null): string {
       const side = inSideColumn(root) ? { side: true as const } : {};
       results.push({ row, list: listOf(root), bare: false, ...side, links });
     }
+    // Rows in the same sequence as linked rows but carrying no link: reported so the caller can
+    // count them as read-but-unopenable instead of dropping them silently.
+    const linkedLists = new Set(results.filter((r) => !r.side).map((r) => r.list));
+    for (const root of containers) {
+      if (results.some((r) => r.row === textOf(root).slice(0, 320) && r.list === listOf(root))) continue;
+      if (usableLinks(root).length || inSideColumn(root)) continue;
+      if (!linkedLists.has(listOf(root))) continue;
+      const row = textOf(root).slice(0, 320);
+      if (!row) continue;
+      results.push({ row, list: listOf(root), bare: false, links: [] });
+    }
     if (!results.length) {
       for (const a of usableLinks(document.documentElement)) {
         if (!a.href) continue;

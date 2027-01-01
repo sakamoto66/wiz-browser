@@ -195,12 +195,54 @@ export interface FastPathResult {
   reobserve?: boolean;
 }
 
+/** Why a list was not read to its end. `complete: false` always carries at least one. */
+export type CoverageReason =
+  | "row_limit"
+  | "page_limit"
+  | "scroll_limit"
+  | "time_limit"
+  | "read_only"
+  | "next_unresponsive"
+  | "pager_unrecognized"
+  | "row_unreadable"
+  | "detail_failed"
+  | "total_mismatch"
+  | "read_failed"
+  | "not_from_start";
+
+/** How much of a list was read, and why the rest was not. */
+export interface Coverage {
+  complete: boolean;
+  /** Empty exactly when `complete` is true. */
+  reasons: CoverageReason[];
+  pages: number;
+  rows: number;
+  /** A total the page itself states for this list, such as 「全48件」or "48 results". */
+  stated_total?: number;
+  unreadable_rows?: number;
+  featured_rows?: number;
+  failed_details?: { url: string; reason: string }[];
+}
+
+/** A Coverage kept on the plan for its URL and goal, with controls that never responded. */
+export interface SavedCoverage {
+  url: string;
+  goal: string;
+  /** The purpose needs every row (lowest-price choice, collect, best-of drilldown). */
+  requires_all?: boolean;
+  coverage: Coverage;
+  unresponsive_controls?: string[];
+}
+
 export interface ScannedListSummary {
   complete: boolean;
   pages: number;
   count: number;
   items: string[];
   truncated?: boolean;
+  reasons: CoverageReason[];
+  featured_rows: number;
+  failed_details: { url: string; reason: string }[];
 }
 
 export type CheckVerdict = "PASS" | "FAIL" | "INCONCLUSIVE";
