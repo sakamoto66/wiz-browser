@@ -42,6 +42,11 @@ wiz-browser 3.0 の文書です。設計と研究の文書は日本語だけで�
 | [AI レビュー体制と決定論的品質ゲート](design/ai-review.md) | 決定論ゲート、2 段階 AI レビュー、無限指摘防止、自動マージ |
 | [検証・チェックポイント・停止条件・分岐](design/checks-and-control-flow.md) | 統一条件式、3つの意味論、4ツール化 |
 | [Playbook に残すものと checkpoint](design/playbook-checkpoint.md) | 用途別に残す項目、checkpoint の検討メモ |
+| [送信・削除の誤操作を防ぐ](design/press-safety.md) | 実装前。操作の種類、同一性、押した記録、押す前の関門 |
+| [完了の判定と引数の扱い](design/completion-contract.md) | 実装前。完了の出口、続きの呼び出しの引数、`verified` の意味 |
+| [一覧を読む](design/list-reading.md) | 実装前。ページ送り、読めた範囲、価格、詳細の巡回 |
+| [ページの事実を取り出す](design/page-facts.md) | 実装前。数と日付、値と欄の対応、入力欄の観測 |
+| [秘密と個人情報を残さない](design/data-protection.md) | 実装前。書き出し先の表、伏せ字、URL の形 |
 
 ## Research / 研究
 
