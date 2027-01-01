@@ -28,6 +28,7 @@ import {
   savePlaybook,
   saveSite,
 } from "../src/storage/playbook.ts";
+import { STATE_VERSION } from "../src/storage/state.ts";
 import { finalCheckpoint } from "./helpers.ts";
 
 let origHome: string | undefined;
@@ -206,15 +207,21 @@ describe("v2.4.0 P0 breaking-change guards", () => {
     );
     // Attaching a playbook to a non-playbook session fails explicitly.
     expect(() =>
-      laterCall({ playbook: null, plan: { goal: "g", values: [] } }, { session: "s1", playbook: "portal/one" }),
+      laterCall(
+        { state_version: STATE_VERSION, playbook: null, plan: { goal: "g", values: [] } },
+        { session: "s1", playbook: "portal/one" },
+      ),
     ).toThrow(/Cannot attach playbook "portal\/one"/);
     // Switching from one playbook to another mid-session fails explicitly.
     expect(() =>
-      laterCall({ playbook: pb.id, plan: { goal: "g", values: [] } }, { session: "s1", playbook: "portal/two" }),
+      laterCall(
+        { state_version: STATE_VERSION, playbook: pb.id, plan: { goal: "g", values: [] } },
+        { session: "s1", playbook: "portal/two" },
+      ),
     ).toThrow(/Cannot switch playbook from "portal\/one" to "portal\/two"/);
     // Continuing the same playbook succeeds.
     const updated = laterCall(
-      { playbook: pb.id, plan: { goal: "g", values: [] } },
+      { state_version: STATE_VERSION, playbook: pb.id, plan: { goal: "g", values: [] } },
       { session: "s1", playbook: "portal/one", note: "continue" },
     );
     expect(updated.plan.instructions).toEqual(["continue"]);

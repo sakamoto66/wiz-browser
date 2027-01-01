@@ -157,7 +157,12 @@ export class VisionFallback {
           refused: true,
         });
         this.missedStates.add(this.stateKey(run));
-        return { handled: true, result: run.finish(ESCALATE, formatMismatchDetail(label, mismatch)) };
+        return {
+          handled: true,
+          result: run.finish(ESCALATE, formatMismatchDetail(label, mismatch), {
+            field: { label: mismatch.label, shown: mismatch.shown, wanted: mismatch.wanted, source: mismatch.source },
+          }),
+        };
       }
     }
 

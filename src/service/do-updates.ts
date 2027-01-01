@@ -181,6 +181,7 @@ export function applySessionUpdates(state: session.State, input: DoInput): void 
   if (input.restart) restartAttempt(state, input);
   resume(state, input);
   if (input.screenshots !== undefined) state.screenshots = input.screenshots;
+  if (input.max_actions !== undefined && input.max_actions !== null) state.max_actions = input.max_actions;
   const newView = buildView(input);
   if (newView) state.view = newView;
 }

@@ -67,6 +67,8 @@ browser_do(
 | `aux`・`aux_vision` | 任意の補助 LLM / 視覚補助モデル名（`aux.json` の名前）、または今回だけ無効化する `"off"`。[補助モデル](configuration.ja.md#補助モデルauxjson)を参照 |
 | `download_dir`・`screenshots`・`har` | 保存するもの。[ファイル](#ファイル)と[ログ](configuration.ja.md#ログ)を参照 |
 
+開いているセッションでは、`playbook`・`params`・`mode`・`browser`・`headed`・`profile`・`auth`・`har`・`download_dir` は最初の呼び出しと同じ値なら渡せます。違う値はブラウザに触る前にエラーになるので、閉じて新しいセッションを始めます。Playbook のセッションでは、`goal` の変更と、`params` と同じ名前の `values`・`files` の書き換え、すでに値を持つ手順の欄への `values`・`files` の指定も同じです（ただし直前の呼び出しがその欄で止まった場合は訂正できます。止まった場合とは、`needs_value` で止まったときと、数値の不一致で `escalate` になったときです）。欄を訂正すると、訂正後の値で Playbook を展開し直すので、手順・確認条件・停止条件・メモも新しい値で作り直されます。手順の進み具合と、続きの呼び出しで足したものはそのまま残ります。以前の版の wiz-browser で開いたセッションは続けられません。
+
 ### ステータス
 
 | ステータス | 意味 | 次にすること |
@@ -76,7 +78,7 @@ browser_do(
 | `check_failed` | 厳格アサート、または上限に達した完了ゲートが失敗した | 変更ステップを盲目的に再実行せず、報告または `restart: true` |
 | `check_inconclusive` | 厳格アサート・ガード・分岐条件が `INCONCLUSIVE` になった | 画面や設定を確認して報告する |
 | `needs_value` | `values` にない値が必要な欄がある | `values` に足す。分からなければユーザーに聞く |
-| `needs_human` | サインイン障壁、確認コード、CAPTCHA | `headed: true` の窓で人が操作し、その後 `human_done: true` |
+| `needs_human` | サインイン障壁、確認コード、CAPTCHA | `headed: true` の窓で人が操作し（窓のないセッションなら、新しいセッションを `headed: true` で始める）、その後 `human_done: true` |
 | `escalate` | ホストエージェントへ判断を委ねた | `needs.why` を読み、同じセッションで続ける |
 | `stuck` | 進んでいない。[止まる条件](#止まる条件)を参照 | `note` や `values` を足す、または `restart: true` |
 | `blocked` | 先に進む操作が画面にない（解消できないダイアログなど） | 別の `url` や `restart` でやり直す。または `blocked` で閉じる |

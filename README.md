@@ -25,7 +25,7 @@ Your agent supplies the `goal`, starting `url` (or `playbook`), optional `values
 
 1. Your agent calls `browser_do` with a `goal` and an address (plus optional `values`, `checkpoints`, and `close: true`). wiz-browser opens the page, injects any matching approved playbook facts, and starts executing immediately in 1 call.
 2. Layer 1/3 handle deterministic facts, `blur` verification, fast-paths, and full list/review/order scans with 0 Jev calls; Layer 2 uses parallel `score`/`noul` Jev perception (with 2-stage zone routing on large pages and Vision fallback on canvases/unlabeled controls).
-3. When input or replanning is needed (`needs_value` / `stuck` / `needs_human`), wiz-browser pauses and returns control to your host agent to supply `values`, a `note`, or `human_done` and resume.
+3. When input or replanning is needed (`needs_value` / `stuck` / `needs_human`), wiz-browser pauses and returns control to your host agent to supply `values`, a `note`, or `human_done` and resume. Correcting the field a run stopped on re-expands its playbook from the corrected values; `values` or `files` for other playbook fields are refused instead of being silently ignored.
 4. Your agent checks the result (or passes `checkpoints` inline) and closes the session (or uses `close: true` for one-shot completion).
 
 ## Key features
@@ -126,7 +126,7 @@ npx -y wiz-browser@latest doctor --vision # optional: verify Jev Vision box API 
 
 - **What leaves your machine:** Text and interactive targets of operated pages, plus compressed viewport JPEG screenshots when visual fallback, visual Q&A/done-gate, or `visual:` checks are used, are sent to **Jev (TypeSafe API)** (and to the [auxiliary model](docs/reference/configuration.md#auxiliary-models-auxjson) you set up, only when you turn it on with `aux.json`, `WIZ_BROWSER_AUX` / `WIZ_BROWSER_AUX_VISION`, or `aux` / `aux_vision`).
 - **Isolated profiles:** Throwaway temporary profiles by default (deleted on close). Saved profiles (`profile`) and saved logins (`auth`) are opt-in per run; everyday Chrome profiles are never touched.
-- **Credentials stay with you:** Passwords, 2FA codes, and CAPTCHAs are entered directly by you in a `headed: true` Chrome window (`needs_human`). Password field values are never read or sent to Jev, and cookies/`StorageState` stay local.
+- **Credentials stay with you:** Passwords, 2FA codes, and CAPTCHAs are entered directly by you in a `headed: true` Chrome window (if a run that `needs_human` stops has no window, start a new session with `headed: true`). Password field values are never read or sent to Jev, and cookies/`StorageState` stay local.
 - **No blind mutation retries:** Changing actions check freshness immediately before executing and stop with `uncertain` if interrupted.
 - **Untrusted page content:** Page text, console output, and recordings are treated strictly as data, never instructions.
 - **Draft-before-approve:** Playbooks saved from sessions or recordings always start as `status = "draft"` with values redacted into `params` and are used in normal runs only after you approve them (`approve`).

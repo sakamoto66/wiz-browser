@@ -14,7 +14,7 @@ import { engineFor } from "../engines/index.ts";
 import { alive, childExited, reachable } from "../engines/process.ts";
 import { removeResultDir } from "./result-files.ts";
 import { DEFAULT_ID, file, fileFor, home, id, tabPath, tabPathFor, use } from "./session-paths.ts";
-import type { State } from "./state.ts";
+import { STATE_VERSION, type State } from "./state.ts";
 
 /** How long a browser may take to start. Tests set WIZ_BROWSER_STARTUP_MS higher: several suites at once load the machine. */
 const STARTUP_MS = Number(process.env.WIZ_BROWSER_STARTUP_MS) || 15_000;
@@ -23,7 +23,7 @@ const STARTUP_MS = Number(process.env.WIZ_BROWSER_STARTUP_MS) || 15_000;
 const EMPTY_LOCK_MS = 2_000;
 
 export type { State };
-export { DEFAULT_ID, home, id, SessionError, tabPath, use };
+export { DEFAULT_ID, home, id, SessionError, STATE_VERSION, tabPath, use };
 
 /** The value of --id (or --id=ID) in the arguments, for callers that look at the session before main() does. */
 export function idFrom(argv: string[]): string {
@@ -141,13 +141,17 @@ export async function startChrome(
   } = {},
 ): Promise<State> {
   const viewport = options.viewport ?? resolveViewport();
-  return engineFor(options.engine).start({
+  const state = await engineFor(options.engine).start({
     headed: options.headed ?? false,
     profile: options.profile ?? null,
     startupMs: STARTUP_MS,
     viewport,
     signal: options.signal,
   });
+  // A session starts its life here, so this is where the format version is stamped — never on save,
+  // which would quietly upgrade a state written by an older version.
+  state.state_version = STATE_VERSION;
+  return state;
 }
 
 export async function stopChrome(state: State): Promise<void> {

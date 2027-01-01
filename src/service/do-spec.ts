@@ -86,6 +86,36 @@ export function compilePhases(phases: DoPhaseInput[]): { steps: PlanStep[]; stop
   return { steps, stopIf };
 }
 
+/**
+ * Expands one Playbook with `params`: structured steps (plain trailing checkpoints split out as final
+ * conditions), the playbook's stop rules, and its prose step notes — everything built from params.
+ */
+export function expandPlaybookSpec(matchedPb: Playbook, params: Record<string, string>) {
+  // Final checkpoints are judged by code, not steps for Jev to follow.
+  const actionCount = matchedPb.step_specs.length
+    ? splitFinalCheckpoints(matchedPb.step_specs).steps.length
+    : matchedPb.steps.length;
+  const notes: string[] = [];
+  for (const s of matchedPb.steps.slice(0, actionCount)) {
+    const step = fillParams(s, params).trim();
+    if (step && !notes.includes(step)) notes.push(step);
+  }
+  const expanded = expandPlaybookSteps(matchedPb, params);
+  const stopIf: StopRule[] = matchedPb.stop_if.map((r) => ({
+    ...r,
+    when: r.when.map((w) => fillParams(w, params)),
+    ...(r.reason ? { reason: fillParams(r.reason, params) } : {}),
+  }));
+  // A playbook's own conditions are strict once its steps run by themselves; prose steps leave Jev to get there.
+  // Plain trailing checkpoints become final conditions; those with id/when/wait_ms/next stay in `steps`.
+  const split = expanded ? splitPlainFinalCheckpoints(expanded) : null;
+  const steps = split?.finals.length ? (split.steps.length ? split.steps : undefined) : expanded;
+  const structured = Boolean(steps?.length && steps.every((s) => s.action || s.actor === "human"));
+  const fallbackOnFail = structured || matchedPb.kind === "e2e" ? "stop" : "continue_work";
+  const finals = (split?.finals ?? []).map((s) => ({ expect: s.expect ?? [], on_fail: s.on_fail, reason: s.reason }));
+  return { steps, checkpoints: validateCheckpoints(finals, fallbackOnFail), stopIf, notes };
+}
+
 export function resolveSessionSpec(input: DoInput, matchedPb: Playbook | null, domainFacts: string[]) {
   if (input.phases?.length && matchedPb) {
     throw new CliExit("Cannot combine `phases` with `playbook` on the same session.");
@@ -100,6 +130,7 @@ export function resolveSessionSpec(input: DoInput, matchedPb: Playbook | null, d
   let fallback: "jev" | "none" | undefined;
   let waitMs: number | undefined;
   const rawStopIf: StopRule[] = [];
+  let playbookFinals: ReturnType<typeof expandPlaybookSpec>["checkpoints"] = [];
   let phaseStopIf: StopRule[] = [];
   let mode: SessionMode = parseMode(input.mode);
 
@@ -113,22 +144,11 @@ export function resolveSessionSpec(input: DoInput, matchedPb: Playbook | null, d
     for (const f of matchedPb.facts) {
       if (!facts.includes(f)) facts.push(f);
     }
-    // Final checkpoints are judged by code, not steps for Jev to follow.
-    const actionCount = matchedPb.step_specs.length
-      ? splitFinalCheckpoints(matchedPb.step_specs).steps.length
-      : matchedPb.steps.length;
-    for (const s of matchedPb.steps.slice(0, actionCount)) {
-      const step = fillParams(s, params).trim();
-      if (step && !notes.includes(step)) notes.push(step);
-    }
-    steps = expandPlaybookSteps(matchedPb, params);
-    for (const r of matchedPb.stop_if) {
-      rawStopIf.push({
-        ...r,
-        when: r.when.map((w) => fillParams(w, params)),
-        ...(r.reason ? { reason: fillParams(r.reason, params) } : {}),
-      });
-    }
+    const expanded = expandPlaybookSpec(matchedPb, params);
+    notes.push(...expanded.notes);
+    steps = expanded.steps;
+    playbookFinals = expanded.checkpoints;
+    rawStopIf.push(...expanded.stopIf);
     playbookKind = matchedPb.kind;
     fallback = matchedPb.fallback;
     waitMs = matchedPb.wait_ms;
@@ -156,14 +176,7 @@ export function resolveSessionSpec(input: DoInput, matchedPb: Playbook | null, d
   }
   if (!goal) throw new CliExit("`goal` is required (or specify a playbook or `phases`).");
   for (const r of rawStopIf) validateChecks(r.when, { forbidModel: true });
-  // A playbook's own conditions are strict once its steps run by themselves; prose steps leave Jev to get there.
-  // Plain trailing checkpoints become final conditions; those with id/when/wait_ms/next stay in `steps`.
-  const split = matchedPb && steps ? splitPlainFinalCheckpoints(steps) : null;
-  if (split?.finals.length) steps = split.steps.length ? split.steps : undefined;
-  const structured = Boolean(steps?.length && steps.every((s) => s.action || s.actor === "human"));
-  const fallbackOnFail = structured || playbookKind === "e2e" ? "stop" : "continue_work";
-  const finals = (split?.finals ?? []).map((s) => ({ expect: s.expect ?? [], on_fail: s.on_fail, reason: s.reason }));
-  const points = [...validateCheckpoints(finals, fallbackOnFail), ...validateCheckpoints(input.checkpoints ?? [])];
+  const points = [...playbookFinals, ...validateCheckpoints(input.checkpoints ?? [])];
   const checkpoints = points.length ? points : undefined;
   return {
     checkpoints,

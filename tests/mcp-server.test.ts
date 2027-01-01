@@ -563,6 +563,7 @@ test("runMcpStdioServer waits for browser_do(close: true) >500ms (including befo
   session.save(
     {
       id: "slow-do-close",
+      state_version: session.STATE_VERSION,
       engine: "chrome",
       start_url: "https://demo.test/",
       page: { url: "https://demo.test/", title: "Demo", text: "ok", w: 1280, h: 720, actions: [] },
@@ -691,6 +692,7 @@ test("runMcpStdioServer aborts mid-runAgent (>500ms) without concurrent performC
   session.save(
     {
       id: "slow-agent",
+      state_version: session.STATE_VERSION,
       engine: "chrome",
       start_url: "https://demo.test/",
       page: { url: "https://demo.test/", title: "Demo", text: "ok", w: 1280, h: 720, actions: [] },
@@ -805,6 +807,7 @@ test("Round 3: slow policy exceeding shutdown budget does not append events afte
   session.save(
     {
       id: "slow-post-end",
+      state_version: session.STATE_VERSION,
       engine: "chrome",
       start_url: "https://demo.test/",
       page: { url: "https://demo.test/", title: "Demo", text: "ok", w: 1280, h: 720, actions: [] },

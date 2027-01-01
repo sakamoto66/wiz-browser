@@ -67,6 +67,8 @@ browser_do(
 | `aux`, `aux_vision` | Optional auxiliary LLM / Vision model name from `aux.json`, or `"off"` to disable for this call; see [Auxiliary models](configuration.md#auxiliary-models-auxjson) |
 | `download_dir`, `screenshots`, `har` | What is saved: see [Files](#files) and [Logs](configuration.md#logs) |
 
+On an open session, `playbook`, `params`, `mode`, `browser`, `headed`, `profile`, `auth`, `har` and `download_dir` may repeat the first call's value; a different value is an error before the browser is touched, so close the session and start a new one. On a playbook session the same goes for a changed `goal` and for a `values` or `files` entry named like one of the `params` or like a step field that already carries its own value — except for a field the last call stopped on (`needs_value`, or a numeric mismatch that ended in `escalate`). Correcting such a field re-expands the playbook from the corrected values, so steps, checks, stop rules and notes all follow, while step progress and anything later calls added stay as they are. A session opened by an older wiz-browser version cannot be continued.
+
 ### Status
 
 | Status | Meaning | What to do next |
@@ -76,7 +78,7 @@ browser_do(
 | `check_failed` | A strict assertion or exhausted completion gate failed | Do not blindly retry a mutating step; report or `restart: true` |
 | `check_inconclusive` | A strict assertion, guard, or branch condition was `INCONCLUSIVE` | Inspect page/config and report |
 | `needs_value` | A field needs a value that `values` does not give | Add it to `values`; ask the user if it is unknown |
-| `needs_human` | Sign-in gate, 2FA code, or CAPTCHA | Have the person act in a `headed: true` window, then `human_done: true` |
+| `needs_human` | Sign-in gate, 2FA code, or CAPTCHA | Have the person act in the `headed: true` window (if the session has no window, start a new one with `headed: true`), then `human_done: true` |
 | `escalate` | Escalated to the host agent | Read `needs.why`, then continue in the same session |
 | `stuck` | No progress: see [When a run stops](#when-a-run-stops) | Add a `note` or `values`, or `restart: true` |
 | `blocked` | Nothing on the page leads further (e.g. an unresolvable blocking dialog) | Replan with another `url` or `restart`, or close as `blocked` |

@@ -24,6 +24,15 @@ const OUTCOME_STATUS: Record<string, DoStatus> = {
   [agent.JEV_FAILED]: "jev_failed",
 };
 
+/** Remembers which fields this call stopped on, so the next call may correct exactly those. */
+export function noteStoppedFields(state: session.State, agentResult: agent.AgentResult): void {
+  const labels = [agentResult.field, ...(agentResult.fields ?? [])]
+    .map((field) => field?.label)
+    .filter((label): label is string => typeof label === "string" && label.length > 0);
+  if (labels.length) state.plan.awaiting_value_fields = [...new Set(labels)];
+  else delete state.plan.awaiting_value_fields;
+}
+
 function summarizeActions(history: HistoryEntry[], sinceIndex: number): string[] {
   return history.slice(sinceIndex).map((h) => {
     const label = h.action ? JSON.stringify(String(h.action).slice(0, 50)) : "";

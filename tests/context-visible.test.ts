@@ -166,6 +166,7 @@ test("do --note on the same URL records state.page.url in plan.whole_urls, while
     const logPath = join(home, `${id}.jsonl`);
     const state: session.State = {
       id,
+      state_version: session.STATE_VERSION,
       engine: "chrome",
       start_url: "http://local/start",
       page: { url: pageUrl, title: "Current", text: "Current", actions: [] },

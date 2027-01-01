@@ -25,7 +25,7 @@
 
 1. エージェントが `goal` とアドレス（必要なら `values`・`checkpoints`・`close: true`）を付けて `browser_do` を呼びます。wiz-browser はページを開き、一致する承認済み Playbook の facts を注入して、1 コールで即座に実行を始めます。
 2. Layer 1 / 3 が決定論の事実抽出、`blur` 検証、Fast-Path、一覧・レビュー・注文履歴の走査を Jev 呼び出しなしで処理し、Layer 2 が並列 `score`/`noul` 知覚（要素数が多いページでは 2 段階ゾーンルーティング、canvas やラベルなし要素では Vision フォールバック）を行います。
-3. 入力や方針の見直しが必要なとき（`needs_value` / `stuck` / `needs_human`）は停止してホストエージェントへ制御を返し、`values`・`note`・`human_done` を補って再開します。
+3. 入力や方針の見直しが必要なとき（`needs_value` / `stuck` / `needs_human`）は停止してホストエージェントへ制御を返し、`values`・`note`・`human_done` を補って再開します。止まった欄を訂正すると、その値で Playbook を展開し直して続きます。他の欄への `values`・`files` は、黙って無視されずエラーになります。
 4. エージェントが結果を確かめ（または `checkpoints` でインライン検証し）、セッションを閉じます（`close: true` で 1 ターン完了も可能）。
 
 ## 主な特徴
@@ -126,7 +126,7 @@ npx -y wiz-browser@latest doctor --vision # 任意: 320x320 テスト画像で J
 
 - **外部送信されるデータ:** 操作対象ページのテキスト・対話要素、および視覚フォールバック・視覚質問/完了確認・`visual:` 検証時の圧縮 viewport JPEG スクリーンショットは **Jev（TypeSafe API）** に送信されます（`aux.json`、`WIZ_BROWSER_AUX` / `WIZ_BROWSER_AUX_VISION`、または `aux` / `aux_vision` で有効にしたときだけ、設定した[補助モデル](docs/reference/configuration.ja.md#補助モデルauxjson)にも送信されます）。
 - **分離されたプロファイル:** 既定は使い捨ての一時プロファイル（終了時に削除）です。保存プロファイル（`profile`）と保存ログイン（`auth`）は実行ごとの任意指定で、普段使いの Chrome プロファイルには一切接続しません。
-- **資格情報は手元に保持:** パスワード、2FA コード、CAPTCHA は `headed: true` の Chrome ウィンドウへ人が直接入力します（`needs_human`）。password 欄の値は決して読み取らず Jev にも送信しません。Cookie と `StorageState` もローカルにとどまります。
+- **資格情報は手元に保持:** パスワード、2FA コード、CAPTCHA は `headed: true` の Chrome ウィンドウへ人が直接入力します（窓のないセッションが `needs_human` で止まったら、そのセッションでは窓を開けられません。新しいセッションを `headed: true` で始めます）。password 欄の値は決して読み取らず Jev にも送信しません。Cookie と `StorageState` もローカルにとどまります。
 - **盲目的な変更リトライなし:** 変更操作は実行直前に鮮度を確認し、中断された場合は `uncertain` で停止します。
 - **信頼しないページ本文:** ページテキスト・コンソール出力・録画データは命令ではなく厳密にデータとして扱います。
 - **承認前の下書き保護:** セッションや録画から保存された Playbook は常に `status = "draft"` かつ値を `params` にマスクして作成され、ユーザーが承認（`approve`）するまで通常の実行には使いません。

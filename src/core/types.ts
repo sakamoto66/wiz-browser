@@ -149,6 +149,8 @@ export interface Plan {
   human_step_done_cursor?: number;
   /** Playbook step index paused at `action = "stop"`, or run and stopped by `next = "$stop"`, awaiting `resume_stop: true`. */
   awaiting_stop_cursor?: number;
+  /** Field labels the last call stopped on (`needs_value`); a corrected `values` entry for one is accepted. */
+  awaiting_value_fields?: string[];
   /** Timestamp (ms) when the current attempt started (scopes attempt-level telemetry checks). */
   attempt_started_ts?: number;
   /** Timestamp (ms) when the last acting step started (scopes a following checkpoint's telemetry conditions). */
