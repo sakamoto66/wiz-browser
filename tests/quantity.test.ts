@@ -146,13 +146,15 @@ describe("callers use the unified reading", () => {
     expect(extractNumericTarget("Set quantity to 4", field("1.299"))).toBeUndefined();
   });
 
-  test("findNumericMismatch reads decimal commas and does not judge an undecidable shown value", () => {
+  test("findNumericMismatch reads decimal commas, and an undecidable value keeps its decimal reading", () => {
     const page = (text: string) => ({ url: "", title: "", text, actions: [] }) as unknown as Page;
     expect(findNumericMismatch(page("合計: 12,50"), [{ label: "合計", value: "99" }])).toMatchObject({
       label: "合計",
       shown: "12,50",
     });
-    expect(findNumericMismatch(page("合計: 1.299"), [{ label: "合計", value: "1299" }])).toBeNull();
+    expect(findNumericMismatch(page("合計: 1.299"), [{ label: "合計", value: "1299" }])).toMatchObject({
+      shown: "1.299",
+    });
   });
 });
 
@@ -203,15 +205,14 @@ describe("the goal date beside an undecidable one", () => {
 describe("findNumericMismatch with two readings", () => {
   const page = (text: string) => ({ url: "", title: "", text, actions: [] }) as unknown as Page;
 
-  test("reports a mismatch that holds under every reading", () => {
+  test("the commit-blocking check reads 1.299 as a decimal, as before", () => {
     expect(findNumericMismatch(page("重量: 5"), [{ label: "重量", value: "1.299" }])).toMatchObject({ shown: "5" });
-    expect(findNumericMismatch(page("重量: 1.299"), [{ label: "重量", value: "5" }])).toMatchObject({
+    expect(findNumericMismatch(page("重量: 1.299"), [{ label: "重量", value: "1299" }])).toMatchObject({
       shown: "1.299",
     });
-  });
-
-  test("stays silent when any reading agrees", () => {
+    expect(findNumericMismatch(page("重量: 1,299"), [{ label: "重量", value: "1.299" }])).toMatchObject({
+      shown: "1,299",
+    });
     expect(findNumericMismatch(page("重量: 1.299"), [{ label: "重量", value: "1.299" }])).toBeNull();
-    expect(findNumericMismatch(page("重量: 1,299"), [{ label: "重量", value: "1.299" }])).toBeNull();
   });
 });

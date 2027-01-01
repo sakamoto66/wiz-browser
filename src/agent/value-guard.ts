@@ -134,8 +134,11 @@ export interface NumericMismatch {
   source: "field" | "text";
 }
 
-/** Every reading of a number. A mismatch is reported only when no reading of the two sides agrees. */
-const numbersOf = (text: string): number[] => readNumber(text).values;
+/**
+ * The one reading the commit-blocking check uses. A text with two readings (1.299) keeps the decimal one,
+ * so that a second reading never lets a confirm button through (page-facts design §1).
+ */
+const numbersOf = (text: string): number[] => readNumber(text).values.slice(0, 1);
 
 const labelKey = (label: string): string =>
   label
