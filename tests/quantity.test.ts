@@ -1,7 +1,7 @@
 /** Stage 1a (page-facts design §1): the unified number/date reading in `src/core/quantity.ts`. */
 
 import { describe, expect, test } from "vitest";
-import { extractNumericTarget } from "../src/agent/facts/dom-facts.ts";
+import { extractDateFacts, extractNumericTarget } from "../src/agent/facts/dom-facts.ts";
 import { findNumericMismatch } from "../src/agent/value-guard.ts";
 import { parseNormalizedNumber } from "../src/check/helpers.ts";
 import { datesIn, numbersIn, readDate, readNumber } from "../src/core/quantity.ts";
@@ -153,5 +153,65 @@ describe("callers use the unified reading", () => {
       shown: "12,50",
     });
     expect(findNumericMismatch(page("合計: 1.299"), [{ label: "合計", value: "1299" }])).toBeNull();
+  });
+});
+
+describe("a sentence does not turn neighbouring words into a date or a grouped number", () => {
+  test("datesIn needs a four-digit year after a month name", () => {
+    expect(datesIn("Book June 15, 18:00")).toEqual([]);
+    expect(datesIn("arrive 15 May 20 guests")).toEqual([]);
+  });
+
+  test("datesIn does not read a version-like chain as a date", () => {
+    expect(datesIn("update to v2.14.11")).toEqual([]);
+    expect(datesIn("host 10.20.30.40")).toEqual([]);
+    expect(datesIn("part 3-13-24")).toEqual([]);
+    expect(datesIn("code 1/13/2024/5")).toEqual([]);
+    expect(datesIn("by 13/06/27.")).toMatchObject([{ iso: ["2027-06-13"] }]);
+    expect(datesIn("by 13.06.2027.")).toMatchObject([{ iso: ["2027-06-13"] }]);
+  });
+
+  test("datesIn still reads both ends of a range", () => {
+    expect(datesIn("13/06/2027-15/06/2027").map((d) => d.raw)).toEqual(["13/06/2027", "15/06/2027"]);
+    expect(datesIn("13.06.2027-15.06.2027").map((d) => d.raw)).toEqual(["13.06.2027", "15.06.2027"]);
+  });
+
+  test("a space-separated pair of digit groups keeps both readings", () => {
+    expect(numbersIn("2 500ml bottles")).toEqual([{ raw: "2 500", values: [2500, 2], at: 0 }]);
+    const field = [{ kind: "fill", label: "Quantity", value: "2" }];
+    expect(extractNumericTarget("Set quantity to 2 500ml bottles", field)).toBeUndefined();
+    expect(extractNumericTarget("Set quantity to 1\u00a0000", field)).toBeUndefined();
+  });
+
+  test("a full-width pound sign counts as its plain form", () => {
+    expect(readNumber("￡5")).toEqual({ values: [5] });
+  });
+});
+
+describe("the goal date beside an undecidable one", () => {
+  const fields = [{ kind: "fill", label: "Check-in date", placeholder: "DD/MM/YYYY", value: "" }];
+
+  test("another day/month/year date does not stand in for it", () => {
+    expect(extractDateFacts("check in 05/06/2027, check out 13/06/2027", fields)?.[0].targetIso).toBeNull();
+  });
+
+  test("a date written out still counts", () => {
+    expect(extractDateFacts("born 03/04/1990, check in June 5, 2027", fields)?.[0].targetIso).toBe("2027-06-05");
+  });
+});
+
+describe("findNumericMismatch with two readings", () => {
+  const page = (text: string) => ({ url: "", title: "", text, actions: [] }) as unknown as Page;
+
+  test("reports a mismatch that holds under every reading", () => {
+    expect(findNumericMismatch(page("重量: 5"), [{ label: "重量", value: "1.299" }])).toMatchObject({ shown: "5" });
+    expect(findNumericMismatch(page("重量: 1.299"), [{ label: "重量", value: "5" }])).toMatchObject({
+      shown: "1.299",
+    });
+  });
+
+  test("stays silent when any reading agrees", () => {
+    expect(findNumericMismatch(page("重量: 1.299"), [{ label: "重量", value: "1.299" }])).toBeNull();
+    expect(findNumericMismatch(page("重量: 1,299"), [{ label: "重量", value: "1.299" }])).toBeNull();
   });
 });

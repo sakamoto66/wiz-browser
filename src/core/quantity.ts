@@ -15,7 +15,11 @@ const FULLWIDTH: Record<string, string> = {
   "％": "%",
   "＄": "$",
   "￥": "¥",
+  "￡": "£",
   "　": " ",
+  // No-break spaces group digits in some locales.
+  "\u00a0": " ",
+  "\u202f": " ",
   "−": "-",
   "–": "-",
   "—": "-",
@@ -135,8 +139,11 @@ export function numbersIn(text: string): { raw: string; values: number[]; at: nu
   );
   const out: { raw: string; values: number[]; at: number }[] = [];
   for (const match of mapped.matchAll(tokenRe)) {
-    const values = coreValues(match.groups?.core ?? "");
+    const core = match.groups?.core ?? "";
+    const values = coreValues(core);
     if (!values) continue;
+    // In a sentence "2 500" is one grouped number or two neighbouring ones: both readings, grouped first.
+    if (core.includes(" ")) values.push(...(coreValues(core.slice(0, core.indexOf(" "))) ?? []));
     const sign = (match.groups?.prefix ?? "").includes("-") ? -1 : 1;
     const lead = match[0].length - match[0].trimStart().length;
     out.push({
@@ -272,21 +279,25 @@ export function datesIn(text: string): { raw: string; iso: string[]; at: number 
     const iso = toIsoDate(Number(m[1]), Number(m[2]), Number(m[3]));
     if (iso) add(m.index, m[0], [iso]);
   }
-  for (const m of mapped.matchAll(/\b([A-Za-z]+)\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4}|\d{2})\b/gi)) {
+  // A month name needs a four-digit year here: in "June 15, 18:00" the 18 is not a year.
+  for (const m of mapped.matchAll(/\b([A-Za-z]+)\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b/gi)) {
     const month = monthIndex(m[1]);
     if (!month) continue;
-    const year = m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3]);
-    const iso = toIsoDate(year, month, Number(m[2]));
+    const iso = toIsoDate(Number(m[3]), month, Number(m[2]));
     if (iso) add(m.index, m[0], [iso]);
   }
-  for (const m of mapped.matchAll(/\b(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]+)\.?,?\s+(\d{4}|\d{2})\b/gi)) {
+  for (const m of mapped.matchAll(/\b(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]+)\.?,?\s+(\d{4})\b/gi)) {
     const month = monthIndex(m[2]);
     if (!month) continue;
-    const year = m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3]);
-    const iso = toIsoDate(year, month, Number(m[1]));
+    const iso = toIsoDate(Number(m[3]), month, Number(m[1]));
     if (iso) add(m.index, m[0], [iso]);
   }
-  for (const m of mapped.matchAll(/(?<!\d)(\d{1,2})([-/.])(\d{1,2})\2(\d{4}|\d{2})(?!\d)/g)) {
+  // The match may not be part of a longer chain joined by its own separator (an IP address, a
+  // version); a range such as 13/06/2027-15/06/2027 joins two dates with another one. A two-digit year
+  // is read only with slashes: dotted and dashed triples are usually versions or part numbers.
+  for (const m of mapped.matchAll(/(?<!\d)(\d{1,2})([-/.])(\d{1,2})\2(\d{4}|\d{2})(?!\d|\2\d)/g)) {
+    const chained = mapped[m.index - 1] === m[2] && /\d/.test(mapped[m.index - 2] ?? "");
+    if (chained || (m[4].length === 2 && m[2] !== "/")) continue;
     const year = m[4].length === 2 ? 2000 + Number(m[4]) : Number(m[4]);
     add(m.index, m[0], ambiguousIso(Number(m[1]), Number(m[3]), year));
   }

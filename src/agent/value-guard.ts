@@ -134,11 +134,8 @@ export interface NumericMismatch {
   source: "field" | "text";
 }
 
-function numberIn(text: string): number | null {
-  // Only a text with one reading is judged; an undecidable one (1.299) is left alone.
-  const { values } = readNumber(text);
-  return values.length === 1 ? values[0] : null;
-}
+/** Every reading of a number. A mismatch is reported only when no reading of the two sides agrees. */
+const numbersOf = (text: string): number[] => readNumber(text).values;
 
 const labelKey = (label: string): string =>
   label
@@ -182,19 +179,19 @@ export function findNumericMismatch(page: Page, values: Value[]): NumericMismatc
   if (!values.length) return null;
   const wanted = new Map<string, { label: string; numbers: Map<number, string> }>();
   for (const { label, value } of values) {
-    const num = numberIn(String(value));
-    if (num === null) continue;
+    const readings = numbersOf(String(value));
+    if (!readings.length) continue;
     const key = labelKey(label);
     if (!key) continue;
     const entry = wanted.get(key) ?? { label, numbers: new Map<number, string>() };
-    entry.numbers.set(num, String(value));
+    for (const num of readings) entry.numbers.set(num, String(value));
     wanted.set(key, entry);
   }
   for (const [key, { label, numbers }] of wanted) {
     const found = shownUnder(page, key);
-    const shown = found.values.filter((text) => numberIn(text) !== null);
-    if (!shown.length || shown.some((text) => numbers.has(numberIn(text) as number))) continue;
-    return { label, shown: shown[0], wanted: [...numbers.values()].join(" or "), source: found.source };
+    const shown = found.values.filter((text) => numbersOf(text).length > 0);
+    if (!shown.length || shown.some((text) => numbersOf(text).some((num) => numbers.has(num)))) continue;
+    return { label, shown: shown[0], wanted: [...new Set(numbers.values())].join(" or "), source: found.source };
   }
   return null;
 }

@@ -45,10 +45,16 @@ function pad2(n: number): string {
 }
 
 function parseGoalDate(goal: string): { year: number; month: number; day: number; iso: string } | null {
-  // The first date in the goal that reads as one date; an undecidable a/b/year date is skipped here
-  // and left for the value binding that will decide which field it belongs to.
-  for (const found of datesIn(goal)) {
+  // The first date in the goal that reads as one date. An undecidable a/b/year date is left for the
+  // value binding that will decide which field it belongs to, and then no other a/b/year date may
+  // stand in for it.
+  const dates = datesIn(goal);
+  const undecided = dates.some((d) => d.iso.length > 1);
+  for (const found of dates) {
     if (found.iso.length !== 1) continue;
+    // Starting with a one- or two-digit number and holding no month name: the a/b/year form.
+    const raw = found.raw.normalize("NFKC");
+    if (undecided && /^\d{1,2}\D/.test(raw) && !/[A-Za-z]/.test(raw)) continue;
     const [year, month, day] = found.iso[0].split("-").map(Number);
     return { year, month, day, iso: found.iso[0] };
   }
