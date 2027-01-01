@@ -115,6 +115,11 @@ function formatSummary(
   if (action.role) meta.push(`role=${String(action.role)}`);
   if (action.ext) meta.push(`ext=${String(action.ext).slice(0, 40)}`);
   if (action.media) meta.push(`media=${String(action.media)}`);
+  if (action.href_kind) meta.push(`href=${String(action.href_kind)}`);
+  if (action.form) meta.push(`form=${JSON.stringify(String(action.form).slice(0, 40))}`);
+  if (action.method) meta.push(`method=${String(action.method)}`);
+  if (action.row_heading) meta.push(`row=${JSON.stringify(String(action.row_heading).slice(0, 60))}`);
+  if (action.row_link) meta.push(`row_link=${JSON.stringify(String(action.row_link).slice(0, 80))}`);
   if (action.value !== undefined && action.value !== "" && !isPasswordField(action)) {
     meta.push(`val=${JSON.stringify(String(action.value).slice(0, 50))}`);
   }

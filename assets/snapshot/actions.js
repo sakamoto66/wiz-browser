@@ -121,6 +121,49 @@
     return null;
   };
 
+  // Where an anchor goes, by destination kind: same-site http(s), a fragment, a script, or anything else.
+  // The raw href is never carried into the action; ext already names a cross-origin host when there is one.
+  const hrefKindOf = (element) => {
+    const raw = (element.getAttribute("href") || "").trim();
+    if (!raw) return "other";
+    if (raw.startsWith("#")) return "fragment";
+    if (/^javascript:/i.test(raw)) return "javascript";
+    try {
+      const target = new URL(raw, location.href);
+      if ((target.protocol === "http:" || target.protocol === "https:") && target.origin === location.origin) {
+        return "same_origin";
+      }
+    } catch {}
+    return "other";
+  };
+
+  // The identifier of a form: its id, then its name, then its place among the page's forms (`#3`).
+  // Duplicate identifiers get the place appended so two forms never share one within an observation.
+  let formIds = null;
+  const formIdOf = (form) => {
+    if (!formIds) {
+      formIds = new Map();
+      const seen = new Map();
+      queryAllDeep("form").forEach((each, index) => {
+        const raw = (each.getAttribute("id") || each.getAttribute("name") || "").trim() || `#${index + 1}`;
+        const count = (seen.get(raw) ?? 0) + 1;
+        seen.set(raw, count);
+        formIds.set(each, count > 1 ? `${raw}#${index + 1}` : raw);
+      });
+    }
+    return formIds.get(form) ?? ((form.getAttribute("id") || form.getAttribute("name") || "").trim() || "form");
+  };
+
+  // The method a form explicitly declares for this control: its own formmethod wins, then the form's method.
+  // Absent (the browser default) stays absent, so an explicit method="get" remains distinguishable.
+  const explicitMethodOf = (element, form) => {
+    const own = element.matches?.(C.SUBMIT_SELECTOR)
+      ? (element.getAttribute("formmethod") || "").trim().toLowerCase()
+      : "";
+    const declared = own || (form.getAttribute("method") || "").trim().toLowerCase();
+    return declared || null;
+  };
+
   const baseAction = (element, role, rect) => {
     const rawLabel = el.accessibleName(element) || role;
     const chipRemove = tokenRemoveLabel(element, role, rawLabel);
@@ -135,6 +178,16 @@
     const dest = linkDestHint(element);
     if (dest?.ext) base.ext = dest.ext;
     if (dest?.media) base.media = dest.media;
+    if (element.tagName === "A") base.href_kind = hrefKindOf(element);
+    const containingForm = element.form || null;
+    if (containingForm) {
+      base.form = formIdOf(containingForm);
+      const method = explicitMethodOf(element, containingForm);
+      if (method) base.method = method;
+    }
+    const row = rowInfoOf(element);
+    if (row?.heading) base.row_heading = row.heading;
+    if (row?.link) base.row_link = row.link;
     for (const key of ["checked", "selected", "expanded"]) {
       const value = element.getAttribute(`aria-${key}`);
       if (value !== null) base[key] = value;
@@ -341,18 +394,119 @@
   const CONTEXT_SKIP_SELECTOR = "script,style,noscript,template,input,textarea,select,option";
   const CONTEXT_MAX_CHARS = 60;
 
+  // Flat-tree containment: Node.contains does not cross a shadow boundary, so climb flat parents instead.
+  const containsDeep = (ancestor, node) => {
+    for (let cur = node; cur; cur = flatParent(cur)) if (cur === ancestor) return true;
+    return false;
+  };
+
+  // Elements matching `selector` under `root`, entering open shadow roots (including root's own).
+  const queryAllDeepWithin = (root, selector) => {
+    const found = [];
+    const visit = (scope) => {
+      for (const element of walkDeep(scope, NodeFilter.SHOW_ELEMENT)) {
+        if (element.matches?.(selector)) found.push(element);
+      }
+    };
+    visit(root);
+    if (root instanceof Element && root.shadowRoot) visit(root.shadowRoot);
+    return found;
+  };
+
+  const firstDeepWithin = (root, selector) => {
+    const visit = (scope) => {
+      for (const element of walkDeep(scope, NodeFilter.SHOW_ELEMENT)) {
+        if (element.matches?.(selector)) return element;
+      }
+      return null;
+    };
+    return visit(root) ?? (root instanceof Element && root.shadowRoot ? visit(root.shadowRoot) : null);
+  };
+
+  // Text nodes under `root`, entering root's own shadow root as well as descendants'.
+  const walkTextDeep = function* (root) {
+    yield* walkDeep(root, NodeFilter.SHOW_TEXT);
+    if (root instanceof Element && root.shadowRoot) yield* walkDeep(root.shadowRoot, NodeFilter.SHOW_TEXT);
+  };
+
   // Visible text inside `root` excluding `skipEl` and form controls (never reads field or password values).
   const contextText = (root, skipEl) => {
     const parts = [];
-    for (const node of walkDeep(root, NodeFilter.SHOW_TEXT)) {
+    for (const node of walkTextDeep(root)) {
       const text = node.textContent.replace(/\s+/g, " ").trim();
       if (!text) continue;
       const parent = node.parentElement;
-      if (!parent || skipEl.contains(parent) || parent.closest(CONTEXT_SKIP_SELECTOR) || !el.isVisible(parent))
+      if (
+        !parent ||
+        containsDeep(skipEl, parent) ||
+        closestDeep(parent, CONTEXT_SKIP_SELECTOR) ||
+        !el.isVisible(parent)
+      )
         continue;
       parts.push(text);
     }
     return parts.join(" ").replace(/\s+/g, " ").trim().slice(0, CONTEXT_MAX_CHARS);
+  };
+
+  // A row or list item an action belongs to, for the row's stable identifiers below.
+  const ROW_SCOPE_SELECTOR = 'tr,[role="row"],li,[role="listitem"],article';
+  const nearestRowOf = (element) => {
+    for (let cur = element; cur instanceof Element; cur = flatParent(cur)) {
+      if (cur.matches?.(ROW_SCOPE_SELECTOR)) return cur;
+    }
+    return null;
+  };
+
+  // A detail link's shown path: pathname and query, without the fragment (a local file keeps its file name).
+  // The query stays because a row may be told apart by it alone; the fragment names nothing on the server.
+  const shownPathOf = (anchor) => {
+    try {
+      const target = new URL(anchor.getAttribute("href") || "", location.href);
+      if (target.protocol === "file:") return `${target.pathname.split("/").at(-1) ?? ""}${target.search}`;
+      const path = target.host === location.host ? target.pathname : `//${target.host}${target.pathname}`;
+      return `${path}${target.search}`;
+    } catch {
+      return "";
+    }
+  };
+
+  const rowInfoCache = new Map();
+  const rowInfoOf = (element) => {
+    const row = nearestRowOf(element);
+    if (!row) return null;
+    let info = rowInfoCache.get(row);
+    if (!info) {
+      let headingEl = null;
+      for (const selector of [C.HEADING_SELECTOR, 'th,[role="rowheader"]']) {
+        for (const candidate of queryAllDeepWithin(row, selector)) {
+          if (nearestRowOf(candidate) !== row || !el.isVisible(candidate) || !contextText(candidate, null)) continue;
+          headingEl = candidate;
+          break;
+        }
+        if (headingEl) break;
+      }
+      const headingText = headingEl ? contextText(headingEl, null) : "";
+      const links = queryAllDeepWithin(row, "a[href]").filter((anchor) => {
+        if (nearestRowOf(anchor) !== row || !el.isVisible(anchor)) return false;
+        try {
+          const protocol = new URL(anchor.getAttribute("href") || "", location.href).protocol;
+          return protocol === "http:" || protocol === "https:" || protocol === "file:";
+        } catch {
+          return false;
+        }
+      });
+      const titled = headingText
+        ? links.find((anchor) => el.squash(el.accessibleName(anchor), CONTEXT_MAX_CHARS + 20) === headingText)
+        : null;
+      info = { headingEl, headingText, link: links.length ? shownPathOf(titled ?? links[0]) : "" };
+      rowInfoCache.set(row, info);
+    }
+    // A heading the action is inside, or that contains the action's element, does not name its row.
+    const heading =
+      info.headingEl && !containsDeep(element, info.headingEl) && !containsDeep(info.headingEl, element)
+        ? info.headingText
+        : "";
+    return { heading, link: info.link };
   };
 
   // When two or more distinct elements share (role, label), attach disambiguating context from each unique container.
@@ -388,12 +542,13 @@
           cur = flatParent(cur), depth++
         ) {
           if (CONTEXT_STOP_TAGS.has(cur.tagName)) break;
-          if (others.some((other) => cur.contains(other))) break;
+          if (others.some((other) => containsDeep(cur, other))) break;
           container = cur;
         }
         if (!container) continue;
-        const heading = container.querySelector('label,legend,h1,h2,h3,h4,h5,h6,[role="heading"]');
-        let ctx = heading && !element.contains(heading) && el.isVisible(heading) ? contextText(heading, element) : "";
+        const heading = firstDeepWithin(container, 'label,legend,h1,h2,h3,h4,h5,h6,[role="heading"]');
+        let ctx =
+          heading && !containsDeep(element, heading) && el.isVisible(heading) ? contextText(heading, element) : "";
         if (!ctx) ctx = contextText(container, element);
         if (ctx) contexts.set(id, ctx);
       }
