@@ -292,7 +292,14 @@ export class ValueGuard {
           refused: true,
         });
         const detail = formatMismatchDetail(control, found);
-        if (this.refusals >= MAX_REFUSALS) return { kind: "done", result: run.finish(ESCALATE, detail) };
+        // Name the mismatched field so the host's next call may correct it like a `needs_value` field.
+        if (this.refusals >= MAX_REFUSALS)
+          return {
+            kind: "done",
+            result: run.finish(ESCALATE, detail, {
+              field: { label: found.label, shown: found.shown, wanted: found.wanted, source: found.source },
+            }),
+          };
         this.refusals += 1;
         run.tacticalHints.push(`${detail}. Change it on the page first before confirming.`);
         run.pushNote(

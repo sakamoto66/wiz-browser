@@ -202,6 +202,7 @@ describe("P1-3: general numeric mismatch guard and Vision click_box block", () =
     expect(res.result?.outcome).toBe(ESCALATE);
     expect(res.result?.detail).toContain('"Confirm Booking" was not pressed');
     expect(res.result?.detail).toContain('"Guests" shows 1, but the plan\'s value is 3');
+    expect(res.result?.field?.label).toBe("Guests");
     expect(acts).toHaveLength(0);
     expect(readEvents(recorder.path).some((e) => e.type === "value_guard" && e.source === "vision")).toBe(true);
   });

@@ -10,12 +10,16 @@
 import { resolve } from "node:path";
 import { labelKey } from "../agent/value-guard.ts";
 import { CliExit } from "../commands/context.ts";
-import { validatePlaybookId } from "../storage/playbook.ts";
+import type { PlanStep } from "../core/types.ts";
+import { loadPlaybook, validatePlaybookId } from "../storage/playbook.ts";
 import type * as session from "../storage/session.ts";
 import { STATE_VERSION } from "../storage/state.ts";
+import { expandPlaybookSpec } from "./do-spec.ts";
 import type { DoInput, SessionMode } from "./types.ts";
 
 export type LaterPolicy = "apply" | "same_only" | "call" | "custom";
+
+type Params = Record<string, string>;
 
 /** Every `browser_do` argument (`Record<keyof DoInput, …>`, so a new argument cannot slip in undecided). */
 export const LATER_CALL: Record<keyof DoInput, LaterPolicy> = {
@@ -145,6 +149,14 @@ function correctiveLabels(state: session.State): Set<string> {
 const paramName = (params: Record<string, string>, label: string): string | undefined =>
   Object.keys(params).find((name) => labelKey(name) === labelKey(label));
 
+/** True when a step for this field carries its own built value, so a `values`/`files` entry for it would be ignored. */
+function stepCarriesValue(state: session.State, key: string): boolean {
+  return (state.plan?.steps ?? []).some(
+    (step: PlanStep) =>
+      step.target && step.value !== undefined && FIELD_ACTIONS.has(step.action ?? "") && labelKey(step.target) === key,
+  );
+}
+
 /**
  * Refuses, before anything is applied, a later call that disagrees with the session it continues:
  * state from another format version, a changed `same_only` argument, or — on a playbook session,
@@ -199,45 +211,134 @@ export function assertLaterCallArgs(state: session.State, input: DoInput): void 
         "Pass additional instructions with `note`, or close this session and start a new session.",
     );
   }
-  if (!input.values) return;
   const corrective = correctiveLabels(state);
-  for (const [label, value] of Object.entries(input.values)) {
-    const name = paramName(base.params, label);
-    if (!name || String(value) === String(base.params[name]) || corrective.has(labelKey(label))) continue;
-    throw new CliExit(
-      `Cannot change \`values\` for the params field "${label}" on a playbook session: the steps were built from ` +
-        "the first call's params. Pass additional instructions with `note`, or close this session and start a new " +
-        "session with the new params.",
-    );
+  // `values` and `files` alike: an entry for a params field, or for a step field that already carries
+  // its own built value, would be silently ignored unless the last call stopped on that field.
+  for (const [kind, record] of [
+    ["values", input.values],
+    ["files", input.files],
+  ] as const) {
+    for (const [label, value] of Object.entries(record ?? {})) {
+      const name = paramName(base.params, label);
+      if (name && String(value) === String(base.params[name])) continue;
+      if (corrective.has(labelKey(label))) continue;
+      if (name) {
+        throw new CliExit(
+          `Cannot change \`${kind}\` for the params field "${label}" on a playbook session: the steps were built from ` +
+            "the first call's params. Pass additional instructions with `note`, or close this session and start a new " +
+            "session with the new params.",
+        );
+      }
+      if (stepCarriesValue(state, labelKey(label))) {
+        throw new CliExit(
+          `Cannot change \`${kind}\` for field "${label}" on a playbook session: a playbook step already carries ` +
+            "its own value for that field, so this entry would be ignored. Pass additional instructions with " +
+            "`note`, or close this session and start a new session.",
+        );
+      }
+    }
   }
 }
 
+/** The one param a stopped field's step value was expanded from, when that is unambiguous. */
+function inferredParam(state: session.State, params: Params, label: string): string | null {
+  const candidates = new Set<string>();
+  for (const step of state.plan?.steps ?? []) {
+    if (!step.target || step.value === undefined || !FIELD_ACTIONS.has(step.action ?? "")) continue;
+    if (labelKey(step.target) !== labelKey(label)) continue;
+    for (const [name, value] of Object.entries(params)) {
+      if (String(value) === String(step.value)) candidates.add(name);
+    }
+  }
+  return candidates.size === 1 ? [...candidates][0] : null;
+}
+
+/** Swaps the entries derived from the old params for their re-expanded replacements; keeps everything else. */
+function replaceDerived<T>(current: T[] | undefined, derived: T[], replacement: T[]): T[] | undefined {
+  if (!current?.length) return current;
+  const pool = derived.map((value, index) => ({ key: JSON.stringify(value), value: replacement[index] }));
+  const out: T[] = [];
+  for (const item of current) {
+    const at = pool.findIndex((entry) => entry.key === JSON.stringify(item));
+    if (at < 0) {
+      out.push(item);
+      continue;
+    }
+    const [hit] = pool.splice(at, 1);
+    if (hit.value !== undefined) out.push(hit.value);
+  }
+  return out;
+}
+
 /**
- * Applies the one permitted playbook correction: a `values` entry for a field the previous call stopped on
- * replaces that field's step values and any other spelling of it in the plan's values (and the recorded
- * params baseline when it names one), so the run continues with the corrected value only.
+ * Re-expands the playbook with corrected params so everything built from them — step values, `what`,
+ * `expect`, `when`, the final checkpoints, `stop_if` and prose notes — reflects the correction.
+ * Step progress and anything a later call added in place stay untouched; if the playbook or the
+ * expansion cannot be loaded, the caller falls back to replacing only the corrected step values.
+ */
+function reexpandWithParams(state: session.State, oldParams: Params, newParams: Params): void {
+  if (!state.plan || !state.playbook) return;
+  let pb: ReturnType<typeof loadPlaybook>;
+  try {
+    pb = loadPlaybook(state.playbook);
+  } catch {
+    return;
+  }
+  if (!pb) return;
+  let before: ReturnType<typeof expandPlaybookSpec>;
+  let after: ReturnType<typeof expandPlaybookSpec>;
+  try {
+    before = expandPlaybookSpec(pb, oldParams);
+    after = expandPlaybookSpec(pb, newParams);
+  } catch {
+    return;
+  }
+  const plan = state.plan;
+  if (after.steps?.length) plan.steps = after.steps;
+  plan.checkpoints = replaceDerived(plan.checkpoints, before.checkpoints, after.checkpoints);
+  plan.stop_if = replaceDerived(plan.stop_if, before.stopIf, after.stopIf);
+  plan.notes = replaceDerived(plan.notes, before.notes, after.notes);
+}
+
+/**
+ * Applies the one permitted playbook correction: a `values`/`files` entry for a field the previous call
+ * stopped on replaces that field's step values and any other spelling of it in the plan's values (and the
+ * recorded params baseline when it names one), re-expanding everything the corrected params built, so
+ * the run continues with the corrected value only.
  */
 export function applyCorrectedValues(state: session.State, input: DoInput): void {
-  if (!input.values) return;
+  const entries = [...Object.entries(input.values ?? {}), ...Object.entries(input.files ?? {})];
+  if (!entries.length) return;
   const base = baselineOf(state);
   if (!state.playbook && !base.playbook) return;
   const corrective = correctiveLabels(state);
   if (!state.first_call_args?.params) state.first_call_args = { ...base, params: { ...base.params } };
   const stored = state.first_call_args as FirstCallArgs;
-  for (const [label, value] of Object.entries(input.values)) {
-    const name = paramName(base.params, label);
-    if (!corrective.has(labelKey(label)) || (name && String(value) === String(base.params[name]))) continue;
+
+  // Resolve each stopped-field entry to its param (by name, or inferred from the step it stops on)
+  // before any re-expansion rewrites the step values the inference reads.
+  const corrections = entries
+    .map(([label, raw]) => {
+      const value = String(raw);
+      const name = paramName(base.params, label) ?? inferredParam(state, base.params, label);
+      return { label, value, name };
+    })
+    .filter((c) => corrective.has(labelKey(c.label)) && !(c.name && c.value === String(base.params[c.name])));
+  const fixes = new Map(corrections.flatMap((c) => (c.name ? [[c.name, c.value] as const] : [])));
+  if (fixes.size) reexpandWithParams(state, base.params, { ...base.params, ...Object.fromEntries(fixes) });
+
+  for (const { label, value, name } of corrections) {
     const wanted = new Set([labelKey(label), labelKey(name ?? label)]);
     for (const step of state.plan?.steps ?? []) {
       if (step.target && FIELD_ACTIONS.has(step.action ?? "") && wanted.has(labelKey(step.target))) {
-        step.value = String(value);
+        step.value = value;
       }
     }
     // The incoming entry is merged in next; an older spelling left behind would still be accepted as wanted.
     if (state.plan?.values) {
       state.plan.values = state.plan.values.filter((v: { label: string }) => !wanted.has(labelKey(v.label)));
     }
-    if (name) stored.params[name] = String(value);
+    if (name) stored.params[name] = value;
     if (state.plan?.awaiting_value_fields) {
       state.plan.awaiting_value_fields = state.plan.awaiting_value_fields.filter(
         (field: string) => !wanted.has(labelKey(field)),

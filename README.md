@@ -25,7 +25,7 @@ Your agent supplies the `goal`, starting `url` (or `playbook`), optional `values
 
 1. Your agent calls `browser_do` with a `goal` and an address (plus optional `values`, `checkpoints`, and `close: true`). wiz-browser opens the page, injects any matching approved playbook facts, and starts executing immediately in 1 call.
 2. Layer 1/3 handle deterministic facts, `blur` verification, fast-paths, and full list/review/order scans with 0 Jev calls; Layer 2 uses parallel `score`/`noul` Jev perception (with 2-stage zone routing on large pages and Vision fallback on canvases/unlabeled controls).
-3. When input or replanning is needed (`needs_value` / `stuck` / `needs_human`), wiz-browser pauses and returns control to your host agent to supply `values`, a `note`, or `human_done` and resume.
+3. When input or replanning is needed (`needs_value` / `stuck` / `needs_human`), wiz-browser pauses and returns control to your host agent to supply `values`, a `note`, or `human_done` and resume. Correcting the field a run stopped on re-expands its playbook from the corrected values; `values` or `files` for other playbook fields are refused instead of being silently ignored.
 4. Your agent checks the result (or passes `checkpoints` inline) and closes the session (or uses `close: true` for one-shot completion).
 
 ## Key features

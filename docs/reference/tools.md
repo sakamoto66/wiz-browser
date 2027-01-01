@@ -67,7 +67,7 @@ browser_do(
 | `aux`, `aux_vision` | Optional auxiliary LLM / Vision model name from `aux.json`, or `"off"` to disable for this call; see [Auxiliary models](configuration.md#auxiliary-models-auxjson) |
 | `download_dir`, `screenshots`, `har` | What is saved: see [Files](#files) and [Logs](configuration.md#logs) |
 
-On an open session, `playbook`, `params`, `mode`, `browser`, `headed`, `profile`, `auth`, `har` and `download_dir` may repeat the first call's value; a different value is an error before the browser is touched, so close the session and start a new one. On a playbook session the same goes for a changed `goal` and for a `values` entry named like one of the `params`, except for a field the last call stopped on with `needs_value`. A session opened by an older wiz-browser version cannot be continued.
+On an open session, `playbook`, `params`, `mode`, `browser`, `headed`, `profile`, `auth`, `har` and `download_dir` may repeat the first call's value; a different value is an error before the browser is touched, so close the session and start a new one. On a playbook session the same goes for a changed `goal` and for a `values` or `files` entry named like one of the `params` or like a step field that already carries its own value — except for a field the last call stopped on (`needs_value`, or a numeric mismatch that ended in `escalate`). Correcting such a field re-expands the playbook from the corrected values, so steps, checks, stop rules and notes all follow, while step progress and anything later calls added stay as they are. A session opened by an older wiz-browser version cannot be continued.
 
 ### Status
 

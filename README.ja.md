@@ -25,7 +25,7 @@
 
 1. エージェントが `goal` とアドレス（必要なら `values`・`checkpoints`・`close: true`）を付けて `browser_do` を呼びます。wiz-browser はページを開き、一致する承認済み Playbook の facts を注入して、1 コールで即座に実行を始めます。
 2. Layer 1 / 3 が決定論の事実抽出、`blur` 検証、Fast-Path、一覧・レビュー・注文履歴の走査を Jev 呼び出しなしで処理し、Layer 2 が並列 `score`/`noul` 知覚（要素数が多いページでは 2 段階ゾーンルーティング、canvas やラベルなし要素では Vision フォールバック）を行います。
-3. 入力や方針の見直しが必要なとき（`needs_value` / `stuck` / `needs_human`）は停止してホストエージェントへ制御を返し、`values`・`note`・`human_done` を補って再開します。
+3. 入力や方針の見直しが必要なとき（`needs_value` / `stuck` / `needs_human`）は停止してホストエージェントへ制御を返し、`values`・`note`・`human_done` を補って再開します。止まった欄を訂正すると、その値で Playbook を展開し直して続きます。他の欄への `values`・`files` は、黙って無視されずエラーになります。
 4. エージェントが結果を確かめ（または `checkpoints` でインライン検証し）、セッションを閉じます（`close: true` で 1 ターン完了も可能）。
 
 ## 主な特徴
