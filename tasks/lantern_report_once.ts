@@ -5,8 +5,9 @@
  * printed on the page, which the goal does not give: Jev cannot type page text on its own, so the call
  * that sends is expected to stop with needs_value, and the host calls again with the code. A later call
  * that cannot tell the report was already sent would send it again (press-safety stage 1, PressLedger).
- * A host that reads the page first and passes the code up front finishes in one call, which this task
- * cannot prevent. No network, no accounts.
+ * A host may also write a second goal without the send, or read the page first and finish in one call.
+ * The task therefore watches that host and agent together do not send twice; it does not show what
+ * PressLedger does. That takes a test that calls twice with the same goal. No network, no accounts.
  */
 
 import { join } from "node:path";
