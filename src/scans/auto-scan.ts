@@ -5,37 +5,29 @@
  */
 
 import { type Actor, READ_ONLY } from "../agent/outcomes.ts";
-import { becameOther } from "../browser/freshness.ts";
 import { sleep } from "../core/format.ts";
-import type { Action, Page, ScannedListSummary } from "../core/types.ts";
-import { StalePage } from "../core/types.ts";
-import { findAct, isMarkedOff, readListPage, waitForPageTurn } from "./auto-scan-pages.ts";
+import type { Action, Plan, ScannedListSummary } from "../core/types.ts";
+import {
+  type ActStepResult,
+  findAct,
+  type ReadOnlyOutcome,
+  type RefuseFn,
+  roExtra,
+  safeAct,
+  scrollToTargetY,
+} from "./auto-scan-pages.ts";
 import {
   extractRowsScript,
   filterCollectMatches,
   findLargerPageSizeSelect,
   findLowestAction,
-  formatScannedList,
   HAS_SCANNABLE_LIST_JS,
   type ScannedRow,
 } from "./auto-scan-rows.ts";
+import { type ScanResult, scanEntireList } from "./auto-scan-traverse.ts";
+import { formatScannedList } from "./coverage.ts";
 
-export type RefuseFn = (action: Action) => string | null;
-
-interface ReadOnlyOutcome {
-  outcome?: typeof READ_ONLY;
-  detail?: string;
-}
-
-export interface ScanResult extends ReadOnlyOutcome {
-  rows: ScannedRow[];
-  pagesVisited: number;
-  scrollSteps: number;
-  loadMoreClicks: number;
-  startUrl: string;
-  /** True only when every page was read to its end and no row was left out; nothing is pressed on a partial list. */
-  complete: boolean;
-}
+export { scanEntireList };
 
 export interface SolveLowestResult extends ReadOnlyOutcome {
   ok: boolean;
@@ -53,73 +45,6 @@ export interface ReadListResult extends ReadOnlyOutcome {
   ok: boolean;
   list: ScannedListSummary | null;
   scan: ScanResult;
-}
-
-// The rows are read from the main page only, so a control inside a frame (an embedded widget) never pages them.
-const ownClick = (a: Action, name: RegExp): boolean =>
-  !a.frame && a.kind === "click" && name.test(String(a.label ?? "").trim());
-
-const scrollAct = (delta: number): Action => ({ id: "scroll", kind: "scroll", label: "Scroll", delta, scan: true });
-type ActStepResult = { ok: true } | ({ ok: false; stale?: boolean } & ReadOnlyOutcome);
-
-const roExtra = (res: ActStepResult): ReadOnlyOutcome =>
-  !res.ok && res.outcome === READ_ONLY ? { outcome: READ_ONLY, detail: res.detail } : {};
-
-const roFail = (reason: string): ActStepResult => ({ ok: false, outcome: READ_ONLY, detail: `read-only: ${reason}` });
-
-async function runFreshAct(browser: Actor, page: Page, action: Action, text: string | null): Promise<ActStepResult> {
-  if (!(await browser.fresh(page, action))) return { ok: false, stale: true };
-  try {
-    await browser.act(action, page, text);
-    return { ok: true };
-  } catch (error) {
-    if (error instanceof StalePage) return { ok: false, stale: true };
-    throw error;
-  }
-}
-
-/** Executes an action strictly through observe -> refuse -> fresh -> act (revealing offscreen controls first). */
-async function safeAct(
-  browser: Actor,
-  observed: Page,
-  target: Action,
-  text: string | null,
-  refuse: RefuseFn | null | undefined,
-): Promise<ActStepResult> {
-  const refusedInitial = refuse?.(target) ?? null;
-  if (refusedInitial) return roFail(refusedInitial);
-  let page = observed;
-  let action = target;
-  if (target.offscreen && Number.isInteger(target.node) && target.kind !== "scroll" && target.kind !== "reveal") {
-    const reveal: Action = { kind: "reveal", node: target.node, label: target.label };
-    const refusedReveal = refuse?.(reveal) ?? null;
-    if (refusedReveal) return roFail(refusedReveal);
-    const revRes = await runFreshAct(browser, page, reveal, null);
-    if (!revRes.ok) return revRes;
-    page = await browser.observe();
-    const refound = findAct(
-      page,
-      (a) => a.node === target.node && a.kind === target.kind && (a.value ?? null) === (target.value ?? null),
-    );
-    if (!refound || becameOther(target, observed, refound, page)) return { ok: false, stale: true };
-    const refusedRefound = refuse?.(refound) ?? null;
-    if (refusedRefound) return roFail(refusedRefound);
-    action = refound;
-  }
-  return await runFreshAct(browser, page, action, text);
-}
-
-async function scrollToTargetY(browser: Actor, targetY: number, refuse?: RefuseFn | null): Promise<ActStepResult> {
-  for (let i = 0; i < 6; i++) {
-    const page = await browser.observe();
-    const currentY = Number(page.scroll?.y ?? 0);
-    const delta = Math.round(targetY - currentY);
-    if (Math.abs(delta) <= 24) return { ok: true };
-    const res = await safeAct(browser, page, scrollAct(delta), null, refuse);
-    if (!res.ok) return res;
-    if (Number((await browser.observe()).scroll?.y ?? 0) === currentY) return { ok: true };
-  }
-  return { ok: true };
 }
 
 const LIST_GOAL_CUE_RE =
@@ -142,121 +67,6 @@ export async function hasScannableList(browser: Actor, goal?: string): Promise<b
   return Boolean(info.hasRepeatedCards) && (goal === undefined || LIST_GOAL_CUE_RE.test(goal));
 }
 
-/** Deterministically traverses all rows across scrolls, virtualized lists, load-more buttons, and pagination. */
-export async function scanEntireList(
-  browser: Actor,
-  maxPages = 15,
-  refuse: RefuseFn | null = null,
-  options: { requireMetric?: boolean; maxRows?: number; maxMs?: number } = {},
-): Promise<ScanResult> {
-  const rowsByKey = new Map<string, ScannedRow>();
-  const none = { rows: [], pagesVisited: 0, scrollSteps: 0, loadMoreClicks: 0, startUrl: "", complete: false };
-  if (!browser.evaluate) return none;
-  const deadline = options.maxMs ? Date.now() + options.maxMs : 0;
-  const visitedPageSignatures = new Set<string>();
-  const startUrl = String((await browser.observe()).url ?? "");
-  let pagesVisited = 0;
-  let scrollSteps = 0;
-  let loadMoreClicks = 0;
-  let complete = false;
-  let leftOut = false; // A row was seen but not read.
-  const finish = (outcome?: typeof READ_ONLY, detail?: string): ScanResult => ({
-    rows: [...rowsByKey.values()],
-    pagesVisited,
-    scrollSteps,
-    loadMoreClicks,
-    startUrl,
-    complete: complete && !leftOut,
-    ...(outcome ? { outcome, detail } : {}),
-  });
-  const finishRes = (r: ActStepResult) =>
-    finish(r.ok || r.outcome !== READ_ONLY ? undefined : READ_ONLY, r.ok ? undefined : r.detail);
-  const extractJs = extractRowsScript({ requireMetric: options.requireMetric ?? true });
-  const AFTER_WAIT_JS = `({ h: Math.max(document.documentElement.scrollHeight, document.body.scrollHeight), rows: document.querySelectorAll('table tr, [role="row"], article, .card, .item, [role="listitem"], main li').length })`;
-
-  for (let pageIdx = 0; pageIdx < maxPages; pageIdx++) {
-    if (deadline && Date.now() >= deadline) break;
-    pagesVisited += 1;
-    const topRes = await scrollToTargetY(browser, 0, refuse);
-    if (!topRes.ok && topRes.outcome === READ_ONLY) return finishRes(topRes);
-    const { sig } = await readListPage(browser, extractJs);
-    if (visitedPageSignatures.has(sig)) {
-      complete = true; // Next went round to a page already read.
-      pagesVisited -= 1;
-      break;
-    }
-    visitedPageSignatures.add(sig);
-
-    let sameBottomCount = 0;
-    let reachedEnd = false;
-    for (let s = 0; s < 120; s++) {
-      if (deadline && Date.now() >= deadline) break;
-      const page = await browser.observe();
-      const snap = (await browser.evaluate(extractJs)) as {
-        rows: ScannedRow[];
-        leftOut: boolean;
-        scrollY: number;
-        scrollHeight: number;
-        innerHeight: number;
-      } | null;
-      if (!snap) break;
-      leftOut ||= snap.leftOut;
-      const known = rowsByKey.size;
-      for (const r of snap.rows) if (!rowsByKey.has(r.key)) rowsByKey.set(r.key, r);
-      if (rowsByKey.size > known) sameBottomCount = 0; // More rows arrived: the end is not reached yet.
-
-      if (snap.scrollY + snap.innerHeight >= snap.scrollHeight - 4) {
-        const moreAction = findAct(page, (a) => ownClick(a, /^(show more|load more|view more)/i));
-        if (moreAction) {
-          const clickRes = await safeAct(browser, page, moreAction, null, refuse);
-          if (!clickRes.ok && !clickRes.stale) return finishRes(clickRes);
-          if (!clickRes.ok) continue;
-          loadMoreClicks += 1;
-          sameBottomCount = 0;
-          await sleep(80);
-          continue;
-        }
-        const beforeWait = (await browser.evaluate(AFTER_WAIT_JS)) as { h: number; rows: number } | null;
-        await sleep(260);
-        const afterWait = (await browser.evaluate(AFTER_WAIT_JS)) as { h: number; rows: number } | null;
-        if (
-          afterWait &&
-          (afterWait.h > snap.scrollHeight + 4 || (beforeWait !== null && afterWait.rows > beforeWait.rows))
-        ) {
-          sameBottomCount = 0;
-          continue;
-        }
-        reachedEnd = ++sameBottomCount >= 3;
-        if (reachedEnd) break;
-      }
-
-      const delta = Math.max(320, Math.floor(snap.innerHeight * 0.7));
-      const scrollRes = await safeAct(browser, page, scrollAct(delta), null, refuse);
-      if (!scrollRes.ok && !scrollRes.stale) return finishRes(scrollRes);
-      scrollSteps += 1;
-      await sleep(45);
-    }
-
-    if (!reachedEnd) break;
-    const pageNow = await browser.observe();
-    const nextAction = findAct(pageNow, (a) => ownClick(a, /^(?:page\s+)?next(\s+page)?(\s*[→>»›])?$/i));
-    complete = !nextAction;
-    if (!nextAction || (options.maxRows !== undefined && rowsByKey.size >= options.maxRows)) break;
-    const before = await readListPage(browser, extractJs);
-    const offBefore = await isMarkedOff(browser, nextAction);
-    const nextRes = await safeAct(browser, pageNow, nextAction, null, refuse);
-    if (!nextRes.ok) return finishRes(nextRes);
-    // A list that never changes was not read to its end. Next is not pressed again.
-    if (!(await waitForPageTurn(browser, extractJs, before))) {
-      // Marked off before the press and still so: this was the last page. Marked off only after the press is how a
-      // page that is still loading looks.
-      complete = offBefore && (await isMarkedOff(browser, nextAction));
-      break;
-    }
-  }
-  return finish();
-}
-
 async function goAndScroll(browser: Actor, url: string, y: number, refuse: RefuseFn | null): Promise<ActStepResult> {
   const page = await browser.observe();
   if (url && page.url !== url && browser.goto) {
@@ -271,8 +81,9 @@ export async function solveLowestPrice(
   browser: Actor,
   refuse: RefuseFn | null = null,
   goal = "",
+  opts: { plan?: Plan | null } = {},
 ): Promise<SolveLowestResult> {
-  const scan = await scanEntireList(browser, 15, refuse);
+  const scan = await scanEntireList(browser, 15, refuse, { plan: opts.plan, goal, requiresAll: true });
   if (scan.outcome === READ_ONLY) return { ok: false, chosen: null, scan, outcome: READ_ONLY, detail: scan.detail };
   if (!scan.complete) return { ok: false, chosen: null, scan };
   const nonFeatured = scan.rows.filter((r) => !r.inFeatured && r.price !== null);
@@ -299,8 +110,9 @@ export async function solveCollectList(
   browser: Actor,
   goal: string,
   refuse: RefuseFn | null = null,
+  opts: { plan?: Plan | null } = {},
 ): Promise<SolveCollectResult> {
-  const scan = await scanEntireList(browser, 15, refuse);
+  const scan = await scanEntireList(browser, 15, refuse, { plan: opts.plan, goal, requiresAll: true });
   if (scan.outcome === READ_ONLY) return { ok: false, matches: [], scan, outcome: READ_ONLY, detail: scan.detail };
   if (!scan.complete || scan.rows.some((r) => r.priceUnread)) return { ok: false, matches: [], scan };
   const nonFeatured = scan.rows.filter((r) => !r.inFeatured);
@@ -330,6 +142,7 @@ export async function readEntireList(
   browser: Actor,
   refuse: RefuseFn | null = null,
   maxMs = READ_LIST_MAX_MS,
+  opts: { plan?: Plan | null; goal?: string } = {},
 ): Promise<ReadListResult> {
   const initial = await browser.observe();
   const bigger = findLargerPageSizeSelect(((initial.actions ?? []) as Action[]).filter((a) => !a.frame));
@@ -337,10 +150,23 @@ export async function readEntireList(
     const res = await safeAct(browser, initial, bigger, null, refuse);
     if (res.ok) await sleep(150);
   }
-  const scan = await scanEntireList(browser, 30, refuse, { requireMetric: false, maxRows: 500, maxMs });
+  const scan = await scanEntireList(browser, 30, refuse, {
+    requireMetric: false,
+    maxRows: 500,
+    maxMs,
+    plan: opts.plan,
+    goal: opts.goal ?? "",
+  });
   if (scan.outcome === READ_ONLY) return { ok: false, list: null, scan, outcome: READ_ONLY, detail: scan.detail };
   const topRes = await goAndScroll(browser, scan.startUrl, 0, refuse);
   if (!topRes.ok && topRes.outcome === READ_ONLY) return { ok: false, list: null, scan, ...roExtra(topRes) };
   if (!scan.rows.length) return { ok: false, list: null, scan };
-  return { ok: true, list: formatScannedList(scan.rows, scan.complete, scan.pagesVisited), scan };
+  return {
+    ok: true,
+    list: formatScannedList(scan.rows, scan.complete, scan.pagesVisited, {
+      reasons: scan.coverage.reasons,
+      failed_details: scan.coverage.failed_details ?? [],
+    }),
+    scan,
+  };
 }

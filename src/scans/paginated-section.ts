@@ -5,7 +5,9 @@
 
 import type { Actor } from "../agent/outcomes.ts";
 import { sleep } from "../core/format.ts";
-import { type Action, type Page, StalePage } from "../core/types.ts";
+import { type Action, type Coverage, type CoverageReason, type Page, type Plan, StalePage } from "../core/types.ts";
+import { buildCoverage, endEvidence, saveCoverage } from "./coverage.ts";
+import { readPagerFacts } from "./pager-facts.ts";
 
 export type SectionKind = "reviews" | "orders";
 
@@ -15,6 +17,7 @@ export interface PaginatedSectionResult {
   rows: number;
   pages: number;
   complete?: boolean;
+  coverage?: Coverage;
   text?: string;
   readOnlyDetail?: string;
 }
@@ -208,6 +211,7 @@ export async function scanPaginatedSectionIfPresent(
   kind: SectionKind,
   refuse: ((action: Action) => string | null) | null = null,
   maxWaitMs = 4000,
+  opts: { plan?: Plan | null; goal?: string } = {},
 ): Promise<PaginatedSectionResult> {
   if (!browser.evaluate) {
     return { scanned: false, kind, rows: 0, pages: 0 };
@@ -228,11 +232,42 @@ export async function scanPaginatedSectionIfPresent(
   const seen = new Set<string>();
   const lines: string[] = [];
   let pages = 0;
-  let complete = false;
+  const reasons = new Set<CoverageReason>();
+  let evidence = false;
+  let arrivedViaNext = false;
+  let finished = false;
+  let statedTotal: number | undefined;
+
+  const startFacts = await readPagerFacts(browser);
+  if (startFacts) {
+    if (startFacts.statedTotal !== null) statedTotal = startFacts.statedTotal;
+    const notFromStart =
+      startFacts.currentPage !== null ? startFacts.currentPage !== 1 : startFacts.hasPrev && !startFacts.prevDisabled;
+    if (notFromStart) reasons.add("not_from_start");
+  }
+
+  /** End-of-list evidence at the current page, from the pager facts; falls back to "no next control". */
+  const checkEvidence = async (hasNextHint: boolean): Promise<void> => {
+    const f = await readPagerFacts(browser);
+    if (f) {
+      if (f.statedTotal !== null) statedTotal = f.statedTotal;
+      if (endEvidence(f, { arrivedViaNext, rowsCount: seen.size })) evidence = true;
+      else if (f.statedTotal !== null && f.statedTotal !== seen.size) reasons.add("total_mismatch");
+      else reasons.add("pager_unrecognized");
+      return;
+    }
+    if (!hasNextHint) evidence = true;
+    else reasons.add("pager_unrecognized");
+  };
 
   for (let p = 0; p < maxPages; p++) {
     pages += 1;
     const extracted = (await browser.evaluate(extractJs)) as { key: string; line?: string }[] | null;
+    if (extracted === null) {
+      reasons.add("read_failed");
+      finished = true;
+      break;
+    }
     const pageSig = (extracted ?? []).map((r) => r.key).join("\n");
     const before = seen.size;
     for (const r of extracted ?? []) {
@@ -252,32 +287,61 @@ export async function scanPaginatedSectionIfPresent(
       return { scanned: false, kind, rows: 0, pages: 0 };
     }
     if (p > 0 && seen.size === before) {
-      complete = !nextHint || Boolean(nextHint.hidden);
+      finished = true;
+      if (nextHint && !nextHint.hidden) reasons.add("next_unresponsive");
+      else await checkEvidence(false);
       break;
     }
     if (!nextHint || nextHint.hidden) {
-      complete = true;
+      finished = true;
+      await checkEvidence(false);
       break;
     }
 
     const page = await browser.observe();
     const curUrl = String(page.url ?? "");
     const nextAction = matchNextAction((page.actions ?? []) as Action[], nextHint);
-    if (!nextAction) break;
+    if (!nextAction) {
+      finished = true;
+      reasons.add("pager_unrecognized");
+      break;
+    }
 
     const clicked = await actClickSafe(browser, page, nextAction, refuse);
     if (!clicked.ok) {
       if (clicked.readOnlyDetail) {
-        return { scanned: false, kind, rows: seen.size, pages, readOnlyDetail: clicked.readOnlyDetail };
+        const coverage = buildCoverage({ reasons: ["read_only"], pages, rows: seen.size });
+        return {
+          scanned: false,
+          kind,
+          rows: seen.size,
+          pages,
+          complete: false,
+          coverage,
+          readOnlyDetail: clicked.readOnlyDetail,
+        };
       }
+      finished = true;
+      reasons.add("read_failed");
       break;
     }
+    arrivedViaNext = true;
     await waitForPageChange(browser, extractJs, pageSig, curUrl, maxWaitMs);
   }
+  if (!finished) reasons.add("page_limit");
+  if (statedTotal !== undefined && statedTotal !== seen.size) reasons.add("total_mismatch");
 
   if (pages > 1) {
     await returnToPageOne(browser, startUrl, kind, refuse);
   }
 
-  return { scanned: true, kind, rows: seen.size, pages, complete, text: lines.join("\n") };
+  const coverage = buildCoverage({
+    reasons: [...reasons],
+    pages,
+    rows: seen.size,
+    ...(statedTotal !== undefined ? { stated_total: statedTotal } : {}),
+  });
+  coverage.complete = evidence && reasons.size === 0;
+  saveCoverage(opts.plan, startUrl, opts.goal ?? "", coverage, Boolean(opts.goal?.trim()));
+  return { scanned: true, kind, rows: seen.size, pages, complete: coverage.complete, coverage, text: lines.join("\n") };
 }

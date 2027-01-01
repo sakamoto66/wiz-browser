@@ -222,6 +222,8 @@ async function applyResolved(
     return finishOrReobserve(run, state, options, summary, { drilldown: res, extracted });
   }
   if (after === "navigate_best" && typeof resolved.best_url === "string") {
+    // An unread row or an unopened detail may be the better item: never navigate on a partial list.
+    if (res.coverage && !res.coverage.complete) return null;
     if (!res.items.some((it) => it.url === resolved.best_url)) return null;
     await browser.goto?.(resolved.best_url);
     run.page = await browser.observe();

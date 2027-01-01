@@ -105,6 +105,10 @@ export interface DrilldownResult {
   matched: number;
   visited: number;
   truncated: boolean;
+  /** How far the list itself was read; detail failures are reasons here, never a lost page. */
+  coverage: import("../../core/types.ts").Coverage;
+  /** Detail pages that could not be opened, with why. The rest were still visited. */
+  failed_details?: { url: string; reason: string }[];
   /** Matched rows left out because none of their links opens the item. */
   skipped_no_link?: number;
   /** Rows of side columns left out. */

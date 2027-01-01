@@ -35,7 +35,7 @@ import {
   UNSEEN,
 } from "./scripts/index.ts";
 import { SentTracker } from "./sent.ts";
-import { formatExceptionDetails, observeWithRetry, settlePage } from "./settle.ts";
+import { formatExceptionDetails, gotoAndSettle, observeWithRetry, settlePage } from "./settle.ts";
 import { asset, READ_STATE, readState, type ViewChoice } from "./snapshot.ts";
 import { readStorageState, restoreStorageState } from "./storage.ts";
 import { TabManager } from "./tabs.ts";
@@ -367,9 +367,8 @@ export class Browser {
 
   async goto(url: string): Promise<void> {
     await this.ensureOpenTab();
-    await this.page.goto(url, { waitUntil: "load" });
+    await gotoAndSettle(this.page, url);
   }
-
   async textLines(): Promise<TextLine[] | null> {
     return (await this.evaluate(readState({ ...this.view, lines: true })))?.lines ?? null;
   }

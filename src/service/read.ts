@@ -9,6 +9,7 @@ import type { Driver } from "../browser/driver.ts";
 import { CliExit, EXTRACT_PARTIAL, OK } from "../commands/context.ts";
 import { writeFileAtomic } from "../core/fs.ts";
 import * as extract from "../extract/index.ts";
+import { coverageNotes } from "../scans/coverage.ts";
 import { drilldownJudges } from "../scans/drilldown/judges.ts";
 import { drilldownLoadMore } from "../scans/drilldown/more.ts";
 import { preview, tableFile } from "../scans/drilldown/table-file.ts";
@@ -112,7 +113,7 @@ function drilldownNotes(res: DrilldownResult): string[] {
           `no row matched: match is judged on each list row's own text, not on its detail page. To search the detail pages, leave match out and search the file`,
         ]
       : []),
-    ...(res.truncated ? ["truncated at max_items"] : []),
+    ...coverageNotes(res.coverage),
     ...(res.skipped_side ? [`${res.skipped_side} row(s) in side columns were left out`] : []),
   ];
 }

@@ -60,3 +60,30 @@ export async function settlePage(
     }
   }
 }
+
+/** Navigates to a URL, waiting for load. On failure, waits until the error page's navigation has
+ * committed (its address stops changing) and it has loaded, so the next move does not race it. */
+export async function gotoAndSettle(page: PlaywrightPage, url: string): Promise<void> {
+  try {
+    await page.goto(url, { waitUntil: "load" });
+  } catch (error) {
+    try {
+      const settleBy = Date.now() + 3000;
+      let last = page.url();
+      let stable = 0;
+      while (Date.now() < settleBy && stable < 3) {
+        await page.waitForTimeout(100);
+        const now = page.url();
+        if (now === last) stable += 1;
+        else {
+          stable = 0;
+          last = now;
+        }
+      }
+    } catch {
+      // The page is gone; there is nothing left to wait for.
+    }
+    await page.waitForLoadState("load", { timeout: 2000 }).catch(() => {});
+    throw error;
+  }
+}

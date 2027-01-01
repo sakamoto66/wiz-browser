@@ -1,6 +1,6 @@
 /** In-page script that reads the rows of a list: tables, ARIA rows, cards and list items. */
 
-import type { Action, ScannedListSummary } from "../core/types.ts";
+import type { Action } from "../core/types.ts";
 
 const PAGE_SIZE_FIELD_RE = /\b(per\s+page|limiter|items?\s+per|show)\b/i;
 
@@ -81,34 +81,6 @@ export function filterCollectMatches(pool: ScannedRow[], goal: string): string[]
     ];
   }
   return [];
-}
-
-const MAX_READ_ITEMS = 500;
-const MAX_READ_CHARS = 40_000;
-
-/** Formats scanned rows into a bounded list payload for `DoResult.list`. */
-export function formatScannedList(
-  rows: readonly { text: string; inFeatured: boolean; href?: string | null }[],
-  complete: boolean,
-  pages: number,
-): ScannedListSummary {
-  const nonFeatured = rows.filter((r) => !r.inFeatured);
-  const pool = nonFeatured.length ? nonFeatured : rows;
-  const items: string[] = [];
-  let chars = 0;
-  let truncated = false;
-  for (const row of pool) {
-    const base = row.text.trim();
-    if (!base) continue;
-    const line = row.href && !base.includes(row.href) ? `${base} [${row.href}]` : base;
-    if (items.length >= MAX_READ_ITEMS || chars + line.length > MAX_READ_CHARS) {
-      truncated = true;
-      break;
-    }
-    items.push(line);
-    chars += line.length + 1;
-  }
-  return { complete, pages, count: pool.length, items, ...(truncated ? { truncated } : {}) };
 }
 
 const CHROME_SELECTOR =
@@ -326,7 +298,8 @@ export function extractRowsScript(options: { requireMetric?: boolean; nodesOf?: 
       for (const p of bestRows) out.push(p);
     }
   }
-  const leftOut = unread.some((el) => out.some((row) => inOneList(el, elements.get(row))));
-  return { rows: out, leftOut, scrollY, scrollHeight: Math.max(document.documentElement.scrollHeight, document.body.scrollHeight), innerHeight: window.innerHeight };
+  const leftOutCount = unread.filter((el) => out.some((row) => inOneList(el, elements.get(row)))).length;
+  const leftOut = leftOutCount > 0;
+  return { rows: out, leftOut, leftOutCount, scrollY, scrollHeight: Math.max(document.documentElement.scrollHeight, document.body.scrollHeight), innerHeight: window.innerHeight };
 })()`;
 }
