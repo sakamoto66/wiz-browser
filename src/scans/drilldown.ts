@@ -9,7 +9,7 @@ import type { Driver } from "../browser/driver.ts";
 import type { Recorder } from "../core/metrics.ts";
 import type { CoverageReason, Page, Plan } from "../core/types.ts";
 import { bottomStaysPut } from "./auto-scan-pages.ts";
-import { buildCoverage, endEvidence, saveCoverage, truncatedFor } from "./coverage.ts";
+import { boxUnread, buildCoverage, endEvidence, saveCoverage, truncatedFor } from "./coverage.ts";
 import { fallbackDateMatchedRows } from "./drilldown/date-match.ts";
 import { fieldPicker } from "./drilldown/field-picker.ts";
 import { linkPicker } from "./drilldown/link-picker.ts";
@@ -292,7 +292,7 @@ export async function drilldownScan(
   const unreadableRows = linklessRows + skipped;
   if (unreadableRows > 0) reasons.add("row_unreadable");
   if (!hasEvidence) {
-    if (grows) reasons.add("scroll_limit");
+    if (grows || (facts && boxUnread(facts))) reasons.add("scroll_limit");
     else if (hitPageLimit) reasons.add("page_limit");
     else if (hitRowLimit) reasons.add("row_limit");
     else if (pending.length > 0 || stoppedByMaxItems) reasons.add("row_limit");

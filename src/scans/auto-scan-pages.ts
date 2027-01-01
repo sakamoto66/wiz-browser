@@ -165,6 +165,15 @@ interface ListSize {
  * arrives there. False when it cannot be told. The window is put back where it was.
  */
 export async function bottomStaysPut(browser: Actor, refuse: RefuseFn | null = null): Promise<boolean> {
+  try {
+    return await checkBottom(browser, refuse);
+  } catch (error) {
+    if (error instanceof StalePage) return false; // The page moved: nothing is proven, and what was read stays.
+    throw error;
+  }
+}
+
+async function checkBottom(browser: Actor, refuse: RefuseFn | null): Promise<boolean> {
   const read = async () => (await browser.evaluate?.(LIST_SIZE_JS)) as ListSize | null | undefined;
   const before = await read();
   if (!before) return false;

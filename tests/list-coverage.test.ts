@@ -5,7 +5,7 @@ import { describe, expect, test } from "vitest";
 import type { Actor } from "../src/agent/outcomes.ts";
 import type { Driver } from "../src/browser/driver.ts";
 import type { Recorder } from "../src/core/metrics.ts";
-import type { Action, Page, Plan } from "../src/core/types.ts";
+import { type Action, type Page, type Plan, StalePage } from "../src/core/types.ts";
 import { scanEntireList } from "../src/scans/auto-scan.ts";
 import {
   endEvidence,
@@ -593,6 +593,34 @@ describe("review fixes: nothing is complete without proof", () => {
     expect(res.coverage.reasons).not.toContain("pager_unrecognized");
   });
 
+  test("a Next away from the list is not pressed when the list's pager ended with only Previous", async () => {
+    let page = 1;
+    let presses = 0;
+    const browser = fakeList({
+      rows: () => (page === 1 ? [row("a", "A", 3)] : [row("b", "B", 4)]),
+      actions: () => [{ id: "next", kind: "click", node: 2, label: "Next" }],
+      act: (a) => {
+        if (a.label !== "Next") return;
+        presses += 1;
+        page = 2;
+      },
+      pager: () =>
+        page === 1
+          ? facts({ hasPagerRegion: true, hasNextShape: true, partsPresent: true })
+          : facts({ hasPagerRegion: true, hasPrev: true, partsPresent: true }),
+    });
+    const scan = await scanEntireList(browser, 5);
+    expect(presses).toBe(1);
+    expect(scan.complete).toBe(true);
+  });
+
+  test("a live Load more beside the list is never the end", () => {
+    const live = { hasLoadMore: true, partsPresent: true, hasPagerRegion: true };
+    for (const over of [{}, { statedTotal: 5 }, { numbers: [1, 2], currentPage: 2, maxPage: 2 }]) {
+      expect(endEvidence(facts({ ...live, ...over }), { arrivedViaNext: true, rowsCount: 5 })).toBeNull();
+    }
+  });
+
   test("the time budget running out on a Load more is time_limit and marks nothing", async () => {
     const browser = fakeList({
       rows: () => [row("a", "A", 3)],
@@ -640,6 +668,36 @@ describe("review fixes: nothing is complete without proof", () => {
     });
     const res = await scanDrill(driver);
     expect(res.coverage).toMatchObject({ complete: false, reasons: ["scroll_limit"] });
+  });
+
+  test("a page that goes stale while its bottom is checked keeps the details read", async () => {
+    const { driver } = drill([link("One", "https://shop.test/1")], {
+      size: () => {
+        throw new StalePage("navigating");
+      },
+    });
+    const res = await scanDrill(driver);
+    expect(res.items.map((i) => i.url)).toEqual(["https://shop.test/1"]);
+    expect(res.coverage).toMatchObject({ complete: false, reasons: ["scroll_limit"] });
+  });
+
+  test("an inner scroll box that was not read to its bottom is scroll_limit", async () => {
+    const innerScroll = { found: true, atTop: true, atBottom: false };
+    const { driver } = drill([link("One", "https://shop.test/1")], { pager: () => facts({ innerScroll }) });
+    const res = await scanDrill(driver);
+    expect(res.coverage).toMatchObject({ complete: false, reasons: ["scroll_limit"] });
+    const browser: Actor = {
+      observe: async () => ({ url: "https://shop.test/orders", title: "Orders", actions: [] }),
+      fresh: async () => true,
+      act: async () => {},
+      evaluate: async (js: string) => {
+        if (js.includes("__pagerFacts")) return facts({ innerScroll });
+        if (js.includes("orders-history")) return [{ key: "o1", line: "#1" }];
+        return js.includes("action.next") ? null : 1;
+      },
+    };
+    const section = await scanPaginatedSectionIfPresent(browser, "orders");
+    expect(section.coverage?.reasons).toEqual(["scroll_limit"]);
   });
 
   test("a download-like net::ERR_ABORTED is one detail's failure", async () => {

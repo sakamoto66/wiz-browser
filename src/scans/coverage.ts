@@ -125,6 +125,9 @@ export function wasUnresponsive(plan: Plan | null | undefined, url: string, goal
 
 export type EndEvidence_kind = "disabled" | "disappeared" | "numbered_last" | "returned" | "total" | "no_parts";
 
+/** The list's inner scroll box still holds rows below what is shown. */
+export const boxUnread = (facts: PagerFacts): boolean => facts.innerScroll.found && !facts.innerScroll.atBottom;
+
 /**
  * The end-of-list evidence in the pager facts, if any. `returned` (next wrapped to an
  * already-read page) is decided by the scanner, which sees the page signatures.
@@ -133,6 +136,8 @@ export function endEvidence(
   facts: PagerFacts,
   opts: { arrivedViaNext: boolean; rowsCount: number },
 ): EndEvidence_kind | null {
+  if (boxUnread(facts)) return null; // Only the rows shown in the inner scroll box were read.
+  if (facts.hasLoadMore && !facts.loadMoreDisabled) return null; // The list's own control can still add rows.
   if (facts.hasNextShape && facts.nextDisabled) return "disabled";
   if (
     !facts.hasNextShape &&

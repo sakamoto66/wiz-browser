@@ -7,7 +7,7 @@ import type { Actor } from "../agent/outcomes.ts";
 import { sleep } from "../core/format.ts";
 import { type Action, type Coverage, type CoverageReason, type Page, type Plan, StalePage } from "../core/types.ts";
 import { bottomStaysPut } from "./auto-scan-pages.ts";
-import { buildCoverage, endEvidence, saveCoverage } from "./coverage.ts";
+import { boxUnread, buildCoverage, endEvidence, saveCoverage } from "./coverage.ts";
 import { readPagerFacts } from "./pager-facts.ts";
 
 export type SectionKind = "reviews" | "orders";
@@ -238,7 +238,6 @@ export async function scanPaginatedSectionIfPresent(
   let arrivedViaNext = false;
   let finished = false;
   let statedTotal: number | undefined;
-
   const unreadPager = () => reasons.add("read_failed");
   const startFacts = await readPagerFacts(browser, unreadPager);
   if (startFacts) {
@@ -253,7 +252,8 @@ export async function scanPaginatedSectionIfPresent(
     if (f) {
       if (f.statedTotal !== null) statedTotal = f.statedTotal;
       const kind = endEvidence(f, { arrivedViaNext, rowsCount: seen.size });
-      if (kind === "no_parts" && !(await bottomStaysPut(browser, refuse))) reasons.add("scroll_limit");
+      if (boxUnread(f) || (kind === "no_parts" && !(await bottomStaysPut(browser, refuse))))
+        reasons.add("scroll_limit");
       else if (kind) evidence = true;
       else if (f.statedTotal !== null && f.statedTotal !== seen.size) reasons.add("total_mismatch");
       else reasons.add("pager_unrecognized");

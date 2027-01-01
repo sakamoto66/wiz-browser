@@ -297,9 +297,9 @@ export async function scanEntireList(
     if (endDisabled) kind = "disabled";
     else if (factsEnd) kind = endEvidence(factsEnd, { arrivedViaNext, rowsCount: rowsByKey.size });
     else if (!nextAction) kind = "no_parts";
-    // A next control that can still be pressed overrides the evidence: press it and see. Not on a numbered
-    // last page, which is only found when the list's own pager has no next: that one is something else's.
-    if (kind && kind !== "numbered_last" && nextAction && !(await isMarkedOff(browser, nextAction))) kind = null;
+    // A pressable next overrides the evidence, except where the list's own pager visibly ended (that one is other).
+    const pagerEnded = kind === "numbered_last" || (kind === "disappeared" && factsEnd?.hasPrev);
+    if (kind && !pagerEnded && nextAction && !(await isMarkedOff(browser, nextAction))) kind = null;
     if (kind) {
       evidence = true;
       break;
