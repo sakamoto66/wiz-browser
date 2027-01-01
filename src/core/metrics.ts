@@ -4,7 +4,9 @@ import { execFileSync } from "node:child_process";
 import { closeSync, mkdirSync, openSync, writeFileSync, writeSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { toJson } from "./format.ts";
+import { Redactor } from "./redactor.ts";
 import type { ModelCall, RunLogEntry } from "./types.ts";
+import { redactUrl } from "./url-shape.ts";
 
 export type { RunLogEntry };
 
@@ -47,21 +49,24 @@ export type ScreenshotAfter = "start" | "action" | "restart";
 export class Recorder {
   readonly path: string;
   readonly calls: ModelCall[] = [];
+  /** Known values and secrets replaced in everything written; empty means shape masking only. */
+  readonly redactor: Redactor;
   private fd: number | null;
   private readonly canWrite?: () => boolean;
 
-  constructor(path: string, canWrite?: () => boolean) {
+  constructor(path: string, canWrite?: () => boolean, redactor?: Redactor) {
     // Logs hold page text: a new folder and log are the person's alone.
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     this.path = path;
     this.fd = openSync(path, "a", 0o600);
     this.canWrite = canWrite;
+    this.redactor = redactor ?? new Redactor();
   }
 
   event(type: string, fields: Record<string, unknown> = {}): void {
     if (this.fd === null) throw new Error(`Recorder for ${this.path} is closed`);
     if (this.canWrite && !this.canWrite()) return;
-    writeSync(this.fd, `${toJson({ type, ...fields })}\n`);
+    writeSync(this.fd, `${toJson(redactFields({ type, ...fields }, this.redactor))}\n`);
   }
 
   metric(entry: RunLogEntry): void {
@@ -108,8 +113,8 @@ export class Recorder {
 }
 
 /** Opens a log, writes one event, and closes it. */
-export function logOnce(path: string, type: string, fields: Record<string, unknown> = {}): void {
-  const recorder = new Recorder(path);
+export function logOnce(path: string, type: string, fields: Record<string, unknown> = {}, redactor?: Redactor): void {
+  const recorder = new Recorder(path, undefined, redactor);
   try {
     recorder.event(type, fields);
   } finally {
@@ -117,24 +122,60 @@ export function logOnce(path: string, type: string, fields: Record<string, unkno
   }
 }
 
-/** A URL for the run log: query values and a hash that holds values are hidden, as in a recorded demonstration. */
-export function safeUrl(url: unknown): string | null {
-  if (typeof url !== "string") return null;
-  try {
-    const parsed = new URL(url);
-    parsed.username = "";
-    parsed.password = "";
-    for (const key of [...parsed.searchParams.keys()]) parsed.searchParams.set(key, "<redacted>");
-    if (parsed.hash.includes("=")) parsed.hash = "<redacted>";
-    return parsed.href;
-  } catch {
-    return null;
-  }
+/**
+ * A URL for the run log, in the "replace" use of the URL shape (data-protection section 3):
+ * registered values become `{name}`, secret-named query values and hash values are hidden,
+ * ordinary query values stay so the address still opens. Without a redactor, only the
+ * registered part is skipped.
+ */
+export function safeUrl(url: unknown, redactor?: Redactor): string | null {
+  return redactUrl(url, "replace", redactor ?? new Redactor());
 }
 
 /** Text for a log line with every URL in it passed through safeUrl. */
-export function maskUrls(text: string): string {
-  return text.replace(/https?:\/\/[^\s"'<>]+/g, (url) => safeUrl(url) ?? "<url>");
+export function maskUrls(text: string, redactor?: Redactor): string {
+  return text.replace(/https?:\/\/[^\s"'<>]+/g, (url) => safeUrl(url, redactor) ?? "<url>");
+}
+
+/**
+ * Fields whose words the code itself defines and its readers match on: an event `type`, a run
+ * `status`, an `outcome`, a checkpoint `verdict`, a step `kind` or `operation`, and their kin.
+ * They are never masked, however ordinary the word ("done", "run", "ok"); ordinary input values
+ * such as those are common, and the log is read back by these fields. Everything else — labels,
+ * text, reasons, targets — stays masked.
+ */
+const STRUCTURAL_KEYS = new Set([
+  "type",
+  "status",
+  "outcome",
+  "verdict",
+  "overall",
+  "kind",
+  "operation",
+  "decided_by",
+  "mode",
+  "after",
+  "rule",
+  "by",
+  "change",
+  "scope",
+  "provider",
+  "model",
+  "purpose",
+  "on_fail",
+  "on_inconclusive",
+]);
+
+/** Every string in a log event through the redactor; URL fields get the URL treatment. */
+function redactFields(value: unknown, redactor: Redactor, key = ""): unknown {
+  if (typeof value === "string") {
+    if (STRUCTURAL_KEYS.has(key)) return value;
+    if (key === "url" || key.endsWith("_url") || key === "urls") return redactor.url(value);
+    return redactor.text(value);
+  }
+  if (Array.isArray(value)) return value.map((entry) => redactFields(entry, redactor, key));
+  if (value === null || typeof value !== "object") return value;
+  return Object.fromEntries(Object.entries(value).map(([name, entry]) => [name, redactFields(entry, redactor, name)]));
 }
 
 const OUTLINE_FIELDS = [

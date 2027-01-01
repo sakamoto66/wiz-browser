@@ -263,6 +263,7 @@ test("distillFromHistory strips URL query secrets, keeps latest attempt, and ski
   });
   expect(draft.status).toBe("draft");
   expect(draft.start_url).toBe("https://crm.test/new");
+  expect(JSON.stringify(draft)).not.toContain("secret123");
   expect(draft.domains).toEqual(["crm.test"]);
   expect(draft.allowed_domains).toEqual([]);
   expect(draft.params).toHaveProperty("customer_name");

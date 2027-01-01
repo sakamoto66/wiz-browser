@@ -9,6 +9,7 @@
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeFileAtomic } from "../core/fs.ts";
+import type { Redactor } from "../core/redactor.ts";
 import type { NormalizedBox } from "../core/types.ts";
 import { memoryLocation, pageKey } from "./memory-key.ts";
 import {
@@ -16,6 +17,7 @@ import {
   type HostMemory,
   memoryEnabled,
   memoryUseEnabled,
+  migrateMemory,
   type PageMemory,
   pageShape,
   plainLabel,
@@ -50,11 +52,30 @@ function siteKeys(url: unknown): string[] {
 export class SiteMemory {
   private readonly dir: string;
   private readonly use: boolean;
+  private readonly redactor?: Redactor;
 
   /** use: whether landmarks() offers what is remembered; recording goes on either way. */
-  constructor(dir?: string, use = true) {
+  constructor(dir?: string, use = true, redactor?: Redactor) {
     this.dir = dir ?? defaultMemoryDir();
     this.use = use;
+    this.redactor = redactor;
+  }
+
+  /** A control label safe to keep: plain, and not a known value or secret in any part. */
+  private cleanLabel(raw: unknown): string | null {
+    const label = plainLabel(raw);
+    if (!label) return null;
+    if (this.redactor && this.redactor.label(label) !== label) return null;
+    return label;
+  }
+
+  /** A lesson with known values masked; one holding a known secret is not kept at all. */
+  private cleanLesson(raw: unknown): string | null {
+    const lesson = safeLesson(raw);
+    if (!lesson) return null;
+    if (!this.redactor) return lesson;
+    const masked = this.redactor.text(lesson);
+    return masked.includes("[secret:") ? null : masked;
   }
 
   private file(host: string): string {
@@ -79,11 +100,22 @@ export class SiteMemory {
   }
 
   load(host: string): HostMemory {
+    let parsed: HostMemory;
     try {
-      return JSON.parse(readFileSync(this.file(host), "utf8")) as HostMemory;
+      parsed = JSON.parse(readFileSync(this.file(host), "utf8")) as HostMemory;
     } catch {
       return { host, pages: {} };
     }
+    const { memory, changed } = migrateMemory(parsed, host, this.redactor);
+    if (changed) {
+      // The rewritten keys go back at once, so an old key holding a name leaves the disk.
+      try {
+        this.save(host, memory);
+      } catch {
+        // A read-only folder keeps the migrated copy in memory only.
+      }
+    }
+    return memory;
   }
 
   /** One executed operation: what was tried on the page at `from`, and whether the page at `to` differs. */
@@ -97,10 +129,10 @@ export class SiteMemory {
     inItem?: boolean;
   }): boolean {
     if (!RECORDED_KINDS.has(step.kind) || step.inItem) return false;
-    const label = plainLabel(step.label);
-    const from = pageKey(step.from);
+    const label = this.cleanLabel(step.label);
+    const from = pageKey(step.from, true, this.redactor);
     if (!label || !from) return false;
-    const to = pageKey(step.to);
+    const to = pageKey(step.to, true, this.redactor);
     const memory = this.load(from.host);
     const page = this.ensurePage(memory, from.shape);
     if (!page) return false;
@@ -129,8 +161,8 @@ export class SiteMemory {
 
   /** Keeps a short non-PII lesson as a candidate under the page shape it was learned on. */
   recordLesson(url: unknown, lesson: unknown): boolean {
-    const clean = safeLesson(lesson);
-    const from = pageKey(url);
+    const clean = this.cleanLesson(lesson);
+    const from = pageKey(url, true, this.redactor);
     if (!clean || !from) return false;
     const memory = this.load(from.host);
     const page = this.ensurePage(memory, from.shape);
@@ -145,8 +177,8 @@ export class SiteMemory {
 
   /** Records a visual bounding box hit on a page shape so future Jev Vision fallbacks have prior hints. */
   recordLandmark(url: unknown, intent: unknown, box: NormalizedBox): boolean {
-    const clean = plainLabel(intent);
-    const from = pageKey(url);
+    const clean = this.cleanLabel(intent);
+    const from = pageKey(url, true, this.redactor);
     if (!clean || !from) return false;
     const memory = this.load(from.host);
     const page = this.ensurePage(memory, from.shape);
@@ -192,7 +224,7 @@ export class SiteMemory {
 
   /** Stored visual landmarks for this page shape. */
   landmarks(url: unknown): VisualLandmark[] {
-    const from = pageKey(url);
+    const from = pageKey(url, true, this.redactor);
     if (!this.use || !from) return [];
     return [...(this.load(from.host).pages[from.shape]?.landmarks ?? [])];
   }
@@ -201,8 +233,8 @@ export class SiteMemory {
   confirm(history: { kind?: unknown; action?: unknown; url?: unknown; page_changed?: unknown }[]): void {
     const seen = new Set<string>();
     history.forEach((step, i) => {
-      const label = plainLabel(step.action);
-      const from = pageKey(step.url);
+      const label = this.cleanLabel(step.action);
+      const from = pageKey(step.url, true, this.redactor);
       if (!label || !from || !RECORDED_KINDS.has(String(step.kind)) || step.page_changed === false) return;
       if (DEAD_END.has(String(history[i + 1]?.kind))) return;
       const memory = this.load(from.host);
@@ -236,7 +268,8 @@ export class SiteMemory {
   hosts(): { host: string; pages: number; operations: number; worked: number }[] {
     return this.files().flatMap((file) => {
       try {
-        const memory = JSON.parse(readFileSync(file, "utf8")) as HostMemory;
+        const parsed = JSON.parse(readFileSync(file, "utf8")) as HostMemory;
+        const memory = migrateMemory(parsed, parsed.host ?? "", this.redactor).memory;
         const transitions = Object.values(memory.pages).flatMap((page) => Object.values(page.transitions));
         return [
           {

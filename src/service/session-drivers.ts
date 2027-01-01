@@ -9,6 +9,7 @@ import { logOnce, safeUrl } from "../core/metrics.ts";
 import { loadBrowsers } from "../engines/config.ts";
 import { chooseEngine, engineFor } from "../engines/index.ts";
 import * as session from "../storage/session.ts";
+import { redactorForState } from "./do-log.ts";
 import { releaseAllUnusedPersistentLocks, releasePersistentLockIfUnused } from "./session-locks.ts";
 import {
   clearSessionMarks,
@@ -38,6 +39,9 @@ function refusedBrowser(error: unknown, id: string): unknown {
   );
 }
 
+/** The state of the latest call on a persistent driver, whose close listener outlives the call that attached it. */
+const latestStates = new Map<string, session.State>();
+
 export async function attachDriver(
   state: session.State,
   url: string | null = null,
@@ -45,6 +49,7 @@ export async function attachDriver(
   sid?: string,
 ): Promise<{ driver: Driver; release: () => Promise<void> }> {
   const id = sid ?? session.id();
+  if (isPersistentMode()) latestStates.set(id, state);
   if (isPersistentMode() && liveDrivers.has(id)) {
     const existing = liveDrivers.get(id) as Driver;
     if (view !== undefined) existing.view = view;
@@ -59,7 +64,9 @@ export async function attachDriver(
     if (remainingTabs === 0) markAllPagesClosed(id, closedUrl);
     if (typeof state.log === "string" && state.log) {
       try {
-        logOnce(state.log, "page_closed", { url: safeUrl(closedUrl), remaining_tabs: remainingTabs });
+        const redactor = redactorForState(latestStates.get(id) ?? state);
+        const url = safeUrl(closedUrl, redactor);
+        logOnce(state.log, "page_closed", { url, remaining_tabs: remainingTabs }, redactor);
       } catch {
         // Never throw from Playwright's synchronous close event emitter.
       }
@@ -98,6 +105,7 @@ export async function detachPersistentDriver(id: string): Promise<void> {
   const driver = liveDrivers.get(id);
   if (!driver) return;
   liveDrivers.delete(id);
+  latestStates.delete(id);
   await driver.close().catch(() => {});
 }
 

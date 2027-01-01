@@ -16,6 +16,7 @@ import { preview, tableFile } from "../scans/drilldown/table-file.ts";
 import { DEFAULT_MAX_ITEMS, type DrilldownResult, drilldownScan, HARD_MAX_ITEMS } from "../scans/drilldown.ts";
 import { resultDir, sweepResultDirs } from "../storage/result-files.ts";
 import * as session from "../storage/session.ts";
+import { redactorForState } from "./do-log.ts";
 import {
   attachDriver,
   compactElements,
@@ -198,7 +199,7 @@ async function readDrilldown({ state, sid, driver, input, signal, base }: ReadCo
         exit_code: OK,
       };
     },
-    { signal, sessionId: sid },
+    { signal, sessionId: sid, redactor: redactorForState(state) },
   );
 }
 
@@ -225,7 +226,7 @@ async function readVisual({ state, sid, driver, input, signal, base }: ReadConte
         exit_code: OK,
       };
     },
-    { signal, sessionId: sid },
+    { signal, sessionId: sid, redactor: redactorForState(state) },
   );
 }
 

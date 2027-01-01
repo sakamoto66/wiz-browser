@@ -1,6 +1,7 @@
 /** Site memory schema types, env toggles, directory migration, and URL/label/lesson sanitizers. */
 
 import { join } from "node:path";
+import { Redactor } from "../core/redactor.ts";
 import type { NormalizedBox } from "../core/types.ts";
 import { home } from "../core/workspace.ts";
 
@@ -57,8 +58,12 @@ export function defaultMemoryDir(): string {
   return join(home(), "memory");
 }
 
-/** The kind of page an address is: numbers and ids in the path become :n and :id, query values are dropped. */
-export function pageShape(url: unknown): { host: string; shape: string } | null {
+/**
+ * The kind of page an address is, in the "shape" use of the URL shape (data-protection
+ * section 3): plain lowercase words and versions stay, registered values become `{name}`,
+ * numbers become `:n`, everything else `:x`; query values are dropped.
+ */
+export function pageShape(url: unknown, redactor?: Redactor): { host: string; shape: string } | null {
   if (typeof url !== "string") return null;
   let parsed: URL;
   try {
@@ -67,18 +72,105 @@ export function pageShape(url: unknown): { host: string; shape: string } | null 
     return null;
   }
   if (!/^(https?|file):$/.test(parsed.protocol)) return null;
-  const segments = parsed.pathname
+  const shape = (redactor ?? EMPTY_REDACTOR).shapePath(parsed);
+  const host = parsed.protocol === "file:" ? "local" : parsed.host.toLowerCase();
+  return { host, shape };
+}
+
+const EMPTY_REDACTOR = new Redactor();
+
+/**
+ * A key written by the old shape rules, taken to the new shape (data-protection section 3):
+ * old keys were lowercased, so segments are compared without regard to case. `:n` stays,
+ * `:id` becomes `:x`, and shapes that land on the same new key are for the caller to merge.
+ */
+function migrateShape(shape: string, redactor?: Redactor): string {
+  const [path, ...queryParts] = shape.split("?");
+  const cleaner = redactor ?? EMPTY_REDACTOR;
+  const segments = path
     .split("/")
     .filter(Boolean)
     .map((segment) => {
+      if (segment === ":n") return ":n";
+      if (segment === ":id") return ":x";
+      // A new-shape key already carries its placeholder; it passes through unchanged.
+      if (/^\{[^{}]+\}$/.test(segment) || /^\[secret:[^\]]+\]$/.test(segment)) return segment;
+      const whole = cleaner.wholeInsensitive(segment);
+      if (whole) return whole;
+      const lowered = segment.toLowerCase();
+      if (/^[a-z-]+$/.test(lowered) && lowered.length <= 30) return lowered;
+      if (/^v\d+$/.test(lowered)) return lowered;
       if (/^\d+$/.test(segment)) return ":n";
-      if (/^[0-9a-f]{8}-[0-9a-f-]{27,}$/i.test(segment) || /^[0-9a-f]{12,}$/i.test(segment)) return ":id";
-      if (segment.length > 40 || (/\d/.test(segment) && /[a-z]/i.test(segment) && segment.length > 16)) return ":x";
-      return segment.toLowerCase();
+      return ":x";
     });
-  const keys = [...new Set([...parsed.searchParams.keys()])].sort();
-  const host = parsed.protocol === "file:" ? "local" : parsed.host.toLowerCase();
-  return { host, shape: `/${segments.join("/")}${keys.length ? `?${keys.join("&")}` : ""}` };
+  const query = queryParts.join("?");
+  return `/${segments.join("/")}${query ? `?${query}` : ""}`;
+}
+
+/** Sums one migrated page into another that landed on the same new key. */
+function mergePage(target: PageMemory, source: PageMemory): void {
+  target.seen += source.seen ?? 0;
+  for (const [key, transition] of Object.entries(source.transitions ?? {})) {
+    const current = target.transitions[key];
+    if (!current) {
+      target.transitions[key] = transition;
+      continue;
+    }
+    current.tried += transition.tried;
+    current.changed += transition.changed;
+    if (transition.ok) current.ok = (current.ok ?? 0) + transition.ok;
+    if (transition.ok_at && (!current.ok_at || transition.ok_at > current.ok_at)) current.ok_at = transition.ok_at;
+    if (transition.miss !== undefined) current.miss = Math.max(current.miss ?? 0, transition.miss);
+    for (const [shape, count] of Object.entries(transition.to ?? {})) {
+      current.to[shape] = (current.to[shape] ?? 0) + count;
+    }
+  }
+  if (target.lessons || source.lessons)
+    target.lessons = [...new Set([...(target.lessons ?? []), ...(source.lessons ?? [])])];
+  if (target.landmarks || source.landmarks) {
+    target.landmarks = target.landmarks ?? [];
+    for (const landmark of source.landmarks ?? []) {
+      const existing = target.landmarks.find((one) => one.intent.toLowerCase() === landmark.intent.toLowerCase());
+      if (existing) {
+        existing.box = landmark.box;
+        existing.hits += landmark.hits;
+      } else {
+        target.landmarks.push(landmark);
+      }
+    }
+  }
+}
+
+/** A whole memory file in old keys, taken to new keys; pages that land together are merged. */
+export function migrateMemory(
+  raw: HostMemory,
+  host: string,
+  redactor?: Redactor,
+): { memory: HostMemory; changed: boolean } {
+  const pages: Record<string, PageMemory> = {};
+  let changed = false;
+  for (const [shape, page] of Object.entries(raw.pages ?? {})) {
+    const next = migrateShape(shape, redactor);
+    if (next !== shape) changed = true;
+    const transitions: PageMemory["transitions"] = {};
+    for (const [key, transition] of Object.entries(page.transitions ?? {})) {
+      const to: Record<string, number> = {};
+      for (const [target, count] of Object.entries(transition.to ?? {})) {
+        const moved = migrateShape(target, redactor);
+        if (moved !== target) changed = true;
+        to[moved] = (to[moved] ?? 0) + count;
+      }
+      transitions[key] = { ...transition, to };
+    }
+    const migrated: PageMemory = { ...page, transitions };
+    if (pages[next]) {
+      mergePage(pages[next], migrated);
+      changed = true;
+    } else {
+      pages[next] = migrated;
+    }
+  }
+  return { memory: { host: typeof raw.host === "string" ? raw.host : host, pages }, changed };
 }
 
 function sanitizeShortText(raw: unknown, maxLen: number): string | null {

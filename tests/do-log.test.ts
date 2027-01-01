@@ -1,8 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
 
 import type { AgentResult } from "../src/agent/index.ts";
 import type { Recorder } from "../src/core/metrics.ts";
-import { recordHostInput, recordHostReply } from "../src/service/do-log.ts";
+import { recordHostInput, recordHostReply, redactorForState } from "../src/service/do-log.ts";
+import { tmpPath } from "./helpers.ts";
 
 function fakeRecorder() {
   const events: Array<Record<string, unknown>> = [];
@@ -57,6 +60,72 @@ describe("host instructions in the run log", () => {
     expect(String(events[0].url)).toMatch(/^https:\/\/app\.test\/list\?token=/);
     expect(String(events[0].url)).not.toContain("abc");
     expect(events[1].url).toBeUndefined();
+  });
+
+  it("registers exactly the environment values a browser definition expands, wherever they stand", () => {
+    const home = tmpPath();
+    vi.stubEnv("WIZ_BROWSER_HOME", home);
+    vi.stubEnv("REVIEW_TOKEN", "tok-value-111");
+    vi.stubEnv("REVIEW_LOCAL", "local-value-222");
+    vi.stubEnv("REVIEW_CREATE", "create-value-333");
+    vi.stubEnv("REVIEW_BODY", "body-value-444");
+    vi.stubEnv("REVIEW_DELETE", "delete-value-555");
+    vi.stubEnv("REVIEW_DIR", "dir-value-666");
+    vi.stubEnv("REVIEW_UNSET", "");
+    mkdirSync(home, { recursive: true });
+    const ref = (name: string, fallback?: string) => `\${${name}${fallback ? `:-${fallback}` : ""}}`;
+    writeFileSync(
+      join(home, "browsers.json"),
+      JSON.stringify({
+        browsers: {
+          reviewurl: {
+            type: "remote",
+            url: `https://api.example.com/${ref("REVIEW_TOKEN")}`,
+            headers: {
+              "X-Plain": "literal-token-value",
+              "X-Fallback": ref("REVIEW_UNSET", "fallback-value-777"),
+            },
+            remote_tmp_dir: `/srv/${ref("REVIEW_DIR")}`,
+            env: { LOCAL_KEY: ref("REVIEW_LOCAL"), PLAIN_FLAG: "false" },
+          },
+          reviewsession: {
+            type: "remote",
+            session: {
+              create: {
+                method: "POST",
+                url: `https://api.example.com/make?k=${ref("REVIEW_CREATE")}`,
+                headers: { "X-Create": ref("REVIEW_CREATE") },
+                body: { note: ref("REVIEW_BODY") },
+              },
+              url_from: "url",
+              id_from: "id",
+              delete: {
+                method: "DELETE",
+                url: `https://api.example.com/make/{session_id}?k=${ref("REVIEW_DELETE")}`,
+                headers: { "X-Del": ref("REVIEW_DELETE") },
+              },
+            },
+          },
+        },
+      }),
+    );
+    try {
+      const fromUrl = redactorForState({ engine: "reviewurl", plan: { values: [], files: [] } });
+      expect(fromUrl.text("a tok-value-111 b")).toBe("a [secret:REVIEW_TOKEN] b");
+      expect(fromUrl.text("a local-value-222 b")).toBe("a [secret:REVIEW_LOCAL] b");
+      expect(fromUrl.text("a dir-value-666 b")).toBe("a [secret:REVIEW_DIR] b");
+      expect(fromUrl.text("a fallback-value-777 b")).toBe("a [secret:REVIEW_UNSET] b");
+      // Literal definition values are not expanded variables, so they are not registered.
+      expect(fromUrl.text("false")).toBe("false");
+      expect(fromUrl.text("literal-token-value")).toBe("literal-token-value");
+
+      const fromSession = redactorForState({ engine: "reviewsession", plan: { values: [], files: [] } });
+      expect(fromSession.text("a create-value-333 b")).toBe("a [secret:REVIEW_CREATE] b");
+      expect(fromSession.text("a body-value-444 b")).toBe("a [secret:REVIEW_BODY] b");
+      expect(fromSession.text("a delete-value-555 b")).toBe("a [secret:REVIEW_DELETE] b");
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("logs why the call stopped", () => {

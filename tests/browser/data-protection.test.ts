@@ -1,5 +1,5 @@
 /**
- * Data-protection stage 2 (docs/design/data-protection.md sections 1, 3 and 7).
+ * Data-protection stages 2-3 (docs/design/data-protection.md sections 1, 3 and 7).
  *
  * One end-to-end pass on a local page with Jev replaced: fill a value, pick a candidate whose
  * label is that value, toggle a password field to text, confirm, fail a check, save a draft,
@@ -17,8 +17,10 @@
  * leak makes exactly that case fail and its row drops out of LEAKS; pairs that do not leak
  * today are ordinary guard tests, derived as every pair minus LEAKS.
  *
- * The leaks this pins are C2, V1, V8, R4, N4 and the full-text read in section 7; stages
- * 3-5 of the design fix them. A recording of a person typing is collected the same way
+ * The leaks this pins are C2, V1, V8, R4, N4 and the full-text read in section 7. Stage 3
+ * (Redactor, URL shape, draft) fixed the run-log, site-memory, draft and recording-value rows;
+ * the check-record row is stage 4 and the secret-field rows are stage 5. A recording of a
+ * person typing is collected the same way
  * (section 7 includes it and the project-side destinations, which the throwaway project
  * folder stands in for). The last test is the fixed-page baseline of section 7's last
  * paragraph: it passes today and pins the observation state, so stage 5's reading changes
@@ -254,21 +256,18 @@ const ALL_PAIRS: [string, string][] = Object.entries(DESTINATION_MARKERS).flatMa
   names.map((name) => [dest, name] as [string, string]),
 );
 
-/** Pairs that leak today (stage 2). Fixing a leak: delete its row, and the guard test below takes over. */
+/**
+ * Pairs that still leak. Stage 3 (Redactor, URL shape, draft) removed the run-log, site-memory,
+ * draft and person-recording-value rows below; they are guard tests now. Remaining: the check
+ * record is stage 4 (its key carries the value), and every secretField row is stage 5 (secret
+ * fields are still read). Fixing a leak: delete its row, and the guard test below takes over.
+ */
 const LEAKS: [string, string][] = [
-  ["run log", "params"],
-  ["run log", "values"],
-  ["site memory", "params"],
-  ["site memory", "values"],
-  ["site memory", "urlPath"],
   ["check record", "values"],
-  ["draft playbook", "params"],
-  ["draft playbook", "values"],
   ["sent to Jev", "secretField"],
   ["host reply", "secretField"],
   ["result file", "secretField"],
   ["session state", "secretField"],
-  ["person recording", "values"],
   ["person recording", "secretField"],
 ];
 
@@ -424,7 +423,7 @@ test.each(GUARDS)(PAIR_TITLE, (dest, marker) => {
   expect(holdsMarker(destinations[dest] ?? "", marker), `${dest} x ${marker}`).toBe(false);
 });
 
-// Known failures (stage 2): one test per leaking pair, so a fix turns exactly one case.
+// Known failures (stages 4-5): one test per leaking pair, so a fix turns exactly one case.
 test.fails.each(LEAKS)(PAIR_TITLE, (dest, marker) => {
   expect(holdsMarker(destinations[dest] ?? "", marker), `${dest} x ${marker}`).toBe(false);
 });

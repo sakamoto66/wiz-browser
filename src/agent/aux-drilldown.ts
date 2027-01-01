@@ -258,6 +258,7 @@ async function applyResolved(
       const extraVals = Object.entries(resolved.values as Record<string, unknown>)
         .filter(([, v]) => typeof v === "string" && v.trim())
         .map(([label, v]) => ({ label, value: String(v).trim() }));
+      for (const { label, value } of extraVals) run.recorder.redactor.addValue(label, value);
       if (extraVals.length) plan.values = [...(plan.values ?? []), ...extraVals];
     }
     run.pushNote("recovery", "AUX_DRILLDOWN_FACTS", facts || summary);

@@ -91,7 +91,7 @@ test("opened pages and held step checkpoints go after the action they followed, 
     { type: "checkpoint", attempt: 1, verdict: "FAIL", expect: ["text:Two"] },
     { type: "checkpoint", attempt: 1, verdict: "PASS", expect: ["text:One"] },
     { type: "host_input", attempt: 1, url: "http://127.0.0.1:3000/b" },
-    { type: "host_input", attempt: 1, url: "http://127.0.0.1:3000/c?id=redacted" },
+    { type: "host_input", attempt: 1, url: "http://127.0.0.1:3000/c?id=%3Credacted%3E" },
     { type: "step", step: 3, attempt: 1 },
     { type: "host_input", attempt: 2, url: URL_ },
   ];

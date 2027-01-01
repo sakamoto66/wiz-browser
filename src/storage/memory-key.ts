@@ -9,6 +9,7 @@ import { createHash } from "node:crypto";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isLocalHostname } from "../core/hosts.ts";
+import type { Redactor } from "../core/redactor.ts";
 import { projectHome } from "../core/workspace.ts";
 import { pageShape } from "./memory-shape.ts";
 import { matchPlaybooks } from "./playbook.ts";
@@ -32,8 +33,8 @@ function siteKey(id: string): string {
 }
 
 /** The page's shape and the key of the memory file that holds it. */
-export function pageKey(url: unknown, bySite = true): { host: string; shape: string } | null {
-  const page = pageShape(url);
+export function pageKey(url: unknown, bySite = true, redactor?: Redactor): { host: string; shape: string } | null {
+  const page = pageShape(url, redactor);
   if (!page || typeof url !== "string") return null;
   const parsed = new URL(url);
   const local = parsed.protocol === "file:" || isLocalHostname(parsed.hostname);

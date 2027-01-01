@@ -12,6 +12,11 @@ const controlKey = (name: unknown): string =>
     .trim()
     .toLowerCase();
 
+/** The page an opened URL names, without the query that could not be kept. */
+function pageOf(url: string): string {
+  return stripUrlSecrets(url).cleanUrl.split(/[?#]/)[0];
+}
+
 /**
  * What an allowed button's name can match. A typed value in it was logged as `{label}`, which stands for any text, so a
  * match through one only suggests that the button is the allowed one.
@@ -21,10 +26,10 @@ function controlPattern(name: unknown): RegExp {
   return new RegExp(`^${parts.map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".+")}$`);
 }
 
-/** True when saving this URL would drop what picks the page: the log has no query values, so they cannot be kept. */
+/** True when saving this URL would drop what picks the page: a query value that is not a parameter, or a hidden one. */
 function losesQuery(url: string): boolean {
-  const parsed = URL.canParse(url) ? new URL(url) : null;
-  return Boolean(parsed && (parsed.search || parsed.hash.includes("redacted")));
+  const query = (value: string) => value.split("#")[0].split("?").slice(1).join("?");
+  return /%3Credacted%3E|<redacted>/i.test(url) || query(url) !== query(stripUrlSecrets(url).cleanUrl);
 }
 
 /**
@@ -49,7 +54,7 @@ export function withLoggedEvents(
     let entry: HistoryEntry | null = null;
     if (ev.type === "host_input" && typeof ev.url === "string") {
       if (ev.url === starts[0].url || !losesQuery(ev.url)) entry = { attempt: ev.attempt, kind: "goto", url: ev.url };
-      else pushUnique(lost, stripUrlSecrets(ev.url).cleanUrl);
+      else pushUnique(lost, pageOf(ev.url));
     } else if (ev.type === "checkpoint" && ev.verdict === "PASS" && Array.isArray(ev.expect)) {
       entry = { attempt: ev.attempt, kind: "checkpoint", expect: ev.expect };
     }
@@ -84,7 +89,7 @@ function addHostInput(run: Run, ev: LogEvent): void {
     if (ev.url === run.startUrl || !losesQuery(ev.url)) {
       run.history.push({ attempt: ev.attempt, kind: "goto", url: ev.url });
     } else {
-      const page = stripUrlSecrets(ev.url).cleanUrl;
+      const page = pageOf(ev.url);
       pushUnique(run.openedQueryLost, page);
       pushUnique(
         run.warnings,

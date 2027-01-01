@@ -1,7 +1,9 @@
 /** Distills an executed session history into a secret-redacted draft Playbook spec. */
 
 import { maskStopRules } from "../../core/mask.ts";
+import { Redactor } from "../../core/redactor.ts";
 import type { Checkpoint, HistoryEntry, StopRule } from "../../core/types.ts";
+import { redactUrl } from "../../core/url-shape.ts";
 import { type PlaybookMode, type PlaybookSpec, validatePlaybookId } from "./format.ts";
 import { inferStructuredSteps, type PlaybookStep, stepToSummary } from "./steps.ts";
 
@@ -57,28 +59,47 @@ export function paramKeys(): { fill: (label: string) => string; value: (label: s
   };
 }
 
-export function stripUrlSecrets(rawUrl: string): { cleanUrl: string; domains: string[] } {
+/** A query value that is nothing but `{name}` placeholders. */
+const PARAM_VALUE = /^(\{[^{}"':]+\})+$/;
+
+/** The URL with only the bare names and the parameter-valued parts of its query. */
+function keepParamQuery(url: string): string {
+  return url.replace(/\?[^#]*/, (query) => {
+    const kept = query
+      .slice(1)
+      .split("&")
+      .filter((part) => {
+        const eq = part.indexOf("=");
+        return part !== "" && (eq < 0 || eq === part.length - 1 || PARAM_VALUE.test(part.slice(eq + 1)));
+      });
+    return kept.length ? `?${kept.join("&")}` : "";
+  });
+}
+
+/**
+ * A draft URL (data-protection section 3): user info and hash values go and registered values
+ * become `{name}`. A Playbook holds no personal data, so a query value that did not become a
+ * parameter is dropped with its name.
+ */
+export function stripUrlSecrets(rawUrl: string, redactor?: Redactor): { cleanUrl: string; domains: string[] } {
   const domains: string[] = [];
-  let cleanUrl = rawUrl.trim();
-  if (!cleanUrl) return { cleanUrl: "", domains };
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return { cleanUrl: "", domains };
   try {
-    const u = new URL(cleanUrl);
+    const u = new URL(trimmed);
     if ((u.protocol === "http:" || u.protocol === "https:") && u.host) {
       domains.push(u.host.toLowerCase());
     }
-    u.username = "";
-    u.password = "";
-    u.search = "";
-    if (u.hash.includes("=")) u.hash = "";
-    cleanUrl = u.toString();
   } catch {
-    const qIdx = cleanUrl.indexOf("?");
-    if (qIdx >= 0) cleanUrl = cleanUrl.slice(0, qIdx);
+    const masked = redactor ? redactor.text(trimmed) : trimmed;
+    const qIdx = masked.indexOf("?");
+    return { cleanUrl: qIdx >= 0 ? masked.slice(0, qIdx) : masked, domains };
   }
-  return { cleanUrl, domains };
+  const replaced = redactUrl(trimmed, "replace", redactor ?? new Redactor()) ?? trimmed;
+  return { cleanUrl: keepParamQuery(replaced), domains };
 }
 
-/** Builds the draft spec shared by every distiller; the start URL is stripped of query values here. */
+/** Builds the draft spec shared by every distiller; the start URL goes through the URL shape here. */
 export function buildDraftSpec(
   id: string,
   source: {
@@ -87,10 +108,11 @@ export function buildDraftSpec(
     mode?: PlaybookMode;
     facts?: string[];
     stop_if?: StopRule[];
+    redactor?: Redactor;
   },
   body: { params: Record<string, string>; steps: string[]; step_specs?: PlaybookStep[] },
 ): PlaybookSpec {
-  const { cleanUrl, domains } = stripUrlSecrets(source.startUrl);
+  const { cleanUrl, domains } = stripUrlSecrets(source.startUrl, source.redactor);
   const specs = body.step_specs ?? inferStructuredSteps(body.steps);
   return {
     id,
@@ -109,19 +131,35 @@ export function buildDraftSpec(
 }
 
 /** Final checkpoints become checkpoint steps after the last action, keeping `on_fail` and `reason`. */
-function checkpointSteps(checkpoints: Checkpoint[]): PlaybookStep[] {
-  return checkpoints.map(({ expect, on_fail, reason }) => ({
-    what: `Checkpoint ${expect.join(", ")}`,
-    actor: "agent",
-    action: "checkpoint",
-    expect: [...expect],
-    on_fail,
-    ...(reason ? { reason } : {}),
-  }));
+function checkpointSteps(checkpoints: Checkpoint[], redactor?: Redactor): PlaybookStep[] {
+  const mask = (text: string) => (redactor ? redactor.text(text) : text);
+  return checkpoints.map(({ expect, on_fail, reason }) => {
+    const maskedExpect = expect.map(mask);
+    return {
+      what: `Checkpoint ${maskedExpect.join(", ")}`,
+      actor: "agent",
+      action: "checkpoint",
+      expect: maskedExpect,
+      on_fail,
+      ...(reason ? { reason: mask(reason) } : {}),
+    };
+  });
+}
+
+/** Every string in a step spec, renamed in place from `{label}` to `{param}` form. */
+function renameStepStrings(spec: PlaybookStep, rename: (text: string) => string): void {
+  for (const [key, value] of Object.entries(spec)) {
+    if (typeof value === "string") spec[key as keyof PlaybookStep] = rename(value) as never;
+    else if (Array.isArray(value)) {
+      spec[key as keyof PlaybookStep] = value.map((entry) =>
+        typeof entry === "string" ? rename(entry) : entry,
+      ) as never;
+    }
+  }
 }
 
 /**
- * A masked title and masked conditions name their value as `{label}`. Renames each to the key the fill steps use and
+ * A masked title, step and condition names their value as `{label}`. Renames each to the key the fill steps use and
  * declares it as a param. Returns the title and the stop rules.
  */
 function declareMaskedParams(
@@ -130,10 +168,11 @@ function declareMaskedParams(
   stopIf: StopRule[],
   params: Record<string, string>,
   keys: Map<string, string>,
-): { title: string; stop_if: StopRule[] } {
+  keyFor: (label: string) => string | undefined,
+): { title: string; stop_if: StopRule[]; rename: (text: string) => string } {
   const rename = (text: string): string => {
     const out = text.replace(/\{([^{}]+)\}/g, (whole, label: string) => {
-      const key = keys.get(label);
+      const key = keys.get(label) ?? keyFor(label);
       if (!key) return whole;
       params[key] ??= `Value for ${label}`;
       return `{${key}}`;
@@ -141,13 +180,8 @@ function declareMaskedParams(
     for (const [, key] of out.matchAll(/\{([A-Za-z_][A-Za-z0-9_-]*)\}/g)) params[key] ??= `Value for ${key}`;
     return out;
   };
-  for (const spec of specs) {
-    if (spec.action !== "checkpoint") continue;
-    spec.expect = spec.expect?.map(rename);
-    if (spec.reason) spec.reason = rename(spec.reason);
-    spec.what = rename(spec.what);
-  }
-  return { title: rename(title), stop_if: maskStopRules(stopIf, rename) };
+  for (const spec of specs) renameStepStrings(spec, rename);
+  return { title: rename(title), stop_if: maskStopRules(stopIf, rename), rename };
 }
 
 /** Distills a session's executed history into a safe, secret-redacted draft playbook. */
@@ -161,7 +195,10 @@ export function distillFromHistory(options: {
   checkpoints?: Checkpoint[];
   stop_if?: StopRule[];
   mode?: PlaybookMode;
+  /** Known values and secrets: step targets and URLs naming one become `{name}` parameters. */
+  redactor?: Redactor;
 }): PlaybookSpec {
+  const redactor = options.redactor;
   const id = validatePlaybookId(options.id);
   const attempts = options.history.map((h) => h.attempt).filter((a): a is number => typeof a === "number");
   const maxAttempt = attempts.length ? Math.max(...attempts) : null;
@@ -173,19 +210,19 @@ export function distillFromHistory(options: {
   let lastFillLabel: string | null = null;
   let pressed: string | null = null;
   // The page the steps so far lead to when it was opened by URL. A restart opens the start page, which needs no step.
-  let opened: string | null = stripUrlSecrets(options.startUrl).cleanUrl;
+  let opened: string | null = stripUrlSecrets(options.startUrl, redactor).cleanUrl;
 
   for (const entry of options.history) {
     if (maxAttempt !== null && typeof entry.attempt === "number" && entry.attempt !== maxAttempt) continue;
     const kind = String(entry.kind ?? "");
     if (kind === "checkpoint") {
       const expect = entry.expect?.map((c: unknown) => String(c).trim()).filter(Boolean) ?? [];
-      if (expect.length) stepSpecs.push(...checkpointSteps([{ expect, on_fail: "stop" }]));
+      if (expect.length) stepSpecs.push(...checkpointSteps([{ expect, on_fail: "stop" }], redactor));
       continue;
     }
     if (kind === "stop_if" || !kind || SKIP_KINDS.has(kind)) continue;
     if (kind === "goto") {
-      const { cleanUrl } = stripUrlSecrets(String(entry.url ?? ""));
+      const { cleanUrl } = stripUrlSecrets(String(entry.url ?? ""), redactor);
       if (cleanUrl && cleanUrl !== opened) {
         const line = `Navigate to ${cleanUrl}`;
         steps.push(line);
@@ -215,12 +252,14 @@ export function distillFromHistory(options: {
       continue;
     }
     lastFillLabel = null;
+    // A step naming a known value by its label names the parameter instead (data-protection section 2).
+    const named = redactor ? redactor.label(label) : label;
     if ((kind === "click" || kind === "click_box") && label) {
-      const line = `Click "${label}"`;
+      const line = `Click "${named}"`;
       steps.push(line);
-      stepSpecs.push({ what: line, actor: "agent", action: "click", target: label });
+      stepSpecs.push({ what: line, actor: "agent", action: "click", target: named });
     } else if (kind === "select" && label) {
-      const line = `Select "${label}"`;
+      const line = `Select "${named}"`;
       steps.push(line);
       const inferred = inferStructuredSteps([line])[0];
       if (inferred) stepSpecs.push(inferred);
@@ -229,24 +268,24 @@ export function distillFromHistory(options: {
       steps.push(line);
       stepSpecs.push({ what: line, actor: "agent" });
     } else if (kind === "human") {
-      const line = `[person] ${label || "Complete manual step"}`;
+      const line = `[person] ${named || "Complete manual step"}`;
       steps.push(line);
-      stepSpecs.push({ what: label || "Complete manual step", actor: "human" });
+      stepSpecs.push({ what: named || "Complete manual step", actor: "human" });
     } else if (kind === "upload") {
-      const line = `Upload file for "${label || "file"}"`;
+      const line = `Upload file for "${named || "file"}"`;
       steps.push(line);
       stepSpecs.push({ what: line, actor: "agent" });
     } else if (kind === "press") {
-      const line = `Press "${label || "key"}"`;
+      const line = `Press "${named || "key"}"`;
       steps.push(line);
       stepSpecs.push({ what: line, actor: "agent" });
     } else if (kind === "hover" && label) {
-      const line = `Hover "${label}"`;
+      const line = `Hover "${named}"`;
       steps.push(line);
       stepSpecs.push({ what: line, actor: "agent" });
     }
   }
-  for (const step of checkpointSteps(options.checkpoints ?? [])) {
+  for (const step of checkpointSteps(options.checkpoints ?? [], redactor)) {
     steps.push(step.what);
     stepSpecs.push(step);
   }
@@ -254,6 +293,17 @@ export function distillFromHistory(options: {
   for (const [label, key] of valueKeys) {
     if (slugParamKey(label)) params[key] ??= `Value for ${label}`;
   }
-  const masked = declareMaskedParams(options.title ?? "", stepSpecs, options.stop_if ?? [], params, valueKeys);
-  return buildDraftSpec(id, { ...options, ...masked }, { params, steps, step_specs: stepSpecs });
+  // A registered name that cannot be a param name as it is ("Family name") gets a key of its own.
+  const names = redactor?.valueNames() ?? new Set<string>();
+  const keyFor = (label: string) =>
+    names.has(label) && !/^[A-Za-z_][A-Za-z0-9_-]*$/.test(label) ? keyOf.value(label) : undefined;
+  const title = options.title ?? "";
+  const masked = declareMaskedParams(title, stepSpecs, options.stop_if ?? [], params, valueKeys, keyFor);
+  const spec = buildDraftSpec(id, { ...options, ...masked }, { params, steps, step_specs: stepSpecs });
+  spec.start_url = masked.rename(spec.start_url);
+  // A parameter the start URL names is declared too, so the draft can be run with it.
+  for (const match of spec.start_url.matchAll(/\{([A-Za-z_][A-Za-z0-9_-]*)\}/g)) {
+    params[match[1]] ??= `Value for ${match[1]}`;
+  }
+  return spec;
 }

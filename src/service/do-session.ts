@@ -15,7 +15,7 @@ import { autoPrune } from "../storage/runs.ts";
 import * as session from "../storage/session.ts";
 import { STATE_VERSION } from "../storage/state.ts";
 import { firstCallArgs } from "./do-later.ts";
-import { maskFor } from "./do-log.ts";
+import { maskFor, redactorForState } from "./do-log.ts";
 import { assertEngineCapabilities } from "./do-receipt.ts";
 import { resolveSessionSpec, valuesFromRecord } from "./do-spec.ts";
 import { closeOnce } from "./once.ts";
@@ -112,7 +112,7 @@ async function recordRunStart(
   throwIfAborted: () => void,
 ): Promise<void> {
   const plan: Plan = state.plan;
-  const recorder = new Recorder(state.log);
+  const recorder = new Recorder(state.log, undefined, redactorForState(state));
   try {
     recorder.event("run_start", {
       goal: mask(plan.goal),
