@@ -283,8 +283,8 @@ describe("checks", () => {
   test("the expected checks are the jobs of check.yml", () => {
     const jobs = readFileSync(".github/workflows/check.yml", "utf8").split(/^jobs:$/m)[1];
     const names = [...jobs.matchAll(/^ {2}([\w-]+):$/gm)].map((m) => m[1]);
-    const needed = [...jobs.matchAll(/^ {4}needs: \[?([\w, -]+)\]?$/gm)].flatMap((m) => m[1]?.split(", ") ?? []);
-    expect(names.filter((name) => !needed.includes(name ?? ""))).toEqual(CHECKS);
+    // `test` needs these two and comes after them, so a release does not wait for them by name.
+    expect(names.filter((name) => name !== "mode" && name !== "shard")).toEqual(CHECKS);
   });
 });
 

@@ -150,7 +150,11 @@ jobs:
         run: |
           echo "mode: $MODE_RESULT ($MODE), shard: $SHARD_RESULT"
           [ "$MODE_RESULT" = success ]
-          [ "$MODE" != full ] || [ "$SHARD_RESULT" = success ]
+          case "$MODE" in
+            full) [ "$SHARD_RESULT" = success ] ;;
+            unit | skip) ;;
+            *) exit 1 ;;
+          esac
 
   # Standalone local tasks/ regression check: ScriptedPolicy + independent verify(), no paid API calls.
   verify-tasks:
