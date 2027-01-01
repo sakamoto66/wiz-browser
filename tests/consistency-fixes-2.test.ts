@@ -3,7 +3,6 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
-import { isAutofixCommitMessage } from "../scripts/review/state.ts";
 import { generateValueWithAuxLuna } from "../src/agent/aux-luna.ts";
 import { type Actor, Budget, runAgent } from "../src/agent/index.ts";
 import { findStepTargets } from "../src/agent/playbook-step-helpers.ts";
@@ -205,10 +204,4 @@ test("a browser an API started reports the pages that close", async () => {
   await engine.attach({ cdp: "ws://x.test/" } as never, null, null, () => {}, onPageClosed);
   expect(open.mock.calls[0]?.[1]).toMatchObject({ onPageClosed });
   open.mockRestore();
-});
-
-test("quoting the autofix tag in a commit body does not skip the review", () => {
-  expect(isAutofixCommitMessage("docs: explain it\n\nCommits tagged [ai-autofix] are skipped.")).toBe(false);
-  expect(isAutofixCommitMessage("fix: [ai-autofix] handle null")).toBe(true);
-  expect(isAutofixCommitMessage("fix(ai-autofix): x\n\nAI-Autofix: true")).toBe(true);
 });

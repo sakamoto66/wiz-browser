@@ -18,7 +18,6 @@ import {
   collectDismissedFingerprints,
   createInitialState,
   deduplicateFindings,
-  findLegacyStateComment,
   parseStateFromComment,
   type ReviewFinding,
   type ReviewState,
@@ -444,22 +443,6 @@ describe("round 2: verifier cases", () => {
 
 describe("round 3", () => {
   const marker = "<!-- wiz-ai-review:comment -->";
-  const comment = (id: number, login: string, author_association: string) => ({
-    id,
-    body: marker,
-    user: { login },
-    author_association,
-  });
-
-  test("the legacy reviewer reads the bot's comment first, then a maintainer's, never a stranger's", () => {
-    const stranger = comment(1, "someone", "NONE");
-    const owner = comment(2, "owner", "OWNER");
-    const bot = comment(3, "github-actions[bot]", "CONTRIBUTOR");
-    expect(findLegacyStateComment([stranger, owner, bot])?.id).toBe(3);
-    expect(findLegacyStateComment([stranger, owner])?.id).toBe(2);
-    expect(findLegacyStateComment([stranger, comment(4, "helper", "COLLABORATOR"), owner])?.id).toBe(2);
-    expect(findLegacyStateComment([stranger])).toBeNull();
-  });
 
   const armed = (verdict: ReviewState["verdict"]) =>
     renderReviewComment({
@@ -512,42 +495,6 @@ describe("round 3", () => {
   test("an unreadable state turns auto-merge off even without the approved label", () => {
     const run = publish({ results: [result()], stateComment: `${marker}\n壊れた状態` });
     expect(run.calls).toContain("pr merge 1 --disable-auto");
-  });
-
-  test("the legacy Stage 1 posts its own comment instead of editing the owner's", () => {
-    const dir = mkdtempSync(join(tmpdir(), "review-stage1-"));
-    const pr = {
-      number: 1,
-      author: { login: "sakamoto66" },
-      headRefOid: "h",
-      baseRefName: "main",
-      isDraft: false,
-      labels: [],
-    };
-    const state = renderReviewComment({ state: createInitialState("low"), deterministicReasons: [], perspectives: [] });
-    const comments = [{ id: 10, body: state, user: { login: "sakamoto66" }, author_association: "OWNER" }];
-    writeFileSync(join(dir, "pr.json"), JSON.stringify(pr));
-    writeFileSync(join(dir, "comments.json"), JSON.stringify(comments));
-    writeFileSync(
-      join(dir, "gh"),
-      `#!/usr/bin/env node
-const fs=require("fs"),a=process.argv.slice(2),d=${JSON.stringify(dir)};
-if(a[0]==="pr"&&a[1]==="view"){ if(a.includes("--jq")) console.log("false"); else process.stdout.write(fs.readFileSync(d+"/pr.json","utf8")); }
-else if(a[0]==="api"&&a.includes("-X")) fs.appendFileSync(d+"/calls.log",a[2]+" "+a[3]+"\\n");
-else if(a[0]==="api") process.stdout.write(fs.readFileSync(d+"/comments.json","utf8"));
-`,
-    );
-    writeFileSync(join(dir, "git"), "#!/usr/bin/env node\n");
-    for (const tool of ["gh", "git"]) chmodSync(join(dir, tool), 0o755);
-    const output = join(dir, "agent.json");
-    writeFileSync(output, JSON.stringify({ items: [{ type: "submit_review", ai_risk: "low", findings: "[]" }] }));
-    execFileSync(process.execPath, ["scripts/review/stage1.ts", "publish"], {
-      env: { PATH: `${dir}:${process.env.PATH}`, PR_NUMBER: "1", HEAD_SHA: "h", GH_AW_AGENT_OUTPUT: output },
-      stdio: "pipe",
-    });
-    expect(readFileSync(join(dir, "calls.log"), "utf8")).toContain(
-      "POST repos/sakamoto66/wiz-browser/issues/1/comments",
-    );
   });
 });
 

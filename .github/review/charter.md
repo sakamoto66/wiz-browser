@@ -1,6 +1,6 @@
 # wiz-browser AI Review Charter
 
-Stage 1（GitHub Actions / OpenRouter Pi・DeepSeek V4.1 Flash 1214）と Stage 2（Orca Bot / Antigravity・Gemini サブスク）が共通で従う PR レビュー憲章。`AGENTS.md` の規則は常に本憲章より優先される。
+GitHub Actions の `pr-review` ワークフロー（スクリプトから OpenRouter を直接呼ぶ単一レビュー）が従う PR レビュー憲章。`AGENTS.md` の規則は常に本憲章より優先される。
 
 ## 1. 信頼境界（Prompt Injection 防御）
 
@@ -42,7 +42,7 @@ PR の変更ファイルに応じて必要な観点のみを審査する。
 ## 3. 重要度（Severity）とノイズ抑制ルール
 
 - **P0 (Critical)**: セキュリティ脆弱性、`AGENTS.md` 禁止事項違反、データ損失、ビルド/テスト破壊。→ 自動マージ禁止・人レビュー必須（自動修正禁止）。
-- **P1 (High)**: 明確な不具合、エッジケース破綻、リソースリーク、契約不整合。→ Stage 2 で安全範囲内かつ高確信なら自動修正、それ以外は人レビュー必須。
+- **P1 (High)**: 明確な不具合、エッジケース破綻、リソースリーク、契約不整合。→ 人レビュー必須（自動修正は行わない）。
 - **P2 (Medium)**: 保守性・性能改善、軽微な文書ズレ。→ コメント提案のみ（単独で自動マージをブロックしない）。
 - **P3 (Nit / Style)**: **出力禁止**。フォーマットや好みの命名は Biome に任せ、AI は一切指摘しない。
 - **根拠必須**: P0/P1 を挙げる際は必ず `confidence: "high"` かつ「どのような入力・条件で壊れるか（`failureScenario`）」を具体的に書く。確信が `medium` 以下なら自動で P2 に降格する。
@@ -58,31 +58,12 @@ PR の変更ファイルに応じて必要な観点のみを審査する。
 - フィンガープリントは `<perspective>:<file>:<short-topic-slug>` の安定形式を使う。すでにコメント上で `[wontfix] <fingerprint>` と却下された指摘は再提示しない。
 - `ai-review:paused` ラベルが付いている PR では即座に処理をスキップする。
 
-## 5. 安全な自動修正プロトコル（Stage 2: Orca Bot 専用）
+## 5. 最終リスク判定と自動マージ条件
 
-- **上限**: 1 PR あたり最大 2 コミット（`MAX_AUTOFIX_COMMITS = 2`）、1 回あたり 5 ファイル以下・80 行以下。
-- **許可範囲**:
-  - `biome check --write` 相当の修正
-  - 局所的かつ高確信な P1 不具合（null/undefined ガード、`await` 漏れ、`finally` 解放漏れ、未使用コード削除、ドキュメントのリンク切れ・見出し不整合、明白なタイポ）
-- **禁止範囲（絶対に変更しない）**:
-  - `tests/golden/**`（`test:golden:update` 禁止）
-  - `AGENTS.md`, `.github/review/**`, `scripts/review/**`
-  - `.github/workflows/**`, `.githooks/**`, `scripts/release.ts`, `package.json`, `package-lock.json`
-  - `src/mcp/schemas.ts`, `src/storage/auth.ts`, `src/browser/request-guard.ts`, `vitest.config.ts`, `tests/setup.ts`
-  - 既存テストの削除・アサーション緩和・`.skip`/`.only` 追加
-- **検証手順**:
-  1. 隔離 worktree（例: `~/wiz-browser-wt/pr-review-<PR#>`）で PR ブランチをチェックアウト（`main` チェックアウトでは作業しない）。
-  2. 修正を適用し、`git diff -- tests/golden` が空であることを確認。
-  3. ローカルで `npm run check && npm run test:unit` を実行（`src/browser/`, `src/engines/`, `src/agent/`, `src/scans/`, `assets/` に触れた場合は `npm test` も実行）。
-  4. 全通過時のみ `fix(ai-autofix): <summary>` + トレーラー `AI-Autofix: true` でコミットし、fast-forward push（`--force` 禁止）。
-  5. push 後の新 SHA を管理コメントの `stage2ReviewedSha` に記録し、自己再発火を防ぐ。
-
-## 6. 最終リスク判定と自動マージ条件
-
-- `finalRisk = max(deterministicRisk, stage1AiRisk, stage2AiRisk)`（AI が決定論リスクを引き下げることは禁止）。
+- `finalRisk = max(deterministicRisk, aiRisk)`（AI が決定論リスクを引き下げることは禁止）。
 - 以下の**すべて**を満たす場合のみ `gh pr merge <PR#> --auto --merge` を実行する（リポジトリの merge commit 慣習および `check.yml` の post-merge スキップ最適化を維持するため `--merge` を使用）：
   1. `finalRisk === "low"`
   2. 未解決の P0 / P1 が 0 件
-  3. PR が Draft ではなく、`do-not-merge` / `ai-review:paused` / `needs-human-review` ラベルがない
+  3. PR が Draft ではなく、`do-not-merge` / `ai-review:paused` ラベルがない（`needs-human-review` は bot 管理の出力ラベルであり、その存在自体は自動マージを阻害しない）
   4. 最新コミット SHA がレビュー済みである
 - 上記を満たさない場合（`medium` / `high` / P0・P1 残存 / 上限到達）は `needs-human-review` ラベルを付与し、人レビューを依頼する。
