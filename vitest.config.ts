@@ -42,11 +42,14 @@ export default defineConfig({
     ],
     coverage: {
       provider: "v8",
-      include: ["src/**/*.ts"],
+      include: ["src/**/*.ts", "research/**/*.ts"],
       reporter: ["text", "json-summary", "html"],
       reportsDirectory: "coverage",
-      // Below these, vitest --coverage exits non-zero and CI fails.
-      thresholds: { lines: 70, statements: 70, functions: 70, branches: 70 },
+      // Below these, vitest --coverage exits non-zero and CI fails. They apply to src/ only: research/ is reported
+      // without a threshold. A CI shard (COVERAGE_SHARD) covers only part of the code, so the merge checks them.
+      thresholds: process.env.COVERAGE_SHARD
+        ? {}
+        : { "src/**/*.ts": { lines: 70, statements: 70, functions: 70, branches: 70 } },
     },
   },
 });

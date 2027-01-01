@@ -38,17 +38,19 @@ jobs:
       - run: npm run build
       - run: npm run check:package
 
-  # A required check: the job always runs and only its steps are skipped, so it never stays pending.
-  test:
+  # How much of the tests `shard` and `test` run.
+  # skip: a merge commit on main with the same tree as the merged head, which its pull request tested.
+  # unit: a pull request that changes only the root *.md and docs/.
+  # full: everything else.
+  mode:
     runs-on: ubuntu-latest
+    outputs:
+      mode: ${{ steps.mode.outputs.mode }}
     steps:
       - uses: actions/checkout@v7
         with:
           # HEAD and its parents, to compare trees below.
           fetch-depth: 2
-      # skip: a merge commit on main with the same tree as the merged head, which its pull request tested.
-      # unit: a pull request that changes only the root *.md and docs/.
-      # full: everything else.
       - id: mode
         env:
           EVENT: ${{ github.event_name }}
@@ -68,35 +70,87 @@ jobs:
           fi
           echo "mode=$mode" >>"$GITHUB_OUTPUT"
           echo "Test mode: $mode" | tee -a "$GITHUB_STEP_SUMMARY"
-      - if: steps.mode.outputs.mode != 'skip'
+
+  # Both Vitest projects (`unit` and `browser`), split by test file. Each shard uploads its results and coverage
+  # as a blob, which `test` merges.
+  shard:
+    needs: mode
+    if: needs.mode.outputs.mode == 'full'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    env:
+      # A shard covers only part of the code, so vitest.config.ts sets no thresholds here. `test` checks them.
+      COVERAGE_SHARD: ${{ matrix.shard }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx vitest run --shard=${{ matrix.shard }}/4 --coverage --coverage.reporter=json-summary --reporter=default --reporter=blob
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: blob-${{ matrix.shard }}
+          path: .vitest/
+          include-hidden-files: true
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  # A required check: the job always runs (a skipped one would count as passed) and fails itself if a job it
+  # needs did not do its part.
+  test:
+    needs: [mode, shard]
+    if: always()
+    runs-on: ubuntu-latest
+    env:
+      MODE: ${{ needs.mode.outputs.mode }}
+    steps:
+      - if: env.MODE != 'skip'
+        uses: actions/checkout@v7
+      - if: env.MODE != 'skip'
         uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
-      - if: steps.mode.outputs.mode != 'skip'
+      - if: env.MODE != 'skip'
         run: npm ci
       # Some unit tests read the Markdown pages.
-      - if: steps.mode.outputs.mode == 'unit'
+      - if: env.MODE == 'unit'
         run: npm run test:unit
-      # Runs both the `unit` and `browser` Vitest projects and checks combined 70% coverage thresholds.
+      - if: env.MODE == 'full'
+        uses: actions/download-artifact@v8
+        with:
+          pattern: blob-*
+          path: .vitest
+          merge-multiple: true
+      # Merges the shards and checks the 70% thresholds of src/ on the combined coverage.
       # The github-actions reporter writes the test results to $GITHUB_STEP_SUMMARY.
-      - if: steps.mode.outputs.mode == 'full'
-        run: npx vitest run --coverage --reporter=default --reporter=github-actions
-      - if: always() && steps.mode.outputs.mode == 'full'
+      - if: env.MODE == 'full'
+        run: npx vitest --merge-reports --coverage --reporter=default --reporter=github-actions
+      - if: always() && env.MODE == 'full'
         run: node scripts/coverage-summary.ts
-      # Supplementary research/ coverage: a second run of both projects, reported to coverage/research/ with no threshold
-      # (it never fails the job). It repeats the test run, so it costs CI time.
-      - if: steps.mode.outputs.mode == 'full'
-        continue-on-error: true
-        run: npm run test:coverage:research
-      - if: always() && steps.mode.outputs.mode == 'full'
-        run: node scripts/coverage-summary.ts coverage/research/coverage-summary.json "Research coverage (supplementary, not gated)"
-      - if: always() && steps.mode.outputs.mode == 'full'
+      - if: always() && env.MODE == 'full'
         uses: actions/upload-artifact@v7
         with:
           name: coverage
           path: coverage/
           if-no-files-found: ignore
+          overwrite: true
+      # A shard that died without a blob would leave the merge above green.
+      - if: always()
+        env:
+          MODE_RESULT: ${{ needs.mode.result }}
+          SHARD_RESULT: ${{ needs.shard.result }}
+        run: |
+          echo "mode: $MODE_RESULT ($MODE), shard: $SHARD_RESULT"
+          [ "$MODE_RESULT" = success ]
+          [ "$MODE" != full ] || [ "$SHARD_RESULT" = success ]
 
   # Standalone local tasks/ regression check: ScriptedPolicy + independent verify(), no paid API calls.
   verify-tasks:

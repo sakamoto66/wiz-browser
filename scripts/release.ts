@@ -27,7 +27,10 @@ export interface Deps {
   log(line: string): void;
 }
 
-/** The jobs of .github/workflows/check.yml. The ruleset requires only some of them; a release needs all. */
+/**
+ * The jobs of .github/workflows/check.yml. The ruleset requires only some of them; a release needs all.
+ * `mode` and `shard` are not listed: `test` needs them and comes after them.
+ */
 export const CHECKS = ["check", "package", "test", "verify-tasks"];
 
 const POLL_MS = 15_000;

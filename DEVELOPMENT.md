@@ -147,17 +147,17 @@ npm run test:unit        # vitest `unit` project (`tests/*.test.ts`, no Chrome)
 npm run test:browser     # vitest `browser` project (`tests/browser/**/*.test.ts`, real Chrome)
 npm test                 # vitest (`unit` + `browser`; uses Linux Chrome, no paid APIs)
 npm run test:coverage    # coverage/index.html (combined `unit` + `browser`; thresholds below)
-npm run test:coverage:research   # coverage/research/ (`research/` files, report only, no threshold)
 npm run build && npm run check:package   # verify exact npm tarball contents
 npm run smoke -- --task hotel_filter     # model-free run of a task's SCRIPT
 npm run verify:tasks                     # the same for every task (`research/smoke.ts --all`)
 ```
 
 - The pre-commit hook (`.githooks/pre-commit`) runs `npm run check` and `npm run test:unit`; GitHub Actions (`check.yml`) and `release.yml` run both `unit` and `browser` projects (`npm test` / `npm run test:coverage`). Never bypass them with `--no-verify`.
-- Coverage thresholds are 70% combined across `unit` and `browser` for lines, statements, functions, and branches (`vitest.config.ts`). Below that, CI fails.
-- `research/` coverage is a supplementary report only: `npm run test:coverage:research` runs the tests again, and CI puts its table in the job summary without a threshold. It does not count toward the 70% above.
+- Coverage thresholds are 70% of `src/`, combined across `unit` and `browser`, for lines, statements, functions, and branches (`vitest.config.ts`). Below that, CI fails.
+- `research/` coverage is a supplementary report measured in the same run, and does not count toward the 70% above. CI writes it as a separate table in the job summary. The totals of the text and HTML reports are `src/` and `research/` together.
+- CI splits the tests across four `shard` jobs, and the `test` job merges their results and coverage with `vitest --merge-reports` and checks the thresholds. A shard sets `COVERAGE_SHARD` and checks none.
 
-When CI skips tests (the `test` job of `check.yml`):
+When CI skips tests (the `mode` job of `check.yml` decides):
 
 - A pull request that changes only the root `*.md` and `docs/` runs `unit` only.
 - A push to `main` skips the tests when the merged tree equals the pull request's head.
