@@ -8,6 +8,7 @@ import * as check from "../check/index.ts";
 import { CHECK_FAIL, CHECK_INCONCLUSIVE, CliExit, OK } from "../commands/context.ts";
 import { splitFinalCheckpoints } from "../storage/playbook/steps.ts";
 import { fillParams, loadCheckRecord, type Playbook, saveCheckRecord } from "../storage/playbook.ts";
+import { redactorForState } from "./do-log.ts";
 import { evaluateUnifiedChecks } from "./eval-checks.ts";
 import {
   attachDriver,
@@ -127,7 +128,7 @@ export async function executeVerify(input: VerifyInput): Promise<VerifyResult> {
         const res = await withPolicyRecorder(
           state.log,
           async (policy, recorder) => evaluateUnifiedChecks(currentPage, rawChecks, driver, policy, recorder, evalOpts),
-          { signal, sessionId: sid },
+          { signal, sessionId: sid, redactor: redactorForState(state) },
         );
         state.page = res.page;
         items = res.items;

@@ -89,7 +89,7 @@ test("actions use the names the agent sees", async () => {
   expect(seen).toContainEqual(["toggle", "Keep me"]);
   expect(seen).toContainEqual(["select", "Plan"]);
   expect(seen).toContainEqual(["click", "Continue"]);
-  expect(steps.find((s) => s.label === "City").value).toBe("Lisbon");
+  expect(steps.find((s) => s.label === "City").value).toBe("{City}");
 });
 
 test("plain-area clicks and Enter are not recorded, and a select keeps its value", async () => {
@@ -236,10 +236,14 @@ test("fields with secret names are masked, however the name is separated", async
     .map((s) => s.value);
   const seen = fields.map(([where, name], i) => [where, name, values[i]]);
   expect(seen).toEqual(
-    fields.map(([where, name], i) => [where, name, i < SECRET_NAMES.length ? "<redacted>" : `value-${i}.`]),
+    fields.map(([where, name], i) => [
+      where,
+      name,
+      i < SECRET_NAMES.length ? "<redacted>" : expect.stringMatching(/^\{[^}]+\}$/),
+    ]),
   );
   const text = readFileSync(log, "utf8");
-  for (const i of SECRET_NAMES.keys()) expect(text).not.toContain(`value-${i}.`);
+  for (const i of fields.keys()) expect(text).not.toContain(`value-${i}.`);
 });
 
 test("secrets in a GET form URL are masked", async () => {
@@ -304,7 +308,7 @@ test("changes inside open shadow DOM are recorded", async () => {
   ]);
   const { steps } = actions();
   const seen = steps.map((s) => [s.operation, s.label, s.value ?? null]);
-  expect(seen).toContainEqual(["fill", "City", "Lisbon"]);
+  expect(seen).toContainEqual(["fill", "City", "{City}"]);
   expect(seen).toContainEqual(["toggle", "Keep me", null]);
   expect(steps.some((s) => s.operation === "submit")).toBe(true);
 });

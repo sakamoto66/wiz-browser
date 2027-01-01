@@ -261,7 +261,8 @@ test("distillFromHistory strips URL query secrets, keeps latest attempt, and ski
     ],
   });
   expect(draft.status).toBe("draft");
-  expect(draft.start_url).toBe("https://crm.test/new");
+  expect(draft.start_url).toBe("https://crm.test/new?token=%3Credacted%3E&user=alice");
+  expect(JSON.stringify(draft)).not.toContain("secret123");
   expect(draft.domains).toEqual(["crm.test"]);
   expect(draft.allowed_domains).toEqual([]);
   expect(draft.params).toHaveProperty("customer_name");
@@ -358,7 +359,7 @@ test("distillFromLog parses both recording logs and run logs safely", () => {
   expect(recRes.summary.redacted_count).toBe(1);
   expect(recRes.summary.unsupported_count).toBe(1);
   expect(recRes.summary.regions_used).toEqual(["main/form", "main"]);
-  expect(recRes.spec.start_url).toBe("https://app.test/login");
+  expect(recRes.spec.start_url).toBe("https://app.test/login?code=%3Credacted%3E");
   expect(recRes.spec.steps.filter((s) => s.includes('Fill "Email"'))).toHaveLength(1);
   expect(recRes.spec.steps.join("\n")).not.toContain("alice@example.com");
   expect(recRes.spec.steps).toContain("[person] Enter Password");

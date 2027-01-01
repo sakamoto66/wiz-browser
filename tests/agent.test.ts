@@ -289,7 +289,7 @@ test("the run log names the value and region, never the typed text", async () =>
   });
   const step = readEvents(recorder.path).find((e) => e.type === "step");
   expect(step).toMatchObject({ value: "Destination", text_chars: 6, region: "main/form:Search" });
-  expect(step.url).toBe("https://x.test/s?q=%3Credacted%3E#%3Credacted%3E");
+  expect(step.url).toBe("https://x.test/s?q=secret#%3Credacted%3E");
   expect(JSON.stringify(readEvents(recorder.path))).not.toContain("Lisbon");
   expect(readEvents(recorder.path).filter((e) => e.type === "page")).toHaveLength(1);
 });
@@ -365,10 +365,10 @@ test("a failed screenshot is logged and the run goes on", async () => {
   expect(failed.map((e) => [e.step, e.error])).toEqual([[1, "capture failed"]]);
 });
 
-test("maskUrls hides query values in any URL inside a message", async () => {
+test("maskUrls hides secret-named query values in any URL inside a message", async () => {
   const { maskUrls } = await import("../src/core/metrics.ts");
-  expect(maskUrls('navigating to "https://a.example/p?id=7&k=v", waiting')).toBe(
-    'navigating to "https://a.example/p?id=%3Credacted%3E&k=%3Credacted%3E", waiting',
+  expect(maskUrls('navigating to "https://a.example/p?id=7&token=v", waiting')).toBe(
+    'navigating to "https://a.example/p?id=7&token=%3Credacted%3E", waiting',
   );
 });
 

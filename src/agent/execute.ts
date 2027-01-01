@@ -149,7 +149,11 @@ export async function execute(
     inItem: page.guards?.[String(action.node)]?.[14] === "item",
   });
   if (asked.length)
-    recorder.event("window_ignored", { step: step.step, attempt: options.attempt, urls: asked.map(safeUrl) });
+    recorder.event("window_ignored", {
+      step: step.step,
+      attempt: options.attempt,
+      urls: asked.map((url) => safeUrl(url)),
+    });
   if (step.page_changed) recorder.event("page", pageEvent(newPage, options.attempt));
   const [s, u, d] = [step.step, newPage.url, actionsIn(history, options.attempt).length];
   await captureScreenshot(browser, recorder, s, options.attempt, "action", u, d, options.screenshots);

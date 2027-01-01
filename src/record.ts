@@ -6,6 +6,7 @@
 
 import { asset, type Browser, READ_STATE } from "./browser/index.ts";
 import type { Recorder } from "./core/metrics.ts";
+import { Redactor } from "./core/redactor.ts";
 
 // A function replacer: the snapshot holds "$" sequences that a string replacement would expand.
 const SECRET_HELPER = asset("snapshot/secret.js").trim().replace(/;+$/, "");
@@ -98,6 +99,9 @@ export async function startRecording(
   wait: (until: () => boolean | Promise<boolean>) => Promise<Record<string, number>>;
 }> {
   const counts: Record<string, number> = {};
+  // Nothing tells this recorder the values a person types, so each one is registered as it
+  // passes and replaced by the field's name everywhere it appears later (data-protection §2).
+  const typed = new Redactor();
   const started = performance.now();
 
   const write = (kind: string, fields: Record<string, unknown>) => {
@@ -113,6 +117,16 @@ export async function startRecording(
     if (data.kind === "tab" && data.change !== "switched") return;
     const fields: Record<string, unknown> = {};
     for (const key of FIELDS) if (key in data) fields[key] = clip(data[key]);
+    if (data.kind === "action" && fields.operation === "fill" && typeof fields.value === "string" && fields.value) {
+      const label = typeof fields.label === "string" ? fields.label : "";
+      if (fields.value !== "<redacted>") {
+        typed.addValue(label || "value", fields.value);
+        fields.value = label ? `{${label}}` : "<redacted>";
+      }
+    }
+    if (typeof fields.url === "string") fields.url = typed.url(fields.url);
+    if (typeof fields.title === "string") fields.title = typed.text(fields.title);
+    if (typeof fields.text === "string") fields.text = typed.text(fields.text);
     if (data.kind === "page") fields.regions = outline(data.regions);
     if (data.kind === "action") fields.scroll = scrollMetadata(data.scroll);
     write(data.kind, fields);

@@ -160,7 +160,7 @@ The reply to a close has `review`: the steps taken, and after a failure also the
 
 ## Site memory
 
-For each kind of page (numbers in the path become `:n`, ids `:id`, query values are dropped):
+For each kind of page (in the path, numbers become `:n`, plain lowercase words and versions stay, everything else becomes `:x`, query values are dropped):
 
 | Kept | Limit | Used by |
 | --- | --- | --- |

@@ -10,6 +10,7 @@ import { masker } from "../core/mask.ts";
 import { Recorder, safeUrl } from "../core/metrics.ts";
 import { memoryEnabled, memoryUseEnabled, SiteMemory } from "../storage/memory.ts";
 import * as session from "../storage/session.ts";
+import { redactorForState } from "./do-log.ts";
 import { reviewRun } from "./review.ts";
 import * as rt from "./runtime.ts";
 import {
@@ -111,7 +112,7 @@ async function performClose(
         Array.isArray(state.history) &&
         state.history.length > 0
       ) {
-        tryQuiet(() => new SiteMemory(undefined, memoryUseEnabled()).confirm(state.history));
+        tryQuiet(() => new SiteMemory(undefined, memoryUseEnabled(), redactorForState(state)).confirm(state.history));
       }
 
       const actionsCount = agent.executed(state.history ?? []).length;
@@ -125,7 +126,7 @@ async function performClose(
           }
         : evidence;
 
-      const recorder = new Recorder(state.log);
+      const recorder = new Recorder(state.log, undefined, redactorForState(state));
       try {
         recorder.event("run_end", {
           status,

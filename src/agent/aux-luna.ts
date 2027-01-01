@@ -172,6 +172,7 @@ export async function tryAuxNeedsValue(
   run.throwIfAborted();
   if (!generated) return null;
   run.plan.values = [...(run.plan.values ?? []), { value: generated, label: String(raw.label ?? raw.name ?? "aux") }];
+  run.recorder.redactor.addValue(String(raw.label ?? raw.name ?? "aux"), generated);
   return generated;
 }
 

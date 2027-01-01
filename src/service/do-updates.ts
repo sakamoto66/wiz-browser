@@ -7,6 +7,7 @@ import { engineFor } from "../engines/index.ts";
 import { memoryEnabled, memoryUseEnabled, SiteMemory } from "../storage/memory.ts";
 import { parseStopIf, parseWaitMs, type StopRule } from "../storage/playbook.ts";
 import type * as session from "../storage/session.ts";
+import { redactorForState } from "./do-log.ts";
 import { NO_FILES, validateChecks } from "./do-receipt.ts";
 import {
   applyConditionUpdates,
@@ -25,7 +26,7 @@ const HUMAN_DONE_MSG = "The user completed the manual step in the browser. Conti
 /** Keeps the lesson a call carries in site memory, under the kind of page the session is on. */
 export function recordHostLesson(state: session.State, input: DoInput): void {
   if (input.lesson && memoryEnabled() && state.page?.url) {
-    new SiteMemory(undefined, memoryUseEnabled()).recordLesson(state.page.url, input.lesson);
+    new SiteMemory(undefined, memoryUseEnabled(), redactorForState(state)).recordLesson(state.page.url, input.lesson);
   }
 }
 

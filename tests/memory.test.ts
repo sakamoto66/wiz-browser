@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import { executePlaybook } from "../src/service/playbook.ts";
@@ -14,7 +14,7 @@ test("a page's shape takes out ids and query values, and keeps the host", () => 
     host: "shop.example.com",
     shape: "/items/:n/reviews?page&sort",
   });
-  expect(pageShape("https://a.test/u/3f2a9c1b-0000-4000-8000-123456789abc")?.shape).toBe("/u/:id");
+  expect(pageShape("https://a.test/u/3f2a9c1b-0000-4000-8000-123456789abc")?.shape).toBe("/u/:x");
   expect(pageShape("https://a.test/")?.shape).toBe("/");
   expect(pageShape("not a url")).toBeNull();
   expect(pageShape("about:blank")).toBeNull();
@@ -56,7 +56,8 @@ test("a page the site has too many of is not added past the limit", () => {
   const memory = new SiteMemory(join(tmpPath(), "memory"));
   for (let i = 0; i < 200; i++)
     memory.record({
-      from: `https://s.test/p${i}x`,
+      // Distinct plain segments, so each page keeps its own place in the new shape.
+      from: `https://s.test/p${String.fromCharCode(97 + Math.floor(i / 26), 97 + (i % 26))}`,
       to: "https://s.test/",
       kind: "click",
       label: "Go",
@@ -201,4 +202,59 @@ test("an operation that keeps leaving the page unchanged is forgotten", () => {
   expect(memory.describe("s.test").join("\n")).toContain('CLICK "Add"');
   click(false);
   expect(memory.describe("s.test").join("\n")).not.toContain('CLICK "Add"');
+});
+
+test("a page key in the new shape, placeholder and all, passes through migration unchanged", async () => {
+  const { Redactor } = await import("../src/core/redactor.ts");
+  const dir = join(tmpPath(), "memory");
+  const redactor = new Redactor();
+  redactor.addValue("user", "JaneDoe");
+  const memory = new SiteMemory(dir, true, redactor);
+  expect(memory.recordLesson("https://s.test/users/JaneDoe", "Alpha lesson")).toBe(true);
+  const file = join(dir, "s.test.json");
+  const written = readFileSync(file, "utf8");
+  expect(written).toContain("/users/{user}");
+  expect(written).not.toContain("JaneDoe");
+  // A fresh reader with the same redactor finds the page again, and loading does not rewrite the file.
+  const again = new SiteMemory(dir, true, redactor);
+  expect(again.candidates("https://s.test/users/JaneDoe")).toEqual(["Alpha lesson"]);
+  expect(Object.keys(again.load("s.test").pages)).toEqual(["/users/{user}"]);
+  expect(readFileSync(file, "utf8")).toBe(written);
+});
+
+test("site memory keys in the old shape are rewritten in the new shape on load, merging collisions", () => {
+  const dir = join(tmpPath(), "memory");
+  mkdirSync(dir, { recursive: true });
+  const open = (tried: number, changed: number, to: Record<string, number>) => ({
+    kind: "click",
+    label: "Open",
+    tried,
+    changed,
+    to,
+  });
+  writeFileSync(
+    join(dir, "a.test.json"),
+    JSON.stringify({
+      host: "a.test",
+      pages: {
+        "/u/:id": { seen: 2, transitions: { "click|Open": open(2, 1, { "/home": 1 }) }, lessons: ["Old lesson"] },
+        "/u/dpurlpath8u": {
+          seen: 3,
+          transitions: { "click|Open": open(3, 1, {}) },
+          lessons: ["Old lesson", "Other lesson"],
+        },
+        "/users/jane.doe@example.com/orders": { seen: 1, transitions: {} },
+        "/items/:n/reviews?page&sort": { seen: 5, transitions: {} },
+      },
+    }),
+  );
+  const loaded = new SiteMemory(dir).load("a.test");
+  expect(Object.keys(loaded.pages).sort()).toEqual(["/items/:n/reviews?page&sort", "/u/:x", "/users/:x/orders"]);
+  expect(loaded.pages["/u/:x"].seen).toBe(5);
+  expect(loaded.pages["/u/:x"].transitions["click|Open"]).toEqual(open(5, 2, { "/home": 1 }));
+  expect(loaded.pages["/u/:x"].lessons).toEqual(["Old lesson", "Other lesson"]);
+  const onDisk = readFileSync(join(dir, "a.test.json"), "utf8");
+  expect(onDisk).not.toContain("dpurlpath8u");
+  expect(onDisk).not.toContain(":id");
+  expect(onDisk).not.toContain("jane.doe");
 });

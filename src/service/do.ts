@@ -25,7 +25,7 @@ import {
   isAutoPageExtractEnabled,
   saveDoDrilldown,
 } from "./do-extract.ts";
-import { maskFor, recordFailure, recordHostInput, recordHostReply } from "./do-log.ts";
+import { maskFor, recordFailure, recordHostInput, recordHostReply, redactorForState } from "./do-log.ts";
 import { applyPlaybookReceipt, computeVerified, judgedFinalStep, passedCheckpoints } from "./do-receipt.ts";
 import { addDelta, buildDoResult, latestCheckItems, noteStoppedFields, snapshotSession } from "./do-result.ts";
 import { buildLoopEvalCallbacks } from "./do-spec.ts";
@@ -229,7 +229,7 @@ async function driveSession(
 ): Promise<AttemptOutput> {
   const targetUrl = targetUrlFor(input, state);
   const { driver, release } = await attachDriver(state, targetUrl, state.view, sid);
-  const memory = memoryEnabled() ? new SiteMemory(undefined, memoryUseEnabled()) : undefined;
+  const memory = memoryEnabled() ? new SiteMemory(undefined, memoryUseEnabled(), redactorForState(state)) : undefined;
   const captureShots =
     typeof state.screenshots === "boolean" ? state.screenshots : process.env.WIZ_BROWSER_SCREENSHOTS === "1";
   try {
@@ -248,7 +248,7 @@ async function driveSession(
           aux: { aux: input.aux, auxVision: input.aux_vision },
         });
       },
-      { signal, sessionId: sid },
+      { signal, sessionId: sid, redactor: redactorForState(state) },
     );
   } finally {
     await release();

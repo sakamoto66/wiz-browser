@@ -4,7 +4,7 @@
  */
 
 import { CliExit } from "../commands/context.ts";
-import { maskCheckpoints, masker, maskStopRules } from "../core/mask.ts";
+import { maskCheckpoints, maskStopRules } from "../core/mask.ts";
 import { inferHostsFromUrls } from "../storage/playbook/format.ts";
 import {
   type DistillSummary,
@@ -24,6 +24,7 @@ import {
   validatePlaybookId,
   validateSiteId,
 } from "../storage/playbook.ts";
+import { redactorForState } from "./do-log.ts";
 import { passedCheckpoints } from "./do-receipt.ts";
 import { requireActiveSession, runSessionOp, throwIfOpAborted, useSession } from "./runtime.ts";
 import type { PlaybookInput, PlaybookResult } from "./types.ts";
@@ -98,7 +99,8 @@ function saveFromSession(
     throwIfOpAborted(signal);
     const state = requireActiveSession(sid);
     const sessionStopIf = Array.isArray(state.plan?.stop_if) ? state.plan.stop_if : [];
-    const mask = masker(state.plan?.values ?? []);
+    const redactor = redactorForState(state);
+    const mask = (text: string) => redactor.text(text);
     const { history, lost } = sessionHistory(state.history ?? [], state.log);
     const spec = distillFromHistory({
       id,
@@ -106,10 +108,11 @@ function saveFromSession(
       startUrl: f.startUrl || state.start_url || state.page?.url || "",
       history,
       valueLabels: (state.plan?.values ?? []).map((v: { label: string }) => v.label),
-      facts: f.facts ?? state.plan?.service?.facts ?? [],
+      facts: (f.facts ?? state.plan?.service?.facts ?? []).map(mask),
       checkpoints: maskCheckpoints(passedCheckpoints(state.plan?.checkpoints ?? [], state.check_items ?? []), mask),
       stop_if: f.stopIf !== undefined ? parseStopIf(f.stopIf) : maskStopRules(sessionStopIf, mask),
       mode: f.mode ?? (state.read_only ? "read_only" : "normal"),
+      redactor,
     });
     const saved = saveDraft(spec, f, scope);
     if (lost.length) {

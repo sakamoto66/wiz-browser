@@ -6,6 +6,7 @@
 
 import { CliExit, deps, getContext, type Hooks, initDefaultPolicy } from "../commands/context.ts";
 import { Recorder } from "../core/metrics.ts";
+import type { Redactor } from "../core/redactor.ts";
 import { type Policy, PolicyError } from "../core/types.ts";
 import { JevPolicy } from "../policies/jev.ts";
 import { loadPlaybook, notFoundMessage, type Playbook } from "../storage/playbook.ts";
@@ -60,10 +61,10 @@ function createPolicy(signal?: AbortSignal): Policy {
 export async function withPolicyRecorder<T>(
   logPath: string,
   fn: (policy: Policy, recorder: Recorder) => Promise<T>,
-  options?: { signal?: AbortSignal; sessionId?: string },
+  options?: { signal?: AbortSignal; sessionId?: string; redactor?: Redactor },
 ): Promise<T> {
   const policy = createPolicy(options?.signal);
-  const recorder = new Recorder(logPath, canWriteRecorder(options?.signal, options?.sessionId));
+  const recorder = new Recorder(logPath, canWriteRecorder(options?.signal, options?.sessionId), options?.redactor);
   try {
     return await fn(policy, recorder);
   } finally {
