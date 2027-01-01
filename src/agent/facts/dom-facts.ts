@@ -1,5 +1,6 @@
 /** Deterministic pre-computed DOM facts for Layer 2 perception and Layer 3 arbiter (Layer 1). */
 
+import { datesIn, numbersIn, readDate, readNumber } from "../../core/quantity.ts";
 import type {
   Action,
   ActionCandidate,
@@ -14,13 +15,6 @@ import type { Actor } from "../outcomes.ts";
 import type { AgentState } from "../state.ts";
 import { shownDiff } from "./diff.ts";
 import { extractPendingSelects } from "./select-facts.ts";
-
-const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
-
-function monthIndex(word: string): number | null {
-  const idx = MONTHS.indexOf(word.toLowerCase().slice(0, 3));
-  return idx >= 0 ? idx + 1 : null;
-}
 
 const DOC_EXCERPT_JS = `(() => {
   const sh = Math.max(document.documentElement?.scrollHeight || 0, document.body?.scrollHeight || 0);
@@ -50,32 +44,13 @@ function pad2(n: number): string {
   return String(n).padStart(2, "0");
 }
 
-function toIsoDate(year: number, month: number, day: number): string | null {
-  if (month < 1 || month > 12 || day < 1 || day > 31 || year < 1900 || year > 2100) return null;
-  const dt = new Date(Date.UTC(year, month - 1, day));
-  if (dt.getUTCFullYear() !== year || dt.getUTCMonth() !== month - 1 || dt.getUTCDate() !== day) return null;
-  return `${String(year).padStart(4, "0")}-${pad2(month)}-${pad2(day)}`;
-}
-
 function parseGoalDate(goal: string): { year: number; month: number; day: number; iso: string } | null {
-  const numeric =
-    /\b(\d{4})[-/](\d{1,2})[-/](\d{1,2})\b/.exec(goal) ?? /(\d{4})年\s*(\d{1,2})月\s*(\d{1,2})日/.exec(goal);
-  if (numeric) {
-    const [year, month, day] = [Number(numeric[1]), Number(numeric[2]), Number(numeric[3])];
-    const iso = toIsoDate(year, month, day);
-    if (iso) return { year, month, day, iso };
-  }
-  const us = /\b([A-Za-z]+)\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b/i.exec(goal);
-  if (us) {
-    const [month, day, year] = [monthIndex(us[1]), Number(us[2]), Number(us[3])];
-    const iso = month ? toIsoDate(year, month, day) : null;
-    if (iso && month) return { year, month, day, iso };
-  }
-  const dmy = /\b(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]+)\.?,?\s+(\d{4})\b/i.exec(goal);
-  if (dmy) {
-    const [day, month, year] = [Number(dmy[1]), monthIndex(dmy[2]), Number(dmy[3])];
-    const iso = month ? toIsoDate(year, month, day) : null;
-    if (iso && month) return { year, month, day, iso };
+  // The first date in the goal that reads as one date; an undecidable a/b/year date is skipped here
+  // and left for the value binding that will decide which field it belongs to.
+  for (const found of datesIn(goal)) {
+    if (found.iso.length !== 1) continue;
+    const [year, month, day] = found.iso[0].split("-").map(Number);
+    return { year, month, day, iso: found.iso[0] };
   }
   return null;
 }
@@ -113,24 +88,10 @@ function formatDateForField(
 function parseFieldDateValue(raw: string, preferredOrder: DateOrder | null): string | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
-  const iso = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/.exec(trimmed);
-  if (iso) return toIsoDate(Number(iso[1]), Number(iso[2]), Number(iso[3]));
-  const jp = /^(\d{4})年\s*(\d{1,2})月\s*(\d{1,2})日$/.exec(trimmed);
-  if (jp) return toIsoDate(Number(jp[1]), Number(jp[2]), Number(jp[3]));
-  const num = /^(\d{1,2})([-/.])(\d{1,2})\2(\d{2}|\d{4})$/.exec(trimmed);
-  if (num) {
-    const a = Number(num[1]);
-    const b = Number(num[3]);
-    const rawYear = Number(num[4]);
-    const year = num[4].length === 2 ? 2000 + rawYear : rawYear;
-    if (preferredOrder === "dmy") return toIsoDate(year, b, a);
-    if (preferredOrder === "mdy") return toIsoDate(year, a, b);
-    if (a > 12) return toIsoDate(year, b, a);
-    if (b > 12) return toIsoDate(year, a, b);
-    return toIsoDate(year, a, b);
-  }
-  const word = parseGoalDate(trimmed);
-  return word?.iso ?? null;
+  const hint = preferredOrder === "dmy" || preferredOrder === "mdy" ? preferredOrder : undefined;
+  // With no hint, an undecidable a/b/year value keeps the previous month-first reading
+  // (the first reading `readDate` returns) until the value binding decides it per field.
+  return readDate(trimmed, hint)[0] ?? null;
 }
 
 /** Strict sign-in gate detection: ignores decoy password inputs inside dense booking forms with selects. */
@@ -159,16 +120,16 @@ function makeNumeric(current: number, target: number): NumericTargetFact {
 
 /** The quantity the goal asks for beside the one in the quantity field. */
 export function extractNumericTarget(goal: string, actions: Action[]): NumericTargetFact | undefined {
-  const qtyGoal = /\b(?:quantity|qty)\s+(?:to\s+)?(\d+)\b/i.exec(goal);
-  if (qtyGoal) {
-    const qtyInput = actions.find((a) => a.kind === "fill" && /quantity|qty/i.test(String(a.label ?? "")));
-    const rawQty = String(qtyInput?.value ?? "").trim();
-    if (qtyInput && /^\d+$/.test(rawQty)) {
-      return makeNumeric(Number(rawQty), Number(qtyGoal[1]));
-    }
-  }
-
-  return undefined;
+  const qtyGoal = /\b(?:quantity|qty)\s+(?:to\s+)?/i.exec(goal);
+  if (!qtyGoal) return undefined;
+  const after = goal.slice(qtyGoal.index + qtyGoal[0].length).replace(/^\s+/, "");
+  const target = numbersIn(after)[0];
+  if (target?.at !== 0 || target?.values.length !== 1) return undefined;
+  const qtyInput = actions.find((a) => a.kind === "fill" && /quantity|qty/i.test(String(a.label ?? "")));
+  if (!qtyInput) return undefined;
+  const { values } = readNumber(String(qtyInput.value ?? "").trim());
+  if (values.length !== 1) return undefined;
+  return makeNumeric(values[0], target.values[0]);
 }
 
 /** Extracts date format hints and compares date input values against any date in the goal. */

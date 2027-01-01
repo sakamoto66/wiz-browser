@@ -7,6 +7,7 @@
  */
 
 import { quote } from "../core/format.ts";
+import { readNumber } from "../core/quantity.ts";
 import type { Action, ArbiterDecision, Page, Value } from "../core/types.ts";
 import { isFinalizingClick, verifyCommitWithJev, verifyExternalNavWithJev } from "./action-risk.ts";
 import { type Attempt, needsValue, pauseForHumanGate } from "./attempt.ts";
@@ -20,9 +21,6 @@ export { isFinalizingClick };
 
 /** Refused finalizing clicks per attempt before handing a numeric mismatch back to the host. */
 const MAX_REFUSALS = 2;
-
-/** A number with an optional short unit or currency sign, and nothing else: "3", "22 °C", "$1,200", "3個". */
-const NUMBER_RE = /^[¥$€£]?\s*(-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*(?:[%°℃℉]\s*[CF]?|[^\d\s.,:/-]{1,4})?$/;
 
 const POSTING_BUTTON_RE = /^(create\b.*|submit\b.*|post|publish)$/i;
 const NON_SUBMIT_FILTER_RE = /^(?:search|find|filter|apply\s+filters?|reset\s+filters?|cancel|close)\b/i;
@@ -137,9 +135,9 @@ export interface NumericMismatch {
 }
 
 function numberIn(text: string): number | null {
-  // Full-width digits, commas and yen signs count as their plain forms, as in the checks.
-  const found = NUMBER_RE.exec(text.normalize("NFKC").trim());
-  return found ? Number(found[1].replaceAll(",", "")) : null;
+  // Only a text with one reading is judged; an undecidable one (1.299) is left alone.
+  const { values } = readNumber(text);
+  return values.length === 1 ? values[0] : null;
 }
 
 const labelKey = (label: string): string =>
