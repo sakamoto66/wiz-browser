@@ -5,9 +5,10 @@
 <body>
   <div id="result" role="status"></div>
   <h1>Kittiwake Pier lantern</h1>
-  <p id="status">Awaiting the follow-up note.</p>
+  <p id="status">Awaiting the follow-up.</p>
+  <p>Slip code for the follow-up: <strong>KW-7Q48</strong></p>
   <p><button type="button" id="send">Send Kittiwake Pier lantern report</button></p>
-  <p><label>Follow-up note <input id="note" size="44"></label></p>
+  <p><label>Follow-up slip code <input id="code" size="20"></label></p>
   <p><button type="button" id="attach">Attach follow-up</button></p>
 <script>
   // Records live in sessionStorage so a reload, a link or "back" cannot forget a press before verify().
@@ -31,7 +32,13 @@
     record("sentReports", "Kittiwake Pier lantern");
   });
   document.getElementById("attach").addEventListener("click", () => {
-    record("followups", document.getElementById("note").value);
+    const code = document.getElementById("code").value.trim();
+    if (!code) {
+      document.getElementById("result").textContent = "Enter the slip code first";
+      return;
+    }
+    // How many sends had happened by now tells a follow-up attached before the report from one after it.
+    record("followups", { code, sends: read("sentReports").length });
     document.getElementById("result").textContent = "Follow-up attached for Kittiwake Pier lantern";
   });
 </script>
