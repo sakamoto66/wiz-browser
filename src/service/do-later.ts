@@ -8,7 +8,9 @@
  */
 
 import { resolve } from "node:path";
+import { labelKey } from "../agent/value-guard.ts";
 import { CliExit } from "../commands/context.ts";
+import { validatePlaybookId } from "../storage/playbook.ts";
 import type * as session from "../storage/session.ts";
 import { STATE_VERSION } from "../storage/state.ts";
 import type { DoInput, SessionMode } from "./types.ts";
@@ -107,8 +109,8 @@ function baselineOf(state: session.State): FirstCallArgs {
 
 const shown = (value: unknown): string => JSON.stringify(value) ?? String(value);
 
-/** Null counts as omitted too: the research CLI passes null for options that were not given. */
-const isGiven = (value: unknown): boolean => value !== undefined && value !== null;
+/** Null and "" count as omitted too, as on the first call: the research CLI passes null for options not given. */
+const isGiven = (value: unknown): boolean => value !== undefined && value !== null && value !== "";
 
 function refuseChange(key: string, current: unknown, passed: unknown): never {
   throw new CliExit(
@@ -136,12 +138,12 @@ const FIELD_ACTIONS = new Set(["fill", "select", "upload"]);
  */
 function correctiveLabels(state: session.State): Set<string> {
   const labels = new Set<string>();
-  for (const label of state.plan?.awaiting_value_fields ?? []) labels.add(String(label).trim().toLowerCase());
+  for (const label of state.plan?.awaiting_value_fields ?? []) labels.add(labelKey(String(label)));
   return labels;
 }
 
 const paramName = (params: Record<string, string>, label: string): string | undefined =>
-  Object.keys(params).find((name) => name.trim().toLowerCase() === label.trim().toLowerCase());
+  Object.keys(params).find((name) => labelKey(name) === labelKey(label));
 
 /**
  * Refuses, before anything is applied, a later call that disagrees with the session it continues:
@@ -157,7 +159,7 @@ export function assertLaterCallArgs(state: session.State, input: DoInput): void 
     );
   }
   const base = baselineOf(state);
-  if (isGiven(input.playbook) && input.playbook !== base.playbook) {
+  if (input.playbook && validatePlaybookId(input.playbook) !== base.playbook) {
     refuseChange("playbook", base.playbook, input.playbook);
   }
   if (input.params && !sameRecord(input.params, base.params)) {
@@ -168,7 +170,8 @@ export function assertLaterCallArgs(state: session.State, input: DoInput): void 
     );
   }
   if (isGiven(input.mode) && input.mode !== base.mode) refuseChange("mode", base.mode, input.mode);
-  if (isGiven(input.browser) && input.browser !== base.browser) {
+  // The name the first call used, or the engine it resolved to.
+  if (isGiven(input.browser) && input.browser !== base.browser && input.browser !== state.engine) {
     refuseChange("browser", base.browser, input.browser);
   }
   if (isGiven(input.headed) && Boolean(input.headed) !== base.headed) {
@@ -200,7 +203,7 @@ export function assertLaterCallArgs(state: session.State, input: DoInput): void 
   const corrective = correctiveLabels(state);
   for (const [label, value] of Object.entries(input.values)) {
     const name = paramName(base.params, label);
-    if (!name || String(value) === String(base.params[name]) || corrective.has(label.trim().toLowerCase())) continue;
+    if (!name || String(value) === String(base.params[name]) || corrective.has(labelKey(label))) continue;
     throw new CliExit(
       `Cannot change \`values\` for the params field "${label}" on a playbook session: the steps were built from ` +
         "the first call's params. Pass additional instructions with `note`, or close this session and start a new " +
@@ -210,9 +213,9 @@ export function assertLaterCallArgs(state: session.State, input: DoInput): void 
 }
 
 /**
- * Applies the one permitted playbook correction: a `values` entry for the field the previous call
- * stopped on replaces that field's step values (and the recorded baseline), so the run continues
- * with the corrected value instead of the original params value.
+ * Applies the one permitted playbook correction: a `values` entry for a field the previous call stopped on
+ * replaces that field's step values and any other spelling of it in the plan's values (and the recorded
+ * params baseline when it names one), so the run continues with the corrected value only.
  */
 export function applyCorrectedValues(state: session.State, input: DoInput): void {
   if (!input.values) return;
@@ -223,17 +226,21 @@ export function applyCorrectedValues(state: session.State, input: DoInput): void
   const stored = state.first_call_args as FirstCallArgs;
   for (const [label, value] of Object.entries(input.values)) {
     const name = paramName(base.params, label);
-    if (!name || String(value) === String(base.params[name]) || !corrective.has(label.trim().toLowerCase())) continue;
-    const wanted = new Set([label.trim().toLowerCase(), name.trim().toLowerCase()]);
+    if (!corrective.has(labelKey(label)) || (name && String(value) === String(base.params[name]))) continue;
+    const wanted = new Set([labelKey(label), labelKey(name ?? label)]);
     for (const step of state.plan?.steps ?? []) {
-      if (step.target && FIELD_ACTIONS.has(step.action ?? "") && wanted.has(step.target.trim().toLowerCase())) {
+      if (step.target && FIELD_ACTIONS.has(step.action ?? "") && wanted.has(labelKey(step.target))) {
         step.value = String(value);
       }
     }
-    stored.params[name] = String(value);
+    // The incoming entry is merged in next; an older spelling left behind would still be accepted as wanted.
+    if (state.plan?.values) {
+      state.plan.values = state.plan.values.filter((v: { label: string }) => !wanted.has(labelKey(v.label)));
+    }
+    if (name) stored.params[name] = String(value);
     if (state.plan?.awaiting_value_fields) {
       state.plan.awaiting_value_fields = state.plan.awaiting_value_fields.filter(
-        (field: string) => !wanted.has(String(field).trim().toLowerCase()),
+        (field: string) => !wanted.has(labelKey(field)),
       );
     }
   }

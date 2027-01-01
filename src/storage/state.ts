@@ -1,6 +1,6 @@
 /**
  * The session state's type and format version, in a leaf module: engines/ fill it in and session.ts keeps it
- * (includes `checks_passed?: boolean`). A state saved by another version is refused, not migrated.
+ * (includes `checks_passed?: boolean`). `browser_do` does not continue a state saved by another version: no migration.
  */
 
 // biome-ignore lint/suspicious/noExplicitAny: the session state is a JSON document shared by every command.

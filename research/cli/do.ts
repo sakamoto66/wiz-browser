@@ -71,7 +71,8 @@ export const doCommand: CommandDef = {
       human_done: Boolean(args.human_done),
       profile: args.profile,
       auth: args.auth,
-      headed: Boolean(args.headed),
+      // Omitted, not `false`: a later call with `false` would change a headed session and be refused.
+      headed: args.headed ? true : undefined,
       browser:
         args.engine ?? (args.chrome === "windows" ? "chrome:windows" : args.chrome === "linux" ? "chrome" : undefined),
       har: args.har ?? undefined,

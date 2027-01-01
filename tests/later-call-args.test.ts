@@ -7,7 +7,7 @@
 import { resolve } from "node:path";
 import { describe, expect, test } from "vitest";
 import { laterCall } from "../src/service/do-entry.ts";
-import { firstCallArgs, LATER_CALL } from "../src/service/do-later.ts";
+import { assertLaterCallArgs, firstCallArgs, LATER_CALL } from "../src/service/do-later.ts";
 import type { DoInput } from "../src/service/types.ts";
 import type * as session from "../src/storage/session.ts";
 import * as sessionStore from "../src/storage/session.ts";
@@ -348,5 +348,46 @@ describe("call-only arguments on an open session", () => {
     expect(state.first_call_args).toEqual(before);
     expect(state.aux).toBeUndefined();
     expect(state.close).toBeUndefined();
+  });
+});
+
+describe("spellings that name what the session already has", () => {
+  test.each([{ playbook: "" }, { browser: "" }, { har: "" }, { playbook: "portal/one/" }] as DoInput[])(
+    "is not refused as a change: %j",
+    (input) => {
+      // Asked of the refusal itself: laterCall would also load the playbook file.
+      expect(() =>
+        assertLaterCallArgs(makeState({ baseline: { har: true } }), { session: "s", ...input }),
+      ).not.toThrow();
+    },
+  );
+
+  test("the resolved engine is accepted when the first call named it another way", () => {
+    const state = makeState({ baseline: { browser: "auto" } });
+    expect(() => laterCall(state, { session: "s", browser: "chrome" })).not.toThrow();
+  });
+});
+
+describe("a correction spelled differently from the params name", () => {
+  test("leaves no old value behind for the guards to accept", () => {
+    const state = makeState();
+    state.plan.awaiting_value_fields = ["Date"];
+    const corrected = laterCall(state, { session: "s", values: { Date: "2026-02-02" } });
+    expect(corrected.plan.values.filter((v: { label: string }) => v.label.toLowerCase() === "date")).toEqual([
+      { label: "Date", value: "2026-02-02" },
+    ]);
+  });
+
+  test("a required-field mark does not slip a params rewrite past the refusal", () => {
+    expect(() => laterCall(makeState(), { session: "s", values: { "Date *": "2026-02-02" } })).toThrow(/params/);
+  });
+
+  test("correcting a stopped field whose label is not a params name replaces its step value", () => {
+    const state = makeState();
+    state.plan.steps[0].target = "Check-in";
+    state.plan.awaiting_value_fields = ["Check-in"];
+    const corrected = laterCall(state, { session: "s", values: { "Check-in": "2026-02-02" } });
+    expect(corrected.plan.steps[0].value).toBe("2026-02-02");
+    expect(corrected.first_call_args.params).toEqual(PARAMS);
   });
 });

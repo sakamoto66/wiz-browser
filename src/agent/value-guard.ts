@@ -142,7 +142,8 @@ function numberIn(text: string): number | null {
   return found ? Number(found[1].replaceAll(",", "")) : null;
 }
 
-const labelKey = (label: string): string =>
+/** One spelling per field name: case, spaces and a trailing required mark or colon do not make another field. */
+export const labelKey = (label: string): string =>
   label
     .replace(/[\s*:：]+$/u, "")
     .trim()
