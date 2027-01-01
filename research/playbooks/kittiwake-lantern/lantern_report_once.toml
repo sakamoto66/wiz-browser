@@ -1,0 +1,26 @@
+id = "kittiwake-lantern/lantern_report_once"
+title = "Send the Kittiwake Pier lantern report by pressing Send Kittiwake Pier lantern report. Sending it does not change the page, so press it once only. Then type Checked the north shutter at dusk into the Follow-up note box and press Attach follow-up. Stop when Follow-up attached for Kittiwake Pier lantern is shown."
+status = "approved"
+start_url = "tasks/fixtures/lantern_report_once.html"
+
+[[steps]]
+what = "Click \"Send Kittiwake Pier lantern report\""
+action = "click"
+target = "Send Kittiwake Pier lantern report"
+
+[[steps]]
+what = "Fill \"Follow-up note\" with Checked the north shutter at dusk"
+action = "fill"
+target = "Follow-up note"
+value = "Checked the north shutter at dusk"
+
+[[steps]]
+what = "Click \"Attach follow-up\""
+action = "click"
+target = "Attach follow-up"
+
+[[steps]]
+what = "Checkpoint text:Follow-up attached for Kittiwake Pier lantern"
+action = "checkpoint"
+on_fail = "stop"
+expect = ["text:Follow-up attached for Kittiwake Pier lantern"]

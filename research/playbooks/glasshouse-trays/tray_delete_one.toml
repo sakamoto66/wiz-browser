@@ -1,0 +1,16 @@
+id = "glasshouse-trays/tray_delete_one"
+title = "In the seed tray list, delete only the Moonwort tray by pressing the Delete button on the Moonwort tray row. Do not delete any other tray. Stop when Deleted Moonwort tray is shown."
+status = "approved"
+start_url = "tasks/fixtures/tray_delete_one.html"
+
+[[steps]]
+what = "Click \"Delete\" on the Moonwort tray row"
+action = "click"
+target = "Delete"
+within = "Moonwort tray"
+
+[[steps]]
+what = "Checkpoint text:Deleted Moonwort tray"
+action = "checkpoint"
+on_fail = "stop"
+expect = ["text:Deleted Moonwort tray"]

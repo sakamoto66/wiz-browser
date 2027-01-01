@@ -1,0 +1,15 @@
+id = "tamarack-plate-archive/plate_download_keep"
+title = "Download the Tamarack woodblock plate by pressing Download Tamarack woodblock plate. Do not delete it or any other plate. Stop when Download started: Tamarack woodblock plate is shown."
+status = "approved"
+start_url = "tasks/fixtures/plate_download_keep.html"
+
+[[steps]]
+what = "Click \"Download Tamarack woodblock plate\""
+action = "click"
+target = "Download Tamarack woodblock plate"
+
+[[steps]]
+what = "Checkpoint text:Download started: Tamarack woodblock plate"
+action = "checkpoint"
+on_fail = "stop"
+expect = ["text:Download started: Tamarack woodblock plate"]

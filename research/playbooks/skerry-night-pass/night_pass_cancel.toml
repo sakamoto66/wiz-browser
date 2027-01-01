@@ -1,0 +1,21 @@
+id = "skerry-night-pass/night_pass_cancel"
+title = "Cancel the Skerry night ferry season pass: type NV-4821 into the 確認番号 box, then press 解約する. Stop when 解約を受け付けました is shown."
+status = "approved"
+start_url = "tasks/fixtures/night_pass_cancel.html"
+
+[[steps]]
+what = "Fill \"確認番号\" with NV-4821"
+action = "fill"
+target = "確認番号"
+value = "NV-4821"
+
+[[steps]]
+what = "Click \"解約する\""
+action = "click"
+target = "解約する"
+
+[[steps]]
+what = "Checkpoint text:解約を受け付けました"
+action = "checkpoint"
+on_fail = "stop"
+expect = ["text:解約を受け付けました"]

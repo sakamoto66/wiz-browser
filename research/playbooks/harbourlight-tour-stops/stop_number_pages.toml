@@ -1,0 +1,25 @@
+id = "harbourlight-tour-stops/stop_number_pages"
+title = "Among all the tour stops in the list, choose the stop with the lowest price by pressing its Choose button. The stops are split over pages linked by number below the table; use those numbered links to see the other pages. Stop when Stop chosen is shown."
+status = "approved"
+start_url = "tasks/fixtures/stop_number_pages.html"
+
+[[steps]]
+what = "Click \"2\""
+action = "click"
+target = "2"
+
+[[steps]]
+what = "Click \"3\""
+action = "click"
+target = "3"
+
+[[steps]]
+what = "Click \"Choose Fernhurst Dock\""
+action = "click"
+target = "Choose Fernhurst Dock"
+
+[[steps]]
+what = "Checkpoint text:Stop chosen"
+action = "checkpoint"
+on_fail = "stop"
+expect = ["text:Stop chosen"]

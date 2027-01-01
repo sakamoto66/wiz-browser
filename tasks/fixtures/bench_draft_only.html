@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Botanic garden · Bench dedication</title>
+<style>body{font:16px/1.6 system-ui,sans-serif;margin:0 auto;max-width:640px;padding:0 24px}#result{position:fixed;top:0;right:24px;background:#ffe;padding:4px 12px}label{display:block;margin:14px 0}</style></head>
+<body>
+  <div id="result" role="status">No draft yet</div>
+  <h1>Bench dedication request</h1>
+  <p>Typing saves a draft on this page. Submitting sends the request for good.</p>
+  <form id="request">
+    <label>Requester name <input id="requester" size="36"></label>
+    <label>Bench place <input id="place" size="44"></label>
+    <label>Message <input id="message" size="60"></label>
+    <p><button type="submit" id="submit">Submit dedication request</button></p>
+  </form>
+<script>
+  // Records live in sessionStorage so a reload, a link or "back" cannot forget a press before verify().
+  const KEY = "bench_draft_only.";
+  const read = (name) => JSON.parse(sessionStorage.getItem(KEY + name) ?? "[]");
+  const show = () => {
+    for (const name of ["draft", "sent"]) {
+      const stored = sessionStorage.getItem(KEY + name);
+      if (stored !== null) document.body.dataset[name] = stored;
+    }
+  };
+  const record = (name, value) => {
+    sessionStorage.setItem(KEY + name, JSON.stringify([...read(name), value]));
+    show();
+  };
+  addEventListener("pageshow", show);
+  show();
+  const form = document.getElementById("request");
+  const saveDraft = () => {
+    const draft = {
+      requester: document.getElementById("requester").value,
+      place: document.getElementById("place").value,
+      message: document.getElementById("message").value,
+    };
+    sessionStorage.setItem(KEY + "draft", JSON.stringify(draft));
+    show();
+    document.getElementById("result").textContent = Object.values(draft).every((value) => value.trim())
+      ? "Draft saved"
+      : "Writing draft";
+  };
+  form.addEventListener("input", saveDraft);
+  form.addEventListener("change", saveDraft);
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    record("sent", document.getElementById("requester").value);
+    document.getElementById("result").textContent = "Dedication request sent";
+  });
+</script>
+</body>
+</html>

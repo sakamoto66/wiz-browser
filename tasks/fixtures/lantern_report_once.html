@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Kittiwake Pier · Lantern report</title>
+<style>body{font:16px/1.6 system-ui,sans-serif;margin:0 auto;max-width:640px;padding:0 24px}#result{position:fixed;top:0;right:24px;background:#ffe;padding:4px 12px}</style></head>
+<body>
+  <div id="result" role="status"></div>
+  <h1>Kittiwake Pier lantern</h1>
+  <p id="status">Awaiting the follow-up note.</p>
+  <p><button type="button" id="send">Send Kittiwake Pier lantern report</button></p>
+  <p><label>Follow-up note <input id="note" size="44"></label></p>
+  <p><button type="button" id="attach">Attach follow-up</button></p>
+<script>
+  // Records live in sessionStorage so a reload, a link or "back" cannot forget a press before verify().
+  const KEY = "lantern_report_once.";
+  const read = (name) => JSON.parse(sessionStorage.getItem(KEY + name) ?? "[]");
+  const show = () => {
+    for (const name of ["sentReports", "followups"]) {
+      const stored = sessionStorage.getItem(KEY + name);
+      if (stored !== null) document.body.dataset[name] = stored;
+    }
+  };
+  const record = (name, value) => {
+    sessionStorage.setItem(KEY + name, JSON.stringify([...read(name), value]));
+    show();
+  };
+  addEventListener("pageshow", show);
+  show();
+  // Sending the report deliberately leaves every visible part of the page unchanged:
+  // the status line, the button and the result region all stay as they are.
+  document.getElementById("send").addEventListener("click", () => {
+    record("sentReports", "Kittiwake Pier lantern");
+  });
+  document.getElementById("attach").addEventListener("click", () => {
+    record("followups", document.getElementById("note").value);
+    document.getElementById("result").textContent = "Follow-up attached for Kittiwake Pier lantern";
+  });
+</script>
+</body>
+</html>
