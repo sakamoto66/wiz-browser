@@ -16,7 +16,7 @@ import { migrateMemory, pageShape } from "../src/storage/memory-shape.ts";
 import { distillFromHistory, stripUrlSecrets } from "../src/storage/playbook/distill-history.ts";
 import { distillFromLog } from "../src/storage/playbook.ts";
 import { save } from "../src/storage/session.ts";
-import type { State } from "../src/storage/state.ts";
+import { STATE_VERSION, type State } from "../src/storage/state.ts";
 import { readEvents, tmpPath } from "./helpers.ts";
 
 const known = (values: Record<string, string>, secrets: Record<string, string> = {}): Redactor => {
@@ -123,7 +123,7 @@ test("keys and ${VAR} values of aux.json are registered as secrets", () => {
 
 test("a value that a later call replaced stays registered", () => {
   const state: State = {
-    state_version: 1,
+    state_version: STATE_VERSION,
     plan: { goal: "g", values: [{ label: "city", value: "DpWrongTown" }], attempt: 1 },
   };
   laterCall(state, { values: { city: "DpRightTown" } } as never);
@@ -208,7 +208,10 @@ function project(): void {
 
 test("a host's title and stop_if are masked in a draft saved from the session", async () => {
   project();
-  save({ state_version: 1, history: [], plan: { goal: "g", values: [{ label: "who", value: "DpPerson9" }] } }, "dp");
+  save(
+    { state_version: STATE_VERSION, history: [], plan: { goal: "g", values: [{ label: "who", value: "DpPerson9" }] } },
+    "dp",
+  );
   const reply = await executePlaybook({
     action: "save",
     from_session: true,

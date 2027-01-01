@@ -7,4 +7,4 @@
 export type State = Record<string, any>;
 
 /** Format version of the session state JSON. Bump when saved fields change meaning, not when fields are added. */
-export const STATE_VERSION = 1;
+export const STATE_VERSION = 2;

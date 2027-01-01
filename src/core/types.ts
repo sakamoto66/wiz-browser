@@ -43,6 +43,82 @@ export class MutationUncertain extends Error {
   override name = "MutationUncertain";
 }
 
+/** Action kinds that can change the page or the service behind it (press-safety section 5). */
+export const MUTATING_PRESS_KINDS: ReadonlySet<string> = new Set([
+  "click",
+  "click_box",
+  "fill",
+  "fill_box",
+  "select",
+  "press",
+  "upload",
+]);
+
+/** A mutating Browser.act ran without the press ledger's one-time token. Nothing was executed. */
+export class UnrecordedPress extends Error {
+  override name = "UnrecordedPress";
+}
+
+/** Identity of one control on one page (docs/design/press-safety.md section 1). */
+export interface ControlRef {
+  kind: string;
+  role: string;
+  label: string;
+  /** Row distinguisher (detail link or heading), else the observed context, else the region. */
+  scope: string;
+  /** Frame URL shape; empty for the top document. Frame numbers are reassigned, so they are not used. */
+  frame: string;
+  /** Form identifier; empty outside a form. */
+  form: string;
+  node: number;
+  /** Hash of the document's time origin; nodes from different loads cannot be compared. */
+  documentId: number;
+}
+
+/** One recorded press (press-safety section 4). Hashes only; never a value. */
+export interface PressEntry {
+  seq: number;
+  ref: ControlRef;
+  url: string;
+  goalHash: string;
+  call: number;
+  attempt: number;
+  step?: number;
+  /** Pre-press judgement; upgraded to "commit" when a non-GET request is observed after the press. */
+  effect: "view" | "local" | "commit";
+  inputsHash: string | null;
+  valueHash?: string | null;
+  state: "pending" | "sent" | "not_sent" | "unknown";
+  changed: boolean | null;
+}
+
+/** How often the goal asks for one control to be pressed, counted across calls. */
+interface PressCount {
+  ref: ControlRef;
+  url: string;
+  goalHash: string;
+  asked: number;
+}
+
+/** The ledger as saved in the session state (plan.press_ledger). */
+export interface PressLedgerData {
+  v: 1;
+  nextSeq: number;
+  call: number;
+  entries: PressEntry[];
+  counts: PressCount[];
+}
+
+/** One committed press as reported back to the host (redacted by the caller). */
+export interface PressSummary {
+  seq: number;
+  label: string;
+  url: string;
+  scope: string;
+  state: string;
+  changed: boolean | null;
+}
+
 /** An independent check of the final page. Only research tasks supply one; it never sees the agent's DONE. */
 export interface Verdict {
   success: boolean | null;
@@ -163,6 +239,8 @@ export interface Plan {
   whole_urls?: string[];
   /** List scans that pressed or sent for a goal, so a later call does not do it again; never sent to Jev. */
   scanned?: string[];
+  /** Recorded presses across calls (press-safety section 4); never sent to Jev. */
+  press_ledger?: PressLedgerData;
   /** How far each list scan got, by URL and goal. Kept even when the scan failed; never sent to Jev. */
   list_coverage?: import("./types-v3.ts").SavedCoverage[];
   /** URLs where viewport-first already fell back to the whole page in this session; never sent to Jev. */

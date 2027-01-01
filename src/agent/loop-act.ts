@@ -98,7 +98,19 @@ export async function actOnDecision(ctx: LoopContext, seen: Observation, judged:
   );
   if (pre.kind === "refused") return "next";
   if (pre.kind === "done") return pre.result;
+  const unpivoted = pre.choice === ctx.attempted;
   ctx.attempted = pre.choice;
+  if (unpivoted)
+    ctx.attempted = {
+      ...pre.choice,
+      gate: {
+        score: decision.score,
+        competingLabels: decision.competingCommits,
+        competingRefs: decision.competingRefs,
+        destructive,
+        commitCheckDone: decision.needsCommitCheck === true,
+      },
+    };
   const sig = candidate && pre.choice.action === candidate.raw ? candidate.sig : actionSig(pre.choice.action);
   const res = await pressAsAsked(run, state, budget, ctx.attempted, sig, (c, s, by) => execStep(ctx, c, s, by));
   if (res.refusedResult) return res.refusedResult;

@@ -146,6 +146,8 @@ export interface PlaybookBatchItemResult {
   index: number;
   playbook: string;
   status: string;
+  /** Committed presses of this item; closing the item discards its ledger (press-safety section 4). */
+  presses?: import("../core/types.ts").PressSummary[];
   verified?: boolean | null;
   regression?: "ACCEPT" | "REJECT" | "NO REGRESSION" | "REGRESSION" | "NOT CONFIRMED";
   output?: Record<string, unknown>;
@@ -273,6 +275,8 @@ export interface RunReview {
 }
 
 export interface SessionResult {
+  /** Committed presses recorded before the session closed (press-safety section 4). */
+  presses?: import("../core/types.ts").PressSummary[];
   review?: RunReview;
   action: SessionAction;
   session?: string;

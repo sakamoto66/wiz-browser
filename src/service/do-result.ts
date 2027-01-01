@@ -1,11 +1,14 @@
 /** The reply of `browser_do`: the status of an outcome, the page, and what changed since the last call. */
 
 import * as agent from "../agent/index.ts";
+import type { Hooks } from "../commands/context.ts";
 import { BUDGET, CHECK_FAIL, CHECK_INCONCLUSIVE, OK, UNCERTAIN } from "../commands/context.ts";
+import type { Recorder } from "../core/metrics.ts";
 import type { HistoryEntry } from "../core/types.ts";
 import type * as session from "../storage/session.ts";
 import { computeVerified } from "./do-receipt.ts";
-import { compactElements, compactPageText, sessionArtifacts } from "./runtime.ts";
+import { compactElements, compactPageText, sessionArtifacts, throwIfOpAborted } from "./runtime.ts";
+import { executeSession } from "./session.ts";
 import type { CheckItemResult, DoDrilldownResult, DoPageExtractResult, DoResult, DoStatus } from "./types.ts";
 
 const OUTCOME_STATUS: Record<string, DoStatus> = {
@@ -134,4 +137,49 @@ export function addDelta(result: DoResult, before: ReturnType<typeof snapshotSes
     delete result.text;
     delete result.elements;
   }
+}
+
+/** Records on the session and in the log what the loop left behind. */
+export async function noteLoopResult(
+  state: session.State,
+  res: agent.AgentResult,
+  attemptDeps: { driver: import("../browser/driver.ts").Driver; recorder: Recorder; signal: AbortSignal },
+): Promise<void> {
+  const { driver, recorder, signal } = attemptDeps;
+  throwIfOpAborted(signal);
+  state.page = res.page;
+  state.ran = true;
+  if (agent.CHECKED_OUTCOMES.includes(res.outcome)) {
+    await agent.checkPage(driver, recorder, "escalation", state.plan.attempt ?? 1, state.page.url);
+    throwIfOpAborted(signal);
+  }
+  if (res.jev) recorder.event("jev_failed", { attempt: state.plan.attempt ?? 1, ...res.jev });
+}
+
+/** Closes the session for `close: true` and carries the close's log and artifacts into the result. */
+export async function closeSession(
+  result: DoResult,
+  sid: string,
+  reason: string,
+  hooks: Hooks,
+  keepResults = false,
+): Promise<void> {
+  const closed = await executeSession(
+    {
+      action: "close",
+      session: sid,
+      status: "done",
+      reason,
+      unconfirmed: true,
+      ...(keepResults ? { keep_results: true } : {}),
+    },
+    hooks,
+  );
+  if (closed.status !== "already_closed") {
+    result.closed = true;
+  }
+  result.log = closed.log ?? result.log;
+  if (closed.har) result.har = closed.har;
+  if (closed.review) result.review = closed.review;
+  if (closed.screenshots) result.screenshots = closed.screenshots;
 }

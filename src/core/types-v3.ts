@@ -181,6 +181,8 @@ export interface ArbiterDecision {
   riskTier?: 0 | 1 | 2;
   needsCommitCheck?: boolean;
   competingCommits?: string[];
+  /** Competing Tier 2 controls by identity (press-safety section 5), not by label. */
+  competingRefs?: import("./types.ts").ControlRef[];
   needsExternalCheck?: boolean;
 }
 

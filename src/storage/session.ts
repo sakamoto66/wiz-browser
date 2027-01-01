@@ -103,16 +103,49 @@ export function save(state: State, sid?: string): void {
   writeFileAtomic(path(sid), JSON.stringify(state), { mode: 0o600 });
 }
 
-export function clear(sid?: string, options?: { keepResults?: boolean }): void {
-  if (!options?.keepResults) {
+/** The press ledger of a loaded state, wherever it is kept (plan, or a kept session's top level). */
+function ledgerOf(state: State): { entries?: { effect?: string; state?: string }[] } | undefined {
+  return state.press_ledger ?? state.plan?.press_ledger;
+}
+
+/**
+ * Clears a session. Callers ending abnormally (shutdown, a dead process) pass `keepLedger`: then a
+ * session whose press ledger holds a commit or upload keeps only the ledger, the format version and
+ * the kept mark (press-safety section 4). An explicit host close always deletes.
+ */
+export function clear(sid?: string, options?: { keepResults?: boolean; force?: boolean; keepLedger?: boolean }): void {
+  let state: State | null = null;
+  try {
+    state = load(sid);
+  } catch {
+    state = null;
+  }
+  const entries = state ? ledgerOf(state)?.entries : undefined;
+  const keepLedger =
+    !options?.force &&
+    options?.keepLedger === true &&
+    Boolean(state) &&
+    entries?.some((e) => e.effect === "commit" && e.state !== "not_sent");
+  if (state && !options?.keepResults) {
     try {
-      const state = load(sid);
-      if (state) removeResultDir(state);
+      removeResultDir(state);
     } catch {
       // An unreadable state names no folder; the session is cleared all the same.
     }
   }
-  rmSync(path(sid), { force: true });
+  if (keepLedger && state && entries) {
+    const stripped: State = {
+      state_version: STATE_VERSION,
+      press_kept: true,
+      press_ledger: {
+        ...(ledgerOf(state) as Record<string, unknown>),
+        entries: entries.map((e) => ({ ...e, inputsHash: null, valueHash: undefined })),
+      },
+    };
+    save(stripped, sid);
+  } else {
+    rmSync(path(sid), { force: true });
+  }
   rmSync(sid !== undefined ? tabPathFor(sid) : tabPath(), { force: true });
 }
 

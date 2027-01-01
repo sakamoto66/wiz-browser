@@ -117,7 +117,7 @@ export async function closeAllPersistentSessions(): Promise<void> {
     const state = session.load(id);
     if (state) {
       await session.stopChrome(state).catch(() => {});
-      session.clear(id);
+      session.clear(id, { keepLedger: true });
     }
     releasePersistentLockIfUnused(id);
   }

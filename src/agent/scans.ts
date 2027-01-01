@@ -18,6 +18,7 @@ import { verifyBeforeFinalize } from "./done-gate.ts";
 import { findOnLongPage } from "./find.ts";
 import { askedScan, asksChange, listOnThisPage } from "./goal-intent.ts";
 import { type AgentOptions, type AgentResult, ESCALATE } from "./outcomes.ts";
+import { scanPressGate } from "./press-scan.ts";
 import type { AgentState } from "./state.ts";
 
 const NAVIGATE_LIST_CUE_RE = /\b(navigate to|go to|open|show)\b/i;
@@ -54,12 +55,13 @@ async function executeListScanMode(
   if (mode === "read_list" && (plan.scanned ?? []).filter((s) => s.startsWith("read_list\n")).length >= 2) return null;
   state.listScanDone = true;
   plan.scanned = [...(plan.scanned ?? []), key]; // Before pressing: an uncertain press is never made again.
+  const gate = scanPressGate(run, state.gate);
   const res =
     mode === "lowest_price"
-      ? await solveLowestPrice(browser, refuse, plan.goal, { plan })
+      ? await solveLowestPrice(browser, refuse, plan.goal, { plan, gate })
       : mode === "collect"
-        ? await solveCollectList(browser, plan.goal, refuse, { plan })
-        : await readEntireList(browser, refuse, undefined, { plan, goal: plan.goal });
+        ? await solveCollectList(browser, plan.goal, refuse, { plan, gate })
+        : await readEntireList(browser, refuse, undefined, { plan, goal: plan.goal, gate });
   if (!res.ok && !res.outcome) plan.scanned = plan.scanned.filter((done) => done !== key); // Nothing was pressed or sent.
   run.throwIfAborted();
   const matched = "matches" in res ? res.matches.length : undefined;

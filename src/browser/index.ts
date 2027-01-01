@@ -20,6 +20,7 @@ import { openAttachedBrowser, openThrowawayBrowser } from "./open.ts";
 import { PageCloseMonitor } from "./page-close.ts";
 import { PendingTracker } from "./pending.ts";
 import { inspectPoint, type PointInfo } from "./point.ts";
+import { PressTokenGate } from "./press-token.ts";
 import {
   COMPAT,
   CONTEXTS,
@@ -389,10 +390,27 @@ export class Browser {
     return (await this.evaluate(LIST_END)) ?? null;
   }
 
+  private readonly pressGate = new PressTokenGate();
+  /** Session browsers run with the press gate on: a mutating act needs the ledger's one-time token. */
+  requirePressGate(): void {
+    this.pressGate.require();
+  }
+
+  mintPressToken(): object {
+    return this.pressGate.mint();
+  }
+  dropPressToken(token: unknown): void {
+    this.pressGate.drop(token);
+  }
+  watchSent(callback: () => void): void {
+    this.sending.listener = callback;
+  } // told of each non-read request as observed (section 4)
+
   /** Execute once. StalePage means nothing happened; MutationUncertain means do not retry. */
-  async act(action: Action, page: Page, text: string | null = null): Promise<void> {
+  async act(action: Action, page: Page, text: string | null = null, token?: unknown): Promise<void> {
     const changed = await this.tabs.readOpenTab(this, null, () => this.staleParts(page, action));
     if (changed.length) throw new StalePage("Page changed since this decision", changed);
+    this.pressGate.check(action.kind, token);
     this.sending.reset();
     this.downloads.beginAction();
     await dispatchAction(

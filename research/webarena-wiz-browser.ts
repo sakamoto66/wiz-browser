@@ -42,6 +42,12 @@ interface WebArenaHarMeta {
   har_file_name?: string;
 }
 
+/** Closed means gone, or kept only for its press ledger (press-safety section 4). */
+function gone(session: { load: (sid: string) => { press_kept?: boolean } | null }, sid: string): boolean {
+  const state = session.load(sid);
+  return !state || state.press_kept === true;
+}
+
 async function materializeFromMeta(meta: unknown): Promise<void> {
   const wa = (meta as { webarena?: WebArenaHarMeta } | null | undefined)?.webarena;
   if (wa?.task_dir && wa.trace_file_name) {
@@ -85,7 +91,7 @@ export function createWebArenaMcpHooks(
         return {
           args,
           after: async () => {
-            if (!session.load(sid)) await materializeFromMeta(meta);
+            if (gone(session, sid)) await materializeFromMeta(meta);
           },
         };
       }
@@ -105,7 +111,7 @@ export function createWebArenaMcpHooks(
           ...(args.close
             ? {
                 after: async () => {
-                  if (!session.load(sid)) await materializeFromMeta(meta);
+                  if (gone(session, sid)) await materializeFromMeta(meta);
                 },
               }
             : {}),
@@ -126,7 +132,7 @@ export function createWebArenaMcpHooks(
         ...(args.close
           ? {
               after: async () => {
-                if (!session.load(sid) && existsSync(prepared.harPath)) await materializeFromMeta(prepared.hooks.meta);
+                if (gone(session, sid) && existsSync(prepared.harPath)) await materializeFromMeta(prepared.hooks.meta);
               },
             }
           : {}),
@@ -136,7 +142,7 @@ export function createWebArenaMcpHooks(
       return {
         after: async () => {
           const session = await loadSession();
-          if (!session.load(sid)) await materializeFromMeta(state.meta);
+          if (gone(session, sid)) await materializeFromMeta(state.meta);
         },
       };
     },
@@ -169,7 +175,7 @@ export async function run(argv: string[], io?: IO): Promise<number> {
     const closeSid = session.idFrom(closeArgs.slice(2));
     const meta = session.load(closeSid)?.meta;
     const code = await startWatched(closeArgs, io);
-    if (!session.load(closeSid)) await materializeFromMeta(meta);
+    if (gone(session, closeSid)) await materializeFromMeta(meta);
     return code;
   }
   const sid = session.idFrom(argv.slice(1));
@@ -179,7 +185,7 @@ export async function run(argv: string[], io?: IO): Promise<number> {
   if (argv[0] === "do" && session.load(sid)) {
     const meta = session.load(sid)?.meta;
     const code = await startWatched(argv, io);
-    if (!session.load(sid)) await materializeFromMeta(meta);
+    if (gone(session, sid)) await materializeFromMeta(meta);
     return code;
   }
   const write = io?.out ?? ((text: string) => process.stdout.write(text));

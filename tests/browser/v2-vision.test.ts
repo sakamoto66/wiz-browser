@@ -68,6 +68,8 @@ test("VisionFallback clicks an unseen Canvas seat via click_box and visual read/
       name: "vision-stub",
       calls: [],
       config: () => ({ chooser: "jev-1.14.0-stub" }),
+      scoreNoul: async (_state: Record<string, unknown>, items: { key: string }[]) =>
+        new Map(items.map((i) => [i.key, i.key === "commit_ok" ? 0.95 : 0])),
       perceive: async (req: PerceptionRequest) => {
         const picked = String(req.page.text ?? "").includes("Seat B4 Picked");
         return {

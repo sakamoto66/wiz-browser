@@ -287,7 +287,9 @@ test("needs_extra_value: the company code is asked for only after Request quote"
   expect(before).not.toContain("Company code");
   const plan = { goal: quote.GOAL, steps: [], values: [] };
   const recorder = new Recorder(join(tmpPath(), "run.jsonl"));
-  const result = await runAgent(browser, new ScriptedPolicy(quote.SCRIPT), plan, recorder);
+  const scripted = new ScriptedPolicy(quote.SCRIPT);
+  scripted.scoreNoul = async (_state, items) => new Map(items.map((i) => [i.key, i.key === "commit_ok" ? 0.95 : 0]));
+  const result = await runAgent(browser, scripted, plan, recorder);
   recorder.close();
   expect(result.outcome).toBe("GOAL_REPORTED");
   expect(await quote.verify(browser)).toEqual({ success: true, evidence: { submitted: true, code_ok: true } });

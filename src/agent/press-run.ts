@@ -7,6 +7,7 @@ import { computeLastActionDiff } from "./facts/diff.ts";
 import { askedPresses } from "./goal-intent.ts";
 import { actionsIn } from "./guards.ts";
 import type { Budget } from "./outcomes.ts";
+import { controlRefOf, goalHashOf } from "./press-gate.ts";
 import type { AgentState } from "./state.ts";
 
 type Step = Awaited<ReturnType<typeof runStepExecution>>;
@@ -39,6 +40,15 @@ export async function pressAsAsked(
   if (kind === "click" && !state.pressCounts.has(label)) {
     state.pressCounts.set(label, await askedPresses(run.policy, label, run.plan.goal));
     run.throwIfAborted();
+  }
+  const askedCount = kind === "click" ? (state.pressCounts.get(label) ?? 0) : 0;
+  if (askedCount > 0) {
+    state.ledger?.registerAsked(
+      controlRefOf(choice.action, run.page),
+      String(run.page.url ?? "").split("#")[0],
+      goalHashOf(run.plan.goal),
+      askedCount,
+    );
   }
   const asked = kind === "click" ? (state.pressCounts.get(label) ?? 0) : 0;
   const first = await press(choice, sig, run.policy.name);

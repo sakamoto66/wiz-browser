@@ -174,6 +174,8 @@ test("runAgent triggers VisionFallback on unseen canvas with low DOM confidence,
       box: { top: 0.2, bottom: 0.4, left: 0.4, right: 0.6 },
       confidence: 0.9,
     }),
+    // A Jev stand-in can be asked commit_check (press-safety: without it the press is refused).
+    scoreNoul: async (_state, items) => new Map(items.map((i) => [i.key, i.key === "commit_ok" ? 0.95 : 0])),
   };
 
   const plan: Plan = { goal: "Select seat B4", values: [] };

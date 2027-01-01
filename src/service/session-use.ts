@@ -30,3 +30,19 @@ export function requireActiveSession(given?: string): session.State {
 export function saveActiveSession(sid: string, state: session.State): void {
   if (!closingSessionIds.has(sid) && session.load(sid)) session.save(state, sid);
 }
+
+/**
+ * The press gate's dedicated save mouth (press-safety section 4): writes the session now and verifies
+ * by reloading it that the recorded press is really on disk. False means the press must not run.
+ */
+export function savePressLedger(sid: string, state: session.State): boolean {
+  if (closingSessionIds.has(sid) || !session.load(sid)) return false;
+  try {
+    session.save(state, sid);
+    const reloaded = session.load(sid);
+    const want = state.plan?.press_ledger?.nextSeq;
+    return reloaded?.plan?.press_ledger?.nextSeq === want && want !== undefined;
+  } catch {
+    return false;
+  }
+}

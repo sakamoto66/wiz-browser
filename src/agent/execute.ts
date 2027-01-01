@@ -6,12 +6,12 @@ import { pageEvent, type Recorder, type ScreenshotAfter, safeUrl } from "../core
 import { type Action, type HistoryEntry, type Page, StalePage, type Value } from "../core/types.ts";
 import { dateShape } from "../core/value-shape.ts";
 import { validateUploadPath } from "../service/upload-path.ts";
-import { classifyActionRisk } from "./action-risk.ts";
 import type { Attempt } from "./attempt.ts";
 import { blurVerifyAfterFill } from "./blur-verify.ts";
-import { actionSig, addedOffscreenText, computeLastActionDiff } from "./facts/diff.ts";
+import { computeLastActionDiff } from "./facts/diff.ts";
 import { actionsIn, samePage } from "./guards.ts";
 import { type Actor, type AgentOptions, type AgentResult, STALE } from "./outcomes.ts";
+import { type GateHints, GateRefused, isMutatingKind, type PressGate } from "./press-gate.ts";
 import { refusal } from "./readonly.ts";
 import type { AgentState } from "./state.ts";
 
@@ -21,6 +21,8 @@ export interface ExecuteChoice {
   action: Action;
   text?: string | null;
   confidence?: number | null;
+  /** What the choosing path knows about this press, for the press gate. */
+  gate?: GateHints;
 }
 
 export async function checkPage(
@@ -87,7 +89,7 @@ async function observeAfterAct(browser: Actor): Promise<Page> {
   }
 }
 
-const MUTATING_ACTION_KINDS = new Set(["click", "click_box", "fill", "fill_box", "select", "press", "upload"]);
+import { MUTATING_ACTION_KINDS, noteActed, noteDialogs } from "./execute-notes.ts";
 
 export async function execute(
   browser: Actor,
@@ -103,11 +105,27 @@ export async function execute(
     memory?: AgentOptions["memory"];
     screenshots?: boolean;
     downloads?: AgentOptions["downloads"];
+    /** The press gate and the run it judges for; absent in tests that drive execute() directly. */
+    gate?: PressGate;
+    run?: Attempt;
   },
 ): Promise<Page> {
   const onChange = options.onChange ?? (() => {});
   const [action, text] = [choice.action, choice.text ?? null];
-  await browser.act(action, page, text);
+  const ticket =
+    options.gate && options.run && isMutatingKind(action.kind)
+      ? await options.gate.beforePress(options.run, action, page, text, choice.gate ?? {})
+      : undefined;
+  try {
+    await browser.act(action, page, text, ticket?.token);
+  } catch (error) {
+    if (ticket && options.gate) {
+      // StalePage from the freshness check means nothing ran; anything else may have.
+      if (error instanceof StalePage) options.gate.markNotSent(ticket.seq, ticket.token, browser);
+      else options.gate.markUnknown(ticket.seq);
+    }
+    throw error;
+  }
   const base = {
     step: history.length + 1,
     attempt: options.attempt,
@@ -132,11 +150,19 @@ export async function execute(
   recorder.event("step", logged(step, action, options.values ?? []));
   onChange(page);
   const asked = browser.ignoredWindows ? await browser.ignoredWindows().catch(() => []) : [];
-  const newPage = await observeAfterAct(browser);
+  let newPage: Page;
+  try {
+    newPage = await observeAfterAct(browser);
+  } catch (error) {
+    if (ticket && options.gate) options.gate.markUnknown(ticket.seq); // it ran, but the result was not seen
+    throw error;
+  }
   const sentMutation =
     MUTATING_ACTION_KINDS.has(String(action.kind ?? "")) && Boolean(await browser.sentRequest?.().catch(() => false));
   step.page_changed = !samePage(newPage, page) || sentMutation;
   if (sentMutation) step.sent_request = true;
+  if (ticket && options.gate)
+    options.gate.afterPress(ticket.seq, { sent: sentMutation, changed: !samePage(newPage, page) });
   recorder.event("step_result", {
     step: step.step,
     page_changed: step.page_changed,
@@ -230,60 +256,6 @@ export function noteRefused(
     page_changed,
   });
 }
-
-/** A dismissed alert is often the only trace of why a press did nothing. */
-function noteDialogs(run: Attempt, step: number): void {
-  for (const dialog of run.browser.takeDialogs?.() ?? []) {
-    run.pushNote("dialog", "DIALOG", dialog, false);
-    run.recorder.event("dialog", { attempt: run.number, step, message: dialog });
-  }
-}
-
-/** Remembers what the action `ran` did (mutation, silent request, diff). Returns whether it moved the page. */
-function noteActed(
-  run: Attempt,
-  state: AgentState,
-  ran: HistoryEntry | undefined,
-  act: Action,
-  sig: string,
-  before: Page,
-  after: Page,
-): boolean {
-  const kind = String(act.kind ?? "");
-  const pageUrl = String(before.url ?? "");
-  const rawDiff = computeLastActionDiff(before, after);
-  const ranMutated =
-    Boolean(ran?.sent_request) ||
-    ["fill", "fill_box", "select", "upload"].includes(kind) ||
-    (Boolean(ran?.page_changed) && classifyActionRisk(act) === 2);
-  if (ranMutated) state.mutationsExecuted += 1;
-  // A press Vision made is remembered as a press of the control it landed on, as in `AgentState.noteStepDiff`.
-  const pressSig = sig.replace(/^click_box:/, "click:");
-  const clickKey = `${pageUrl}|${pressSig}`;
-  // Background POSTs (e.g. GraphQL) without visible DOM change must never be clicked a second time on the same URL.
-  const silentMutationClick =
-    (kind === "click" || kind === "click_box") && Boolean(ran?.page_changed) && !rawDiff.pageChanged;
-  if (silentMutationClick) state.noteSilentMutationClick(pageUrl, pressSig);
-  const repeatSilentClick = silentMutationClick && (state.clickedOnce.get(clickKey) ?? 0) >= 1;
-  if (repeatSilentClick && ran) ran.page_changed = false;
-  const added = ran?.page_changed && MUTATING_ACTION_KINDS.has(kind) ? addedOffscreenText(before, after) : null;
-  if (added) run.pushNote("recovery", "OFFSCREEN_UPDATE", added);
-  const scrollDelta = typeof act.delta === "number" ? act.delta : undefined;
-  const postDiff =
-    ran?.page_changed && !rawDiff.pageChanged
-      ? { ...rawDiff, pageChanged: true, domChanged: false, scrollDelta }
-      : { ...rawDiff, domChanged: rawDiff.pageChanged && !added, scrollDelta };
-  state.noteStepDiff(pageUrl, sig, kind, postDiff);
-  return postDiff.pageChanged || postDiff.newlyAppearedSigs.length > 0;
-}
-
-/** The same memory for an action the Vision fallback ran on `run.page`'s predecessor. */
-export function noteVisionActed(run: Attempt, state: AgentState, act: Action, before: Page): void {
-  const ran = run.history[run.history.length - 1]; // Before the notes about alerts, which follow it.
-  noteDialogs(run, run.history.length);
-  noteActed(run, state, ran, act, actionSig(act), before, run.page);
-}
-
 export async function runStepExecution(
   run: Attempt,
   state: AgentState,
@@ -321,8 +293,23 @@ export async function runStepExecution(
     memory: options.memory,
     screenshots: options.screenshots,
     downloads: run.downloads,
+    gate: state.gate,
+    run,
   };
-  let nextPage = await execute(run.browser, before, choice, run.history, run.recorder, execOpts);
+  let nextPage: Page;
+  try {
+    nextPage = await execute(run.browser, before, choice, run.history, run.recorder, execOpts);
+  } catch (error) {
+    if (error instanceof GateRefused) {
+      return {
+        page: run.page,
+        before,
+        progressed: false,
+        refusedResult: run.finish(error.outcome, error.detail),
+      };
+    }
+    throw error;
+  }
   run.throwIfAborted();
   state.cycles.pressed(sig, choice.action);
   const [ran, act, pageUrl] = [run.history[run.history.length - 1], choice.action, String(before.url ?? "")];

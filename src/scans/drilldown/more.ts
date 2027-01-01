@@ -4,6 +4,7 @@
  */
 
 import type { Actor } from "../../agent/outcomes.ts";
+import type { ScanPressGate } from "../../agent/press-scan.ts";
 import { CliExit } from "../../commands/context.ts";
 import { sleep } from "../../core/format.ts";
 import type { Recorder } from "../../core/metrics.ts";
@@ -41,6 +42,7 @@ export function drilldownLoadMore(
   attempt: number,
   /** A read-only session: why this action may not be pressed, or null. */
   refuse: ((action: Action) => string | null) | null = null,
+  gate?: ScanPressGate,
 ): LoadMore {
   return async (page) => {
     const seen = new Set<number>();
@@ -94,7 +96,22 @@ export function drilldownLoadMore(
       recorder.event("more", { attempt, url: page.url, pressed: chosen.label, changed: "stale" });
       return null;
     }
-    await browser.act(chosen, page);
+    let ticket: { seq: number; token?: unknown } | undefined;
+    if (gate) {
+      const got = await gate.before(chosen, page, null);
+      if ("refused" in got) {
+        recorder.event("more", { attempt, url: page.url, pressed: chosen.label, changed: "refused" });
+        return null;
+      }
+      ticket = got;
+    }
+    try {
+      await browser.act(chosen, page, null, ticket?.token);
+    } catch (error) {
+      if (ticket) gate?.unknown(ticket.seq);
+      throw error;
+    }
+    if (ticket) gate?.after(ticket.seq, Boolean(await browser.sentRequest?.().catch(() => false)));
     const next = await changed(browser, page);
     recorder.event("more", {
       attempt,

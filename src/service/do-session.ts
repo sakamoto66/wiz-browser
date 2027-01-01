@@ -262,7 +262,7 @@ export async function openNewSession(
     await detachPersistentDriver(sid).catch(() => {});
     forgetAllPagesClosed(sid);
     await stopChromeOnce();
-    session.clear(sid); // The driver has already noted its tab.
+    session.clear(sid, { keepLedger: true }); // The driver has already noted its tab.
     throw error;
   } finally {
     pending.finish();

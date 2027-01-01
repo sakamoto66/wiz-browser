@@ -218,6 +218,7 @@ export async function runFastPathIfReady(params: {
       action: fp.action,
       text: fp.text ?? null,
       confidence: 1,
+      gate: { fastPath: true },
     };
     onAttemptedChoice(choice);
     const res = await execStep(choice, actionSig(fp.action), "fast_path");

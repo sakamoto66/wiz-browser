@@ -27,9 +27,18 @@ import {
 } from "./do-extract.ts";
 import { maskFor, recordFailure, recordHostInput, recordHostReply, redactorForState } from "./do-log.ts";
 import { applyPlaybookReceipt, computeVerified, judgedFinalStep, passedCheckpoints } from "./do-receipt.ts";
-import { addDelta, buildDoResult, latestCheckItems, noteStoppedFields, snapshotSession } from "./do-result.ts";
+import {
+  addDelta,
+  buildDoResult,
+  closeSession,
+  latestCheckItems,
+  noteLoopResult,
+  noteStoppedFields,
+  snapshotSession,
+} from "./do-result.ts";
 import { buildLoopEvalCallbacks } from "./do-spec.ts";
 import { refreshFacts, siteKnowledge } from "./knowledge.ts";
+import { keptSessionResult, pressSummaryFor } from "./press-summary.ts";
 import {
   attachDriver,
   getHooks,
@@ -37,11 +46,11 @@ import {
   jevDiagnostic,
   runSessionOp,
   saveActiveSession,
+  savePressLedger,
   throwIfOpAborted,
   useSession,
   withPolicyRecorder,
 } from "./runtime.ts";
-import { executeSession } from "./session.ts";
 import type { CheckItemResult, DoDrilldownResult, DoInput, DoPageExtractResult, DoResult } from "./types.ts";
 
 /** What one attempt runs with. */
@@ -54,11 +63,14 @@ interface AttemptDeps {
   captureShots: boolean;
   resumed: boolean; // The session was already open before this call.
   aux?: AuxSelection;
+  sid: string;
+  restart?: boolean;
+  note?: string;
 }
 
 /** Runs Jev's loop on the plan. */
 async function runJevLoop(state: session.State, attemptDeps: AttemptDeps): Promise<agent.AgentResult> {
-  const { driver, policy, recorder, signal, memory, captureShots, aux, resumed } = attemptDeps;
+  const { driver, policy, recorder, signal, memory, captureShots, aux, resumed, sid, restart, note } = attemptDeps;
   if (!Array.isArray(state.step_traces)) state.step_traces = [];
   if (!Array.isArray(state.check_items)) state.check_items = [];
   if (!Array.isArray(state.downloads)) state.downloads = [];
@@ -98,21 +110,11 @@ async function runJevLoop(state: session.State, attemptDeps: AttemptDeps): Promi
       checkItems,
       downloads,
       evalChecks,
+      savePress: () => savePressLedger(sid, state),
+      ...(restart ? { restart: true } : {}),
+      ...(note ? { note } : {}),
     },
   );
-}
-
-/** Records on the session and in the log what the loop left behind. */
-async function noteLoopResult(state: session.State, res: agent.AgentResult, attemptDeps: AttemptDeps): Promise<void> {
-  const { driver, recorder, signal } = attemptDeps;
-  throwIfOpAborted(signal);
-  state.page = res.page;
-  state.ran = true;
-  if (agent.CHECKED_OUTCOMES.includes(res.outcome)) {
-    await agent.checkPage(driver, recorder, "escalation", state.plan.attempt ?? 1, state.page.url);
-    throwIfOpAborted(signal);
-  }
-  if (res.jev) recorder.event("jev_failed", { attempt: state.plan.attempt ?? 1, ...res.jev });
 }
 
 interface AttemptOutput {
@@ -229,6 +231,7 @@ async function driveSession(
 ): Promise<AttemptOutput> {
   const targetUrl = targetUrlFor(input, state);
   const { driver, release } = await attachDriver(state, targetUrl, state.view, sid);
+  driver.requirePressGate?.(); // Session browsers refuse a mutating press with no ledger token.
   const redactor = redactorForState(state); // Shared, so site memory also masks values generated mid-attempt.
   const captureShots =
     typeof state.screenshots === "boolean" ? state.screenshots : process.env.WIZ_BROWSER_SCREENSHOTS === "1";
@@ -246,6 +249,9 @@ async function driveSession(
           captureShots,
           resumed,
           aux: { aux: input.aux, auxVision: input.aux_vision },
+          sid,
+          restart: input.restart,
+          note: input.note,
         });
       },
       { signal, sessionId: sid, redactor },
@@ -253,34 +259,6 @@ async function driveSession(
   } finally {
     await release();
   }
-}
-
-/** Closes the session for `close: true` and carries the close's log and artifacts into the result. */
-async function closeSession(
-  result: DoResult,
-  sid: string,
-  reason: string,
-  hooks: Hooks,
-  keepResults = false,
-): Promise<void> {
-  const closed = await executeSession(
-    {
-      action: "close",
-      session: sid,
-      status: "done",
-      reason,
-      unconfirmed: true,
-      ...(keepResults ? { keep_results: true } : {}),
-    },
-    hooks,
-  );
-  if (closed.status !== "already_closed") {
-    result.closed = true;
-  }
-  result.log = closed.log ?? result.log;
-  if (closed.har) result.har = closed.har;
-  if (closed.review) result.review = closed.review;
-  if (closed.screenshots) result.screenshots = closed.screenshots;
 }
 
 const NOT_REPLANNED = new Set<string>([agent.GOAL_REPORTED, agent.UNCERTAIN]);
@@ -300,6 +278,8 @@ function replyFor(
   noteStoppedFields(state, agentResult);
   saveActiveSession(sid, state);
   const result = buildDoResult(state, sid, before.actions, agentResult, { drilldown, page_extract });
+  const presses = pressSummaryFor(state);
+  if (presses.length) result.presses = presses;
   addDelta(result, before, state);
   const knowledge = stopped ? siteKnowledge(state) : undefined;
   if (knowledge) result.site_knowledge = knowledge;
@@ -330,6 +310,7 @@ export async function executeDo(input: DoInput, hooksOverride?: Hooks, parentSig
       // Another session may have been selected while this call waited for its turn.
       useSession(sid);
       const loaded = session.load(sid);
+      if (loaded?.press_kept === true) return keptSessionResult(sid, loaded);
       const state = loaded ? laterCall(loaded, input) : await firstCall(sid, input, hooks, signal);
       const before = snapshotSession(state);
       const output = await driveSession(sid, input, state, loaded !== null, signal);

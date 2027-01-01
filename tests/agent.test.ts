@@ -73,6 +73,9 @@ class FakePolicy implements Policy {
     return {};
   }
 
+  scoreNoul = async (_state: Record<string, unknown>, items: { key: string }[]) =>
+    new Map(items.map((i) => [i.key, i.key === "commit_ok" ? 0.95 : 0]));
+
   async perceive(req: PerceptionRequest): Promise<PerceptionResult> {
     this.calls.push(modelCall("p", "m", "perceive", 1));
     const move = this.moves.shift();
@@ -117,8 +120,13 @@ afterEach(() => {
   recorder.close();
 });
 
-const run = (browser: Actor, moves: FakeMove[], budget?: Budget, history?: HistoryEntry[], plan = PLAN) =>
-  runAgent(browser, new FakePolicy(moves), plan, recorder, budget, { history });
+const run = (
+  browser: Actor,
+  moves: FakeMove[],
+  budget?: Budget,
+  history?: HistoryEntry[],
+  plan: Plan = structuredClone(PLAN),
+) => runAgent(browser, new FakePolicy(moves), plan, recorder, budget, { history });
 
 test("DONE is reported without claiming success", async () => {
   const result = await run(new FakeBrowser(), ["DONE"]);

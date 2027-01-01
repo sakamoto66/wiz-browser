@@ -527,7 +527,9 @@ test("MCP-exit fallback flushes WebArena HAR and materializes canonical network.
 
   await processGone(pid);
   session.use("mcp-exit-wa");
-  expect(session.load()).toBeNull();
+  // The Finish press is a commit, so the shutdown keeps only its press ledger (press-safety section 4).
+  expect(session.load()?.press_kept).toBe(true);
+  session.clear("mcp-exit-wa", { force: true });
   const taskDir = join(outDir, "109");
   const end = readEvents(join(taskDir, "wiz-browser.jsonl")).find((e) => e.type === "run_end");
   expect(end?.status).toBe("shutdown");

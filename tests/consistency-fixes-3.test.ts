@@ -59,6 +59,8 @@ const policy = (score: (action: Any) => number = () => 0, extra: object = {}): A
   events: [],
   config: () => ({}),
   close: async () => {},
+  scoreNoul: async (_state: Record<string, unknown>, items: { key: string }[]) =>
+    new Map(items.map((i) => [i.key, i.key === "commit_ok" ? 0.95 : 0])),
   perceive: async (req: Any) => ({
     goalDone: 0,
     hasBlocker: 0,
