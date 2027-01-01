@@ -378,3 +378,66 @@ describe("PressLedger lifetime helpers", () => {
 function ledgerForKeptSession(data: ReturnType<PressLedger["toJSON"]>) {
   return PressLedger.stripForKept(data);
 }
+
+describe("commit_check is for commits; a resubmit with new inputs is not a repeat", () => {
+  test("a non-commit click is not asked about, whatever the hints say", async () => {
+    const dismiss: Action = { id: "d1", kind: "click", role: "button", label: "Not now", node: 41 };
+    const dialog: Page = { ...page, actions: [dismiss] };
+    const { run, commitStates } = fakeRun({ approve: false });
+    const gate = new PressGate({ ledger: new PressLedger(run.plan), save: () => true });
+    await gate.beforePress(run, dismiss, dialog, null, { destructive: 0.9, score: 1.2, vision: true });
+    expect(commitStates).toHaveLength(0);
+  });
+
+  test("a commit with the same hints is still asked about", async () => {
+    const { run, commitStates } = fakeRun({ approve: false });
+    const gate = new PressGate({ ledger: new PressLedger(run.plan), save: () => true });
+    await expect(gate.beforePress(run, moonwort, page, null, { destructive: 0.9 })).rejects.toMatchObject({
+      outcome: ESCALATE,
+    });
+    expect(commitStates).toHaveLength(1);
+  });
+
+  const send: Action = { id: "s1", kind: "click", role: "button", label: "Send", node: 31, form: "f" };
+  const formWith = (value: string): Page => ({
+    ...page,
+    actions: [send, { id: "f1", kind: "fill", role: "textbox", label: "Note", node: 32, form: "f", value }],
+  });
+
+  /** A ledger that already sent `send` once with each of `values` in the Note field, the page changing each time. */
+  function sentWith(values: string[]): { ledger: PressLedger; plan: Plan } {
+    const plan: Plan = { goal: "Send the note.", values: [] };
+    const ledger = new PressLedger(plan);
+    ledger.beginCall();
+    for (const value of values) {
+      const ref = controlRefOf(send, formWith(value));
+      const entry = ledger.recordPending({
+        ref,
+        url: String(page.url),
+        goalHash: ledger.goalHash,
+        call: ledger.call,
+        attempt: 1,
+        effect: "commit",
+        inputsHash: inputsHashOf(formWith(value), ref),
+      });
+      ledger.markSent(entry.seq, true);
+    }
+    return { ledger, plan };
+  }
+
+  test("corrected form inputs are pressed without asking", async () => {
+    const { ledger, plan } = sentWith(["wrong"]);
+    const { run, commitStates } = fakeRun({ plan, approve: false });
+    const gate = new PressGate({ ledger, save: () => true });
+    await gate.beforePress(run, send, formWith("right"), null, {});
+    expect(commitStates).toHaveLength(0);
+  });
+
+  test("inputs sent before the latest press still count as sent", async () => {
+    const { ledger, plan } = sentWith(["a", "b"]);
+    const { run, commitStates } = fakeRun({ plan, approve: false });
+    const gate = new PressGate({ ledger, save: () => true });
+    await expect(gate.beforePress(run, send, formWith("a"), null, {})).rejects.toMatchObject({ outcome: ESCALATE });
+    expect(commitStates).toHaveLength(1);
+  });
+});

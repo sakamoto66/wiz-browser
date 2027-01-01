@@ -135,23 +135,28 @@ export class PressGate {
             ledgerPrior = prior;
             ledgerCheck = true;
           } else if (prior.state === "sent") {
-            const sameInputs = inputsHash !== null && prior.inputsHash !== null && prior.inputsHash === inputsHash;
-            if (prior.changed === false && sameInputs && kind === "upload" && prior.valueHash === valueHash) {
-              throw this.escalateRepeat(ref);
-            }
-            if (prior.changed === false && sameInputs && !listening) {
-              if (this.hasRestartNote) {
-                ledgerPrior = prior;
-                ledgerCheck = true;
-              } else {
+            // A send whose inputs are known to differ from these is another request (a corrected
+            // resubmit). Every earlier send counts, not just the latest one.
+            const repeated = [...priors]
+              .reverse()
+              .find(
+                (e) =>
+                  e.state === "sent" && (inputsHash === null || e.inputsHash === null || e.inputsHash === inputsHash),
+              );
+            if (repeated) {
+              const sameInputs = inputsHash !== null && repeated.inputsHash === inputsHash;
+              if (repeated.changed === false && sameInputs && kind === "upload" && repeated.valueHash === valueHash) {
                 throw this.escalateRepeat(ref);
               }
-            } else {
-              ledgerPrior = prior;
+              if (repeated.changed === false && sameInputs && !listening && !this.hasRestartNote) {
+                throw this.escalateRepeat(ref);
+              }
+              ledgerPrior = repeated;
               ledgerCheck = true;
             }
           }
-        } else if (!prior && ref.node === 0 && clickLike) {
+        }
+        if (!prior && ref.node === 0 && clickLike) {
           const unknownElement = this.ledger.hasElementUnknownCommit(url);
           if (unknownElement) {
             ledgerPrior = unknownElement;
@@ -184,9 +189,12 @@ export class PressGate {
         await this.requireCommitCheck(run, action, page, ref, hints, ledgerPrior);
       }
     } else if (isCommit || clickLike) {
+      // The hints only matter for a commit: the question asks about a state change, so a view or
+      // local click would be refused for not being one.
       const wantsCheck =
         ledgerCheck ||
-        (!hints.commitCheckDone &&
+        (isCommit &&
+          !hints.commitCheckDone &&
           ((hints.score !== undefined && hints.score < COMMIT_POINTS) ||
             (hints.competingRefs?.length ?? 0) > 0 ||
             (hints.competingLabels?.length ?? 0) > 0 ||
