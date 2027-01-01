@@ -59,10 +59,27 @@ export function paramKeys(): { fill: (label: string) => string; value: (label: s
   };
 }
 
+/** A query value that is nothing but `{name}` placeholders. */
+const PARAM_VALUE = /^(\{[^{}"':]+\})+$/;
+
+/** The URL with only the bare names and the parameter-valued parts of its query. */
+function keepParamQuery(url: string): string {
+  return url.replace(/\?[^#]*/, (query) => {
+    const kept = query
+      .slice(1)
+      .split("&")
+      .filter((part) => {
+        const eq = part.indexOf("=");
+        return part !== "" && (eq < 0 || eq === part.length - 1 || PARAM_VALUE.test(part.slice(eq + 1)));
+      });
+    return kept.length ? `?${kept.join("&")}` : "";
+  });
+}
+
 /**
- * A draft URL in the "replace" use of the URL shape (data-protection section 3): user info and
- * hash values go, registered values become `{name}`, secret-named query values are hidden, and
- * the rest stays so the address still opens when the playbook runs.
+ * A draft URL (data-protection section 3): user info and hash values go and registered values
+ * become `{name}`. A Playbook holds no personal data, so a query value that did not become a
+ * parameter is dropped with its name.
  */
 export function stripUrlSecrets(rawUrl: string, redactor?: Redactor): { cleanUrl: string; domains: string[] } {
   const domains: string[] = [];
@@ -78,7 +95,8 @@ export function stripUrlSecrets(rawUrl: string, redactor?: Redactor): { cleanUrl
     const qIdx = masked.indexOf("?");
     return { cleanUrl: qIdx >= 0 ? masked.slice(0, qIdx) : masked, domains };
   }
-  return { cleanUrl: redactUrl(trimmed, "replace", redactor ?? new Redactor()) ?? trimmed, domains };
+  const replaced = redactUrl(trimmed, "replace", redactor ?? new Redactor()) ?? trimmed;
+  return { cleanUrl: keepParamQuery(replaced), domains };
 }
 
 /** Builds the draft spec shared by every distiller; the start URL goes through the URL shape here. */

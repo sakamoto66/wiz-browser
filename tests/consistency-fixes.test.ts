@@ -176,7 +176,7 @@ test("a broken settings file is reported without the text around the error", () 
 
 test("a draft keeps no user name or password of an address", () => {
   const { cleanUrl, domains } = stripUrlSecrets("https://alice:pw@shop.example.com/app?x=1");
-  expect(cleanUrl).toBe("https://shop.example.com/app?x=1");
+  expect(cleanUrl).toBe("https://shop.example.com/app");
   expect(domains).toEqual(["shop.example.com"]);
 });
 

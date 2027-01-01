@@ -40,7 +40,17 @@ test("braces in ordinary text do not switch the shape backstop off", () => {
 
 test("a placeholder in a URL path stays readable for fillParams", () => {
   expect(known({ who: "jane" }).text("see https://x.test/u/jane now")).toBe("see https://x.test/u/{who} now");
-  expect(stripUrlSecrets("https://x.test/u/{name}/edit?page=2").cleanUrl).toBe("https://x.test/u/{name}/edit?page=2");
+  expect(stripUrlSecrets("https://x.test/u/{name}/edit?q={name}").cleanUrl).toBe(
+    "https://x.test/u/{name}/edit?q={name}",
+  );
+});
+
+test("a draft URL keeps only the query values that became parameters", () => {
+  const redactor = known({ who: "jane" });
+  const strip = (url: string) => stripUrlSecrets(url, redactor).cleanUrl;
+  expect(strip("https://x.test/s?user=alice&q=jane&flag&token=abc123")).toBe("https://x.test/s?q={who}&flag=");
+  expect(strip("https://x.test/s?user=alice#top")).toBe("https://x.test/s#top");
+  expect(strip("https://x.test/s?q=%7Balice%7D&r={who}-alice")).toBe("https://x.test/s");
 });
 
 test("an address that does not parse loses its query and gets the shape backstop", () => {

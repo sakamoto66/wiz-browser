@@ -26,9 +26,10 @@ function controlPattern(name: unknown): RegExp {
   return new RegExp(`^${parts.map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".+")}$`);
 }
 
-/** True when saving this URL would drop what picks the page: a logged query value was hidden (secret-named). */
+/** True when saving this URL would drop what picks the page: a query value that is not a parameter, or a hidden one. */
 function losesQuery(url: string): boolean {
-  return /%3Credacted%3E|<redacted>/i.test(url);
+  const query = (value: string) => value.split("#")[0].split("?").slice(1).join("?");
+  return /%3Credacted%3E|<redacted>/i.test(url) || query(url) !== query(stripUrlSecrets(url).cleanUrl);
 }
 
 /**

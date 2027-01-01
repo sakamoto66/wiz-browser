@@ -174,7 +174,7 @@ test("a draft replaces a clicked value with its parameter and a URL value with i
     valueLabels: ["Guest name"],
     redactor,
   });
-  expect(spec.start_url).toBe("https://a.test/u/{who}/dash?view=full");
+  expect(spec.start_url).toBe("https://a.test/u/{who}/dash");
   expect(spec.params).toMatchObject({ who: expect.any(String), guest_name: expect.any(String) });
   const click = spec.step_specs?.find((step) => step.action === "click");
   expect(click?.target).toBe("{guest_name}");
