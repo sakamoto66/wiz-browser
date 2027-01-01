@@ -13,7 +13,7 @@ export interface UrlCleaner {
 }
 
 export const REDACTED = "<redacted>";
-export const PLACEHOLDER = /(\{[^{}]+}|\[secret:[^\]]+])/g;
+const PLACEHOLDER = /(\{[^{}]+}|\[secret:[^\]]+])/g;
 
 /** Percent-decoding without the query convention: in a path or fragment, `+` is a plus. */
 export function decodeStrict(segment: string): string {
@@ -41,6 +41,22 @@ function encodeQueryValue(masked: string): string {
     .split(PLACEHOLDER)
     .map((part, i) => (i % 2 === 1 ? part : encodeURIComponent(part)))
     .join("");
+}
+
+/** Writes a changed path segment, keeping `{name}` and the redaction mark readable. */
+function encodePathValue(masked: string): string {
+  return masked
+    .split(PLACEHOLDER)
+    .map((part, i) => (i % 2 === 1 ? part : part.split(REDACTED).map(encodeURIComponent).join(REDACTED)))
+    .join("");
+}
+
+/** A placeholder `new URL` percent-encoded (an address masked before, or typed with one) back as `{name}`. */
+function keepPlaceholders(segment: string): string {
+  return segment.replace(/%7B((?:(?!%7[BD]).)+)%7D/gi, (encoded, name: string) => {
+    const decoded = decodeStrict(name);
+    return /^[\p{L}\p{N}\p{M} _*()-]+$/u.test(decoded) ? `{${decoded}}` : encoded;
+  });
 }
 
 export type UrlMode = "replace" | "shape";
@@ -72,8 +88,8 @@ export function redactUrl(raw: unknown, mode: UrlMode, cleaner: UrlCleaner): str
       const whole = cleaner.whole(decoded);
       if (whole) return whole;
       if (EMAIL_SEGMENT.test(decoded)) return REDACTED;
-      const masked = cleaner.text(segment);
-      return masked === segment ? segment : masked;
+      const masked = cleaner.text(decoded);
+      return masked === decoded ? keepPlaceholders(segment) : encodePathValue(masked);
     })
     .join("/");
   const query = replaceQuery(raw, cleaner);

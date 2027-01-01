@@ -147,8 +147,19 @@ export function distillRecordEvents(id: string, events: LogEvent[], options: Dis
     else if (ev.type === "unsupported") addUnsupported(rec, ev);
   }
 
+  // The recording names a typed value by its field, wherever it shows up again; the draft names that param.
+  const filled = new Set(events.filter((ev) => ev.operation === "fill").map((ev) => cleanLabel(ev.label)));
+  const steps = rec.steps.map((step) =>
+    step.replace(/\{([^{}]+)\}/g, (whole, name: string) => {
+      if (!filled.has(name)) return whole;
+      const key = rec.keyOf.fill(name);
+      rec.params[key] ??= `Value for ${name}`;
+      return `{${key}}`;
+    }),
+  );
+
   return {
-    spec: buildDraftSpec(id, { ...options, startUrl: rawStartUrl }, { params: rec.params, steps: rec.steps }),
+    spec: buildDraftSpec(id, { ...options, startUrl: rawStartUrl }, { params: rec.params, steps }),
     summary: {
       source: "record",
       events_count: events.length,

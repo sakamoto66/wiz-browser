@@ -150,10 +150,11 @@ function declareMaskedParams(
   stopIf: StopRule[],
   params: Record<string, string>,
   keys: Map<string, string>,
-): { title: string; stop_if: StopRule[] } {
+  keyFor: (label: string) => string | undefined,
+): { title: string; stop_if: StopRule[]; rename: (text: string) => string } {
   const rename = (text: string): string => {
     const out = text.replace(/\{([^{}]+)\}/g, (whole, label: string) => {
-      const key = keys.get(label);
+      const key = keys.get(label) ?? keyFor(label);
       if (!key) return whole;
       params[key] ??= `Value for ${label}`;
       return `{${key}}`;
@@ -162,7 +163,7 @@ function declareMaskedParams(
     return out;
   };
   for (const spec of specs) renameStepStrings(spec, rename);
-  return { title: rename(title), stop_if: maskStopRules(stopIf, rename) };
+  return { title: rename(title), stop_if: maskStopRules(stopIf, rename), rename };
 }
 
 /** Distills a session's executed history into a safe, secret-redacted draft playbook. */
@@ -274,8 +275,14 @@ export function distillFromHistory(options: {
   for (const [label, key] of valueKeys) {
     if (slugParamKey(label)) params[key] ??= `Value for ${label}`;
   }
-  const masked = declareMaskedParams(options.title ?? "", stepSpecs, options.stop_if ?? [], params, valueKeys);
+  // A registered name that cannot be a param name as it is ("Family name") gets a key of its own.
+  const names = redactor?.valueNames() ?? new Set<string>();
+  const keyFor = (label: string) =>
+    names.has(label) && !/^[A-Za-z_][A-Za-z0-9_-]*$/.test(label) ? keyOf.value(label) : undefined;
+  const title = options.title ?? "";
+  const masked = declareMaskedParams(title, stepSpecs, options.stop_if ?? [], params, valueKeys, keyFor);
   const spec = buildDraftSpec(id, { ...options, ...masked }, { params, steps, step_specs: stepSpecs });
+  spec.start_url = masked.rename(spec.start_url);
   // A parameter the start URL names is declared too, so the draft can be run with it.
   for (const match of spec.start_url.matchAll(/\{([A-Za-z_][A-Za-z0-9_-]*)\}/g)) {
     params[match[1]] ??= `Value for ${match[1]}`;

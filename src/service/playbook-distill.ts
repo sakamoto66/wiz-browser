@@ -104,17 +104,18 @@ function saveFromSession(
     const { history, lost } = sessionHistory(state.history ?? [], state.log);
     const spec = distillFromHistory({
       id,
-      title: f.title || mask(state.plan?.goal ?? "") || id,
+      title: mask(f.title || state.plan?.goal || "") || id,
       startUrl: f.startUrl || state.start_url || state.page?.url || "",
       history,
       valueLabels: (state.plan?.values ?? []).map((v: { label: string }) => v.label),
       facts: (f.facts ?? state.plan?.service?.facts ?? []).map(mask),
       checkpoints: maskCheckpoints(passedCheckpoints(state.plan?.checkpoints ?? [], state.check_items ?? []), mask),
-      stop_if: f.stopIf !== undefined ? parseStopIf(f.stopIf) : maskStopRules(sessionStopIf, mask),
+      stop_if: maskStopRules(f.stopIf !== undefined ? parseStopIf(f.stopIf) : sessionStopIf, mask),
       mode: f.mode ?? (state.read_only ? "read_only" : "normal"),
       redactor,
     });
-    const saved = saveDraft(spec, f, scope);
+    // The draft already holds the masked stop_if; the raw one must not override it.
+    const saved = saveDraft(spec, { ...f, stopIf: undefined }, scope);
     if (lost.length) {
       saved.note += ` The run opened ${lost.join(", ")} with query values, which are not saved: add that \`goto\` step.`;
     }

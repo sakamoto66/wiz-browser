@@ -229,7 +229,7 @@ async function driveSession(
 ): Promise<AttemptOutput> {
   const targetUrl = targetUrlFor(input, state);
   const { driver, release } = await attachDriver(state, targetUrl, state.view, sid);
-  const memory = memoryEnabled() ? new SiteMemory(undefined, memoryUseEnabled(), redactorForState(state)) : undefined;
+  const redactor = redactorForState(state); // Shared, so site memory also masks values generated mid-attempt.
   const captureShots =
     typeof state.screenshots === "boolean" ? state.screenshots : process.env.WIZ_BROWSER_SCREENSHOTS === "1";
   try {
@@ -242,13 +242,13 @@ async function driveSession(
           policy,
           recorder,
           signal,
-          memory,
+          memory: memoryEnabled() ? new SiteMemory(undefined, memoryUseEnabled(), redactor) : undefined,
           captureShots,
           resumed,
           aux: { aux: input.aux, auxVision: input.aux_vision },
         });
       },
-      { signal, sessionId: sid, redactor: redactorForState(state) },
+      { signal, sessionId: sid, redactor },
     );
   } finally {
     await release();

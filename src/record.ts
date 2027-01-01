@@ -124,10 +124,18 @@ export async function startRecording(
         fields.value = label ? `{${label}}` : "<redacted>";
       }
     }
+    // A value typed before can name a control, a heading or an option.
+    if (typeof fields.label === "string") fields.label = typed.label(fields.label);
+    if (typeof fields.region === "string") fields.region = typed.text(fields.region);
+    if (fields.operation === "select" && typeof fields.value === "string") fields.value = typed.label(fields.value);
     if (typeof fields.url === "string") fields.url = typed.url(fields.url);
     if (typeof fields.title === "string") fields.title = typed.text(fields.title);
     if (typeof fields.text === "string") fields.text = typed.text(fields.text);
-    if (data.kind === "page") fields.regions = outline(data.regions);
+    if (data.kind === "page") {
+      fields.regions = outline(data.regions).map((region) =>
+        typeof region.key === "string" ? { ...region, key: typed.text(region.key) } : region,
+      );
+    }
     if (data.kind === "action") fields.scroll = scrollMetadata(data.scroll);
     write(data.kind, fields);
   };

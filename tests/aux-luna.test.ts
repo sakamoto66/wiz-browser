@@ -178,3 +178,19 @@ describe("aux-luna value generation and extraction (stubbed fetch)", () => {
     expect(calls).toHaveLength(1);
   });
 });
+
+test("a value the replan generates is registered with the run's redactor", async () => {
+  writeDefaultLuna();
+  const { fetchFn } = stubResponses('{"action":"continue","hint":"h","fill_text":"DpGenerated9","target":"city"}');
+  const run = {
+    aux: {},
+    plan: { goal: "g", values: [] },
+    page: { text: "body", title: "X" },
+    recorder: makeRecorder(),
+    history: [],
+    tacticalHints: [],
+  };
+  const state = { count: 0, lastStep: 0, sameUrlSteps: 5, lastUrl: "https://x.test/" };
+  await maybeAuxReplan(run as never, state, "https://x.test/", 6, new Map(), { fetchFn });
+  expect(run.recorder.redactor.text("typed DpGenerated9")).toBe("typed {city}");
+});

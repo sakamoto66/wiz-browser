@@ -113,8 +113,8 @@ export class Recorder {
 }
 
 /** Opens a log, writes one event, and closes it. */
-export function logOnce(path: string, type: string, fields: Record<string, unknown> = {}): void {
-  const recorder = new Recorder(path);
+export function logOnce(path: string, type: string, fields: Record<string, unknown> = {}, redactor?: Redactor): void {
+  const recorder = new Recorder(path, undefined, redactor);
   try {
     recorder.event(type, fields);
   } finally {
@@ -168,8 +168,8 @@ const STRUCTURAL_KEYS = new Set([
 
 /** Every string in a log event through the redactor; URL fields get the URL treatment. */
 function redactFields(value: unknown, redactor: Redactor, key = ""): unknown {
-  if (STRUCTURAL_KEYS.has(key)) return value;
   if (typeof value === "string") {
+    if (STRUCTURAL_KEYS.has(key)) return value;
     if (key === "url" || key.endsWith("_url") || key === "urls") return redactor.url(value);
     return redactor.text(value);
   }

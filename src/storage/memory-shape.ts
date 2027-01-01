@@ -98,6 +98,7 @@ function migrateShape(shape: string, redactor?: Redactor): string {
       const whole = cleaner.wholeInsensitive(segment);
       if (whole) return whole;
       const lowered = segment.toLowerCase();
+      if (cleaner.contains(segment) || cleaner.contains(lowered)) return ":x";
       if (/^[a-z-]+$/.test(lowered) && lowered.length <= 30) return lowered;
       if (/^v\d+$/.test(lowered)) return lowered;
       if (/^\d+$/.test(segment)) return ":n";

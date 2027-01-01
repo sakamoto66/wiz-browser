@@ -12,8 +12,9 @@ import { PROFILE_NAME, profileNames } from "../engines/chrome.ts";
 import { engineFor } from "../engines/index.ts";
 import { alive } from "../engines/process.ts";
 import * as authStore from "../storage/auth.ts";
-import { memoryEnabled, SiteMemory } from "../storage/memory.ts";
+import { memoryEnabled, memoryUseEnabled, SiteMemory } from "../storage/memory.ts";
 import * as session from "../storage/session.ts";
+import { redactorForState } from "./do-log.ts";
 import {
   attachDriver,
   liveDriverFor,
@@ -55,7 +56,8 @@ export function doneIsEvidenced(state: session.State, input: SessionInput, verif
 export function keepCandidate(state: session.State, lesson: string | undefined): string | null {
   const url = state.page?.url;
   if (!lesson || !url || !memoryEnabled()) return null;
-  if (!new SiteMemory().recordLesson(url, lesson)) return null;
+  const memory = new SiteMemory(undefined, memoryUseEnabled(), redactorForState(state));
+  if (!memory.recordLesson(url, lesson)) return null;
   const { protocol, host, pathname } = new URL(url);
   return `Lesson kept as a candidate, not used yet. If the user agrees it is true: browser_playbook(action="approve", url="${protocol}//${host}${pathname}", lesson=<the same text>).`;
 }

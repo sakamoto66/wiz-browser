@@ -250,6 +250,8 @@ export async function maybeAuxReplan(
       : {}),
     ...(typeof parsed?.fill_text === "string" && parsed.fill_text.trim() ? { fillText: parsed.fill_text.trim() } : {}),
   };
+  // Registered before the event, which may repeat the value in its hint.
+  if (verdict.fillText) run.recorder.redactor.addValue(verdict.target || "replan", verdict.fillText);
   run.recorder.event("aux_replan", {
     attempt: run.number,
     step,
