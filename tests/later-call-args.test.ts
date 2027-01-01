@@ -1,0 +1,352 @@
+/**
+ * Stage 1 of the completion contract: every `browser_do` argument has a declared policy for a call
+ * on an already-open session (`apply`, `same_only`, `call`, or `custom`), and a `same_only`
+ * argument given a different value is refused before anything is applied — never silently ignored.
+ */
+
+import { resolve } from "node:path";
+import { describe, expect, test } from "vitest";
+import { laterCall } from "../src/service/do-entry.ts";
+import { firstCallArgs, LATER_CALL } from "../src/service/do-later.ts";
+import type { DoInput } from "../src/service/types.ts";
+import type * as session from "../src/storage/session.ts";
+import * as sessionStore from "../src/storage/session.ts";
+import { STATE_VERSION } from "../src/storage/state.ts";
+
+const PARAMS = { name: "X", date: "2026-01-01" };
+
+function makeState(options: { playbook?: boolean; baseline?: Record<string, unknown> } = {}): session.State {
+  const playbook = options.playbook ?? true;
+  return {
+    state_version: STATE_VERSION,
+    engine: "chrome",
+    headed: false,
+    saved_profile: null,
+    har: null,
+    download_dir: null,
+    read_only: null,
+    playbook: playbook ? "portal/one" : null,
+    max_attempts: 3,
+    max_actions: 10,
+    screenshots: false,
+    first_call_args: {
+      playbook: playbook ? "portal/one" : null,
+      params: { ...PARAMS },
+      mode: "normal",
+      browser: "chrome",
+      headed: false,
+      profile: null,
+      auth: null,
+      har: false,
+      download_dir: null,
+      ...options.baseline,
+    },
+    page: { url: "https://example.com/" },
+    plan: {
+      goal: "Reserve a room",
+      values: [
+        { label: "name", value: "X" },
+        { label: "date", value: "2026-01-01" },
+      ],
+      attempt: 1,
+      step_cursor: 0,
+      steps: [
+        { action: "fill", actor: "agent", target: "Date", value: "2026-01-01", what: "Fill the date" },
+        { action: "click", actor: "agent", target: "Reserve", what: "Reserve" },
+      ],
+    },
+  };
+}
+
+describe("the later-call argument table", () => {
+  test("classifies every browser_do argument exactly as the design lists them", () => {
+    const byPolicy = (policy: string) =>
+      Object.entries(LATER_CALL)
+        .filter(([, value]) => value === policy)
+        .map(([key]) => key)
+        .sort();
+    expect(byPolicy("same_only")).toEqual(
+      ["auth", "browser", "download_dir", "har", "headed", "mode", "params", "playbook", "profile"].sort(),
+    );
+    expect(byPolicy("apply")).toEqual(
+      [
+        "allow_controls",
+        "allow_domains",
+        "checkpoints",
+        "files",
+        "focus",
+        "max_actions",
+        "note",
+        "phases",
+        "read",
+        "screenshots",
+        "skip",
+        "stop_if",
+        "wait_ms",
+      ].sort(),
+    );
+    expect(byPolicy("call")).toEqual(["allow_draft", "aux", "aux_vision", "close", "lesson"].sort());
+    expect(byPolicy("custom")).toEqual(
+      ["goal", "human_done", "restart", "resume_stop", "session", "url", "values"].sort(),
+    );
+    expect(Object.keys(LATER_CALL)).toHaveLength(34);
+  });
+
+  test("firstCallArgs records the effective first-call values used as the baseline", () => {
+    expect(
+      firstCallArgs(
+        { params: { a: "1" }, headed: true, profile: "work", auth: "login", download_dir: "dl", har: " out.har " },
+        { browser: "chrome", mode: "read_only", playbook: "portal/one", har: "out.har" },
+      ),
+    ).toEqual({
+      playbook: "portal/one",
+      params: { a: "1" },
+      mode: "read_only",
+      browser: "chrome",
+      headed: true,
+      profile: "work",
+      auth: "login",
+      har: "out.har",
+      download_dir: resolve("dl"),
+    });
+    // A browser named by the caller is kept as given; an omitted one records the resolved engine.
+    expect(
+      firstCallArgs({ browser: "mine" }, { browser: "chrome", mode: "normal", playbook: null, har: false }).browser,
+    ).toBe("mine");
+    expect(firstCallArgs({}, { browser: "chrome", mode: "normal", playbook: null, har: false })).toMatchObject({
+      params: {},
+      headed: false,
+      profile: null,
+      auth: null,
+      har: false,
+      download_dir: null,
+    });
+  });
+});
+
+describe("same_only arguments on an open session", () => {
+  const cases: { key: keyof DoInput; same: DoInput; different: DoInput; baseline?: Record<string, unknown> }[] = [
+    { key: "params", same: { params: { ...PARAMS } }, different: { params: { name: "Y", date: "2026-01-01" } } },
+    { key: "mode", same: { mode: "normal" }, different: { mode: "read_only" } },
+    { key: "browser", same: { browser: "chrome" }, different: { browser: "other-browser" } },
+    { key: "headed", same: { headed: false }, different: { headed: true } },
+    { key: "profile", same: { profile: "work" }, different: { profile: "other" }, baseline: { profile: "work" } },
+    { key: "auth", same: { auth: "login" }, different: { auth: "other" }, baseline: { auth: "login" } },
+    { key: "har", same: { har: false }, different: { har: true } },
+    { key: "har", same: { har: "out.har" }, different: { har: "other.har" }, baseline: { har: "out.har" } },
+    {
+      key: "download_dir",
+      same: { download_dir: "dl" },
+      different: { download_dir: "elsewhere" },
+      baseline: { download_dir: resolve("dl") },
+    },
+  ];
+
+  test.each(cases)(
+    "$key: the same value passes, a different value is refused with guidance",
+    ({ same, different, baseline }) => {
+      expect(() => laterCall(makeState({ baseline }), { session: "s", ...same })).not.toThrow();
+      expect(() => laterCall(makeState({ baseline }), { session: "s", ...different })).toThrow(
+        /Close this session and start a new session/,
+      );
+    },
+  );
+
+  test("a different playbook is refused (existing guard) and omitting arguments is never compared", () => {
+    expect(() => laterCall(makeState(), { session: "s", playbook: "portal/two" })).toThrow(
+      /Cannot switch playbook from "portal\/one" to "portal\/two"/,
+    );
+    expect(() => laterCall(makeState({ playbook: false }), { session: "s", playbook: "portal/one" })).toThrow(
+      /Cannot attach playbook "portal\/one"/,
+    );
+    expect(() => laterCall(makeState(), { session: "s", note: "continue" })).not.toThrow();
+  });
+
+  test("null counts as omitted (the research CLI passes null for options not given)", () => {
+    const input = {
+      session: "s",
+      mode: null,
+      profile: null,
+      auth: null,
+      download_dir: null,
+      goal: null,
+      max_actions: null,
+    } as unknown as DoInput;
+    const state = laterCall(makeState(), input);
+    expect(state.max_actions).toBe(10);
+  });
+
+  test("a refused params change names the fields but never writes their values, and changes nothing", () => {
+    const state = makeState({
+      baseline: { params: { secret_name: "topsecret-current" } },
+    });
+    state.plan.values = [{ label: "secret_name", value: "topsecret-current" }];
+    let message = "";
+    try {
+      laterCall(state, { session: "s", params: { secret_name: "topsecret-new" } });
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    expect(message).toContain("params");
+    expect(message).toContain("secret_name");
+    expect(message).not.toContain("topsecret-current");
+    expect(message).not.toContain("topsecret-new");
+    expect(message).toContain("Close this session and start a new session");
+    expect(state.plan.values).toEqual([{ label: "secret_name", value: "topsecret-current" }]);
+  });
+
+  test("restart: true does not swap in new params (T1)", () => {
+    expect(() =>
+      laterCall(makeState(), { session: "s", restart: true, params: { name: "Y", date: "2026-01-01" } }),
+    ).toThrow(/params/);
+    const restarted = laterCall(makeState(), { session: "s", restart: true, note: "again" });
+    expect(restarted.plan.attempt).toBe(2);
+  });
+});
+
+describe("session state version", () => {
+  test.each([undefined, 0, 2])("a state with version %s is refused", (version) => {
+    const state = makeState();
+    if (version === undefined) delete state.state_version;
+    else state.state_version = version;
+    expect(() => laterCall(state, { session: "s", note: "continue" })).toThrow(/older wiz-browser version/);
+  });
+
+  test("saving an old state does not stamp the current version onto it", () => {
+    const state = makeState();
+    delete state.state_version;
+    sessionStore.save(state, "old-state");
+    try {
+      const loaded = sessionStore.load("old-state");
+      expect(loaded?.state_version).toBeUndefined();
+      expect(() => laterCall(loaded as session.State, { session: "old-state", note: "continue" })).toThrow(
+        /older wiz-browser version/,
+      );
+    } finally {
+      sessionStore.clear("old-state");
+    }
+  });
+});
+
+describe("goal and values on a playbook session (custom)", () => {
+  test("a changed goal is refused; the same goal passes; extra guidance goes through note", () => {
+    expect(() => laterCall(makeState(), { session: "s", goal: "Reserve a room" })).not.toThrow();
+    expect(() => laterCall(makeState(), { session: "s", goal: "Book a flight instead" })).toThrow(/note/);
+    const noted = laterCall(makeState(), { session: "s", note: "Book a flight instead" });
+    expect(noted.plan.instructions).toContain("Book a flight instead");
+    expect(noted.plan.goal).toBe("Reserve a room");
+  });
+
+  test("a changed goal still applies on a non-playbook session", () => {
+    const state = laterCall(makeState({ playbook: false }), { session: "s", goal: "A new goal" });
+    expect(state.plan.goal).toBe("A new goal");
+  });
+
+  test("values carrying a params name with a different value are refused; other values apply", () => {
+    // The cursor sits on the click step, so no field stopped the run: this is a params change in disguise.
+    const state = makeState();
+    state.plan.step_cursor = 1;
+    expect(() => laterCall(state, { session: "s", values: { date: "2026-02-02" } })).toThrow(/params|note/);
+
+    expect(() => laterCall(makeState(), { session: "s", values: { name: "X" } })).not.toThrow();
+    const withNote = laterCall(makeState(), { session: "s", values: { Notes: "hello" } });
+    expect(withNote.plan.values).toContainEqual({ label: "Notes", value: "hello" });
+  });
+
+  test("correcting the field the last call stopped on is accepted and replaces the step value", () => {
+    const byMarker = makeState();
+    byMarker.plan.step_cursor = 1;
+    byMarker.plan.awaiting_value_fields = ["date"];
+    const corrected = laterCall(byMarker, { session: "s", values: { date: "2026-02-02" } });
+    expect(corrected.plan.steps[0].value).toBe("2026-02-02");
+    expect(corrected.plan.values).toContainEqual({ label: "date", value: "2026-02-02" });
+    expect(corrected.first_call_args.params.date).toBe("2026-02-02");
+
+    // No such stop was recorded: sitting on the field's fill step is not enough to rewrite it.
+    const byCursor = makeState();
+    expect(() => laterCall(byCursor, { session: "s", values: { Date: "2026-03-03" } })).toThrow(/params|note/);
+    expect(byCursor.plan.steps[0].value).toBe("2026-01-01");
+  });
+});
+
+describe("apply arguments on an open session", () => {
+  const cases: { key: string; input: DoInput; check: (state: session.State) => void; playbook?: boolean }[] = [
+    {
+      key: "files",
+      input: { files: { CV: "package.json" } },
+      check: (s) => expect(s.plan.files).toHaveLength(1),
+    },
+    {
+      key: "checkpoints",
+      input: { checkpoints: [{ expect: ["text:Done"] }] },
+      check: (s) => expect(s.plan.checkpoints[0].expect).toEqual(["text:Done"]),
+    },
+    {
+      key: "stop_if",
+      input: { stop_if: [{ when: ["text:Stop"] }] },
+      check: (s) => expect(s.plan.stop_if).toHaveLength(1),
+    },
+    {
+      key: "phases",
+      input: { phases: [{ goal: "First phase" }] },
+      playbook: false,
+      check: (s) => expect(s.plan.steps[0].what).toBe("First phase"),
+    },
+    { key: "wait_ms", input: { wait_ms: 250 }, check: (s) => expect(s.plan.wait_ms).toBe(250) },
+    {
+      key: "allow_domains",
+      input: { allow_domains: ["example.com"] },
+      check: (s) => expect(s.allowed_domains).toContain("example.com"),
+    },
+    {
+      key: "focus",
+      input: { focus: ["Main"] },
+      check: (s) => expect(s.view.focus).toEqual(["Main"]),
+    },
+    {
+      key: "skip",
+      input: { skip: ["Ads"] },
+      check: (s) => expect(s.view.skip).toEqual(["Ads"]),
+    },
+    {
+      key: "read",
+      input: { read: ["extract"] },
+      check: (s) => expect(s.view.read).toEqual(["extract"]),
+    },
+    { key: "screenshots", input: { screenshots: true }, check: (s) => expect(s.screenshots).toBe(true) },
+    {
+      key: "note",
+      input: { note: "try again" },
+      check: (s) => expect(s.plan.instructions).toContain("try again"),
+    },
+    { key: "max_actions", input: { max_actions: 5 }, check: (s) => expect(s.max_actions).toBe(5) },
+  ];
+
+  test.each(cases)("$key is applied to the open session", ({ input, check, playbook }) => {
+    check(laterCall(makeState({ playbook }), { session: "s", ...input }));
+  });
+
+  test("allow_controls widens a read-only session", () => {
+    const state = makeState({ baseline: { mode: "read_only" } });
+    state.read_only = { allow: ["More"] };
+    const updated = laterCall(state, { session: "s", allow_controls: ["Next"] });
+    expect(updated.read_only.allow).toEqual(["More", "Next"]);
+  });
+});
+
+describe("call-only arguments on an open session", () => {
+  test.each([
+    { aux: "some-model" },
+    { aux_vision: "some-vision-model" },
+    { allow_draft: true },
+    { close: true },
+    { lesson: "A fact about this page" },
+  ] as DoInput[])("a call-only argument takes effect for this call and is not stored: %j", (input) => {
+    const state = makeState();
+    const before = structuredClone(state.first_call_args);
+    expect(() => laterCall(state, { session: "s", ...input })).not.toThrow();
+    expect(state.first_call_args).toEqual(before);
+    expect(state.aux).toBeUndefined();
+    expect(state.close).toBeUndefined();
+  });
+});

@@ -76,7 +76,7 @@ browser_do(
 | `check_failed` | A strict assertion or exhausted completion gate failed | Do not blindly retry a mutating step; report or `restart: true` |
 | `check_inconclusive` | A strict assertion, guard, or branch condition was `INCONCLUSIVE` | Inspect page/config and report |
 | `needs_value` | A field needs a value that `values` does not give | Add it to `values`; ask the user if it is unknown |
-| `needs_human` | Sign-in gate, 2FA code, or CAPTCHA | Have the person act in a `headed: true` window, then `human_done: true` |
+| `needs_human` | Sign-in gate, 2FA code, or CAPTCHA | Start a new session with `headed: true`, have the person act in that window, then `human_done: true` |
 | `escalate` | Escalated to the host agent | Read `needs.why`, then continue in the same session |
 | `stuck` | No progress: see [When a run stops](#when-a-run-stops) | Add a `note` or `values`, or `restart: true` |
 | `blocked` | Nothing on the page leads further (e.g. an unresolvable blocking dialog) | Replan with another `url` or `restart`, or close as `blocked` |

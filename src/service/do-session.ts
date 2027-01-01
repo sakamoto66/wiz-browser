@@ -13,6 +13,8 @@ import * as authStore from "../storage/auth.ts";
 import type { Playbook, SiteProfile } from "../storage/playbook.ts";
 import { autoPrune } from "../storage/runs.ts";
 import * as session from "../storage/session.ts";
+import { STATE_VERSION } from "../storage/state.ts";
+import { firstCallArgs } from "./do-later.ts";
 import { maskFor } from "./do-log.ts";
 import { assertEngineCapabilities } from "./do-receipt.ts";
 import { resolveSessionSpec, valuesFromRecord } from "./do-spec.ts";
@@ -202,6 +204,13 @@ export async function openNewSession(
 
     const state: session.State = {
       ...chromeState,
+      state_version: STATE_VERSION,
+      first_call_args: firstCallArgs(input, {
+        browser: engine,
+        mode,
+        playbook: matchedPb?.id ?? null,
+        har: requestedHar ?? false,
+      }),
       engine,
       log,
       task: hooks.task ?? null,

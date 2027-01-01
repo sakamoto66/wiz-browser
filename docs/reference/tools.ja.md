@@ -76,7 +76,7 @@ browser_do(
 | `check_failed` | 厳格アサート、または上限に達した完了ゲートが失敗した | 変更ステップを盲目的に再実行せず、報告または `restart: true` |
 | `check_inconclusive` | 厳格アサート・ガード・分岐条件が `INCONCLUSIVE` になった | 画面や設定を確認して報告する |
 | `needs_value` | `values` にない値が必要な欄がある | `values` に足す。分からなければユーザーに聞く |
-| `needs_human` | サインイン障壁、確認コード、CAPTCHA | `headed: true` の窓で人が操作し、その後 `human_done: true` |
+| `needs_human` | サインイン障壁、確認コード、CAPTCHA | 新しいセッションを `headed: true` で始め、その窓で人が操作し、その後 `human_done: true` |
 | `escalate` | ホストエージェントへ判断を委ねた | `needs.why` を読み、同じセッションで続ける |
 | `stuck` | 進んでいない。[止まる条件](#止まる条件)を参照 | `note` や `values` を足す、または `restart: true` |
 | `blocked` | 先に進む操作が画面にない（解消できないダイアログなど） | 別の `url` や `restart` でやり直す。または `blocked` で閉じる |

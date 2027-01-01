@@ -40,6 +40,7 @@ function seedFakeSession(id = "default", overrides: Record<string, unknown> = {}
   session.use(id);
   const state: session.State = {
     id,
+    state_version: session.STATE_VERSION,
     engine: "chrome",
     start_url: "https://demo.test/",
     page: {

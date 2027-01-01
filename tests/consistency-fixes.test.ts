@@ -30,6 +30,7 @@ import { stripUrlSecrets } from "../src/storage/playbook/distill-history.ts";
 import { requiredParams } from "../src/storage/playbook/format.ts";
 import { parseSteps } from "../src/storage/playbook/steps.ts";
 import { loadPlaybook, loadSite, type PlaybookSpec, savePlaybook, saveSite } from "../src/storage/playbook.ts";
+import { STATE_VERSION } from "../src/storage/state.ts";
 import { tmpPath } from "./helpers.ts";
 
 const UNSET = "$" + "{WIZ_TEST_UNSET}";
@@ -314,7 +315,11 @@ test("doctor sees an unset variable in every field that is expanded", () => {
 });
 
 test("after an uncertain change a session goes on only with a restart", () => {
-  const state = () => ({ max_attempts: 3, plan: { goal: "g", values: [], attempt: 2, uncertain_attempt: 2 } });
+  const state = () => ({
+    state_version: STATE_VERSION,
+    max_attempts: 3,
+    plan: { goal: "g", values: [], attempt: 2, uncertain_attempt: 2 },
+  });
   for (const input of [{ note: "go on" }, { values: { Name: "Aoi" } }, { human_done: true }]) {
     expect(() => laterCall(state(), { session: "s", ...input })).toThrow(/may or may not have happened/);
   }

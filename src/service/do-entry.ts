@@ -14,6 +14,7 @@ import {
   validatePlaybookId,
 } from "../storage/playbook.ts";
 import type * as session from "../storage/session.ts";
+import { applyCorrectedValues, assertLaterCallArgs } from "./do-later.ts";
 import { openNewSession } from "./do-session.ts";
 import { applySessionUpdates, recordHostLesson } from "./do-updates.ts";
 import { loadCheckedPlaybook } from "./runtime.ts";
@@ -101,6 +102,10 @@ export function laterCall(loaded: session.State, input: DoInput): session.State 
     }
     resolvePlaybookContext(input, true);
   }
+  // Refuse arguments the open session cannot take (changed same_only values, a foreign state
+  // version, a rewritten playbook goal/params field) before anything is applied or touched.
+  assertLaterCallArgs(loaded, input);
+  applyCorrectedValues(loaded, input);
   applySessionUpdates(loaded, input);
   return loaded;
 }

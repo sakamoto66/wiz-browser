@@ -54,6 +54,7 @@ describe("P2-5: keep_results on browser_do(..., close: true)", () => {
     session.save(
       {
         id: sid,
+        state_version: session.STATE_VERSION,
         engine: "chrome",
         start_url: page.url,
         page,

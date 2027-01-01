@@ -27,7 +27,7 @@ import {
 } from "./do-extract.ts";
 import { maskFor, recordFailure, recordHostInput, recordHostReply } from "./do-log.ts";
 import { applyPlaybookReceipt, computeVerified, judgedFinalStep, passedCheckpoints } from "./do-receipt.ts";
-import { addDelta, buildDoResult, latestCheckItems, snapshotSession } from "./do-result.ts";
+import { addDelta, buildDoResult, latestCheckItems, noteStoppedFields, snapshotSession } from "./do-result.ts";
 import { buildLoopEvalCallbacks } from "./do-spec.ts";
 import { refreshFacts, siteKnowledge } from "./knowledge.ts";
 import {
@@ -297,6 +297,7 @@ function replyFor(
   const stopped = !NOT_REPLANNED.has(agentResult.outcome);
   if (stopped) refreshFacts(state);
   if (agentResult.outcome === agent.UNCERTAIN) state.plan.uncertain_attempt = state.plan.attempt ?? 1;
+  noteStoppedFields(state, agentResult);
   saveActiveSession(sid, state);
   const result = buildDoResult(state, sid, before.actions, agentResult, { drilldown, page_extract });
   addDelta(result, before, state);
@@ -333,9 +334,8 @@ export async function executeDo(input: DoInput, hooksOverride?: Hooks, parentSig
       const before = snapshotSession(state);
       const output = await driveSession(sid, input, state, loaded !== null, signal);
       const result = replyFor(sid, state, before, output, input);
-      const hasTempResultFiles = Boolean(
-        result.drilldown?.file || result.page_extract?.file || result.page_extract?.tables_file,
-      );
+      const { drilldown, page_extract } = result;
+      const hasTempResultFiles = Boolean(drilldown?.file || page_extract?.file || page_extract?.tables_file);
       if (input.close && result.status === "done" && !signal.aborted && !isSessionClosing(sid)) {
         markClosing();
         await closeSession(result, sid, output.agentResult.detail ?? "Goal completed", hooks, hasTempResultFiles);
