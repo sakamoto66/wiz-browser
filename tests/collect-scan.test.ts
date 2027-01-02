@@ -217,3 +217,28 @@ test("an answer kept from before a new goal or page does not skip the scan; one 
     }
   }
 });
+
+test("after a list could not be handed over whole, a held answer does not skip the scan there", async () => {
+  const specs: RowSpec[] = Array.from({ length: 501 }, (_, i) => ({
+    name: `Plan${i}`,
+    text: `Plan${i} 200 GB €${10 + i} in stock`,
+    price: 10 + i,
+    storageGb: 200,
+  }));
+  const { run, state, recorder, sent, plan } = scanRun(specs);
+  try {
+    expect(doneOf(await runPrePerceptionScans(run, state, 1, {}, null)).outcome).toBe(ESCALATE);
+    // The host supplies an answer and words the goal anew: the list is still the one not handed over.
+    applySessionUpdates({ plan, check_items: [] } as unknown as Parameters<typeof applySessionUpdates>[0], {
+      goal: "Send these plan names",
+      values: { "Plan names": "Plan0" },
+    });
+    const next = new AgentState();
+    next.scanMode = "collect";
+    const again = doneOf(await runPrePerceptionScans(run, next, 1, {}, null));
+    expect(again.outcome).toBe(ESCALATE);
+    expect(sent).toEqual({ fills: 0, submits: 0 });
+  } finally {
+    recorder.close();
+  }
+});

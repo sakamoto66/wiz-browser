@@ -91,7 +91,9 @@ async function executeListScanMode(
   plan.scanned = [...(plan.scanned ?? []), key]; // Before pressing: an uncertain press is never made again.
   // A call that already holds the text for the answer field has nothing to ask the host: the
   // normal loop types it, so a batch item or a first call with values can finish.
-  if (mode === "collect" && holdsAnswer(plan, (run.page.actions ?? []) as Action[])) return null;
+  // A list that once could not be read whole is scanned again, held answer or not.
+  const unread = plan.unread_lists?.includes(pageUrl);
+  if (mode === "collect" && !unread && holdsAnswer(plan, (run.page.actions ?? []) as Action[])) return null;
   const gate = scanPressGate(run, state.gate);
   if (mode === "collect") {
     // Section 6: code reads the whole list and sends nothing. A complete list stops the run
@@ -117,8 +119,13 @@ async function executeListScanMode(
       reasons: scan.coverage.reasons,
       failed_details: scan.coverage.failed_details ?? [],
     });
+    /** Nothing was submitted: forget the scan and remember where it began and ended. */
+    const markUnread = () => {
+      plan.scanned = plan.scanned?.filter((done) => done !== key);
+      plan.unread_lists = [...new Set([...(plan.unread_lists ?? []), pageUrl, String(run.page.url ?? "")])];
+    };
     if (!scan.coverage.complete) {
-      plan.scanned = plan.scanned.filter((done) => done !== key); // Nothing was submitted.
+      markUnread();
       const notes = coverageNotes(scan.coverage)
         .map((note, i) => `${scan.coverage.reasons[i]}: ${note}`)
         .join("; ");
@@ -135,6 +142,7 @@ async function executeListScanMode(
       return null;
     }
     if (list.truncated) {
+      markUnread();
       return {
         done: run.finish(
           ESCALATE,

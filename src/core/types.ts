@@ -229,6 +229,8 @@ export interface Plan {
   awaiting_value_fields?: string[];
   /** Labels of `values` kept from before a new goal or URL: they do not answer a collect goal, so its scan runs. */
   stale_values?: string[];
+  /** URLs of lists a collect scan could not hand over whole: a held answer never skips the scan there. */
+  unread_lists?: string[];
   /** Timestamp (ms) when the current attempt started (scopes attempt-level telemetry checks). */
   attempt_started_ts?: number;
   /** Timestamp (ms) when the last acting step started (scopes a following checkpoint's telemetry conditions). */
