@@ -195,3 +195,25 @@ test("answering the asked field in other words keeps the collect scan from runni
   applySessionUpdates(other, { goal: "Collect every cheap plan", values: { Search: "x" } });
   expect(other.plan.scanned).toEqual(scanned);
 });
+
+test("an answer kept from before a new goal or page does not skip the scan; one given again does", async () => {
+  const rows = [{ name: "Alpha", text: "Alpha 200 GB €30 in stock", price: 30, storageGb: 200 }];
+  for (const next of [{ goal: "Send the names of the 500 GB plans" }, { url: "https://plans.test/other" }]) {
+    for (const again of [false, true]) {
+      const { run, state, recorder, plan } = scanRun(rows);
+      try {
+        plan.values = [{ label: "Plan names", value: "Alpha" }];
+        const values = again ? { "Plan names": "Beta" } : undefined;
+        applySessionUpdates({ plan, check_items: [] } as unknown as Parameters<typeof applySessionUpdates>[0], {
+          ...next,
+          values,
+        });
+        const out = await runPrePerceptionScans(run, state, 1, {}, null);
+        if (again) expect(out).toBeNull();
+        else expect(doneOf(out).outcome).toBe(NEEDS_VALUE);
+      } finally {
+        recorder.close();
+      }
+    }
+  }
+});

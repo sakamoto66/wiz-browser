@@ -227,6 +227,8 @@ export interface Plan {
   awaiting_stop_cursor?: number;
   /** Field labels the last call stopped on (`needs_value`); a corrected `values` entry for one is accepted. */
   awaiting_value_fields?: string[];
+  /** Labels of `values` kept from before a new goal or URL: they do not answer a collect goal, so its scan runs. */
+  stale_values?: string[];
   /** Timestamp (ms) when the current attempt started (scopes attempt-level telemetry checks). */
   attempt_started_ts?: number;
   /** Timestamp (ms) when the last acting step started (scopes a following checkpoint's telemetry conditions). */

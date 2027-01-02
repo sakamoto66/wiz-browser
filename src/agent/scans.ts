@@ -65,7 +65,12 @@ function collectAnswerField(actions: Action[]): Action | undefined {
 
 function holdsAnswer(plan: Plan, actions: Action[]): boolean {
   const field = collectAnswerField(actions);
-  return !!field && (plan.values ?? []).some((v) => v.value.trim() && valueLabelMatchesField(v.label, field));
+  return (
+    !!field &&
+    (plan.values ?? []).some(
+      (v) => v.value.trim() && !plan.stale_values?.includes(v.label) && valueLabelMatchesField(v.label, field),
+    )
+  );
 }
 
 async function executeListScanMode(
