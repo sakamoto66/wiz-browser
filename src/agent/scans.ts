@@ -60,11 +60,12 @@ async function executeListScanMode(
     mode === "lowest_price"
       ? await solveLowestPrice(browser, refuse, plan.goal, { plan, gate })
       : mode === "collect"
-        ? await solveCollectList(browser, plan.goal, refuse, { plan, gate })
+        ? await solveCollectList(browser, plan.goal, refuse, { plan, gate, policy: run.policy })
         : await readEntireList(browser, refuse, undefined, { plan, goal: plan.goal, gate });
   if (!res.ok && !res.outcome) plan.scanned = plan.scanned.filter((done) => done !== key); // Nothing was pressed or sent.
   run.throwIfAborted();
   const matched = "matches" in res ? res.matches.length : undefined;
+  const notSent = "notSent" in res ? res.notSent : undefined;
   const m = { type: "auto_scan" as const, attempt: run.number, step, mode };
   recorder.metric({
     ...m,
@@ -72,6 +73,7 @@ async function executeListScanMode(
     pages: res.scan.pagesVisited,
     scrolls: res.scan.scrollSteps,
     ...(matched !== undefined ? { matched } : {}),
+    ...(notSent ? { not_sent: notSent } : {}),
   });
   if (res.outcome) return { done: run.refuseReadOnly("auto_scan", m.mode, res.detail ?? "read-only") };
   run.page = await browser.observe();
@@ -97,6 +99,25 @@ async function executeListScanMode(
           { list },
         ),
       };
+    }
+    // Collect read the whole list but section 6 stopped the automatic send (unconfirmed or
+    // unreadable conditions, ambiguous amounts, mixed currencies): hand the read list to the
+    // normal loop instead of submitting or escalating (press-safety section 6).
+    if (mode === "collect" && res.scan.coverage.complete && res.scan.rows.length) {
+      const list = formatScannedList(res.scan.rows, res.scan.coverage.complete, res.scan.pagesVisited, {
+        reasons: res.scan.coverage.reasons,
+        failed_details: res.scan.coverage.failed_details ?? [],
+      });
+      const reason = "notSent" in res && res.notSent ? res.notSent : "not_sent";
+      const detail =
+        "detail" in res && res.detail ? res.detail : "the conditions were not confirmed for automatic submission";
+      // The detail carries the stop reason verbatim (for example that a stale submit ran nothing
+      // and was cleared), so the hint records why the automatic submission stopped.
+      run.tacticalHints.push(
+        `Collect scan read the whole list, but the automatic submission stopped here (${detail}). ` +
+          `Scanned list (${list.count} items): ${list.items.join("; ").slice(0, 1200)}`,
+      );
+      run.pushNote("recovery", "AUTO_SCAN_COLLECT_NOT_SENT", `${reason}: ${detail}`);
     }
     return null;
   }

@@ -68,21 +68,6 @@ export function findLowestAction(actions: Action[], best: ScannedRow, goal = "")
   );
 }
 
-export function filterCollectMatches(pool: ScannedRow[], goal: string): string[] {
-  const storageReq = /\b(\d+(?:\.\d+)?)\s*(GB|TB)\b/i.exec(goal);
-  const ltPriceReq = /\b(?:less than|under|below)\s*[€$£]\s*(\d+(?:\.\d+)?)/i.exec(goal);
-  const ltePriceReq = /\b(?:at most|up to|<=)\s*[€$£]\s*(\d+(?:\.\d+)?)/i.exec(goal);
-  if (storageReq && (ltPriceReq || ltePriceReq)) {
-    const reqGb = Number(storageReq[1]) * (storageReq[2].toUpperCase() === "TB" ? 1024 : 1);
-    const maxPrice = Number((ltPriceReq ?? ltePriceReq)?.[1] ?? 0);
-    const okPrice = (p: number) => (ltPriceReq ? p < maxPrice : p <= maxPrice);
-    return [
-      ...new Set(pool.filter((r) => r.storageGb === reqGb && r.price !== null && okPrice(r.price)).map((r) => r.name)),
-    ];
-  }
-  return [];
-}
-
 const CHROME_SELECTOR =
   'nav, header, footer, aside, [role="navigation"], [role="banner"], [role="contentinfo"], [role="complementary"], .sidebar, .breadcrumbs, .breadcrumb, .pages, .pagination, .pager, .toolbar, .site-footer';
 

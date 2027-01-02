@@ -8,18 +8,9 @@ import { type Actor, READ_ONLY } from "../agent/outcomes.ts";
 import type { ScanPressGate } from "../agent/press-scan.ts";
 import { sleep } from "../core/format.ts";
 import type { Action, Plan, ScannedListSummary } from "../core/types.ts";
-import {
-  type ActStepResult,
-  findAct,
-  type ReadOnlyOutcome,
-  type RefuseFn,
-  roExtra,
-  safeAct,
-  scrollToTargetY,
-} from "./auto-scan-pages.ts";
+import { goAndScroll, type ReadOnlyOutcome, type RefuseFn, roExtra, safeAct } from "./auto-scan-pages.ts";
 import {
   extractRowsScript,
-  filterCollectMatches,
   findLargerPageSizeSelect,
   findLowestAction,
   HAS_SCANNABLE_LIST_JS,
@@ -28,17 +19,12 @@ import {
 import { type ScanResult, scanEntireList } from "./auto-scan-traverse.ts";
 import { formatScannedList } from "./coverage.ts";
 
+export { solveCollectList } from "./auto-scan-collect.ts";
 export { scanEntireList };
 
 export interface SolveLowestResult extends ReadOnlyOutcome {
   ok: boolean;
   chosen: ScannedRow | null;
-  scan: ScanResult;
-}
-
-export interface SolveCollectResult extends ReadOnlyOutcome {
-  ok: boolean;
-  matches: string[];
   scan: ScanResult;
 }
 
@@ -68,21 +54,6 @@ export async function hasScannableList(browser: Actor, goal?: string): Promise<b
   return Boolean(info.hasRepeatedCards) && (goal === undefined || LIST_GOAL_CUE_RE.test(goal));
 }
 
-async function goAndScroll(
-  browser: Actor,
-  url: string,
-  y: number,
-  refuse: RefuseFn | null,
-  gate?: ScanPressGate,
-): Promise<ActStepResult> {
-  const page = await browser.observe();
-  if (url && page.url !== url && browser.goto) {
-    await browser.goto(url);
-    await sleep(80);
-  }
-  return await scrollToTargetY(browser, y, refuse, gate);
-}
-
 /** Solves "choose the plan with the lowest monthly price" deterministically over the full scanned list. */
 export async function solveLowestPrice(
   browser: Actor,
@@ -110,36 +81,6 @@ export async function solveLowestPrice(
   if (!target) return { ok: false, chosen: best, scan };
   const actRes = await safeAct(browser, page, target, null, refuse, opts.gate);
   return actRes.ok ? { ok: true, chosen: best, scan } : { ok: false, chosen: best, scan, ...roExtra(actRes) };
-}
-
-/** Deterministically filters collected rows based on storage + price criteria; other conditions match nothing. */
-export async function solveCollectList(
-  browser: Actor,
-  goal: string,
-  refuse: RefuseFn | null = null,
-  opts: { plan?: Plan | null; gate?: ScanPressGate } = {},
-): Promise<SolveCollectResult> {
-  const scan = await scanEntireList(browser, 15, refuse, { plan: opts.plan, goal, requiresAll: true, gate: opts.gate });
-  if (scan.outcome === READ_ONLY) return { ok: false, matches: [], scan, outcome: READ_ONLY, detail: scan.detail };
-  if (!scan.complete || scan.rows.some((r) => r.priceUnread)) return { ok: false, matches: [], scan };
-  const nonFeatured = scan.rows.filter((r) => !r.inFeatured);
-  const matches = filterCollectMatches(nonFeatured.length ? nonFeatured : scan.rows, goal);
-  const topRes = await goAndScroll(browser, scan.startUrl, 0, refuse, opts.gate);
-  if (!topRes.ok && topRes.outcome === READ_ONLY) return { ok: false, matches, scan, ...roExtra(topRes) };
-
-  const page = await browser.observe();
-  const isSubmit = (a: Action) => a.kind === "click" && /submit|send/i.test(String(a.label ?? ""));
-  const input = findAct(page, (a) => a.kind === "fill");
-  // An empty answer is never sent: no match can also mean the condition was not understood.
-  if (!matches.length || !input || !findAct(page, isSubmit)) return { ok: false, matches, scan };
-  const fillRes = await safeAct(browser, page, input, matches.join(", "), refuse, opts.gate);
-  if (!fillRes.ok) return { ok: false, matches, scan, ...roExtra(fillRes) };
-
-  const page2 = await browser.observe();
-  const submit = findAct(page2, isSubmit);
-  if (!submit) return { ok: false, matches, scan };
-  const submitRes = await safeAct(browser, page2, submit, null, refuse, opts.gate);
-  return submitRes.ok ? { ok: true, matches, scan } : { ok: false, matches, scan, ...roExtra(submitRes) };
 }
 
 const READ_LIST_MAX_MS = 45_000;

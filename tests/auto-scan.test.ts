@@ -305,7 +305,12 @@ describe("auto-scan unit tests", () => {
     expect(lowest.chosen?.name).toBe("Tuff");
     expect(chosenBtn).toBe("Choose Tuff");
 
-    const collect = await solveCollectList(browser, "List all 200 GB plans under €40");
+    const collect = await solveCollectList(browser, "List all 200 GB plans under €40", null, {
+      policy: {
+        scoreNoul: async (_s: Record<string, unknown>, items: { key: string }[]) =>
+          new Map(items.map((i) => [i.key, 0.95])),
+      },
+    });
     expect(collect.ok).toBe(true);
     expect(collect.matches).toEqual(["Tuff", "Dolomite"]);
     expect(submitted).toEqual({ fill: "Tuff, Dolomite", clicked: "Submit" });
