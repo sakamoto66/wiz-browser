@@ -89,8 +89,21 @@ function frameShapeOf(action: Action, page: Page): string {
   const no = Number(action.frame ?? Math.floor(Number(action.node ?? 0) / 1_000_000));
   if (!Number.isInteger(no) || no === 0) return "";
   const key = (page.frame_keys as Record<string, unknown> | undefined)?.[String(no)];
-  return Array.isArray(key) && typeof key[1] === "string" ? key[1] : "";
+  return Array.isArray(key) && typeof key[1] === "string" ? urlShape(key[1]) : "";
 }
+
+/** The address without what changes per load: query values and the fragment (a token in a frame's src). */
+function urlShape(address: string): string {
+  try {
+    const url = new URL(address);
+    const names = [...new Set(url.searchParams.keys())].sort();
+    return `${url.protocol}//${url.host}${url.pathname}${names.length ? `?${names.join("&")}` : ""}`;
+  } catch {
+    return address.split(/[?#]/)[0] ?? "";
+  }
+}
+
+const frameNoOf = (node: number): number => Math.floor(node / 1_000_000);
 
 function documentIdOf(action: Action, page: Page): number {
   const no = Number(action.frame ?? Math.floor(Number(action.node ?? 0) / 1_000_000));
@@ -120,6 +133,13 @@ export function refKeyOf(ref: ControlRef): string {
   return JSON.stringify([ref.kind, ref.role, ref.label, ref.scope, ref.frame, ref.form]);
 }
 
+/** Whether a control with exactly this key (frame aside) is among the observed ones. */
+export function stillObserved(ref: ControlRef, pageActions?: Action[]): boolean {
+  const page = { actions: pageActions ?? [] } as Page;
+  const key = refKeyOf({ ...ref, frame: "" });
+  return (pageActions ?? []).some((x) => refKeyOf(controlRefOf(x, page)) === key);
+}
+
 export type RefComparison = "same" | "different" | "unknown";
 
 /** Whether a recorded scope still appears among this page's controls (raw or digit-normalized). */
@@ -132,16 +152,15 @@ function scopeStillPresent(scope: string, pageActions: Action[]): boolean {
   });
 }
 
-/** A form with no id or name is numbered by its place on the page, which a form added above it shifts. */
-const POSITIONAL_FORM_RE = /^#\d+$/;
+/** A form with no id or name is `#N` by its place, and a repeated id or name gets the place appended. */
+const FORM_PLACE_RE = /#\d+$/;
 
 /**
- * Whether two positional form ids may name the same form: across loads the numbers cannot be compared,
- * and within a load a recorded element that is gone may have been re-drawn under another number.
+ * Whether two form ids differing only by place may name the same form: across loads the numbers cannot
+ * be compared, and within a load a recorded element that is gone may have been re-drawn elsewhere.
  */
 function formsMayBeOne(a: ControlRef, b: ControlRef, pageActions?: Action[]): boolean {
-  if (!POSITIONAL_FORM_RE.test(a.form) || !POSITIONAL_FORM_RE.test(b.form)) return false;
-  return a.documentId !== b.documentId || !pageActions?.some((x) => x.node === a.node);
+  return a.form.replace(FORM_PLACE_RE, "") === b.form.replace(FORM_PLACE_RE, "") && placesMayShift(a, b, pageActions);
 }
 
 /**
@@ -161,10 +180,25 @@ export function compareControlRef(a: ControlRef, b: ControlRef, pageActions?: Ac
     return "same";
   }
   if (a.kind !== b.kind || a.role !== b.role || a.label !== b.label || a.frame !== b.frame) return "different";
-  if (a.form === b.form) return compareScopes(a, b, pageActions);
+  const sameForm = a.form === b.form;
   // Forms that cannot be told apart by number leave the scopes to decide, and never decide "same".
-  if (!formsMayBeOne(a, b, pageActions)) return "different";
-  return compareScopes(a, b, pageActions) === "different" ? "different" : "unknown";
+  if (!sameForm && !formsMayBeOne(a, b, pageActions)) return "different";
+  if (a.scope !== b.scope && regionMayHaveMoved(a, b, pageActions)) return "unknown";
+  const byScope = compareScopes(a, b, pageActions);
+  return sameForm || byScope === "different" ? byScope : "unknown";
+}
+
+/** A region key's place among its unnamed siblings (`form#2`, `main/section##`): page text is not matched. */
+const REGION_PLACE_RE = /(?<=(?:^|\/)[a-z]+)#(?:\d+|#)(?=\/|$)/g;
+
+/** Scopes that are region keys differing only by place, where places cannot be compared. */
+function regionMayHaveMoved(a: ControlRef, b: ControlRef, pageActions?: Action[]): boolean {
+  const unplaced = a.scope.replace(REGION_PLACE_RE, "");
+  return unplaced !== "" && unplaced === b.scope.replace(REGION_PLACE_RE, "") && placesMayShift(a, b, pageActions);
+}
+
+function placesMayShift(a: ControlRef, b: ControlRef, pageActions?: Action[]): boolean {
+  return a.documentId !== b.documentId || !pageActions?.some((x) => x.node === a.node);
 }
 
 /** The part of the identity that the row or region around two same-named controls decides. */
@@ -207,33 +241,61 @@ export function urlOf(page: Page): string {
 }
 
 /**
- * `<field names>.<values>` of the same form's fields, null when sameness cannot be told (no form, a
- * secret, no fields, a capped observation). Both parts are independent of the observed order, which
- * changes with the scroll position.
+ * `<name>:<value>` hashes of the same form's fields, null when sameness cannot be told (no form, a
+ * secret, no fields, a capped observation). Sorted, since the observed order changes with the scroll.
  */
 export function inputsHashOf(page: Page, ref: ControlRef): string | null {
   if (!ref.form || page.omitted_actions || page.omitted_beyond) return null;
+  // By frame number, not shape: two frames at one address shape are still two documents.
+  const frame = frameNoOf(ref.node);
   const fields = ((page.actions ?? []) as Action[]).filter(
-    (a) => a.form === ref.form && (a.kind === "fill" || a.kind === "select") && frameShapeOf(a, page) === ref.frame,
+    (a) =>
+      a.form === ref.form &&
+      (a.kind === "fill" || a.kind === "select") &&
+      Number(a.frame ?? frameNoOf(Number(a.node ?? 0))) === frame,
   );
   if (!fields.length || fields.some((f) => isSecretField(f))) return null;
   // A select is observed once per option: one entry per element, named without the option.
-  const byNode = new Map<unknown, [string, string]>();
+  const byNode = new Map<unknown, string>();
   for (const f of fields) {
     const label = String(f.label ?? "");
-    byNode.set(f.node ?? label, [
-      f.kind === "select" ? (label.split(" → ")[0] ?? label) : label,
-      String(f.kind === "select" ? (f.current_value ?? "") : (f.value ?? "")),
-    ]);
+    const name = f.kind === "select" ? (label.split(" → ")[0] ?? label) : label;
+    const value = String(f.kind === "select" ? (f.current_value ?? "") : (f.value ?? ""));
+    byNode.set(f.node ?? label, `${hashText(name)}:${hashText(value)}`);
   }
-  const pairs = [...byNode.values()].map((pair) => JSON.stringify(pair)).sort();
-  const names = [...byNode.values()].map(([label]) => label).sort();
-  return `${hashText(JSON.stringify(names))}.${hashText(JSON.stringify(pairs))}`;
+  return [...byNode.values()].sort().join(",");
 }
 
-/** True only when the same set of fields is known to hold other values: anything less is not "known". */
-export function inputsDiffer(a: string | null, b: string | null): boolean {
-  return a !== null && b !== null && a !== b && a.split(".")[0] === b.split(".")[0];
+const EMPTY_VALUE = hashText("");
+
+function valuesByName(inputs: string): Map<string, string[]> {
+  const names = new Map<string, string[]>();
+  for (const pair of inputs.split(",")) {
+    const [name = "", value = ""] = pair.split(":");
+    names.set(name, [...(names.get(name) ?? []), value]);
+  }
+  return names;
+}
+
+/**
+ * True only when `now` is known to send something `before` did not: another value in a field seen both
+ * times, or a newly shown field filled with a value that is not just a renamed field's. A field that
+ * vanished or appeared empty says nothing.
+ */
+export function inputsDiffer(before: string | null, now: string | null): boolean {
+  if (before === null || now === null) return false;
+  const [was, is] = [valuesByName(before), valuesByName(now)];
+  const vanished = [...was].filter(([name]) => !is.has(name)).flatMap(([, values]) => values);
+  return [...is].some(([name, values]) => {
+    const left = [...(was.get(name) ?? [])];
+    if (!was.has(name)) return values.some((v) => v !== EMPTY_VALUE && !vanished.includes(v));
+    // Fewer fields under a name is not a change. A value not sent before is one, an added empty field is not.
+    return values.some((v) => {
+      const at = left.indexOf(v);
+      if (at >= 0) left.splice(at, 1);
+      return at < 0 && (v !== EMPTY_VALUE || values.length <= (was.get(name)?.length ?? 0));
+    });
+  });
 }
 
 export function valueHashOf(action: Action, text: string | null): string | null {

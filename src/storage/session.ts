@@ -9,6 +9,8 @@ import { resolveViewport, type Viewport } from "../browser/index.ts";
 import { SessionError } from "../core/errors.ts";
 import { quote, sleepAbortable } from "../core/format.ts";
 import { writeFileAtomic } from "../core/fs.ts";
+import { Redactor } from "../core/redactor.ts";
+import type { PressEntry } from "../core/types.ts";
 import { PROFILE_NAME } from "../engines/chrome.ts";
 import { engineFor } from "../engines/index.ts";
 import { alive, childExited, reachable } from "../engines/process.ts";
@@ -109,6 +111,27 @@ function ledgerOf(state: State): { entries?: { effect?: string; state?: string }
 }
 
 /**
+ * The record's labels, scopes and URLs with the entered values masked: a kept session drops the values,
+ * so nothing could mask them when the record is reported.
+ */
+function maskEntered(state: State, entries: object[]): object[] {
+  const redactor = new Redactor();
+  const params = Object.entries(state.first_call_args?.params ?? {}).map(([label, value]) => ({ label, value }));
+  for (const list of [params, state.plan?.values, state.plan?.files, state.retired_values]) {
+    for (const { label, value } of list ?? []) redactor.addValue(label, String(value));
+  }
+  return (entries as PressEntry[]).map((e) => ({
+    ...e,
+    url: redactor.url(String(e.url ?? "")),
+    ref: {
+      ...e.ref,
+      label: redactor.label(String(e.ref?.label ?? "")),
+      scope: redactor.text(String(e.ref?.scope ?? "")),
+    },
+  }));
+}
+
+/**
  * Clears a session. Callers ending abnormally (shutdown, a dead process) pass `keepLedger`: then a
  * session whose press ledger holds a commit or upload keeps only the ledger, the format version and
  * the kept mark (press-safety section 4). An explicit host close always deletes.
@@ -139,7 +162,8 @@ export function clear(sid?: string, options?: { keepResults?: boolean; force?: b
       press_kept: true,
       press_ledger: {
         ...(ledgerOf(state) as Record<string, unknown>),
-        entries: entries.map((e) => ({ ...e, inputsHash: null, valueHash: undefined })),
+        counts: [],
+        entries: maskEntered(state, entries).map((e) => ({ ...e, inputsHash: null, valueHash: undefined })),
       },
     };
     save(stripped, sid);

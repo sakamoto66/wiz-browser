@@ -30,6 +30,7 @@ export {
   type GateHints,
   GateRefused,
   goalHashOf,
+  inputsDiffer,
   inputsHashOf,
   isMutatingKind,
   pressEffectOf,
@@ -267,6 +268,8 @@ export class PressGate {
 
   markNotSent(seq: number, token?: unknown, browser?: Attempt["browser"]): void {
     this.ledger.markNotSent(seq);
+    // The caller may stop here without saving (a drilldown read), which would leave "pending" on disk.
+    this.save?.();
     browser?.dropPressToken?.(token);
   }
 

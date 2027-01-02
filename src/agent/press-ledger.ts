@@ -1,7 +1,7 @@
 /** The PressLedger (docs/design/press-safety.md section 4): every press that can change a page, in order. */
 
 import type { Action, ControlRef, Plan, PressEntry, PressLedgerData, PressSummary } from "../core/types.ts";
-import { compareControlRef, goalHashOf, type PressEffect, refKeyOf } from "./press-ref.ts";
+import { compareControlRef, goalHashOf, type PressEffect, refKeyOf, stillObserved } from "./press-ref.ts";
 
 /** Loads the ledger kept in the plan, or starts a new one. Entries and counts live in plan.press_ledger. */
 export class PressLedger {
@@ -125,7 +125,8 @@ export class PressLedger {
    * Returns that press's number when this changed it.
    */
   noteObservedSend(): number | undefined {
-    const last = this.entries.at(-1);
+    // A press that never ran sent nothing: the request is the one before it.
+    const last = this.entries.findLast((e) => e.state !== "not_sent");
     if (!last || last.effect === "commit") return undefined;
     this.upgradeToCommit(last.seq);
     return this.bySeq(last.seq)?.effect === "commit" ? last.seq : undefined;
@@ -150,29 +151,35 @@ export class PressLedger {
 
   registerAsked(ref: ControlRef, url: string, goalHash: string, asked: number, pageActions?: Action[]): void {
     if (asked <= 0) return;
-    const hit = this.countOf(ref, url, goalHash, pageActions);
-    if (hit) hit.asked = Math.max(hit.asked, asked);
+    const counted = this.counts.filter((c) => c.url === url && c.goalHash === goalHash);
+    const own = counted.find((c) => refKeyOf(c.ref) === refKeyOf(ref));
+    // The same control under a new key (its row text changed): the count moves, it is not granted again.
+    const moved =
+      own ??
+      counted.find(
+        (c) => compareControlRef(c.ref, ref, pageActions) !== "different" && !stillObserved(c.ref, pageActions),
+      );
+    if (moved && !own) {
+      // A control already pressed in its own right takes over no other control's count.
+      if (this.entries.some((e) => e.url === url && e.state !== "not_sent" && refKeyOf(e.ref) === refKeyOf(ref)))
+        return;
+      moved.ref = ref;
+    }
+    if (moved) moved.asked = Math.max(moved.asked, asked);
     else this.counts.push({ ref, url, goalHash, asked });
     this.sync();
   }
 
   /** Presses the goal still asks for of this control: asked minus presses already made (any call). */
   askedLeft(ref: ControlRef, url: string, goalHash: string, pageActions?: Action[]): number {
-    const count = this.countOf(ref, url, goalHash, pageActions);
+    const count = this.counts.find(
+      (c) => c.url === url && c.goalHash === goalHash && refKeyOf(c.ref) === refKeyOf(ref),
+    );
     if (!count) return 0;
     const made = this.matching(ref, url, pageActions).filter(
       (e) => e.goalHash === goalHash && e.state !== "not_sent",
     ).length;
     return Math.max(0, count.asked - made);
-  }
-
-  /** The count of this control, by the same identity the priors use: a new key is not a new allowance. */
-  private countOf(ref: ControlRef, url: string, goalHash: string, pageActions?: Action[]) {
-    const counted = this.counts.filter((c) => c.url === url && c.goalHash === goalHash);
-    return (
-      counted.find((c) => refKeyOf(c.ref) === refKeyOf(ref)) ??
-      counted.find((c) => compareControlRef(c.ref, ref, pageActions) !== "different")
-    );
   }
 
   hasCommitOrUpload(): boolean {

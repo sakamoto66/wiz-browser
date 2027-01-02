@@ -33,7 +33,23 @@ export function requireActiveSession(given?: string): session.State {
 
 /** Persists updated state for an existing session without recreating a cleared or closing session file. */
 export function saveActiveSession(sid: string, state: session.State): void {
-  if (!closingSessionIds.has(sid) && session.load(sid)) session.save(state, sid);
+  if (closingSessionIds.has(sid)) return;
+  const saved = session.load(sid);
+  if (!saved) return;
+  keepUpgrades(state, saved);
+  session.save(state, sid);
+}
+
+/** A record seen sending stays a commit, even when `state` was read before that was saved. */
+function keepUpgrades(state: session.State, saved: session.State): void {
+  const commits = new Set<number>(
+    (saved.plan?.press_ledger?.entries ?? [])
+      .filter((e: { effect: string }) => e.effect === "commit")
+      .map((e: { seq: number }) => e.seq),
+  );
+  for (const entry of state.plan?.press_ledger?.entries ?? []) {
+    if (commits.has(entry.seq)) entry.effect = "commit";
+  }
 }
 
 /**
@@ -41,8 +57,11 @@ export function saveActiveSession(sid: string, state: session.State): void {
  * by reloading it that the recorded press is really on disk. False means the press must not run.
  */
 export function savePressLedger(sid: string, state: session.State): boolean {
-  if (closingSessionIds.has(sid) || !session.load(sid)) return false;
+  if (closingSessionIds.has(sid)) return false;
   try {
+    const saved = session.load(sid);
+    if (!saved) return false;
+    keepUpgrades(state, saved);
     session.save(state, sid);
     const reloaded = session.load(sid);
     const want = state.plan?.press_ledger?.nextSeq;

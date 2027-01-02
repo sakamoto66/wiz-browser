@@ -173,3 +173,25 @@ test("a later goal asking for more presses is not held back by the earlier goal'
     recorder.close();
   }
 });
+
+test.each([
+  ["unnamed forms", "", ""],
+  ["forms sharing a name", 'name="pay"', 'name="pay"'],
+])("a form added above on a new load does not make the sent button another one: %s", async (_kind, attrs, added) => {
+  const file = join(tmpPath(), "shift.html");
+  const form = (a: string, label: string) => `<form ${a}><input aria-label="${label}"><button>Send</button></form>`;
+  const observed = async (html: string) => {
+    writeFileSync(file, html);
+    await browser?.close();
+    browser = await Browser.open(pathToFileURL(file).href);
+    const page = await browser.observe();
+    const sends = (page.actions as Action[]).filter((a) => a.label === "Send");
+    return { page, sends };
+  };
+  const other = `<form><input aria-label="Other"><button type=button>Other</button></form>`;
+  const before = await observed(form(attrs, "Note") + other);
+  const after = await observed(form(added, "Search") + form(attrs, "Note") + other);
+  const recorded = controlRefOf(before.sends[0] as Action, before.page);
+  const moved = controlRefOf(after.sends[1] as Action, after.page);
+  expect(compareControlRef(recorded, moved, after.page.actions as Action[])).not.toBe("different");
+});

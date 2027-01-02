@@ -7,11 +7,18 @@ import { spawnSync } from "node:child_process";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import type { Attempt } from "../src/agent/attempt.ts";
 import { ESCALATE } from "../src/agent/outcomes.ts";
-import { compareControlRef, controlRefOf, inputsHashOf, PressGate, PressLedger } from "../src/agent/press-gate.ts";
+import {
+  compareControlRef,
+  controlRefOf,
+  inputsDiffer,
+  inputsHashOf,
+  PressGate,
+  PressLedger,
+} from "../src/agent/press-gate.ts";
 import { type Action, type Page, type Plan, StalePage } from "../src/core/types.ts";
 import { drilldownLoadMore } from "../src/scans/drilldown/more.ts";
 import { closeOpenSessionsForShutdown, executeSession } from "../src/service/session.ts";
-import { savePressUpgrade } from "../src/service/session-use.ts";
+import { saveActiveSession, savePressUpgrade } from "../src/service/session-use.ts";
 import * as session from "../src/storage/session.ts";
 import { isolate } from "./jev.ts";
 
@@ -315,4 +322,210 @@ test("a load-more press the freshness check refused is recorded as not sent", as
   );
   await expect(load(page([more]))).rejects.toThrow("moved");
   expect(settled).toEqual(["not_sent"]);
+});
+
+describe("second round", () => {
+  const load = (no: number, actions: Action[]) => page(actions, { page_key: [no, URL_] });
+  const hashOf = (actions: Action[]) => inputsHashOf(page(actions), controlRefOf(send, page(actions)));
+  const field = (node: number, label: string, value: string): Action => ({ ...name, node, label, value });
+
+  test("a newly required field filled in is another request", () => {
+    expect(inputsDiffer(hashOf([name, send]), hashOf([name, code, send]))).toBe(true);
+  });
+
+  test("a field that vanished, appeared empty or was only renamed is not known to differ", () => {
+    const before = hashOf([name, code, send]);
+    expect(inputsDiffer(before, hashOf([name, send]))).toBe(false);
+    expect(inputsDiffer(before, hashOf([name, code, field(70, "Note", ""), send]))).toBe(false);
+    expect(inputsDiffer(before, hashOf([name, field(33, "Code (invalid)", "A1"), send]))).toBe(false);
+  });
+
+  const compare = (a: Action, before: Page, b: Action, after: Page) =>
+    compareControlRef(controlRefOf(a, before), controlRefOf(b, after), after.actions as Action[]);
+  const inRegion = (form: string, region: string, node: number): Action => ({ ...send, form, region, node });
+
+  test.each([
+    ["unnamed forms", "#1", "#2", "#1"],
+    ["forms sharing a name", "delete", "delete#2", "delete"],
+    ["one named form", "pay", "pay", "#1"],
+  ])("a region numbered by its place does not make the sent button different: %s", (_name, was, now, added) => {
+    const first = load(1, [inRegion(was, "form#1", 1), inRegion("other", "form#2", 2)]);
+    const moved = inRegion(now, "form#2", 12);
+    const second = load(2, [inRegion(added, "form#1", 11), moved]);
+    expect(compare(inRegion(was, "form#1", 1), first, moved, second)).toBe("unknown");
+  });
+
+  test("rows named with a number sign stay different", () => {
+    const row = (no: number, node: number): Action => ({ ...send, node, row_heading: `Order #${no}` });
+    const first = load(1, [row(1001, 1), row(1002, 2)]);
+    const second = load(2, [row(1001, 11), row(1002, 12)]);
+    expect(compare(row(1001, 1), first, row(1002, 12), second)).toBe("different");
+  });
+
+  test("another control does not borrow the count of one that is still on the page", () => {
+    const alice: Action = { ...send, node: 1, row_heading: "Alice" };
+    const bare: Action = { ...send, node: 2 };
+    const both = load(1, [alice, bare]);
+    const ledger = new PressLedger({ goal: "Press Send 2 times.", values: [] });
+    ledger.registerAsked(controlRefOf(alice, both), URL_, ledger.goalHash, 2);
+    expect(ledger.askedLeft(controlRefOf(bare, both), URL_, ledger.goalHash, both.actions as Action[])).toBe(0);
+  });
+
+  test("a request seen after a press that never ran belongs to the press before it", () => {
+    const ledger = new PressLedger({ goal: "g", values: [] });
+    const add = (node: number) =>
+      ledger.recordPending({
+        ref: controlRefOf({ ...send, node }, page([send])),
+        url: URL_,
+        goalHash: ledger.goalHash,
+        call: 1,
+        attempt: 1,
+        effect: "view",
+        inputsHash: null,
+      });
+    const ran = add(1);
+    ledger.markSent(ran.seq, true);
+    const stopped = add(2);
+    ledger.markNotSent(stopped.seq);
+    expect(ledger.noteObservedSend()).toBe(ran.seq);
+    expect(stopped.effect).toBe("view");
+  });
+
+  test("a press stopped after it was recorded is saved as not sent", () => {
+    const ledger = new PressLedger({ goal: "g", values: [] });
+    let saves = 0;
+    const gate = new PressGate({
+      ledger,
+      save: () => {
+        saves += 1;
+        return true;
+      },
+    });
+    gate.markNotSent(1);
+    expect(saves).toBe(1);
+  });
+});
+
+describe("second round: saved records", () => {
+  let cleanup: () => Promise<void>;
+  beforeEach(() => {
+    ({ cleanup } = isolate());
+  });
+  afterEach(async () => {
+    await cleanup();
+  });
+
+  const state = (effect: "view" | "commit"): session.State =>
+    ({
+      state_version: 2,
+      plan: {
+        goal: "g",
+        values: [{ label: "customer", value: "SECRETNAME" }],
+        press_ledger: {
+          v: 1,
+          nextSeq: 2,
+          call: 1,
+          counts: [],
+          entries: [
+            {
+              seq: 1,
+              ref: { ...controlRefOf(send, page([send])), label: "Send SECRETNAME", scope: "SECRETNAME row" },
+              url: `${URL_}?q=SECRETNAME`,
+              goalHash: "g",
+              call: 1,
+              attempt: 1,
+              effect,
+              inputsHash: null,
+              state: "sent",
+              changed: false,
+            },
+          ],
+        },
+      },
+    }) as unknown as session.State;
+
+  test("saving an older copy of the session keeps an upgrade made meanwhile", () => {
+    const sid = "older-copy";
+    session.save(state("view"), sid);
+    const older = session.load(sid) as session.State;
+    savePressUpgrade(sid, 1);
+    saveActiveSession(sid, older);
+    expect(session.load(sid)?.plan.press_ledger?.entries[0].effect).toBe("commit");
+  });
+
+  test("a kept session holds no entered value", () => {
+    const sid = "kept-values";
+    session.save(state("commit"), sid);
+    session.clear(sid, { keepLedger: true });
+    const kept = session.load(sid);
+    expect(kept?.press_kept).toBe(true);
+    expect(JSON.stringify(kept)).not.toContain("SECRETNAME");
+  });
+});
+
+describe("second round: what the verifier found", () => {
+  const load = (no: number, actions: Action[], extra: Partial<Page> = {}) =>
+    page(actions, { page_key: [no, URL_], ...extra });
+
+  test("a per-load token in the frame's address does not make the button another one", () => {
+    const pay: Action = { ...send, node: 1_000_001, frame: 1, form: "" };
+    const at = (no: number, token: string) =>
+      load(no, [pay], { frame_keys: { "1": [no, `https://pay.test/widget?session=${token}`] } } as Partial<Page>);
+    const [first, second] = [at(1, "aaa"), at(2, "bbb")];
+    expect(compareControlRef(controlRefOf(pay, first), controlRefOf(pay, second), second.actions as Action[])).toBe(
+      "same",
+    );
+  });
+
+  test("frames at one path with other query values keep their own form inputs", () => {
+    const keys = {
+      frame_keys: { "1": [1, "https://pay.test/w?item=1"], "2": [2, "https://pay.test/w?item=2"] },
+    } as Partial<Page>;
+    const button: Action = { ...send, node: 1_000_001, frame: 1 };
+    const own: Action = { ...name, node: 1_000_002, frame: 1 };
+    const other: Action = { ...name, node: 2_000_002, frame: 2, value: "x" };
+    const ref = controlRefOf(button, load(1, [button, own, other], keys));
+    expect(inputsHashOf(load(1, [button, own, other], keys), ref)).toBe(
+      inputsHashOf(load(1, [button, own, { ...other, value: "y" }], keys), ref),
+    );
+  });
+
+  const add = (row: string, node: number): Action => ({ ...send, label: "Add", form: "", node, row_heading: row });
+  const record = (ledger: PressLedger, action: Action, seen: Page, goalHash = ledger.goalHash) =>
+    ledger.recordPending({
+      ref: controlRefOf(action, seen),
+      url: URL_,
+      goalHash,
+      call: 1,
+      attempt: 1,
+      effect: "commit",
+      inputsHash: null,
+    });
+
+  test("a count does not move to a sibling that was already pressed when its own row goes", () => {
+    const both = load(1, [add("Alice", 1), add("Bob", 2)]);
+    const ledger = new PressLedger({ goal: "Press Add 2 times.", values: [] });
+    ledger.markSent(record(ledger, add("Bob", 2), both, "an earlier goal").seq, false);
+    ledger.registerAsked(controlRefOf(add("Alice", 1), both), URL_, ledger.goalHash, 2, both.actions as Action[]);
+    ledger.markSent(record(ledger, add("Alice", 1), both).seq, true);
+    const left = load(1, [add("Bob", 2)]);
+    const bob = controlRefOf(add("Bob", 2), left);
+    ledger.registerAsked(bob, URL_, ledger.goalHash, 2, left.actions as Action[]);
+    expect(ledger.askedLeft(bob, URL_, ledger.goalHash, left.actions as Action[])).toBe(0);
+  });
+
+  test("a count moves with a control whose row text changed, for every press still asked", () => {
+    const before = load(1, [add("Cart empty", 1)]);
+    const ledger = new PressLedger({ goal: "Press Add 3 times.", values: [] });
+    const first = controlRefOf(add("Cart empty", 1), before);
+    ledger.registerAsked(first, URL_, ledger.goalHash, 3, before.actions as Action[]);
+    ledger.markSent(record(ledger, add("Cart empty", 1), before).seq, true);
+    const after = load(1, [add("Cart filled", 1_5)]);
+    const now = controlRefOf(add("Cart filled", 1_5), after);
+    for (const left of [2, 1]) {
+      ledger.registerAsked(now, URL_, ledger.goalHash, 3, after.actions as Action[]);
+      expect(ledger.askedLeft(now, URL_, ledger.goalHash, after.actions as Action[])).toBe(left);
+      ledger.markSent(record(ledger, add("Cart filled", 1_5), after).seq, true);
+    }
+  });
 });
