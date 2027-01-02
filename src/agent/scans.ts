@@ -7,7 +7,7 @@
  * 5. Long-page `findOnLongPage` scroll
  */
 
-import type { Action, Page } from "../core/types.ts";
+import type { Action, Page, Plan } from "../core/types.ts";
 import { hasScannableList, readCollectList, readEntireList, solveLowestPrice } from "../scans/auto-scan.ts";
 import { coverageNotes, formatScannedList } from "../scans/coverage.ts";
 import { type Attempt, needsValue } from "./attempt.ts";
@@ -15,6 +15,7 @@ import { drilldownCheckKey, isSummaryPreviewWithFullListLink } from "./auto-dril
 import { runAuxAutoDrilldown } from "./aux-drilldown.ts";
 import { runSectionScansWithAux, withAuxListExtract } from "./aux-luna.ts";
 import { verifyBeforeFinalize } from "./done-gate.ts";
+import { valueLabelMatchesField } from "./fill-resolve.ts";
 import { findOnLongPage } from "./find.ts";
 import { askedScan, asksChange, listOnThisPage } from "./goal-intent.ts";
 import { type AgentOptions, type AgentResult, ESCALATE } from "./outcomes.ts";
@@ -62,6 +63,11 @@ function collectAnswerField(actions: Action[]): Action | undefined {
   return inSubmitForm[0] ?? nonSearch[0] ?? fills[0];
 }
 
+function holdsAnswer(plan: Plan, actions: Action[]): boolean {
+  const field = collectAnswerField(actions);
+  return !!field && (plan.values ?? []).some((v) => v.value.trim() && valueLabelMatchesField(v.label, field));
+}
+
 async function executeListScanMode(
   run: Attempt,
   state: AgentState,
@@ -78,6 +84,9 @@ async function executeListScanMode(
   if (mode === "read_list" && (plan.scanned ?? []).filter((s) => s.startsWith("read_list\n")).length >= 2) return null;
   state.listScanDone = true;
   plan.scanned = [...(plan.scanned ?? []), key]; // Before pressing: an uncertain press is never made again.
+  // A call that already holds the text for the answer field has nothing to ask the host: the
+  // normal loop types it, so a batch item or a first call with values can finish.
+  if (mode === "collect" && holdsAnswer(plan, (run.page.actions ?? []) as Action[])) return null;
   const gate = scanPressGate(run, state.gate);
   if (mode === "collect") {
     // Section 6: code reads the whole list and sends nothing. A complete list stops the run

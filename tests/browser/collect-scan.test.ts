@@ -137,3 +137,37 @@ test("collect still reads a table that has no price or size at all", async () =>
   const rows = await collected(`<table>${row("Alpha")}${row("Bravo")}${row("Gamma")}</table>`);
   expect(rows).toHaveLength(3);
 });
+
+test.each([
+  ["the answer field's value", "Plan names", "GOAL_REPORTED"],
+  ["an unrelated value only", "Email", "NEEDS_VALUE"],
+])(
+  "a first collect call that already holds %s ends %s",
+  async (_what, label, outcome) => {
+    browser = await Browser.open(pathToFileURL(join(ROOT, "tasks", "fixtures", "collect_pages.html")).href);
+    const recorder = new Recorder(join(tmpPath(), "collect-held.jsonl"));
+    const value = "Dolomite, Calcite, Pyrite, Tuff";
+    const plan: Plan = { goal: GOAL, steps: [], values: [{ label, value }] };
+    const script = [
+      { operation: "TYPE_TEXT" as const, label: "Plan names" },
+      { operation: "CLICK" as const, label: "Submit" },
+    ];
+    try {
+      const res = await runAgent(
+        browser,
+        new ScriptedPolicy(script, ["every", "send", "commit_ok"]),
+        plan,
+        recorder,
+        undefined,
+        { savePress: () => true },
+      );
+      expect(res.outcome).toBe(outcome);
+      expect(await browser.evaluate("document.body.dataset.answer ?? null")).toBe(
+        outcome === "GOAL_REPORTED" ? value : null,
+      );
+    } finally {
+      recorder.close();
+    }
+  },
+  120_000,
+);
