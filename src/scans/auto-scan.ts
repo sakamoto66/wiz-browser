@@ -117,6 +117,7 @@ export async function readCollectList(
 ): Promise<ScanResult> {
   const scan = await scanEntireList(browser, 15, refuse, {
     requireMetric: false,
+    everyRow: true,
     plan: opts.plan,
     goal,
     requiresAll: true,

@@ -14,6 +14,7 @@ import { Browser } from "../../src/browser/index.ts";
 import { Recorder } from "../../src/core/metrics.ts";
 import type { Plan } from "../../src/core/types.ts";
 import { ScriptedPolicy } from "../../src/policies/scripted.ts";
+import { readCollectList } from "../../src/scans/auto-scan.ts";
 import { ROOT, tmpPath } from "../helpers.ts";
 
 let browser: Browser | null = null;
@@ -97,3 +98,42 @@ test("collect returns the full paginated list without sending, then the host's v
     recorder.close();
   }
 }, 120_000);
+
+const dataUrl = (body: string): string => `data:text/html;charset=utf-8,${encodeURIComponent(`<body>${body}</body>`)}`;
+
+async function collected(body: string): Promise<string[]> {
+  browser = await Browser.open(dataUrl(body));
+  const scan = await readCollectList(browser);
+  expect(scan.coverage.complete).toBe(true);
+  return scan.rows.map((row) => row.text);
+}
+
+test("collect keeps rows that share a name, size and price but differ in the rest of their text", async () => {
+  const row = (name: string, stock: string) => `<tr><td>${name}</td><td>200 GB</td><td>€30</td><td>${stock}</td></tr>`;
+  const rows = await collected(
+    `<table>${row("Alpha", "out of stock")}${row("Alpha", "in stock")}${row("Beta", "in stock")}</table>`,
+  );
+  expect(rows).toEqual(["Alpha 200 GB €30 out of stock", "Alpha 200 GB €30 in stock", "Beta 200 GB €30 in stock"]);
+});
+
+test("collect keeps unpriced rows that only differ after their first 80 characters", async () => {
+  const item = (region: string) =>
+    `<li><h3>Standard shared hosting plan with daily backups included</h3><p>Standard managed service for small teams. Region: ${region}.</p></li>`;
+  const rows = await collected(`<ul>${["Tokyo", "Osaka", "Kyoto"].map(item).join("")}</ul>`);
+  expect(rows).toHaveLength(3);
+});
+
+test("collect reads the priced cards, not a small table of facts beside them", async () => {
+  const card = (name: string) => `<article class="card"><h3>${name}</h3><p>200 GB €30</p></article>`;
+  const rows = await collected(
+    "<table><tr><td>Billing currency</td><td>EUR only</td></tr><tr><td>Support hours</td><td>Weekdays 9-17</td></tr></table>" +
+      `<div>${["Alpha", "Beta", "Gamma"].map(card).join("")}</div>`,
+  );
+  expect(rows).toEqual(["Alpha 200 GB €30", "Beta 200 GB €30", "Gamma 200 GB €30"]);
+});
+
+test("collect still reads a table that has no price or size at all", async () => {
+  const row = (name: string) => `<tr><td>${name}</td><td>Region north</td></tr>`;
+  const rows = await collected(`<table>${row("Alpha")}${row("Bravo")}${row("Gamma")}</table>`);
+  expect(rows).toHaveLength(3);
+});

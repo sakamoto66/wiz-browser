@@ -1,6 +1,7 @@
 /** In-place plan and state updates a `browser_do` call makes on a session that is already open. */
 
 import { clearWarning } from "../agent/checkpoint-warnings.ts";
+import { labelKey } from "../agent/value-guard.ts";
 import { CliExit } from "../commands/context.ts";
 import type { Plan } from "../core/types.ts";
 import { engineFor } from "../engines/index.ts";
@@ -49,6 +50,17 @@ function forgetFinalVerdicts(state: session.State): void {
   );
 }
 
+/**
+ * A call that answers the field the last call stopped on, in other words for the goal, is not a new
+ * list: the collect scan (kept under its goal) moves with it, so it does not scan and stop again.
+ */
+function keepCollectScan(plan: Plan, input: DoInput, goal: string): void {
+  const asked = new Set((plan.awaiting_value_fields ?? []).map(labelKey));
+  const answered = Object.keys(input.values ?? {}).some((label) => asked.has(labelKey(label)));
+  const key = `collect\n${plan.goal}`;
+  if (answered && plan.scanned?.includes(key)) plan.scanned = [...plan.scanned, `collect\n${goal}`];
+}
+
 /** New values, files, goal and URL. A changed goal or URL makes earlier passed checks stale. */
 function updateInputs(state: session.State, input: DoInput): void {
   const plan: Plan = state.plan;
@@ -59,6 +71,7 @@ function updateInputs(state: session.State, input: DoInput): void {
     plan.files = mergeValues(plan.files ?? [], incoming);
   }
   if (input.goal && input.goal.trim() !== plan.goal) {
+    keepCollectScan(plan, input, input.goal.trim());
     plan.goal = input.goal.trim();
     forgetFinalVerdicts(state);
   }

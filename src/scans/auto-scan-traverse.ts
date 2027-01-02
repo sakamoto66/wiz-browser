@@ -18,7 +18,7 @@ import {
   scrollToTargetY,
   waitForPageTurn,
 } from "./auto-scan-pages.ts";
-import { extractRowsScript, type ScannedRow } from "./auto-scan-rows.ts";
+import { extractRowsScript, type RowsOptions, type ScannedRow } from "./auto-scan-rows.ts";
 import { buildCoverage, endEvidence, markUnresponsive, saveCoverage, wasUnresponsive } from "./coverage.ts";
 import { type PagerFacts, readPagerFacts, resetInnerScroll, scrollInnerBox } from "./pager-facts.ts";
 
@@ -39,7 +39,7 @@ const LOAD_MORE_RE = /^(show more|load more|view more|もっと見る|さらに�
 const LOAD_MORE_WAIT_MS = 3000;
 /** While the control stays off or loading after the press, the wait may stretch to this. */
 const LOAD_MORE_EXTENDED_MS = 10_000;
-export interface ScanEntireListOptions {
+export interface ScanEntireListOptions extends Pick<RowsOptions, "everyRow"> {
   requireMetric?: boolean;
   maxRows?: number;
   maxMs?: number;
@@ -115,7 +115,7 @@ export async function scanEntireList(
   };
   const finishRes = (r: ActStepResult) =>
     finish(r.ok || r.outcome !== READ_ONLY ? undefined : READ_ONLY, r.ok ? undefined : r.detail);
-  const extractJs = extractRowsScript({ requireMetric: options.requireMetric ?? true });
+  const extractJs = extractRowsScript({ ...options, requireMetric: options.requireMetric ?? true });
   const unreadPager = () => reasons.add("read_failed");
 
   /** Waits for a pressed load-more control to add rows; while it stays off or loading, up to the extended cap from the press. */

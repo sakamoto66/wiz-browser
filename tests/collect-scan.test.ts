@@ -10,6 +10,7 @@ import { runPrePerceptionScans } from "../src/agent/scans.ts";
 import { AgentState } from "../src/agent/state.ts";
 import { Recorder } from "../src/core/metrics.ts";
 import type { Page, Plan } from "../src/core/types.ts";
+import { applySessionUpdates } from "../src/service/do-updates.ts";
 import { tmpPath } from "./helpers.ts";
 
 const answerActions = () => [
@@ -177,4 +178,20 @@ test("a list that was not read to its end still escalates with the reason", asyn
   } finally {
     recorder.close();
   }
+});
+
+test("answering the asked field in other words keeps the collect scan from running again", () => {
+  const scanned = ["collect\nCollect every matching plan"];
+  const state = (asked: string[]) =>
+    ({
+      plan: { goal: "Collect every matching plan", scanned: [...scanned], awaiting_value_fields: asked, values: [] },
+      check_items: [],
+    }) as unknown as Parameters<typeof applySessionUpdates>[0];
+  const answered = state(["Plan names"]);
+  applySessionUpdates(answered, { goal: "Send these plan names", values: { "Plan names": "Alpha" } });
+  expect(answered.plan.scanned).toContain("collect\nSend these plan names");
+  // A new goal with no answer to that field is a new list to read.
+  const other = state(["Plan names"]);
+  applySessionUpdates(other, { goal: "Collect every cheap plan", values: { Search: "x" } });
+  expect(other.plan.scanned).toEqual(scanned);
 });
