@@ -229,7 +229,7 @@ const NEGATION_RE =
 // After a condition, Japanese puts the negation at the end of the phrase ("以下でない", "は除く").
 // "少ない" is a comparison, not a negation.
 const JA_LATE_NEGATION_RE =
-  /(?<!少)ない|無[いく]|含[まめ]ず|[外抜省](?:く|す|して|いて|き)|ません|なく[、て]|ではなく|じゃなく|でなく|不要|対象外/;
+  /(?<!少)ない|無[いく]|(?<![税料])(?:含[まめ]ず|抜き)|抜(?:く|す|して|いて)|[外省](?:く|す|して|いて|き)|ません|なく[、て]|ではなく|じゃなく|でなく|不要|対象外/;
 /** "Change nothing else" is about the other things, not a negation of the condition before it. */
 const JA_LEAVE_OTHERS_RE =
   /(?:(?:それ|これ)以外|(?:ほか|他)の(?:もの|項目))(?:は|を)?(?:何も)?(?:変更|変え|触ら|触れ|操作)(?:しない|ない)(?:でください)?/g;

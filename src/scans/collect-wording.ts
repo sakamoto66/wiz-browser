@@ -11,7 +11,7 @@ const UNREAD_OUTSIDE: readonly RegExp[] = [
   // A superlative asks for some of the matching items, not all of them.
   /\b(?:cheapest|cheaper|least(?!\s+once)|most(?!\s+once)|lowest|highest|largest|biggest|smallest|best|priciest|dearest|greatest|fewest|maximal)\b|最安|最も|最大|最小|一番/i,
   // An exclusion worded without a negation.
-  /\b(?:apart|aside)\s+from\b|\b(?:skip|ignor|omit|avoid)\w*|\b(?:besides|minus|exclusion)\b|\bleav(?:e|es|ing)\s+out\b|\b(?:instead\s+of|rather\s+than)\b[^.,;]*§/i,
+  /\b(?:apart|aside)\s+from\b|\b(?:skip|ignor|omit|avoid)\w*|\b(?:besides|minus|exclusion|except(?:ing)?)\b|\bexclud\w*|\bleav(?:e|es|ing)\s+out\b|\b(?:instead\s+of|rather\s+than)\b[^.,;]*§/i,
   // Comparisons code does not read: "exceeding", "at or above", "or equal to", "100GB強".
   /\bbeyond\b[^.,;]{0,20}§|\b(?:exceed\w*|in\s+excess\s+of|at\s+or\s+(?:above|below|over|under)|than\s+or|or\s+equal|neither|nor)\b|\bat\s+or\s+§|(?:§|\d|GB|TB|円|ドル|ユーロ|ポンド)\s*[強弱位]/i,
   // Amounts written as words.

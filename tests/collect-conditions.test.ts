@@ -880,6 +880,202 @@ describe("second review round: wording that sent a wrong set", () => {
   });
 });
 
+describe("third review round: the answer field, the submit and what is left behind", () => {
+  const goal = "List every 200 GB plan under €40 and submit";
+
+  function harness(actions: () => Page["actions"], onAct?: (label: string) => void) {
+    const h = collectHarness(baseRows);
+    const pressed: string[] = [];
+    h.browser.observe = async (): Promise<Page> => ({
+      url: "https://plans.test/list?p=1",
+      title: "Plans",
+      text: "Plans",
+      scroll: { y: 0, height: 600 },
+      h: 600,
+      actions: actions(),
+    });
+    const act = h.browser.act;
+    h.browser.act = async (a, p, text, token) => {
+      if (a.kind === "click") pressed.push(String(a.label));
+      onAct?.(a.kind === "fill" ? "fill" : String(a.label));
+      await act(a, p, text, token);
+    };
+    return { ...h, pressed };
+  }
+
+  const solve = (browser: Actor, refuse: Parameters<typeof solveCollectList>[2] = null) =>
+    solveCollectList(browser, goal, refuse, { policy: policy(0.99) });
+
+  test("another control is never pressed when the submit disappears after filling", async () => {
+    let filled = false;
+    const h = harness(
+      () => [
+        answerActions()[0],
+        filled ? { id: "s1", kind: "click", node: 99, label: "Send feedback" } : answerActions()[1],
+      ],
+      (what) => {
+        if (what === "fill") filled = true;
+      },
+    );
+    const res = await solve(h.browser);
+    expect(res).toMatchObject({ ok: false, notSent: "press_failed" });
+    expect(h.pressed).toEqual([]);
+    expect(h.sent.fills).toEqual(["Alpha", ""]);
+  });
+
+  test("a submit drawn again by the fill is still pressed", async () => {
+    let filled = false;
+    const h = harness(
+      () => [answerActions()[0], { id: "s2", kind: "click", node: filled ? 99 : 91, label: "Submit" }],
+      (what) => {
+        if (what === "fill") filled = true;
+      },
+    );
+    expect(await solve(h.browser)).toMatchObject({ ok: true });
+    expect(h.pressed).toEqual(["Submit"]);
+  });
+
+  test("an answer field drawn again, and so emptied, is not submitted", async () => {
+    let filled = false;
+    const h = harness(
+      () => [{ ...answerActions()[0], node: filled ? 98 : 90 }, answerActions()[1]],
+      (what) => {
+        if (what === "fill") filled = true;
+      },
+    );
+    expect(await solve(h.browser)).toMatchObject({ ok: false, notSent: "press_failed" });
+    expect(h.pressed).toEqual([]);
+  });
+
+  test("two submit-like controls are not guessed between, with one field", async () => {
+    const h = harness(() => [
+      answerActions()[0],
+      { id: "fb", kind: "click", node: 95, label: "Send feedback" },
+      answerActions()[1],
+    ]);
+    expect(await solve(h.browser)).toMatchObject({ ok: false, notSent: "no_form" });
+    expect(h.sent.fills).toEqual([]);
+  });
+
+  test.each([
+    ["a lone search box", { label: "Search", form: "find" }, { label: "Send" }],
+    ["a field in another form than the submit", { label: "Your email", form: "news" }, { label: "Send" }],
+  ])("%s is not filled", async (_name, fill, submit) => {
+    const h = harness(() => [
+      { id: "f1", kind: "fill", node: 90, value: "", ...fill },
+      { id: "s1", kind: "click", node: 91, ...submit },
+    ]);
+    expect(await solve(h.browser)).toMatchObject({ ok: false, notSent: "no_form" });
+    expect(h.sent.fills).toEqual([]);
+  });
+
+  test("a submit refused as read-only after filling leaves the field empty", async () => {
+    let filled = false;
+    const h = harness(answerActions, (what) => {
+      if (what === "fill") filled = true;
+    });
+    const res = await solve(h.browser, (a) => (filled && a.label === "Submit" ? "submits a form" : null));
+    expect(res).toMatchObject({ ok: false, outcome: "READ_ONLY" });
+    expect(h.sent.fills).toEqual(["Alpha", ""]);
+  });
+
+  test("an observation that fails after filling leaves the field empty and still throws", async () => {
+    let failNext = false;
+    const h = harness(
+      () => {
+        if (failNext) {
+          failNext = false;
+          throw new Error("observe failed");
+        }
+        return answerActions();
+      },
+      (what) => {
+        if (what === "fill" && !h.sent.fills.length) failNext = true;
+      },
+    );
+    await expect(solve(h.browser)).rejects.toThrow("observe failed");
+    expect(h.sent.fills).toEqual(["Alpha", ""]);
+  });
+
+  test("a row that cannot be found again leaves the browser on the start address", async () => {
+    const rows = makeRows([
+      { name: "Alpha", gb: 200, price: 30, page: 1 },
+      { name: "Gamma", gb: 200, price: 35, page: 2 },
+    ]);
+    let pageNum = 1;
+    let reopened = false;
+    const browser: Actor = {
+      observe: async (): Promise<Page> => ({
+        url: `https://plans.test/list?p=${pageNum}`,
+        title: "Plans",
+        text: "Plans",
+        scroll: { y: 0, height: 600 },
+        h: 600,
+        actions: [
+          ...answerActions(),
+          ...(pageNum === 1 ? [{ id: "next", kind: "click", node: 92, label: "Next page" }] : []),
+        ],
+      }),
+      fresh: async () => true,
+      act: async (a) => {
+        if (a.label === "Next page") pageNum = 2;
+      },
+      goto: async (u) => {
+        pageNum = u.includes("p=2") ? 2 : 1;
+        reopened ||= pageNum === 2;
+      },
+      evaluate: async (js: string) => {
+        if (!js.includes("parseRow")) return { h: 600, rows: 2 };
+        const shown = rows.filter((r) => r.pageUrl.endsWith(`p=${pageNum}`));
+        return { rows: reopened ? [] : shown, leftOut: false, scrollY: 0, scrollHeight: 600, innerHeight: 600 };
+      },
+    };
+    expect(await solve(browser)).toMatchObject({ ok: false, notSent: "row_not_found" });
+    expect(pageNum).toBe(1);
+  });
+});
+
+describe("third review round: periods, currencies and exclusions", () => {
+  async function run(goal: string, text: string) {
+    const { browser, sent } = collectHarness([{ name: "Alpha", gb: 200, price: 30, text }]);
+    const res = await solveCollectList(browser, goal, null, { policy: policy(0.99) });
+    return { res, sent };
+  }
+  const monthly = "List every 200 GB plan under €40 a month and submit";
+
+  test.each([
+    [monthly, "Alpha 200 GB €30 for 1 year"],
+    [monthly, "Alpha 200 GB €30 / 1 year"],
+    [monthly, "Alpha 200 GB €30 (2-year plan)"],
+    [monthly, "Alpha 200 GB €30 for 3 months"],
+    [monthly, "Alpha 200 GB €30 for 1 year of support"],
+    [monthly, "Alpha 200 GB €30 (zł 120)"],
+    [monthly, "Alpha 200 GB €30 (Rp 450,000)"],
+    ["List every 200 GB plan under €40 for one year and submit", "Alpha 200 GB €30 a month"],
+    ["List every 200 GB plan under €40 a year and submit", "Alpha 200 GB €30 (month-to-month)"],
+    [monthly, "Alpha 200 GB €30 RMB 200"],
+    [monthly, "Alpha 200 GB €30 (kr 300)"],
+    [monthly, "Alpha 200 GB €30 (Rs. 1,999)"],
+    ["List every 200 GB plan under €40 and excluding Zeta, then submit", "Alpha 200 GB €30"],
+    ["List every 200 GB plan under €40 but except Zeta and submit", "Alpha 200 GB €30"],
+  ])("%s / %s is not sent", async (goal, text) => {
+    const { res, sent } = await run(goal, text);
+    expect(res.ok).toBe(false);
+    expect(sent.submits).toBe(0);
+  });
+
+  test.each([
+    [monthly, "Alpha Weekly Digest 200 GB €30 a month"],
+    [monthly, "Alpha Daily Deals 200 GB €30, ships in a day"],
+    [monthly, "Alpha €30 a month 200 GB storage Support every day Change any time"],
+    [monthly, "Alpha 200 GB €30 a month, support 7 days a week"],
+    ["200GBで月額€40以下(税抜き)のプランをすべて送信", "Alpha 200 GB €30"],
+    ["200GBで月額€40以下(送料含まず)のプランをすべて送信", "Alpha 200 GB €30"],
+  ])("%s / %s is sent", async (goal, text) => {
+    expect((await run(goal, text)).res.ok).toBe(true);
+  });
+});
+
 describe("scans hand-off", () => {
   function scanRun(goal: string, scoreNoul: (key: string) => number, withPagerParts = false) {
     const specs: RowSpec[] = [

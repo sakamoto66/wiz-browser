@@ -43,7 +43,7 @@ interface RowAmount {
 
 // ISO 4217. Only these are read as currency codes, so "SSD 256" or "USB 3.0" is not an amount.
 const CURRENCY_CODES =
-  "AED|AFN|ALL|AMD|ANG|AOA|ARS|AUD|AWG|AZN|BAM|BBD|BDT|BGN|BHD|BIF|BMD|BND|BOB|BRL|BSD|BTN|BWP|BYN|BZD|CAD|CDF|CHF|CLP|CNY|COP|CRC|CUP|CVE|CZK|DJF|DKK|DOP|DZD|EGP|ERN|ETB|EUR|FJD|FKP|GBP|GEL|GHS|GIP|GMD|GNF|GTQ|GYD|HKD|HNL|HTG|HUF|IDR|ILS|INR|IQD|IRR|ISK|JMD|JOD|JPY|KES|KGS|KHR|KMF|KPW|KRW|KWD|KYD|KZT|LAK|LBP|LKR|LRD|LSL|LYD|MAD|MDL|MGA|MKD|MMK|MNT|MOP|MRU|MUR|MVR|MWK|MXN|MYR|MZN|NAD|NGN|NIO|NOK|NPR|NZD|OMR|PAB|PEN|PGK|PHP|PKR|PLN|PYG|QAR|RON|RSD|RUB|RWF|SAR|SBD|SCR|SDG|SEK|SGD|SHP|SLE|SOS|SRD|SSP|STN|SVC|SYP|SZL|THB|TJS|TMT|TND|TOP|TRY|TTD|TWD|TZS|UAH|UGX|USD|UYU|UZS|VES|VND|VUV|WST|XAF|XCD|XOF|XPF|YER|ZAR|ZMW|ZWL";
+  "AED|AFN|ALL|AMD|ANG|AOA|ARS|AUD|AWG|AZN|BAM|BBD|BDT|BGN|BHD|BIF|BMD|BND|BOB|BRL|BSD|BTN|BWP|BYN|BZD|CAD|CDF|CHF|CLP|CNY|COP|CRC|CUP|CVE|CZK|DJF|DKK|DOP|DZD|EGP|ERN|ETB|EUR|FJD|FKP|GBP|GEL|GHS|GIP|GMD|GNF|GTQ|GYD|HKD|HNL|HTG|HUF|IDR|ILS|INR|IQD|IRR|ISK|JMD|JOD|JPY|KES|KGS|KHR|KMF|KPW|KRW|KWD|KYD|KZT|LAK|LBP|LKR|LRD|LSL|LYD|MAD|MDL|MGA|MKD|MMK|MNT|MOP|MRU|MUR|MVR|MWK|MXN|MYR|MZN|NAD|NGN|NIO|NOK|NPR|NZD|OMR|PAB|PEN|PGK|PHP|PKR|PLN|PYG|QAR|RON|RSD|RUB|RWF|SAR|SBD|SCR|SDG|SEK|SGD|SHP|SLE|SOS|SRD|SSP|STN|SVC|SYP|SZL|THB|TJS|TMT|TND|TOP|TRY|TTD|TWD|TZS|UAH|UGX|USD|UYU|UZS|VES|VND|VUV|WST|XAF|XCD|XOF|XPF|YER|ZAR|ZMW|ZWL|RMB";
 // The four canonicalised codes are read in lower case too.
 const CODE = `${CURRENCY_CODES}|usd|eur|gbp|jpy`;
 const WORD = "ドル|ユーロ|ポンド|dollars?|euros?|pounds?|yen";
@@ -80,22 +80,35 @@ const AMOUNT_PATTERNS: { re: RegExp; currencyOf: (m: RegExpMatchArray) => string
 ];
 
 /** A currency these readings cannot compare: another symbol (₹), or a dollar that is not US$ (A$). */
-const FOREIGN_CURRENCY_RE = /(?![$€£¥])\p{Sc}|(?<![A-Za-z])(?!US\$)[A-Z]{1,3}\$/u;
+const FOREIGN_CURRENCY_RE =
+  /(?![$€£¥])\p{Sc}|(?<![A-Za-z])(?!US\$)[A-Z]{1,3}\$|\b(?:Rs\.?|kr\.?|Rp|Ft)\s*\d|(?<![A-Za-z])zł\s*\d|\d\s*(?:zł(?![A-Za-z])|(?:kr|Ft)\b|元)/u;
 
 const STORAGE_FIGURE_RE = new RegExp(String.raw`(?<num>${NUM})\s*(?<unit>GB|TB)\b`, "gi");
 
 /** A storage figure written the European way (1,5 TB or 1.500 GB), which would be misread. */
 const EUROPEAN_STORAGE_RE = /(?:\d,\d{1,2}|(?<![\d.,])[1-9]\d{0,2}\.\d{3})\s*(?:GB|TB)\b/i;
 
-// A billing period is read from words tied to a price, so "1 year of support" is none. Japanese 年 and
-// 月 are read wherever they stand (年払い, 月払い, 1年契約), at the price of holding on 3年保証.
-const PER_MONTH_RE =
-  /\b(?:per|a|each|every)[\s-]+(?:month|mo)\b|\bmonthly\b|\/\s*(?:mo|month)\b|[$€£¥]\s*[\d.,]+\s*(?:mo|month)\b|月/i;
-const PER_YEAR_RE =
-  /\b(?:per|a|each|every)[\s-]+(?:year|yr|annum)\b|\b(?:yearly|annual|annually)\b|\bp\.a\.|\bfor\s+12\s+months\b|\/\s*(?:yr|year)\b|[$€£¥]\s*[\d.,]+\s*(?:yr|year)\b|年/i;
+// Any month or year word is a billing period, except a support or warranty term ("1 year of
+// support"). Japanese 年 and 月 are read wherever they stand (年払い, 月払い), so 3年保証 holds too.
+const NOT_A_TERM = String.raw`(?!\s+(?:of\s+)?(?:free\s+)?(?:support|warranty|guarantee|updates?)\b)`;
+const PER_MONTH_RE = new RegExp(String.raw`\bmonth(?:ly|s)?\b${NOT_A_TERM}|\/\s*mo\b|[$€£¥]\s*[\d.,]+\s*mo\b|月`, "i");
+const PER_YEAR_RE = new RegExp(
+  String.raw`\b(?:years?|yrs?)\b${NOT_A_TERM}|\bfor\s+(?:\d+|a|one)\s+(?:years?|yrs?)\b|\b(?:yearly|annual|annually|annum)\b|\bp\.a\.|\bfor\s+12\s+months\b|\/\s*yr\b|年`,
+  "i",
+);
+// A written amount, to tell "€30 weekly" from a product named "Weekly Digest".
+const PRICED = String.raw`(?:[$€£¥]\s*[\d.,]+|[\d.,]+\s*(?:[$€£¥]|USD|EUR|GBP|JPY|dollars?|euros?|pounds?|yen|円|ドル|ユーロ))`;
 /** Periods that are neither, which no monthly or yearly limit can be compared with. */
-const OTHER_PERIOD_RE =
-  /\bweek(?:ly)?\b|\/\s*wk\b|\bquarter(?:ly)?\b|\bdaily\b|(?:\bper|\ba|\/)\s*day\b|(?:\bper|\bevery|\/)\s*\d+\s*months?\b|週額|週あたり|\/\s*週|日額|四半期|\d+\s*[かヶ]月(?:ごと|あたり)/i;
+const OTHER_PERIOD_RE = new RegExp(
+  [
+    String.raw`${PRICED}\s*(?:(?:a|each|every)\s+(?:week|day|quarter)\b|weekly\b|daily\b|quarterly\b)`,
+    String.raw`\bper\s+(?:week|day|quarter)\b|\/\s*(?:wk|week|day|quarter)\b`,
+    String.raw`\bbilled\s+(?:weekly|daily|quarterly|every\s+(?:week|day|quarter))\b`,
+    String.raw`(?:\bper|\bevery|\/)\s*\d+\s*months?\b|\bfor\s+(?:[2-9]|\d{2,})\s+months\b`,
+    String.raw`週額|週あたり|\/\s*週|日額|四半期|\d+\s*[かヶ]月(?:ごと|あたり)`,
+  ].join("|"),
+  "i",
+);
 
 /** Every currency amount that can be read in a row's text, in order of appearance: symbol before
  *  or after the number, a currency word or code on either side. Overlapping readings are all kept

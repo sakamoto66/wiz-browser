@@ -7,7 +7,7 @@
 
 import { type Actor, READ_ONLY } from "../agent/outcomes.ts";
 import type { ScanPressGate } from "../agent/press-scan.ts";
-import type { Action, Plan, Policy } from "../core/types.ts";
+import type { Action, Page, Plan, Policy } from "../core/types.ts";
 import { findAct, goAndScroll, type ReadOnlyOutcome, type RefuseFn, roExtra, safeAct } from "./auto-scan-pages.ts";
 import { extractRowsScript, type ScannedRow } from "./auto-scan-rows.ts";
 import { type ScanResult, scanEntireList } from "./auto-scan-traverse.ts";
@@ -157,6 +157,8 @@ export async function solveCollectList(
     const keys = new Set((shown?.rows ?? []).map((r) => r.key));
     const missing = pageRows.find((r) => !keys.has(r.key));
     if (missing) {
+      // The loop takes over from where the scan started, not from the reopened page.
+      await goAndScroll(browser, scan.startUrl, 0, refuse, opts.gate);
       return {
         ok: false,
         matches,
@@ -176,17 +178,19 @@ export async function solveCollectList(
   const page = await browser.observe();
   const isSubmit = (a: Action) => a.kind === "click" && /submit|send/i.test(String(a.label ?? ""));
   const submitBefore = findAct(page, isSubmit);
-  // With several fields (a search box beside the answer box) only the one in the submit's own form
-  // takes the answer; when that does not leave exactly one, code cannot tell.
-  const fills = ((page.actions ?? []) as Action[]).filter((a) => a.kind === "fill");
-  // Never a search form's field, and never a guess between two submit controls.
+  // The answer field is the one field in the submit's own form that is not a search box, and the
+  // submit is the only submit-like control; anything else would be a guess.
   const oneSubmit = ((page.actions ?? []) as Action[]).filter(isSubmit).length === 1;
-  const inForm =
-    oneSubmit && submitBefore?.form
-      ? fills.filter((a) => a.form === submitBefore.form && !/search|検索/i.test(`${a.label} ${submitBefore.label}`))
-      : [];
-  const answer = fills.length === 1 ? fills : inForm;
-  const input = answer.length === 1 ? answer[0] : undefined;
+  const fills = ((page.actions ?? []) as Action[]).filter((a) => a.kind === "fill");
+  // Outside any form, several fields cannot be told apart.
+  const answer =
+    fills.length > 1 && !submitBefore?.form
+      ? []
+      : fills.filter(
+          (a) =>
+            (a.form ?? "") === (submitBefore?.form ?? "") && !/search|検索/i.test(`${a.label} ${submitBefore?.label}`),
+        );
+  const input = oneSubmit && answer.length === 1 ? answer[0] : undefined;
   if (!input || !submitBefore) {
     return {
       ok: false,
@@ -220,10 +224,36 @@ export async function solveCollectList(
     };
   }
 
-  const page2 = await browser.observe();
+  let page2: Page;
+  try {
+    page2 = await browser.observe();
+  } catch (error) {
+    await clearAnswerFill(browser, refuse, opts.gate, input);
+    throw error;
+  }
+  // Only the control seen before filling: another that says "send" may do something else.
+  // A page may draw the same button again on input: then the only submit-like control, with the
+  // same label in the same form, is it.
+  const submits = ((page2.actions ?? []) as Action[]).filter(isSubmit);
+  const only = submits.length === 1 ? submits[0] : undefined;
   const submit =
-    findAct(page2, (a) => isSubmit(a) && (submitBefore.id ? a.id === submitBefore.id : a.node === submitBefore.node)) ??
-    findAct(page2, isSubmit);
+    submits.find((a) => (submitBefore.node === undefined ? a.id === submitBefore.id : a.node === submitBefore.node)) ??
+    (only?.label === submitBefore.label && only?.form === submitBefore.form ? only : undefined);
+  // A field drawn again has lost what was typed, so pressing would send an empty answer.
+  const kept = findAct(
+    page2,
+    (a) => a.kind === "fill" && (input.node === undefined ? a.id === input.id : a.node === input.node),
+  );
+  if (!kept) {
+    return {
+      ok: false,
+      matches,
+      scan,
+      conditions,
+      notSent: "press_failed",
+      detail: "the answer field was drawn again after filling, so nothing is submitted",
+    };
+  }
   if (!submit) {
     const cleared = await clearAnswerFill(browser, refuse, opts.gate, input);
     return {
@@ -254,5 +284,16 @@ export async function solveCollectList(
       detail: `${why}, so nothing was submitted; ${clearedNote(cleared)}`,
     };
   }
-  return { ok: false, matches, scan, conditions, notSent: "press_failed", ...roExtra(submitRes) };
+  // A read-only refusal ran nothing either.
+  const cleared = await clearAnswerFill(browser, refuse, opts.gate, input);
+  const extra = roExtra(submitRes);
+  return {
+    ok: false,
+    matches,
+    scan,
+    conditions,
+    notSent: "press_failed",
+    ...extra,
+    detail: `${extra.detail ?? "the submit did not run"}; ${clearedNote(cleared)}`,
+  };
 }
