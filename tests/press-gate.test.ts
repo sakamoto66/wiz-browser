@@ -441,3 +441,30 @@ describe("commit_check is for commits; a resubmit with new inputs is not a repea
     expect(commitStates).toHaveLength(1);
   });
 });
+
+describe("a vision click on something with no element of its own", () => {
+  const seat: Action = { kind: "click_box", label: "visual(563,227)", x: 563, y: 227, change: "visual" };
+  const map: Page = { ...page, actions: [] };
+  const visionTarget = { askedFor: "Next UI control needed for goal: Reserve seat B4.", element: "canvas" };
+
+  test("is a commit, and commit_check is told what the vision model was asked for", async () => {
+    const { run, commitStates } = fakeRun({ plan: { goal: "Reserve seat B4.", values: [] } });
+    const ledger = new PressLedger(run.plan);
+    const gate = new PressGate({ ledger, save: () => true });
+    await gate.beforePress(run, seat, map, null, { vision: true, score: 3.6, visionTarget });
+    expect(commitStates).toHaveLength(1);
+    expect(commitStates[0].vision_target).toEqual({ asked_for: visionTarget.askedFor, element: "canvas" });
+    expect(ledger.entries[0].effect).toBe("commit");
+  });
+
+  test("a denial presses nothing", async () => {
+    const { run, minted } = fakeRun({ approve: false, plan: { goal: "Reserve seat B4.", values: [] } });
+    const ledger = new PressLedger(run.plan);
+    const gate = new PressGate({ ledger, save: () => true });
+    await expect(
+      gate.beforePress(run, seat, map, null, { vision: true, score: 3.6, visionTarget }),
+    ).rejects.toMatchObject({ outcome: ESCALATE });
+    expect(minted).toBe(0);
+    expect(ledger.entries).toHaveLength(0);
+  });
+});

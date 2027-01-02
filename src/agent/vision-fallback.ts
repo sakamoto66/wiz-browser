@@ -107,6 +107,8 @@ export class VisionFallback {
     run.throwIfAborted();
     const label = pointInfo?.label || options.wanted || `visual(${cx},${cy})`;
     const change = pointInfo?.change ?? (pointInfo?.tag === "a" ? null : "visual");
+    // A canvas or a frame we cannot see into is one element for many targets, and no name says nothing.
+    const unidentified = !pointInfo?.label || /^(canvas|iframe|frame)$/.test(pointInfo.tag);
     if (options.barred?.(label)) {
       run.recorder.event("vision_barred", { attempt: run.number, target: label });
       this.missedStates.add(this.stateKey(run));
@@ -182,6 +184,15 @@ export class VisionFallback {
           gate: {
             vision: true,
             score: located.confidence * 4,
+            ...(unidentified
+              ? {
+                  visionTarget: {
+                    askedFor: targetDesc,
+                    element: pointInfo?.tag || "unknown",
+                    ...(hints.length ? { hints: hints.join(" | ") } : {}),
+                  },
+                }
+              : {}),
             boxTarget: pointInfo ? pointInfo.tag || pointInfo.role : null,
           },
         },

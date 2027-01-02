@@ -4,7 +4,7 @@
  */
 
 import type { Action, ControlRef, Page, PressEntry } from "../core/types.ts";
-import { COMMIT_CHECK_INSTRUCTIONS } from "./action-risk.ts";
+import { COMMIT_CHECK_INSTRUCTIONS, VISION_TARGET_INSTRUCTIONS } from "./action-risk.ts";
 import type { Attempt } from "./attempt.ts";
 import { ESCALATE } from "./outcomes.ts";
 import type { GateHints } from "./press-ref.ts";
@@ -28,6 +28,10 @@ export async function askCommitCheck(
     );
   }
   const competing = hints.competingLabels ?? [];
+  const target = hints.visionTarget;
+  const instructions = target
+    ? `${COMMIT_CHECK_INSTRUCTIONS} ${VISION_TARGET_INSTRUCTIONS}`
+    : COMMIT_CHECK_INSTRUCTIONS;
   const state: Record<string, unknown> = {
     goal: run.plan.goal,
     page: {
@@ -37,6 +41,15 @@ export async function askCommitCheck(
     },
     proposed_action: `${String(action.kind ?? "")} ${JSON.stringify(ref.label)}${ref.scope ? ` in ${ref.scope}` : ""}`,
     ...(competing.length ? { competing_actions: competing } : {}),
+    ...(target
+      ? {
+          vision_target: {
+            asked_for: target.askedFor,
+            element: target.element,
+            ...(target.hints ? { hints: target.hints } : {}),
+          },
+        }
+      : {}),
     ...(prior
       ? {
           prior_press: {
@@ -50,11 +63,7 @@ export async function askCommitCheck(
     ...(note?.trim() ? { host_note: note } : {}),
     ...(run.plan.values?.length ? { values: run.plan.values } : {}),
   };
-  const got = await run.policy.scoreNoul(
-    state,
-    [{ key: "commit_ok", instructions: COMMIT_CHECK_INSTRUCTIONS }],
-    "commit_check",
-  );
+  const got = await run.policy.scoreNoul(state, [{ key: "commit_ok", instructions }], "commit_check");
   run.throwIfAborted();
   run.flushCalls();
   const ok = got.get("commit_ok") ?? 0;

@@ -19,6 +19,8 @@ export interface GateHints {
   vision?: boolean;
   /** What the vision point landed on (tag or role); a fill_box not on an input is treated as a click. */
   boxTarget?: string | null;
+  /** Set when the vision point has no element of its own: what the vision model was asked to find. */
+  visionTarget?: { askedFor: string; element: string; hints?: string };
   scan?: boolean;
   fastPath?: boolean;
   /** The arbiter path already ran its commit_check (value-guard.ts); do not ask twice. */

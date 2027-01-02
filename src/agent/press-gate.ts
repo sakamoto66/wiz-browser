@@ -117,6 +117,9 @@ export class PressGate {
       effect = isFinalizingClick({ ...action, kind: "click" }) ? "commit" : "view";
     }
 
+    // Nothing says what such a point does, so it is a commit (press-safety sections 2 and 5).
+    if (hints.visionTarget && clickLike) effect = "commit";
+
     let ledgerPrior: PressEntry | undefined;
     let ledgerCheck = false;
     const priors = this.ledger.priorsFor(ref, url, (page.actions ?? []) as Action[]);
