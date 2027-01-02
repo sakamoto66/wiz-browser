@@ -175,10 +175,18 @@ export async function solveCollectList(
 
   const page = await browser.observe();
   const isSubmit = (a: Action) => a.kind === "click" && /submit|send/i.test(String(a.label ?? ""));
-  // With several fields (a search box beside the answer box) code cannot tell which takes the answer.
-  const fills = ((page.actions ?? []) as Action[]).filter((a) => a.kind === "fill");
-  const input = fills.length === 1 ? fills[0] : undefined;
   const submitBefore = findAct(page, isSubmit);
+  // With several fields (a search box beside the answer box) only the one in the submit's own form
+  // takes the answer; when that does not leave exactly one, code cannot tell.
+  const fills = ((page.actions ?? []) as Action[]).filter((a) => a.kind === "fill");
+  // Never a search form's field, and never a guess between two submit controls.
+  const oneSubmit = ((page.actions ?? []) as Action[]).filter(isSubmit).length === 1;
+  const inForm =
+    oneSubmit && submitBefore?.form
+      ? fills.filter((a) => a.form === submitBefore.form && !/search|検索/i.test(`${a.label} ${submitBefore.label}`))
+      : [];
+  const answer = fills.length === 1 ? fills : inForm;
+  const input = answer.length === 1 ? answer[0] : undefined;
   if (!input || !submitBefore) {
     return {
       ok: false,

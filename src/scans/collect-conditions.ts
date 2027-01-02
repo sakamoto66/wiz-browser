@@ -228,7 +228,11 @@ const NEGATION_RE =
   /\b(not|never|no|cannot|exclude|excludes|excluded|excluding|except|without)\b|n't|other\s+than|ではな|じゃな|以外|(?<!削)除/i;
 // After a condition, Japanese puts the negation at the end of the phrase ("以下でない", "は除く").
 // "少ない" is a comparison, not a negation.
-const JA_LATE_NEGATION_RE = /(?<!少)ない|無い|ません|なく[、て]|ではなく|じゃなく|でなく|不要|対象外/;
+const JA_LATE_NEGATION_RE =
+  /(?<!少)ない|無[いく]|含[まめ]ず|[外抜省](?:く|す|して|いて|き)|ません|なく[、て]|ではなく|じゃなく|でなく|不要|対象外/;
+/** "Change nothing else" is about the other things, not a negation of the condition before it. */
+const JA_LEAVE_OTHERS_RE =
+  /(?:(?:それ|これ)以外|(?:ほか|他)の(?:もの|項目))(?:は|を)?(?:何も)?(?:変更|変え|触ら|触れ|操作)(?:しない|ない)(?:でください)?/g;
 /** The fixed bounds, which are not a negation of the condition before them. */
 const EN_NEGATED_BOUND_RE = /\b(?:no|not)\s+(?:more|less)\s+than\b/gi;
 /** Where another part of an English sentence starts, ending what a later negation can reach. */
@@ -270,24 +274,23 @@ function parseFound(text: string): Found[] {
       if (overlaps(start, end)) continue;
       const cond = make(m);
       const idiom = idiomOp(text, start, end);
-      if (idiom) {
-        cond.op = idiom;
-      } else {
-        // A negation or exclusion scoping this condition drops it outright: its amount then
-        // stays unparsed and blocks the send as a leftover, instead of being read in the wrong
-        // direction. Scoping is checked backward over the clause before the match ("exclude
-        // plans under $40", "don't cost more than $40") and over the rest of the clause after it,
-        // up to "and"/"but" ("100GB超ではない", "200 GB plans are excluded"); a negation in another sentence is cut off by the clause
-        // bounds, and one governing a later condition does not drop an earlier clean one.
-        const [cs, ce] = clauseBounds(text, start, end);
-        const after = text.slice(end, ce);
-        const reach = after.split(EN_NEXT_PART_RE)[0].replace(EN_NEGATED_BOUND_RE, " ");
-        const negated =
-          NEGATION_RE.test(text.slice(cs, start)) || NEGATION_RE.test(reach) || JA_LATE_NEGATION_RE.test(after);
-        if (negated) {
-          blocked.push({ start, end });
-          continue;
-        }
+      if (idiom) cond.op = idiom;
+      // A negation or exclusion scoping this condition drops it outright: its amount then
+      // stays unparsed and blocks the send as a leftover, instead of being read in the wrong
+      // direction. Scoping is checked backward over the clause before the match ("exclude
+      // plans under $40", "don't cost more than $40") and over the rest of the clause after it,
+      // up to "and"/"but" ("100GB超ではない", "200 GB plans are excluded"); a negation in another
+      // sentence is cut off by the clause bounds, and one governing a later condition does not
+      // drop an earlier clean one. The "not"/"no" of a fixed bound is no negation.
+      const [cs, ce] = clauseBounds(text, start, end);
+      const ahead = text.slice(cs, start).replace(EN_NEGATED_BOUND_RE, " ");
+      const before = idiom ? ahead.replace(/\b(?:not|no)\s*$/i, "") : ahead;
+      const after = text.slice(end, ce).replace(JA_LEAVE_OTHERS_RE, " ");
+      const reach = after.split(EN_NEXT_PART_RE)[0].replace(EN_NEGATED_BOUND_RE, " ");
+      const negated = NEGATION_RE.test(before) || NEGATION_RE.test(reach) || JA_LATE_NEGATION_RE.test(after);
+      if (negated) {
+        blocked.push({ start, end });
+        continue;
       }
       found.push({ ...cond, start, end });
     }

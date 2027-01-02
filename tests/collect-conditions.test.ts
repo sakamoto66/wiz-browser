@@ -739,6 +739,147 @@ describe("conditions code cannot read are held even when Jev always approves", (
   });
 });
 
+describe("second review round: wording that sent a wrong set", () => {
+  async function run(goal: string, specs: RowSpec[] = baseRows) {
+    const { browser, sent } = collectHarness(specs);
+    const res = await solveCollectList(browser, goal, null, { policy: policy(0.99) });
+    return { res, sent };
+  }
+
+  test.each([
+    "200GB以上のプランで、月額€40より少ないものは含まず送信",
+    "200GB以上のプランで、月額€40より少ないものは抜いて送信",
+    "200GB以上のプランで、月額€40以下でも無く送信",
+    "Find plans with 200 GB of storage, excluding any that cost no more than €40 a month and submit",
+    "Find plans with 200 GB of storage, except those not more than €40 and submit",
+    "Submit plans not including ones that cost no less than €40 a month",
+    "Find plans with 200 GB of storage, skipping the ones costing less than €40 a month, and submit",
+    "Find plans with 200 GB of storage, ignoring those under €40, and submit",
+    "Submit 200 GB plans instead of plans that cost less than €40 a month",
+    "Submit 200 GB plans, with the exclusion of ones under €40",
+    "Submit 200 GB plans rather than ones under €40",
+    "Submit 200 GB plans minus ones under €40",
+    "Find every plan with storage exceeding 100 GB and submit",
+    "Find every plan with storage beyond 100 GB and submit",
+    "Find every plan with storage in excess of 100 GB and submit",
+    "100GB強のプランを送信",
+    "Submit plans that cost at or above €35",
+    "Submit plans that cost at or below €35",
+    "Submit plans that cost less than or equal to €35",
+    "Submit plans with approx. 200 GB",
+    "Submit plans with ~200 GB",
+    "Submit plans with close to 200 GB",
+    "200GB位のプランを送信",
+    "Submit plans that cost neither less than €30 nor more than €50",
+    "Submit the priciest 200 GB plan",
+    "Submit the fewest 200 GB plans",
+  ])("%s", async (goal) => {
+    const { res, sent } = await run(goal);
+    expect(res.ok).toBe(false);
+    expect(sent.fills).toEqual([]);
+    expect(sent.submits).toBe(0);
+  });
+
+  test.each(["per week", "/ day", "per 3 months", "quarterly"])(
+    "a row priced %s is not compared with a monthly limit",
+    async (period) => {
+      const { res, sent } = await run("List every 200 GB plan under €40 a month and submit", [
+        { name: "Alpha", gb: 200, price: 30, text: `Alpha 200 GB €30 ${period}` },
+      ]);
+      expect(res).toMatchObject({ ok: false, notSent: "amount_ambiguous" });
+      expect(sent.submits).toBe(0);
+    },
+  );
+
+  test.each([
+    ["a support term in years", "List every 200 GB plan under €40 a month and submit", "includes 1 year of support"],
+  ])("%s is not a billing period", async (_name, goal, note) => {
+    const { res, sent } = await run(goal, [{ name: "Alpha", gb: 200, price: 30, text: `Alpha 200 GB €30 ${note}` }]);
+    expect(res).toMatchObject({ ok: true });
+    expect(sent.submits).toBe(1);
+  });
+
+  test.each([
+    ["200GBで月額€40未満のプランをすべて送信", "年払い"],
+    ["200GBで月額€40未満のプランをすべて送信", "(1年契約)"],
+    ["200GBで月額€40未満のプランをすべて送信", "(年間サポート付き)"],
+    ["200GBで€40未満(月払い)のプランをすべて送信", "per year"],
+    ["List every 200 GB plan under €40 per-month and submit", "per annum"],
+    ["List every 200 GB plan under €40 a month and submit", "p.a."],
+    ["List every 200 GB plan under €40 a month and submit", "for 12 months"],
+  ])("%s does not send a row priced %s", async (goal, period) => {
+    const { res, sent } = await run(goal, [{ name: "Alpha", gb: 200, price: 30, text: `Alpha 200 GB €30 ${period}` }]);
+    expect(res.ok).toBe(false);
+    expect(sent.submits).toBe(0);
+  });
+
+  test.each(["200GBで月額€40以下は何も変更しないで送信", "Submit 200 GB plans under €40 rather than ones under €40"])(
+    "%s is held",
+    async (goal) => {
+      expect((await run(goal)).sent.submits).toBe(0);
+    },
+  );
+
+  test.each([
+    "List every 200 GB plan under €40 and press Submit at or near the top of the page",
+    "Rather than typing one by one, list every 200 GB plan under €40 and submit",
+    "The plans beyond the first page count too. List every 200 GB plan under €40 and submit",
+  ])("%s is still sent", async (goal) => {
+    expect((await run(goal)).res.ok).toBe(true);
+  });
+
+  test("a search form with its own submit button is never taken for the answer form", async () => {
+    const { browser, sent } = collectHarness(baseRows);
+    browser.observe = async (): Promise<Page> => ({
+      url: "https://plans.test/list?p=1",
+      title: "Plans",
+      text: "Plans",
+      scroll: { y: 0, height: 600 },
+      h: 600,
+      actions: [
+        { id: "q", kind: "fill", node: 80, label: "Search plans", value: "", form: "find" },
+        { id: "go", kind: "click", node: 81, label: "Submit search", form: "find" },
+        { id: "f1", kind: "fill", node: 90, label: "Plan names", value: "", form: "answer" },
+        { id: "s1", kind: "click", node: 91, label: "Done", form: "answer" },
+      ],
+    });
+    const res = await solveCollectList(browser, "List every 200 GB plan under €40 and submit", null, {
+      policy: policy(0.99),
+    });
+    expect(res).toMatchObject({ ok: false, notSent: "no_form" });
+    expect(sent.fills).toEqual([]);
+    expect(sent.submits).toBe(0);
+  });
+
+  test("being told to change nothing else does not drop the conditions", async () => {
+    const { res, sent } = await run(
+      "200GBで€40未満のプランの名前を全部入力して送信し、それ以外は変更しないでください。",
+    );
+    expect(res).toMatchObject({ ok: true, matches: ["Alpha"] });
+    expect(sent.submits).toBe(1);
+  });
+
+  test("a search box outside the answer form does not stop the send", async () => {
+    const { browser, sent } = collectHarness(baseRows);
+    browser.observe = async (): Promise<Page> => ({
+      url: "https://plans.test/list?p=1",
+      title: "Plans",
+      text: "Plans",
+      scroll: { y: 0, height: 600 },
+      h: 600,
+      actions: [
+        { id: "q", kind: "fill", node: 80, label: "Search", value: "", form: "find" },
+        ...answerActions().map((a) => ({ ...a, form: "answer" })),
+      ],
+    });
+    const res = await solveCollectList(browser, "List every 200 GB plan under €40 and submit", null, {
+      policy: policy(0.99),
+    });
+    expect(res.ok).toBe(true);
+    expect(sent.fills).toEqual(["Alpha"]);
+  });
+});
+
 describe("scans hand-off", () => {
   function scanRun(goal: string, scoreNoul: (key: string) => number, withPagerParts = false) {
     const specs: RowSpec[] = [

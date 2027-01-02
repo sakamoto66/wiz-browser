@@ -9,17 +9,19 @@ import { parsedConditionSpans } from "./collect-conditions.ts";
 // against the goal with the read conditions blanked out, unless it must see the unit before it.
 const UNREAD_OUTSIDE: readonly RegExp[] = [
   // A superlative asks for some of the matching items, not all of them.
-  /\b(?:cheapest|cheaper|least(?!\s+once)|most(?!\s+once)|lowest|highest|largest|biggest|smallest|best)\b|最安|最も|最大|最小|一番/i,
+  /\b(?:cheapest|cheaper|least(?!\s+once)|most(?!\s+once)|lowest|highest|largest|biggest|smallest|best|priciest|dearest|greatest|fewest|maximal)\b|最安|最も|最大|最小|一番/i,
   // An exclusion worded without a negation.
-  /\b(?:apart|aside)\s+from\b|\b(?:skip|ignore|omit|avoid|besides)\b|\bleave\s+out\b/i,
+  /\b(?:apart|aside)\s+from\b|\b(?:skip|ignor|omit|avoid)\w*|\b(?:besides|minus|exclusion)\b|\bleav(?:e|es|ing)\s+out\b|\b(?:instead\s+of|rather\s+than)\b[^.,;]*§/i,
+  // Comparisons code does not read: "exceeding", "at or above", "or equal to", "100GB強".
+  /\bbeyond\b[^.,;]{0,20}§|\b(?:exceed\w*|in\s+excess\s+of|at\s+or\s+(?:above|below|over|under)|than\s+or|or\s+equal|neither|nor)\b|\bat\s+or\s+§|(?:§|\d|GB|TB|円|ドル|ユーロ|ポンド)\s*[強弱位]/i,
   // Amounts written as words.
   /\b(?:hundred|thousand|gigabytes?|terabytes?)\b|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|twenty|thirty|forty|fifty)[\s-]+(?:GB|TB|dollars?|euros?|pounds?|yen)\b|[百千万]\s*(?:GB|TB|円|ドル|ユーロ|ポンド)/i,
   // A comparison that belongs to no read condition ("200 GB of storage or more").
   /\b(?:or|and)\s+(?:more|less|fewer|larger|bigger|higher|greater|smaller|above|over|up|below|under|better)\b|(?:\d|GB|TB|ドル|円|ユーロ|ポンド|§)\s*(?:以上|以下|以内|未満|超)/i,
 ];
 const UNREAD_ANYWHERE: readonly RegExp[] = [
-  /\b(?:about|around|approximately|roughly|nearly|from)\s+\d|(?:約|およそ)\s*\d/i,
-  /(?:GB|TB)\s*(?:\+|or\s+so\b|plus\b|まで|から|程度|くらい|ぐらい|前後|ほど|より(?![多少大小高安上下]))/i,
+  /\b(?:about|around|approximately|approx\.?|roughly|nearly|close\s+to|from)\s+\d|(?:約|およそ|~|〜)\s*\d/i,
+  /(?:GB|TB)\s*(?:\+|or\s+so\b|plus\b|まで|から|程度|くらい|ぐらい|前後|ほど|[強弱位]|より(?![多少大小高安上下]))/i,
   // "1.500" and "1,5" are European number writing, which NUM would read as 1.5 and 5.
   /\d\.\d{3}(?!\d)|\d,\d{1,2}(?![\d,])/,
 ];

@@ -87,8 +87,15 @@ const STORAGE_FIGURE_RE = new RegExp(String.raw`(?<num>${NUM})\s*(?<unit>GB|TB)\
 /** A storage figure written the European way (1,5 TB or 1.500 GB), which would be misread. */
 const EUROPEAN_STORAGE_RE = /(?:\d,\d{1,2}|(?<![\d.,])[1-9]\d{0,2}\.\d{3})\s*(?:GB|TB)\b/i;
 
-const PER_MONTH_RE = /\bmonth(?:ly)?\b|\/\s*mo\b|月/i;
-const PER_YEAR_RE = /\b(?:year(?:ly)?|annual(?:ly)?)\b|\/\s*yr\b|年/i;
+// A billing period is read from words tied to a price, so "1 year of support" is none. Japanese 年 and
+// 月 are read wherever they stand (年払い, 月払い, 1年契約), at the price of holding on 3年保証.
+const PER_MONTH_RE =
+  /\b(?:per|a|each|every)[\s-]+(?:month|mo)\b|\bmonthly\b|\/\s*(?:mo|month)\b|[$€£¥]\s*[\d.,]+\s*(?:mo|month)\b|月/i;
+const PER_YEAR_RE =
+  /\b(?:per|a|each|every)[\s-]+(?:year|yr|annum)\b|\b(?:yearly|annual|annually)\b|\bp\.a\.|\bfor\s+12\s+months\b|\/\s*(?:yr|year)\b|[$€£¥]\s*[\d.,]+\s*(?:yr|year)\b|年/i;
+/** Periods that are neither, which no monthly or yearly limit can be compared with. */
+const OTHER_PERIOD_RE =
+  /\bweek(?:ly)?\b|\/\s*wk\b|\bquarter(?:ly)?\b|\bdaily\b|(?:\bper|\ba|\/)\s*day\b|(?:\bper|\bevery|\/)\s*\d+\s*months?\b|週額|週あたり|\/\s*週|日額|四半期|\d+\s*[かヶ]月(?:ごと|あたり)/i;
 
 /** Every currency amount that can be read in a row's text, in order of appearance: symbol before
  *  or after the number, a currency word or code on either side. Overlapping readings are all kept
@@ -196,6 +203,7 @@ export function collectSendBlock(
     const otherPeriod = pool.find((row) => {
       const year = PER_YEAR_RE.test(row.text);
       const month = PER_MONTH_RE.test(row.text);
+      if ((perMonth || perYear) && OTHER_PERIOD_RE.test(row.text)) return true;
       return (perYear && !perMonth && month && !year) || (perMonth && !perYear && year && !month);
     });
     if (otherPeriod) {
