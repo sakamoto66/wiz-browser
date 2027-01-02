@@ -97,7 +97,7 @@ flowchart TD
 | 2 | 人の作業（`actor = "human"`）が済んでいる | `needs_human` |
 | 3 | 実行すべき手順が残っていない | 続ける。2回を超えたら `check_failed` |
 | 4 | 変更を頼む目的なら、変更を1回以上した | 1回差し戻し、次は `escalate`（今と同じ） |
-| 5 | 一覧の全件が要る操作（最安の選択、収集して送信、[`goal_policy`](press-safety.md#3-目的が許していることgoalpolicy) が全件を比べて選ぶと答えた目的）なら、読み切った（保存した [`Coverage`](list-reading.md#1-1つの読み取り役) による） | `escalate` |
+| 5 | 一覧の全件が要る操作（最安の選択、条件に合う行を集める走査、[`goal_policy`](press-safety.md#3-目的が許していることgoalpolicy) が全件を比べて選ぶと答えた目的）なら、読み切った（保存した [`Coverage`](list-reading.md#1-1つの読み取り役) による） | `escalate` |
 | 6 | 最後の `checkpoint` が合格し、未達の `warn` がない | 不合格は `on_fail` に従う。`warn` は `check_failed` か `check_inconclusive` |
 | 7 | 見た目の確認が要る目的なら、それが合格 | 1回だけ差し戻す。2回目は通す（今と同じ） |
 

@@ -10,7 +10,6 @@ import { sleep } from "../core/format.ts";
 import type { Action, Plan, ScannedListSummary } from "../core/types.ts";
 import {
   type ActStepResult,
-  findAct,
   type ReadOnlyOutcome,
   type RefuseFn,
   roExtra,
@@ -19,7 +18,6 @@ import {
 } from "./auto-scan-pages.ts";
 import {
   extractRowsScript,
-  filterCollectMatches,
   findLargerPageSizeSelect,
   findLowestAction,
   HAS_SCANNABLE_LIST_JS,
@@ -33,12 +31,6 @@ export { scanEntireList };
 export interface SolveLowestResult extends ReadOnlyOutcome {
   ok: boolean;
   chosen: ScannedRow | null;
-  scan: ScanResult;
-}
-
-export interface SolveCollectResult extends ReadOnlyOutcome {
-  ok: boolean;
-  matches: string[];
   scan: ScanResult;
 }
 
@@ -112,34 +104,29 @@ export async function solveLowestPrice(
   return actRes.ok ? { ok: true, chosen: best, scan } : { ok: false, chosen: best, scan, ...roExtra(actRes) };
 }
 
-/** Deterministically filters collected rows based on storage + price criteria; other conditions match nothing. */
-export async function solveCollectList(
+/**
+ * Reads a collect list to its end and returns to its first page, choosing and sending nothing.
+ * Rows are read without a price/storage metric (`requireMetric: false`): the host judges the
+ * goal's conditions from each row's text, so a row must reach it even when it carries neither.
+ */
+export async function readCollectList(
   browser: Actor,
-  goal: string,
   refuse: RefuseFn | null = null,
+  goal = "",
   opts: { plan?: Plan | null; gate?: ScanPressGate } = {},
-): Promise<SolveCollectResult> {
-  const scan = await scanEntireList(browser, 15, refuse, { plan: opts.plan, goal, requiresAll: true, gate: opts.gate });
-  if (scan.outcome === READ_ONLY) return { ok: false, matches: [], scan, outcome: READ_ONLY, detail: scan.detail };
-  if (!scan.complete || scan.rows.some((r) => r.priceUnread)) return { ok: false, matches: [], scan };
-  const nonFeatured = scan.rows.filter((r) => !r.inFeatured);
-  const matches = filterCollectMatches(nonFeatured.length ? nonFeatured : scan.rows, goal);
+): Promise<ScanResult> {
+  const scan = await scanEntireList(browser, 15, refuse, {
+    requireMetric: false,
+    everyRow: true,
+    plan: opts.plan,
+    goal,
+    requiresAll: true,
+    gate: opts.gate,
+  });
+  if (scan.outcome === READ_ONLY || !scan.complete) return scan;
   const topRes = await goAndScroll(browser, scan.startUrl, 0, refuse, opts.gate);
-  if (!topRes.ok && topRes.outcome === READ_ONLY) return { ok: false, matches, scan, ...roExtra(topRes) };
-
-  const page = await browser.observe();
-  const isSubmit = (a: Action) => a.kind === "click" && /submit|send/i.test(String(a.label ?? ""));
-  const input = findAct(page, (a) => a.kind === "fill");
-  // An empty answer is never sent: no match can also mean the condition was not understood.
-  if (!matches.length || !input || !findAct(page, isSubmit)) return { ok: false, matches, scan };
-  const fillRes = await safeAct(browser, page, input, matches.join(", "), refuse, opts.gate);
-  if (!fillRes.ok) return { ok: false, matches, scan, ...roExtra(fillRes) };
-
-  const page2 = await browser.observe();
-  const submit = findAct(page2, isSubmit);
-  if (!submit) return { ok: false, matches, scan };
-  const submitRes = await safeAct(browser, page2, submit, null, refuse, opts.gate);
-  return submitRes.ok ? { ok: true, matches, scan } : { ok: false, matches, scan, ...roExtra(submitRes) };
+  if (!topRes.ok && topRes.outcome === READ_ONLY) return { ...scan, outcome: READ_ONLY, detail: topRes.detail };
+  return scan;
 }
 
 const READ_LIST_MAX_MS = 45_000;

@@ -45,7 +45,7 @@ flowchart LR
     P["PagerFinder"] --> LR
     LR --> OUT["行 と Coverage"]
     OUT --> L["最安の選択"]
-    OUT --> C["収集して送信"]
+    OUT --> C["条件に合う行の収集（一覧をホストへ渡す）"]
     OUT --> T["一覧の読み取り"]
     OUT --> D["詳細の巡回"]
     classDef logic fill:#eceff1,stroke:#607d8b,color:#000
@@ -212,4 +212,4 @@ interface Price {
 
 ## 途中までしか読めないときの `status`
 
-2027-01-01 に決定した。読むだけの作業は、`list.complete: false` と理由を付けて `done` を返す。最安の選択、最良の1件への移動、収集して送信は `done` にせず、通常のループにも戻さずに `escalate` する（[完了の判定](completion-contract.md#2-完了の出口を1つにする)の義務5）。
+2027-01-01 に決定した。読むだけの作業は、`list.complete: false` と理由を付けて `done` を返す。最安の選択、最良の1件への移動、条件に合う行を集める走査は `done` にせず、通常のループにも戻さずに `escalate` する（[完了の判定](completion-contract.md#2-完了の出口を1つにする)の義務5）。

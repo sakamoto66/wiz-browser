@@ -7,9 +7,9 @@ import type { Action, Page } from "../src/core/types.ts";
 import { MCP_TOOLS } from "../src/mcp/schemas.ts";
 import {
   hasScannableList,
+  readCollectList,
   readEntireList,
   scanEntireList,
-  solveCollectList,
   solveLowestPrice,
 } from "../src/scans/auto-scan.ts";
 import { findLargerPageSizeSelect } from "../src/scans/auto-scan-rows.ts";
@@ -238,7 +238,7 @@ describe("auto-scan unit tests", () => {
     expect(list.items).toEqual(["Sony WH-1000XM5 $349.99 [http://shop.test/p1]", "Plain Row $10"]);
   });
 
-  test("solveLowestPrice skips featured row and clicks lowest non-featured plan; solveCollectList fills & submits", async () => {
+  test("solveLowestPrice skips featured row and clicks lowest non-featured plan; readCollectList only reads", async () => {
     let chosenBtn: string | null = null;
     let submitted: { fill: string; clicked: string } = { fill: "", clicked: "" };
     const rows = [
@@ -286,7 +286,7 @@ describe("auto-scan unit tests", () => {
         actions: [
           { id: "c1", kind: "click", node: 1, label: "Choose Featured", context: "Featured: FeaturedPromo" },
           { id: "c2", kind: "click", node: 2, label: "Choose Tuff", context: "Tuff 200 GB €11" },
-          { id: "f1", kind: "fill", node: 3, label: "Plan names", value: "" },
+          { id: "f1", kind: "fill", node: 3, label: "Plan names", value: submitted.fill ?? "" },
           { id: "s1", kind: "click", node: 4, label: "Submit" },
         ],
       }),
@@ -305,16 +305,10 @@ describe("auto-scan unit tests", () => {
     expect(lowest.chosen?.name).toBe("Tuff");
     expect(chosenBtn).toBe("Choose Tuff");
 
-    const collect = await solveCollectList(browser, "List all 200 GB plans under €40");
-    expect(collect.ok).toBe(true);
-    expect(collect.matches).toEqual(["Tuff", "Dolomite"]);
-    expect(submitted).toEqual({ fill: "Tuff, Dolomite", clicked: "Submit" });
-
-    // A condition that is not understood matches nothing, and no answer is sent.
-    submitted.clicked = "";
-    const unread = await solveCollectList(browser, "List eco plans");
-    expect(unread).toMatchObject({ ok: false, matches: [] });
-    expect(submitted.clicked).toBe("");
+    const collect = await readCollectList(browser, null, "List all 200 GB plans under €40");
+    expect(collect.complete).toBe(true);
+    expect(collect.rows.map((r) => r.name)).toEqual(["FeaturedPromo", "Tuff", "Dolomite"]);
+    expect(submitted).toEqual({ fill: "", clicked: "" });
   });
 });
 

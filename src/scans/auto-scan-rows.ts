@@ -68,21 +68,6 @@ export function findLowestAction(actions: Action[], best: ScannedRow, goal = "")
   );
 }
 
-export function filterCollectMatches(pool: ScannedRow[], goal: string): string[] {
-  const storageReq = /\b(\d+(?:\.\d+)?)\s*(GB|TB)\b/i.exec(goal);
-  const ltPriceReq = /\b(?:less than|under|below)\s*[€$£]\s*(\d+(?:\.\d+)?)/i.exec(goal);
-  const ltePriceReq = /\b(?:at most|up to|<=)\s*[€$£]\s*(\d+(?:\.\d+)?)/i.exec(goal);
-  if (storageReq && (ltPriceReq || ltePriceReq)) {
-    const reqGb = Number(storageReq[1]) * (storageReq[2].toUpperCase() === "TB" ? 1024 : 1);
-    const maxPrice = Number((ltPriceReq ?? ltePriceReq)?.[1] ?? 0);
-    const okPrice = (p: number) => (ltPriceReq ? p < maxPrice : p <= maxPrice);
-    return [
-      ...new Set(pool.filter((r) => r.storageGb === reqGb && r.price !== null && okPrice(r.price)).map((r) => r.name)),
-    ];
-  }
-  return [];
-}
-
 const CHROME_SELECTOR =
   'nav, header, footer, aside, [role="navigation"], [role="banner"], [role="contentinfo"], [role="complementary"], .sidebar, .breadcrumbs, .breadcrumb, .pages, .pagination, .pager, .toolbar, .site-footer';
 
@@ -122,12 +107,23 @@ export const HAS_SCANNABLE_LIST_JS = `(() => {
   };
 })()`;
 
-/** Builds the in-page row/card extraction script. `requireMetric: false` allows generic card/grid lists in `read_list`. */
-export function extractRowsScript(options: { requireMetric?: boolean; nodesOf?: string } = {}): string {
+export interface RowsOptions {
+  requireMetric?: boolean;
+  nodesOf?: string;
+  everyRow?: boolean;
+}
+
+/**
+ * Builds the in-page row/card extraction script. `requireMetric: false` allows generic card/grid lists in `read_list`.
+ * `everyRow` (collect, where the host judges each row's text) merges only rows with the same whole text, and looks on
+ * for rows with a price or size before it settles for rows that have neither.
+ */
+export function extractRowsScript(options: RowsOptions = {}): string {
   const requireMetric = options.requireMetric ?? true;
   return `(() => {
   const REQUIRE_METRIC = ${JSON.stringify(requireMetric)};
   const NODES_OF = ${JSON.stringify(options.nodesOf ?? null)};
+  const EVERY_ROW = ${JSON.stringify(options.everyRow ?? false)};
   const CHROME = ${JSON.stringify(CHROME_SELECTOR)};
   const out = [], seen = new Set(), scrollY = Math.round(window.scrollY || 0), url = location.href;
   // The number as written, or null. A struck-out price is the old one, so it is left out.
@@ -151,7 +147,9 @@ export function extractRowsScript(options: { requireMetric?: boolean; nodesOf?: 
     return pm ? pm[1].replace(/[.,]+$/, '') : null;
   };
   const parsePrice = (written) =>
-    written !== null && /^(?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d+)?$/.test(written) ? Number(written.replace(/,/g, '')) : null;
+    // 1.100 is eleven hundred where the point groups thousands, so it is not read at all.
+    written !== null && /^(?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d+)?$/.test(written) && !/^[1-9]\\d{0,2}\\.\\d{3}$/.test(written)
+      ? Number(written.replace(/,/g, '')) : null;
   // A free plan among priced ones: the lowest price, though it is not written as one.
   const saysFree = (el) => [...el.querySelectorAll('*')].some((node) =>
     !node.children.length && /^(?:free|無料)$/i.test(node.textContent.trim()) && node.getClientRects().length);
@@ -197,7 +195,7 @@ export function extractRowsScript(options: { requireMetric?: boolean; nodesOf?: 
     const price = parsePrice(written);
     const priceUnread = price === null && /[€$£¥]\\s*\\d/.test(text);
     if (REQUIRE_METRIC && price === null && !priceUnread && saysFree(el)) unread.push(el);
-    const sm = /(\\d+(?:\\.\\d+)?)\\s*(GB|TB)\\b/i.exec(text);
+    const sm = /(\\d{1,3}(?:,\\d{3})+(?:\\.\\d+)?|\\d+(?:\\.\\d+)?)\\s*(GB|TB)\\b/i.exec(text);
     const unmeasured = price === null && !priceUnread && !sm;
     if (REQUIRE_METRIC && unmeasured) return null;
     // One cell across a table of columns, with nothing to open or buy, is a notice such as a loading row.
@@ -212,10 +210,11 @@ export function extractRowsScript(options: { requireMetric?: boolean; nodesOf?: 
     const inFeatured = Boolean(el.closest('.featured, [data-featured]')) || /\\(featured\\)|^featured:/i.test((buttonText || '') + ' ' + text);
     let name = pickName(el, text).replace(/^Featured:\\s*/i, '').trim();
     if (!name || /^(plan|name|storage|monthly price)$/i.test(name)) return null;
-    const storageGb = sm ? Number(sm[1]) * (sm[2].toUpperCase() === 'TB' ? 1024 : 1) : null;
-    const key = price !== null || priceUnread || storageGb !== null
+    const storageGb = sm ? Number(sm[1].replace(/,/g, '')) * (sm[2].toUpperCase() === 'TB' ? 1024 : 1) : null;
+    const measures = price !== null || priceUnread || storageGb !== null
       ? name.toLowerCase() + '|' + storageGb + '|' + (priceUnread ? written : price)
       : name.toLowerCase() + '|' + text.slice(0, 80).toLowerCase();
+    const key = EVERY_ROW ? measures + '|' + text : measures;
     if (rowSeen.has(key)) return null;
     rowSeen.add(key);
     const itemLink = el.querySelector('.product-item-link[href], h1 a[href], h2 a[href], h3 a[href], h4 a[href], a[href]');
@@ -262,7 +261,19 @@ export function extractRowsScript(options: { requireMetric?: boolean; nodesOf?: 
   const tableOf = (row) => elements.get(row).closest('table');
   const lists = new Set(out.filter((row) => !short.has(row)).map(tableOf));
   out.splice(0, out.length, ...out.filter((row) => !short.has(row) || lists.has(tableOf(row))));
-  if (out.length < 2) {
+  const measured = (row) => row.price !== null || row.priceUnread || row.storageGb !== null;
+  const worth = (rows) => (EVERY_ROW ? rows.filter(measured).length : rows.length);
+  // The first rows found with no price or size, such as a table of facts beside priced cards: kept if nothing better.
+  let unpriced = null;
+  const wanting = () => {
+    if (worth(out) >= 2) return false;
+    if (EVERY_ROW && out.length >= 2) {
+      unpriced ??= [...out];
+      out.splice(0, out.length, ...out.filter(measured));
+    }
+    return true;
+  };
+  if (wanting()) {
     for (const el of document.querySelectorAll('article, li, .card, .item, [role="listitem"]')) {
       if (el.tagName === 'LI' && el.querySelector('li')) continue;
       if (el.querySelector('article, .card, [role="listitem"]')) continue;
@@ -271,7 +282,7 @@ export function extractRowsScript(options: { requireMetric?: boolean; nodesOf?: 
       if (p) out.push(p);
     }
   }
-  if (out.length < 2) {
+  if (wanting()) {
     let bestRows = [];
     for (const parent of document.querySelectorAll('main, section, ol, ul, div')) {
       if (parent.closest(CHROME)) continue;
@@ -283,14 +294,15 @@ export function extractRowsScript(options: { requireMetric?: boolean; nodesOf?: 
         byTag.set(child.tagName, list);
       }
       for (const group of byTag.values()) {
-        if (group.length < 3 || group.length <= bestRows.length) continue;
+        if (group.length < 3 || (!EVERY_ROW && group.length <= bestRows.length)) continue;
         const localSeen = new Set();
         const cand = [];
         for (const child of group) {
           const p = parseRow(child, false, localSeen);
           if (p) cand.push(p);
         }
-        if (cand.length >= 3 && cand.length > bestRows.length) bestRows = cand;
+        const better = worth(cand) - worth(bestRows) || cand.length - bestRows.length;
+        if (cand.length >= 3 && better > 0) bestRows = cand;
       }
     }
     if (bestRows.length >= 3) {
@@ -298,6 +310,7 @@ export function extractRowsScript(options: { requireMetric?: boolean; nodesOf?: 
       for (const p of bestRows) out.push(p);
     }
   }
+  if (unpriced && worth(out) < 2) out.splice(0, out.length, ...unpriced);
   const leftOutCount = unread.filter((el) => out.some((row) => inOneList(el, elements.get(row)))).length;
   const leftOut = leftOutCount > 0;
   return { rows: out, leftOut, leftOutCount, scrollY, scrollHeight: Math.max(document.documentElement.scrollHeight, document.body.scrollHeight), innerHeight: window.innerHeight };

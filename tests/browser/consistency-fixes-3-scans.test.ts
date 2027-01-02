@@ -2,7 +2,7 @@
 
 import { afterEach, expect, test } from "vitest";
 import { Browser } from "../../src/browser/index.ts";
-import { readEntireList, solveCollectList, solveLowestPrice } from "../../src/scans/auto-scan.ts";
+import { readEntireList, solveLowestPrice } from "../../src/scans/auto-scan.ts";
 import { nextControlExpression } from "../../src/scans/drilldown/next-control.ts";
 import { evaluateUnifiedChecks } from "../../src/service/eval-checks.ts";
 
@@ -89,7 +89,7 @@ test.each([
   60_000,
 );
 
-test("a price written 1.299,00 stops the choice and the answer, and the list is still read", async () => {
+test("a price written 1.299,00 stops the choice, and the list is still read", async () => {
   const rows: [string, string][] = [
     ["Alpha", "€1.299,00"],
     ["Beta", "€20.00"],
@@ -97,7 +97,6 @@ test("a price written 1.299,00 stops the choice and the answer, and the list is 
   ];
   const page = await open(plans(rows));
   expect(await solveLowestPrice(page)).toMatchObject({ ok: false, chosen: null });
-  expect(await solveCollectList(page, "List every 200 GB plan under €40")).toMatchObject({ ok: false, matches: [] });
   expect(await chosen()).toBeNull();
   expect(await page.evaluate("document.body.dataset.sent ?? null")).toBeNull();
   expect((await readEntireList(page)).list?.count).toBe(3);

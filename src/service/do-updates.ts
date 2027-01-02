@@ -1,6 +1,7 @@
 /** In-place plan and state updates a `browser_do` call makes on a session that is already open. */
 
 import { clearWarning } from "../agent/checkpoint-warnings.ts";
+import { labelKey } from "../agent/value-guard.ts";
 import { CliExit } from "../commands/context.ts";
 import type { Plan } from "../core/types.ts";
 import { engineFor } from "../engines/index.ts";
@@ -49,6 +50,25 @@ function forgetFinalVerdicts(state: session.State): void {
   );
 }
 
+/**
+ * A call that answers the field the last call stopped on, in other words for the goal, is not a new
+ * list: the collect scan (kept under its goal) moves with it, so it does not scan and stop again.
+ */
+function keepCollectScan(plan: Plan, input: DoInput, goal: string): void {
+  const asked = new Set((plan.awaiting_value_fields ?? []).map(labelKey));
+  const answered = Object.keys(input.values ?? {}).some((label) => asked.has(labelKey(label)));
+  const key = `collect\n${plan.goal}`;
+  if (answered && plan.scanned?.includes(key)) plan.scanned = [...plan.scanned, `collect\n${goal}`];
+}
+
+/** A value kept from before a new goal or URL answered the earlier page: note it until it is given again. */
+function noteStaleValues(plan: Plan, input: DoInput, changed: boolean): void {
+  const kept = changed ? (plan.values ?? []).map((v) => v.label) : (plan.stale_values ?? []);
+  const given = new Set(Object.keys(input.values ?? {}).map(labelKey));
+  const stale = kept.filter((label) => !given.has(labelKey(label)));
+  plan.stale_values = stale.length ? stale : undefined;
+}
+
 /** New values, files, goal and URL. A changed goal or URL makes earlier passed checks stale. */
 function updateInputs(state: session.State, input: DoInput): void {
   const plan: Plan = state.plan;
@@ -58,11 +78,15 @@ function updateInputs(state: session.State, input: DoInput): void {
     const incoming = valuesFromRecord(input.files).map((f) => ({ label: f.label, value: validateUploadPath(f.value) }));
     plan.files = mergeValues(plan.files ?? [], incoming);
   }
-  if (input.goal && input.goal.trim() !== plan.goal) {
+  const newGoal = !!input.goal && input.goal.trim() !== plan.goal;
+  const newUrl = !!input.url && input.url !== state.page?.url;
+  noteStaleValues(plan, input, newGoal || newUrl);
+  if (newGoal && input.goal) {
+    keepCollectScan(plan, input, input.goal.trim());
     plan.goal = input.goal.trim();
     forgetFinalVerdicts(state);
   }
-  if (input.url && input.url !== state.page?.url) {
+  if (newUrl) {
     forgetFinalVerdicts(state);
     delete plan.scanned;
   }
