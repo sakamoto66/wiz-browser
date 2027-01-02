@@ -215,18 +215,3 @@ async function checkBottom(browser: Actor, refuse: RefuseFn | null, gate?: ScanP
   if (!atBottom) await scrollToTargetY(browser, before.y, refuse, gate);
   return !grew;
 }
-
-export async function goAndScroll(
-  browser: Actor,
-  url: string,
-  y: number,
-  refuse: RefuseFn | null,
-  gate?: ScanPressGate,
-): Promise<ActStepResult> {
-  const page = await browser.observe();
-  if (url && page.url !== url && browser.goto) {
-    await browser.goto(url);
-    await sleep(80);
-  }
-  return await scrollToTargetY(browser, y, refuse, gate);
-}

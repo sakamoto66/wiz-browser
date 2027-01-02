@@ -159,7 +159,7 @@ CLI のコマンドは2つです。ブラウザの操作はすべて MCP ツー�
 | `zone_route` | 利用可能な操作が 34 件超のときの Layer 2 Stage-1 ゾーンルーティング（`total_usable`・`selected`・`routed`・`top_zones`） |
 | `perceive` | Layer 2 並列知覚の要約（`goal_done`・`has_blocker`・`candidates`・`top_key`・`top_score`・`margin`） |
 | `fast_path` | Layer 3a 決定論 Fast-Path の適用（`rule`・任意の `outcome`） |
-| `auto_scan` | Layer 3a 0-Jev 一覧・セクション走査（`mode`: `lowest_price`・`collect`・`reviews`・`orders`、`rows`・`pages`・`scrolls`・`matched`） |
+| `auto_scan` | Layer 3a 0-Jev 一覧・セクション走査（`mode`: `lowest_price`・`collect`・`reviews`・`orders`、`rows`・`pages`・`scrolls`） |
 | `find` | 長いページの検索スクロール（`rows`、`by`: `words` か `jev`、`target`） |
 | `blur_revert` | Layer 1 の `fill` 後 `blur` 検証で入力値が戻ったことを検知（`label`・`reverted_to`） |
 | `vision_fallback` | Jev Vision フォールバックの `attempt`・`visible`・`confidence`・`found` |

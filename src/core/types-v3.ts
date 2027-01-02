@@ -317,7 +317,6 @@ export type RunLogEntry =
       rows: number;
       pages: number;
       scrolls: number;
-      matched?: number;
     }
   | {
       type: "blur_revert";

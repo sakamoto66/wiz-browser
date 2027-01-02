@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, expect, test } from "vitest";
 import { Browser } from "../../src/browser/index.ts";
-import { hasScannableList, readEntireList, solveCollectList, solveLowestPrice } from "../../src/scans/auto-scan.ts";
+import { hasScannableList, readCollectList, readEntireList, solveLowestPrice } from "../../src/scans/auto-scan.ts";
 import { ROOT } from "../helpers.ts";
 
 let browser: Browser | null = null;
@@ -20,11 +20,6 @@ afterEach(async () => {
 });
 
 const fixture = (name: string) => pathToFileURL(join(ROOT, "tasks", "fixtures", name)).href;
-
-/** A Jev stand-in that confirms the code-read collect conditions (press-safety section 6.2). */
-const approvingPolicy = {
-  scoreNoul: async (_s: Record<string, unknown>, items: { key: string }[]) => new Map(items.map((i) => [i.key, 0.95])),
-};
 
 test("solveLowestPrice finds lowest non-featured plan across infinite scroll, virtualized ARIA list, and paginated tables", async () => {
   // 1. Infinite scroll (plans_more.html) -> Tuff €11
@@ -50,36 +45,33 @@ test("solveLowestPrice finds lowest non-featured plan across infinite scroll, vi
   expect(await browser.evaluate("document.body.dataset.chosen")).toBe(paged.chosen?.name);
 }, 60_000);
 
-test("solveCollectList collects matching plans across Load more, infinite scroll, and multi-page pagination and submits", async () => {
+test("readCollectList reads the whole list across Load more, infinite scroll, and pagination, sending nothing", async () => {
   // 1. Load more button (collect_button.html)
   browser = await Browser.open(fixture("collect_button.html"));
-  const loadMoreRes = await solveCollectList(browser, "List every 200 GB plan under €40 a month", null, {
-    policy: approvingPolicy,
-  });
-  expect(loadMoreRes.ok).toBe(true);
-  expect(loadMoreRes.scan.loadMoreClicks).toBeGreaterThan(0);
-  expect(loadMoreRes.matches.length).toBeGreaterThan(0);
-  expect((await browser.observe()).text).toContain("Answer sent");
+  const loadMoreRes = await readCollectList(browser, null, "List every 200 GB plan under €40 a month");
+  expect(loadMoreRes.complete).toBe(true);
+  expect(loadMoreRes.loadMoreClicks).toBeGreaterThan(0);
+  expect(loadMoreRes.rows.length).toBeGreaterThan(0);
+  expect(await browser.evaluate("document.body.dataset.answer ?? null")).toBeNull();
+  expect(await browser.evaluate("document.querySelector('input[name=names]').value")).toBe("");
 
   // 2. Infinite scroll (collect_more.html)
   await browser.goto(fixture("collect_more.html"));
-  const scrollRes = await solveCollectList(browser, "List every 200 GB plan under €40 a month", null, {
-    policy: approvingPolicy,
-  });
-  expect(scrollRes.ok).toBe(true);
-  expect(scrollRes.scan.scrollSteps).toBeGreaterThan(0);
-  expect(scrollRes.matches.length).toBeGreaterThan(0);
+  const scrollRes = await readCollectList(browser, null, "List every 200 GB plan under €40 a month");
+  expect(scrollRes.complete).toBe(true);
+  expect(scrollRes.scrollSteps).toBeGreaterThan(0);
+  expect(scrollRes.rows.length).toBeGreaterThan(0);
+  expect(await browser.evaluate("document.body.dataset.answer ?? null")).toBeNull();
 
   // 3. Paginated collect (collect_pages.html)
   await browser.goto(fixture("collect_pages.html"));
-  const pagedRes = await solveCollectList(browser, "List every 200 GB plan under €40 a month", null, {
-    policy: approvingPolicy,
-  });
-  expect(pagedRes.ok).toBe(true);
-  expect(pagedRes.scan.pagesVisited).toBeGreaterThan(1);
-  expect(pagedRes.matches.length).toBeGreaterThan(0);
+  const pagedRes = await readCollectList(browser, null, "List every 200 GB plan under €40 a month");
+  expect(pagedRes.complete).toBe(true);
+  expect(pagedRes.pagesVisited).toBeGreaterThan(1);
+  expect(pagedRes.rows.length).toBeGreaterThan(0);
+  expect(await browser.evaluate("document.body.dataset.answer ?? null")).toBeNull();
   // Nested feature <li> elements inside .card must not be extracted as separate rows.
-  expect(pagedRes.scan.rows.every((r) => r.price !== null)).toBe(true);
+  expect(pagedRes.rows.every((r) => r.price !== null)).toBe(true);
 }, 60_000);
 
 test("readEntireList scans paginated e-commerce product grids and generic non-price card grids while skipping nav chrome", async () => {

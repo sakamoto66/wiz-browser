@@ -8,7 +8,14 @@ import { type Actor, READ_ONLY } from "../agent/outcomes.ts";
 import type { ScanPressGate } from "../agent/press-scan.ts";
 import { sleep } from "../core/format.ts";
 import type { Action, Plan, ScannedListSummary } from "../core/types.ts";
-import { goAndScroll, type ReadOnlyOutcome, type RefuseFn, roExtra, safeAct } from "./auto-scan-pages.ts";
+import {
+  type ActStepResult,
+  type ReadOnlyOutcome,
+  type RefuseFn,
+  roExtra,
+  safeAct,
+  scrollToTargetY,
+} from "./auto-scan-pages.ts";
 import {
   extractRowsScript,
   findLargerPageSizeSelect,
@@ -19,7 +26,6 @@ import {
 import { type ScanResult, scanEntireList } from "./auto-scan-traverse.ts";
 import { formatScannedList } from "./coverage.ts";
 
-export { solveCollectList } from "./auto-scan-collect.ts";
 export { scanEntireList };
 
 export interface SolveLowestResult extends ReadOnlyOutcome {
@@ -54,6 +60,21 @@ export async function hasScannableList(browser: Actor, goal?: string): Promise<b
   return Boolean(info.hasRepeatedCards) && (goal === undefined || LIST_GOAL_CUE_RE.test(goal));
 }
 
+async function goAndScroll(
+  browser: Actor,
+  url: string,
+  y: number,
+  refuse: RefuseFn | null,
+  gate?: ScanPressGate,
+): Promise<ActStepResult> {
+  const page = await browser.observe();
+  if (url && page.url !== url && browser.goto) {
+    await browser.goto(url);
+    await sleep(80);
+  }
+  return await scrollToTargetY(browser, y, refuse, gate);
+}
+
 /** Solves "choose the plan with the lowest monthly price" deterministically over the full scanned list. */
 export async function solveLowestPrice(
   browser: Actor,
@@ -81,6 +102,30 @@ export async function solveLowestPrice(
   if (!target) return { ok: false, chosen: best, scan };
   const actRes = await safeAct(browser, page, target, null, refuse, opts.gate);
   return actRes.ok ? { ok: true, chosen: best, scan } : { ok: false, chosen: best, scan, ...roExtra(actRes) };
+}
+
+/**
+ * Reads a collect list to its end and returns to its first page, choosing and sending nothing.
+ * Rows are read without a price/storage metric (`requireMetric: false`): the host judges the
+ * goal's conditions from each row's text, so a row must reach it even when it carries neither.
+ */
+export async function readCollectList(
+  browser: Actor,
+  refuse: RefuseFn | null = null,
+  goal = "",
+  opts: { plan?: Plan | null; gate?: ScanPressGate } = {},
+): Promise<ScanResult> {
+  const scan = await scanEntireList(browser, 15, refuse, {
+    requireMetric: false,
+    plan: opts.plan,
+    goal,
+    requiresAll: true,
+    gate: opts.gate,
+  });
+  if (scan.outcome === READ_ONLY || !scan.complete) return scan;
+  const topRes = await goAndScroll(browser, scan.startUrl, 0, refuse, opts.gate);
+  if (!topRes.ok && topRes.outcome === READ_ONLY) return { ...scan, outcome: READ_ONLY, detail: topRes.detail };
+  return scan;
 }
 
 const READ_LIST_MAX_MS = 45_000;

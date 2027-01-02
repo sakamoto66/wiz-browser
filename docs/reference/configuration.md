@@ -159,7 +159,7 @@ Each session writes one JSONL file, `~/.wiz-browser/runs/<stamp>-<hex>/<name>.js
 | `zone_route` | Layer 2 Stage-1 zone routing when usable controls exceed 34 (`total_usable`, `selected`, `routed`, `top_zones`) |
 | `perceive` | Layer 2 parallel perception summary (`goal_done`, `has_blocker`, `candidates`, `top_key`, `top_score`, `margin`) |
 | `fast_path` | Layer 3a deterministic fast-path rule hit (`rule`, optional `outcome`) |
-| `auto_scan` | Layer 3a 0-Jev list/section scan (`mode`: `lowest_price`, `collect`, `reviews`, `orders`; `rows`, `pages`, `scrolls`, `matched`) |
+| `auto_scan` | Layer 3a 0-Jev list/section scan (`mode`: `lowest_price`, `collect`, `reviews`, `orders`; `rows`, `pages`, `scrolls`) |
 | `find` | Long-page search scroll (`rows`, `by`: `words` or `jev`, `target`) |
 | `blur_revert` | Layer 1 post-`fill` blur check detected a field value reverting (`label`, `reverted_to`) |
 | `vision_fallback` | `attempt`, `visible`, `confidence`, `found` from Jev Vision fallback |
