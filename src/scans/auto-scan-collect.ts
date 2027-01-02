@@ -176,7 +176,8 @@ export async function solveCollectList(
   }
 
   const page = await browser.observe();
-  const isSubmit = (a: Action) => a.kind === "click" && /submit|send/i.test(String(a.label ?? ""));
+  // A link such as "Send feedback" goes somewhere else; it is not a control that submits the answer.
+  const isSubmit = (a: Action) => a.kind === "click" && a.role !== "link" && /submit|send/i.test(String(a.label ?? ""));
   const submitBefore = findAct(page, isSubmit);
   // The answer field is the one field in the submit's own form that is not a search box, and the
   // submit is the only submit-like control; anything else would be a guess.
@@ -206,7 +207,8 @@ export async function solveCollectList(
   if (refused) {
     return { ok: false, matches, scan, conditions, outcome: READ_ONLY, detail: `read-only: ${refused}` };
   }
-  const fillRes = await safeAct(browser, page, input, matches.join(", "), refuse, opts.gate);
+  const answerText = matches.join(", ");
+  const fillRes = await safeAct(browser, page, input, answerText, refuse, opts.gate);
   if (!fillRes.ok) {
     // A stale fill ran nothing (StalePage means nothing was executed), like a gate refusal.
     return {
@@ -252,6 +254,18 @@ export async function solveCollectList(
       conditions,
       notSent: "press_failed",
       detail: "the answer field was drawn again after filling, so nothing is submitted",
+    };
+  }
+  // The same field emptied or rewritten by the page would send something else than the answer.
+  if (typeof kept.value === "string" && kept.value.trim() !== answerText.trim()) {
+    const cleared = await clearAnswerFill(browser, refuse, opts.gate, input);
+    return {
+      ok: false,
+      matches,
+      scan,
+      conditions,
+      notSent: "press_failed",
+      detail: `the answer field does not hold what was typed, so nothing is submitted; ${clearedNote(cleared)}`,
     };
   }
   if (!submit) {

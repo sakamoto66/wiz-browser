@@ -42,8 +42,8 @@ function makeRows(specs: RowSpec[]) {
   });
 }
 
-const answerActions = () => [
-  { id: "f1", kind: "fill", node: 90, label: "Plan names", value: "" },
+const answerActions = (value = "") => [
+  { id: "f1", kind: "fill", node: 90, label: "Plan names", value },
   { id: "s1", kind: "click", node: 91, label: "Submit" },
 ];
 
@@ -57,7 +57,7 @@ function collectHarness(specs: RowSpec[]) {
       text: "Plans",
       scroll: { y: 0, height: 600 },
       h: 600,
-      actions: answerActions(),
+      actions: answerActions(sent.fills.at(-1)),
     }),
     fresh: async () => true,
     act: async (a, _p, text) => {
@@ -520,7 +520,7 @@ describe("solveCollectList stage 2", () => {
         text: "Plans",
         scroll: { y: 0, height: 600 },
         h: 600,
-        actions: answerActions(),
+        actions: answerActions(sent.fills.at(-1)),
       }),
       // The submit goes stale: StalePage means nothing was executed (browser act contract).
       fresh: async (_page, action) => String(action?.label ?? "") !== "Submit",
@@ -869,7 +869,7 @@ describe("second review round: wording that sent a wrong set", () => {
       h: 600,
       actions: [
         { id: "q", kind: "fill", node: 80, label: "Search", value: "", form: "find" },
-        ...answerActions().map((a) => ({ ...a, form: "answer" })),
+        ...answerActions(sent.fills.at(-1)).map((a) => ({ ...a, form: "answer" })),
       ],
     });
     const res = await solveCollectList(browser, "List every 200 GB plan under €40 and submit", null, {
@@ -892,7 +892,10 @@ describe("third review round: the answer field, the submit and what is left behi
       text: "Plans",
       scroll: { y: 0, height: 600 },
       h: 600,
-      actions: actions(),
+      // The page reports what was typed into a field, as the real observation does.
+      actions: (actions() as { kind: string }[]).map((a) =>
+        a.kind === "fill" ? { ...a, value: h.sent.fills.at(-1) ?? "" } : a,
+      ),
     });
     const act = h.browser.act;
     h.browser.act = async (a, p, text, token) => {
@@ -1073,6 +1076,61 @@ describe("third review round: periods, currencies and exclusions", () => {
     ["200GBで月額€40以下(送料含まず)のプランをすべて送信", "Alpha 200 GB €30"],
   ])("%s / %s is sent", async (goal, text) => {
     expect((await run(goal, text)).res.ok).toBe(true);
+  });
+});
+
+describe("fourth review round: both directions", () => {
+  const goal = "List every 200 GB plan under €40 a month and submit";
+
+  async function run(text: string, asked = goal) {
+    const { browser, sent } = collectHarness([{ name: "Alpha", gb: 200, price: 30, text }]);
+    const res = await solveCollectList(browser, asked, null, { policy: policy(0.99) });
+    return { res, sent };
+  }
+
+  test.each([
+    ["Alpha 200 GB €30 per mo", "List every 200 GB plan under €400 a year and submit"],
+    ["Alpha 200 GB €30 per yr", goal],
+    ["Alpha 200 GB Weekly €30 plan", goal],
+    ["Alpha 200 GB Quarterly billing €30", goal],
+    ["Alpha 200 GB €30 for 12 months", goal],
+    ["Alpha 200 GB €30 per month for 12 months", "List every 200 GB plan under €400 a year and submit"],
+  ])("%s is not sent for %s", async (text, asked) => {
+    const { res, sent } = await run(text, asked);
+    expect(res.ok).toBe(false);
+    expect(sent.submits).toBe(0);
+  });
+
+  test.each([
+    "Alpha 200 GB €30 per month for 12 months",
+    "Alpha 200 GB €30 a month, Daily backups and a Weekly Digest included",
+  ])("%s is sent", async (text) => {
+    expect((await run(text)).res.ok).toBe(true);
+  });
+
+  test("a field emptied in place after filling is not submitted", async () => {
+    const { browser, sent } = collectHarness(baseRows);
+    const observe = browser.observe;
+    browser.observe = async () => {
+      const page = await observe();
+      return { ...page, actions: answerActions() }; // the page has thrown the typed value away
+    };
+    const res = await solveCollectList(browser, goal, null, { policy: policy(0.99) });
+    expect(res).toMatchObject({ ok: false, notSent: "press_failed" });
+    expect(sent.submits).toBe(0);
+  });
+
+  test("a link that says send is neither counted nor pressed", async () => {
+    const { browser, sent } = collectHarness(baseRows);
+    const observe = browser.observe;
+    browser.observe = async () => {
+      const page = await observe();
+      const link = { id: "l1", kind: "click", node: 70, role: "link", label: "Send feedback" };
+      return { ...page, actions: [link, ...(page.actions ?? [])] };
+    };
+    const res = await solveCollectList(browser, goal, null, { policy: policy(0.99) });
+    expect(res.ok).toBe(true);
+    expect(sent.submits).toBe(1);
   });
 });
 

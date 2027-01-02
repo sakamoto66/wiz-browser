@@ -286,7 +286,7 @@ describe("auto-scan unit tests", () => {
         actions: [
           { id: "c1", kind: "click", node: 1, label: "Choose Featured", context: "Featured: FeaturedPromo" },
           { id: "c2", kind: "click", node: 2, label: "Choose Tuff", context: "Tuff 200 GB €11" },
-          { id: "f1", kind: "fill", node: 3, label: "Plan names", value: "" },
+          { id: "f1", kind: "fill", node: 3, label: "Plan names", value: submitted.fill ?? "" },
           { id: "s1", kind: "click", node: 4, label: "Submit" },
         ],
       }),

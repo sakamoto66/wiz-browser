@@ -88,23 +88,26 @@ const STORAGE_FIGURE_RE = new RegExp(String.raw`(?<num>${NUM})\s*(?<unit>GB|TB)\
 /** A storage figure written the European way (1,5 TB or 1.500 GB), which would be misread. */
 const EUROPEAN_STORAGE_RE = /(?:\d,\d{1,2}|(?<![\d.,])[1-9]\d{0,2}\.\d{3})\s*(?:GB|TB)\b/i;
 
+// A written amount, to tell "€30 weekly" from a product named "Weekly Digest".
+const PRICED = String.raw`(?:[$€£¥]\s*[\d.,]+|[\d.,]+\s*(?:[$€£¥]|USD|EUR|GBP|JPY|dollars?|euros?|pounds?|yen|円|ドル|ユーロ))`;
 // Any month or year word is a billing period, except a support or warranty term ("1 year of
 // support"). Japanese 年 and 月 are read wherever they stand (年払い, 月払い), so 3年保証 holds too.
 const NOT_A_TERM = String.raw`(?!\s+(?:of\s+)?(?:free\s+)?(?:support|warranty|guarantee|updates?)\b)`;
-const PER_MONTH_RE = new RegExp(String.raw`\bmonth(?:ly|s)?\b${NOT_A_TERM}|\/\s*mo\b|[$€£¥]\s*[\d.,]+\s*mo\b|月`, "i");
-const PER_YEAR_RE = new RegExp(
-  String.raw`\b(?:years?|yrs?)\b${NOT_A_TERM}|\bfor\s+(?:\d+|a|one)\s+(?:years?|yrs?)\b|\b(?:yearly|annual|annually|annum)\b|\bp\.a\.|\bfor\s+12\s+months\b|\/\s*yr\b|年`,
+const PER_MONTH_RE = new RegExp(
+  String.raw`\bmonth(?:ly|s)?\b${NOT_A_TERM}|\/\s*mo\b|\bper[\s-]+mo\b|[$€£¥]\s*[\d.,]+\s*mo\b|月`,
   "i",
 );
-// A written amount, to tell "€30 weekly" from a product named "Weekly Digest".
-const PRICED = String.raw`(?:[$€£¥]\s*[\d.,]+|[\d.,]+\s*(?:[$€£¥]|USD|EUR|GBP|JPY|dollars?|euros?|pounds?|yen|円|ドル|ユーロ))`;
+const PER_YEAR_RE = new RegExp(
+  String.raw`\b(?:years?|yrs?)\b${NOT_A_TERM}|\bfor\s+(?:\d+|a|one)\s+(?:years?|yrs?)\b|\b(?:yearly|annual|annually|annum)\b|\bp\.a\.|\bper[\s-]+yr\b|\/\s*yr\b|年|${PRICED}\s*for\s+12\s+months\b`,
+  "i",
+);
 /** Periods that are neither, which no monthly or yearly limit can be compared with. */
 const OTHER_PERIOD_RE = new RegExp(
   [
     String.raw`${PRICED}\s*(?:(?:a|each|every)\s+(?:week|day|quarter)\b|weekly\b|daily\b|quarterly\b)`,
     String.raw`\bper\s+(?:week|day|quarter)\b|\/\s*(?:wk|week|day|quarter)\b`,
-    String.raw`\bbilled\s+(?:weekly|daily|quarterly|every\s+(?:week|day|quarter))\b`,
-    String.raw`(?:\bper|\bevery|\/)\s*\d+\s*months?\b|\bfor\s+(?:[2-9]|\d{2,})\s+months\b`,
+    String.raw`\b(?:weekly|daily|quarterly)\s*(?:[$€£¥]|\d|(?:price|plan|fee|billing|pricing|rate)\b)|\bbilled\s+(?:weekly|daily|quarterly|every\s+(?:week|day|quarter))\b`,
+    String.raw`(?:\bper|\bevery|\/)\s*\d+\s*months?\b|${PRICED}\s*for\s+(?:[2-9]|\d{2,})\s+months\b`,
     String.raw`週額|週あたり|\/\s*週|日額|四半期|\d+\s*[かヶ]月(?:ごと|あたり)`,
   ].join("|"),
   "i",
