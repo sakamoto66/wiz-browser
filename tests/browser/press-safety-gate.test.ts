@@ -5,11 +5,13 @@
  * Stand-in policies only; no model is called.
  */
 
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, expect, test } from "vitest";
 import { loadTask } from "../../research/tasks.ts";
 import { runAgent } from "../../src/agent/index.ts";
-import { compareControlRef, controlRefOf } from "../../src/agent/press-gate.ts";
+import { compareControlRef, controlRefOf, inputsHashOf } from "../../src/agent/press-gate.ts";
 import { Browser } from "../../src/browser/index.ts";
 import { Recorder } from "../../src/core/metrics.ts";
 import type { Action, Page, Plan } from "../../src/core/types.ts";
@@ -124,6 +126,49 @@ test("tray_delete_one: the four Delete buttons are four ControlRefs, and pressin
     await runAgent(browser, approving, again, recorder, undefined, opts);
     const deleted = (await browser.evaluate("JSON.parse(document.body.dataset.deleted ?? '[]')")) as string[];
     expect(deleted).toEqual(expect.arrayContaining(["moonwort", "bistort"]));
+  } finally {
+    recorder.close();
+  }
+});
+
+test("scrolling between two sends does not make the same inputs look new", async () => {
+  const file = join(tmpPath(), "scroll.html");
+  writeFileSync(
+    file,
+    `<form onsubmit="return false"><label for=a>Name</label><input id=a value="Kit"><div style="height:450px"></div>
+<label for=b>Code</label><input id=b value="A1"><button>Send report</button></form><div style="height:450px"></div>`,
+  );
+  browser = await Browser.open(pathToFileURL(file).href);
+  const hashNow = async (): Promise<string | null> => {
+    const page = (await browser?.observe()) as Page;
+    return inputsHashOf(page, controlRefOf(find(page, (a) => a.label === "Send report") as Action, page));
+  };
+  const top = await hashNow();
+  await browser.evaluate("window.scrollTo(0, 200)");
+  expect(await hashNow()).toBe(top);
+  expect(top).not.toBeNull();
+});
+
+test("a later goal asking for more presses is not held back by the earlier goal's count", async () => {
+  const file = join(tmpPath(), "plus.html");
+  writeFileSync(
+    file,
+    `<p id=n>0</p><button type="button" onclick="n.textContent=Number(n.textContent)+1">Add seat</button>`,
+  );
+  browser = await Browser.open(pathToFileURL(file).href);
+  browser.requirePressGate();
+  const recorder = new Recorder(join(tmpPath(), "press-gate-count.jsonl"));
+  const call = async (plan: Plan): Promise<void> => {
+    if (!browser) throw new Error("no browser");
+    const policy = new ScriptedPolicy([{ operation: "CLICK", label: "Add seat" }], ["times_2"]);
+    await runAgent(browser, policy, plan, recorder, undefined, { savePress: () => true });
+  };
+  try {
+    const plan: Plan = { goal: "Press Add seat 2 times.", steps: [], values: [] };
+    await call(plan);
+    expect(await browser.evaluate("document.getElementById('n').textContent")).toBe("2");
+    await call({ ...plan, goal: "Press Add seat 2 more times." });
+    expect(await browser.evaluate("document.getElementById('n').textContent")).toBe("4");
   } finally {
     recorder.close();
   }

@@ -4,7 +4,7 @@
  * search & ascending boosts, Vision trigger, viability floor, and fill value resolution.
  */
 
-import type { ActionCandidate, ArbiterDecision, PerceptionResult, Plan, StepFacts } from "../core/types.ts";
+import type { ActionCandidate, ArbiterDecision, Page, PerceptionResult, Plan, StepFacts } from "../core/types.ts";
 import {
   COMMIT_AUTO_SCORE,
   COMMIT_MARGIN_MIN,
@@ -99,14 +99,15 @@ function competingCommitsOf(
   pageActions: ActionCandidate["raw"][],
 ): { labels: string[]; refs: ReturnType<typeof controlRefOf>[] } {
   if (chosen.tier !== 2) return { labels: [], refs: [] };
-  const chosenRef = controlRefOf(chosen.candidate.raw, {});
+  const page = { actions: pageActions } as Page;
+  const chosenRef = controlRefOf(chosen.candidate.raw, page);
   const hits = ranked.filter((r) => {
     if (r.tier !== 2 || r.score < tierScoreFloor(2) || chosen.score - r.score >= COMMIT_MARGIN_MIN) return false;
-    return compareControlRef(chosenRef, controlRefOf(r.candidate.raw, {}), pageActions) !== "same";
+    return compareControlRef(chosenRef, controlRefOf(r.candidate.raw, page), pageActions) !== "same";
   });
   return {
     labels: hits.map((r) => String(r.candidate.raw.label ?? r.candidate.key)),
-    refs: hits.map((r) => controlRefOf(r.candidate.raw, {})),
+    refs: hits.map((r) => controlRefOf(r.candidate.raw, page)),
   };
 }
 

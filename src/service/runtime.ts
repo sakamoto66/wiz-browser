@@ -44,7 +44,13 @@ export {
   markSessionClosing,
   registerInteractiveAbort,
 } from "./session-registry.ts";
-export { requireActiveSession, saveActiveSession, savePressLedger, useSession } from "./session-use.ts";
+export {
+  requireActiveSession,
+  saveActiveSession,
+  savePressLedger,
+  savePressUpgrade,
+  useSession,
+} from "./session-use.ts";
 export { validateUploadPath } from "./upload-path.ts";
 
 initDefaultPolicy((options) => new JevPolicy(options));

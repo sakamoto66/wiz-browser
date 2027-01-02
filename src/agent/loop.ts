@@ -107,6 +107,7 @@ async function openLoop(
   const gate = new PressGate({
     ledger,
     save: options.savePress,
+    saveUpgrade: options.savePressUpgrade,
     restart: options.restart,
     note: options.note,
     watchSent: (cb) => browser.watchSent?.(cb),
@@ -114,13 +115,16 @@ async function openLoop(
   const state = new AgentState();
   state.ledger = ledger;
   state.gate = gate;
+  // Counts are per goal (section 4): a new goal asking for more presses starts from zero.
   for (const entry of ledger.entries) {
+    if (entry.goalHash !== ledger.goalHash) continue;
     if (entry.state === "not_sent" || (entry.ref.kind !== "click" && entry.ref.kind !== "click_box")) continue;
     const sig = `click:${entry.ref.label}`;
     state.presses.set(sig, (state.presses.get(sig) ?? 0) + 1);
   }
   for (const count of ledger.counts) {
-    if (count.ref.kind === "click") state.pressCounts.set(count.ref.label, count.asked);
+    if (count.goalHash === ledger.goalHash && count.ref.kind === "click")
+      state.pressCounts.set(count.ref.label, count.asked);
   }
   if (options.savePress) browser.requirePressGate?.();
   return {

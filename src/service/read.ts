@@ -28,6 +28,7 @@ import {
   runSessionOp,
   saveActiveSession,
   savePressLedger,
+  savePressUpgrade,
   throwIfOpAborted,
   useSession,
   withPolicyRecorder,
@@ -175,6 +176,7 @@ async function readDrilldown({ state, sid, driver, input, signal, base }: ReadCo
         const gate = new PressGate({
           ledger,
           save: () => savePressLedger(sid, state),
+          saveUpgrade: (seq) => savePressUpgrade(sid, seq),
           watchSent: (cb) => driver.watchSent?.(cb),
         });
         driver.requirePressGate?.();

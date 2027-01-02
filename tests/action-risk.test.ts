@@ -357,3 +357,35 @@ describe("Pillar 4: soft domain boundary (external links & media links)", () => 
     expect(readEvents(log).some((e) => e.type === "external_nav_gate" && e.approved === false)).toBe(true);
   });
 });
+
+test("same-named delete buttons in rows told apart only by digits compete for the commit check", () => {
+  const actions: Action[] = [1001, 1002].map((no) => ({
+    id: `d${no}`,
+    node: no,
+    kind: "click",
+    role: "button",
+    label: "Delete",
+    change: "control",
+    row_heading: `Order ${no}`,
+    context: `Order ${no}`,
+  }));
+  const cands = buildAllUsableCandidates(actions, "Delete order 1001");
+  const decision = decideWithArbiter(
+    {
+      goalDone: 0,
+      hasBlocker: 0,
+      scores: new Map([
+        [cands[0].key, 3.0],
+        [cands[1].key, 2.8],
+      ]),
+      destructive: new Map(),
+      fillValue: null,
+      confidence: 0.75,
+    },
+    baseFacts,
+    cands,
+    new AgentState(),
+    { goal: "Delete order 1001", values: [] },
+  );
+  expect(decision.competingCommits).toEqual(["Delete"]);
+});

@@ -148,6 +148,8 @@ export interface AgentOptions {
   downloads?: Downloaded[];
   /** Called before a press runs: persist the pending press record; false means the press must not run. */
   savePress?: () => boolean;
+  /** Saves the commit upgrade of one record seen sending, without rewriting the rest of the session. */
+  savePressUpgrade?: (seq: number) => void;
   /** This call restarts the attempt (browser_do `restart: true`). */
   restart?: boolean;
   /** The host's note for this call (browser_do `note`), kept apart from page text in confirmations. */

@@ -120,10 +120,15 @@ export class PressLedger {
     this.sync();
   }
 
-  /** A non-GET request was observed for the last press: it is a commit, whatever it looked like before. */
-  noteObservedSend(): void {
+  /**
+   * A non-GET request was observed for the last press: it is a commit, whatever it looked like before.
+   * Returns that press's number when this changed it.
+   */
+  noteObservedSend(): number | undefined {
     const last = this.entries.at(-1);
-    if (last) this.upgradeToCommit(last.seq);
+    if (!last || last.effect === "commit") return undefined;
+    this.upgradeToCommit(last.seq);
+    return this.bySeq(last.seq)?.effect === "commit" ? last.seq : undefined;
   }
 
   /** Committed priors for this control on this URL (same = decided, unknown = treated as same below). */
@@ -143,25 +148,31 @@ export class PressLedger {
       .find((e) => e.effect === "commit" && e.state !== "not_sent" && e.url === url && e.ref.node === 0);
   }
 
-  registerAsked(ref: ControlRef, url: string, goalHash: string, asked: number): void {
+  registerAsked(ref: ControlRef, url: string, goalHash: string, asked: number, pageActions?: Action[]): void {
     if (asked <= 0) return;
-    const key = `${url}|${goalHash}|${refKeyOf(ref)}`;
-    const hit = this.counts.find((c) => `${c.url}|${c.goalHash}|${refKeyOf(c.ref)}` === key);
+    const hit = this.countOf(ref, url, goalHash, pageActions);
     if (hit) hit.asked = Math.max(hit.asked, asked);
     else this.counts.push({ ref, url, goalHash, asked });
     this.sync();
   }
 
   /** Presses the goal still asks for of this control: asked minus presses already made (any call). */
-  askedLeft(ref: ControlRef, url: string, goalHash: string): number {
-    const count = this.counts.find(
-      (c) => c.url === url && c.goalHash === goalHash && refKeyOf(c.ref) === refKeyOf(ref),
-    );
+  askedLeft(ref: ControlRef, url: string, goalHash: string, pageActions?: Action[]): number {
+    const count = this.countOf(ref, url, goalHash, pageActions);
     if (!count) return 0;
-    const made = this.entries.filter(
-      (e) => e.url === url && e.goalHash === goalHash && e.state !== "not_sent" && refKeyOf(e.ref) === refKeyOf(ref),
+    const made = this.matching(ref, url, pageActions).filter(
+      (e) => e.goalHash === goalHash && e.state !== "not_sent",
     ).length;
     return Math.max(0, count.asked - made);
+  }
+
+  /** The count of this control, by the same identity the priors use: a new key is not a new allowance. */
+  private countOf(ref: ControlRef, url: string, goalHash: string, pageActions?: Action[]) {
+    const counted = this.counts.filter((c) => c.url === url && c.goalHash === goalHash);
+    return (
+      counted.find((c) => refKeyOf(c.ref) === refKeyOf(ref)) ??
+      counted.find((c) => compareControlRef(c.ref, ref, pageActions) !== "different")
+    );
   }
 
   hasCommitOrUpload(): boolean {

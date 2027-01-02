@@ -68,13 +68,15 @@ async function performClose(
     return { action: "close", session: sid, status: "already_closed", note: `No active session "${sid}".` };
   }
   if (state.press_kept === true) {
-    // A kept session's press record was already reported; the host's close only deletes the file.
+    // The call that ended abnormally may never have replied, so the record is reported before it goes.
+    const presses = pressSummaryFor(state);
     session.clear(sid, { force: true });
     rt.forgetAllPagesClosed(sid);
     return {
       action: "close",
       session: sid,
       status: input.status ?? "done",
+      ...(presses.length ? { presses } : {}),
       note: "Kept press record discarded.",
     };
   }
@@ -262,6 +264,12 @@ export async function closeOpenSessionsForShutdown(
       if (opReport.abortedInFlight) abortedInFlight = true;
 
       const state = session.load(sid);
+      // A kept record is deleted only by the host's close (section 4).
+      if (state?.press_kept === true) {
+        await rt.detachPersistentDriver(sid).catch(() => {});
+        rt.forgetAllPagesClosed(sid);
+        return;
+      }
       if (!state) {
         const inProgress = closingSessions.get(sid);
         if (inProgress) {

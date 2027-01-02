@@ -132,6 +132,18 @@ function scopeStillPresent(scope: string, pageActions: Action[]): boolean {
   });
 }
 
+/** A form with no id or name is numbered by its place on the page, which a form added above it shifts. */
+const POSITIONAL_FORM_RE = /^#\d+$/;
+
+/**
+ * Whether two positional form ids may name the same form: across loads the numbers cannot be compared,
+ * and within a load a recorded element that is gone may have been re-drawn under another number.
+ */
+function formsMayBeOne(a: ControlRef, b: ControlRef, pageActions?: Action[]): boolean {
+  if (!POSITIONAL_FORM_RE.test(a.form) || !POSITIONAL_FORM_RE.test(b.form)) return false;
+  return a.documentId !== b.documentId || !pageActions?.some((x) => x.node === a.node);
+}
+
 /**
  * Three-way identity (section 1). Same load and node decides "same" (the caller's freshness check has
  * already ruled out the node being replaced by another control). With `pageActions`, a scope-less pair
@@ -148,11 +160,19 @@ export function compareControlRef(a: ControlRef, b: ControlRef, pageActions?: Ac
   ) {
     return "same";
   }
-  if (a.kind !== b.kind || a.role !== b.role || a.label !== b.label || a.frame !== b.frame || a.form !== b.form) {
-    return "different";
-  }
+  if (a.kind !== b.kind || a.role !== b.role || a.label !== b.label || a.frame !== b.frame) return "different";
+  if (a.form === b.form) return compareScopes(a, b, pageActions);
+  // Forms that cannot be told apart by number leave the scopes to decide, and never decide "same".
+  if (!formsMayBeOne(a, b, pageActions)) return "different";
+  return compareScopes(a, b, pageActions) === "different" ? "different" : "unknown";
+}
+
+/** The part of the identity that the row or region around two same-named controls decides. */
+function compareScopes(a: ControlRef, b: ControlRef, pageActions?: Action[]): RefComparison {
   if (a.scope && b.scope) {
     if (a.scope === b.scope) return "same";
+    // One side kept its digits only because a sibling row was there when it was read.
+    if (a.scope.replace(/\d+/g, "#") === b.scope || b.scope.replace(/\d+/g, "#") === a.scope) return "unknown";
     // The recorded scope is gone from this page (the row text changed when the press landed, as in
     // section 1's "未申請" -> "申請済"): the same-named control may be the pressed one. Unknown.
     // A scope still present on the page keeps two existing rows "different".
@@ -186,18 +206,34 @@ export function urlOf(page: Page): string {
   return String(page.url ?? "").split("#")[0] ?? "";
 }
 
-/** Hash of the same form's field values; null when sameness cannot be told (no form, a secret, no fields). */
+/**
+ * `<field names>.<values>` of the same form's fields, null when sameness cannot be told (no form, a
+ * secret, no fields, a capped observation). Both parts are independent of the observed order, which
+ * changes with the scroll position.
+ */
 export function inputsHashOf(page: Page, ref: ControlRef): string | null {
-  if (!ref.form) return null;
+  if (!ref.form || page.omitted_actions || page.omitted_beyond) return null;
   const fields = ((page.actions ?? []) as Action[]).filter(
-    (a) => a.form === ref.form && (a.kind === "fill" || a.kind === "select"),
+    (a) => a.form === ref.form && (a.kind === "fill" || a.kind === "select") && frameShapeOf(a, page) === ref.frame,
   );
   if (!fields.length || fields.some((f) => isSecretField(f))) return null;
-  const pairs = fields.map((f) => [
-    String(f.label ?? ""),
-    String(f.kind === "select" ? (f.current_value ?? "") : (f.value ?? "")),
-  ]);
-  return hashText(JSON.stringify(pairs));
+  // A select is observed once per option: one entry per element, named without the option.
+  const byNode = new Map<unknown, [string, string]>();
+  for (const f of fields) {
+    const label = String(f.label ?? "");
+    byNode.set(f.node ?? label, [
+      f.kind === "select" ? (label.split(" → ")[0] ?? label) : label,
+      String(f.kind === "select" ? (f.current_value ?? "") : (f.value ?? "")),
+    ]);
+  }
+  const pairs = [...byNode.values()].map((pair) => JSON.stringify(pair)).sort();
+  const names = [...byNode.values()].map(([label]) => label).sort();
+  return `${hashText(JSON.stringify(names))}.${hashText(JSON.stringify(pairs))}`;
+}
+
+/** True only when the same set of fields is known to hold other values: anything less is not "known". */
+export function inputsDiffer(a: string | null, b: string | null): boolean {
+  return a !== null && b !== null && a !== b && a.split(".")[0] === b.split(".")[0];
 }
 
 export function valueHashOf(action: Action, text: string | null): string | null {

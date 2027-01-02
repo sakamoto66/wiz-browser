@@ -15,6 +15,7 @@ import {
   type GateHints,
   GateRefused,
   goalHashOf,
+  inputsDiffer,
   inputsHashOf,
   type PressEffect,
   pressEffectOf,
@@ -48,6 +49,8 @@ export interface PressGateDeps {
   save?: () => boolean;
   restart?: boolean;
   note?: string;
+  /** Saves an upgrade seen after the fact, touching only that record; absent: `save`. */
+  saveUpgrade?: (seq: number) => void;
   /** Registers the callback told of each observed non-GET request (section 4's immediate upgrade). */
   watchSent?: (callback: () => void) => void;
 }
@@ -60,12 +63,14 @@ export class PressGate {
   private readonly save?: () => boolean;
   private readonly restart: boolean;
   private readonly note?: string;
+  private readonly saveUpgrade?: (seq: number) => void;
 
   constructor(deps: PressGateDeps) {
     this.ledger = deps.ledger;
     this.save = deps.save;
     this.restart = deps.restart ?? false;
     this.note = deps.note;
+    this.saveUpgrade = deps.saveUpgrade;
     deps.watchSent?.(() => this.onObservedSend());
   }
 
@@ -74,8 +79,10 @@ export class PressGate {
    * upgrade is saved at once, so a process loss after this point cannot leave a pending "view".
    */
   onObservedSend(): void {
-    this.ledger.noteObservedSend();
-    this.save?.();
+    const seq = this.ledger.noteObservedSend();
+    if (seq === undefined) return;
+    if (this.saveUpgrade) this.saveUpgrade(seq);
+    else this.save?.();
   }
 
   get hasRestartNote(): boolean {
@@ -113,7 +120,7 @@ export class PressGate {
     let ledgerCheck = false;
     const priors = this.ledger.priorsFor(ref, url, (page.actions ?? []) as Action[]);
     const prior = [...priors].reverse().find((e) => e.state !== "not_sent");
-    const askedLeft = this.ledger.askedLeft(ref, url, goalHash);
+    const askedLeft = this.ledger.askedLeft(ref, url, goalHash, (page.actions ?? []) as Action[]);
 
     const tableKinds = clickLike || kind === "upload";
     if (tableKinds) {
@@ -139,13 +146,11 @@ export class PressGate {
             // resubmit). Every earlier send counts, not just the latest one.
             const repeated = [...priors]
               .reverse()
-              .find(
-                (e) =>
-                  e.state === "sent" && (inputsHash === null || e.inputsHash === null || e.inputsHash === inputsHash),
-              );
+              .find((e) => e.state === "sent" && !inputsDiffer(e.inputsHash, inputsHash));
             if (repeated) {
               const sameInputs = inputsHash !== null && repeated.inputsHash === inputsHash;
-              if (repeated.changed === false && sameInputs && kind === "upload" && repeated.valueHash === valueHash) {
+              const sameFile = kind === "upload" && repeated.valueHash === valueHash;
+              if (repeated.changed === false && sameInputs && sameFile && !this.hasRestartNote) {
                 throw this.escalateRepeat(ref);
               }
               if (repeated.changed === false && sameInputs && !listening && !this.hasRestartNote) {
@@ -222,7 +227,14 @@ export class PressGate {
         `Not pressed: "${ref.label}" was not pressed because its press record could not be saved first.`,
       );
     }
-    run.throwIfAborted();
+    try {
+      run.throwIfAborted();
+    } catch (error) {
+      // Stopped before the press: nothing ran (section 4).
+      this.ledger.markNotSent(entry.seq);
+      this.save?.();
+      throw error;
+    }
     run.recorder.event("press_gate", {
       attempt: run.number,
       seq: entry.seq,

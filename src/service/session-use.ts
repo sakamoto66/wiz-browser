@@ -22,6 +22,11 @@ export function requireActiveSession(given?: string): session.State {
   if (!state) {
     throw new CliExit(`No active session "${id}". Start one with browser_do.`);
   }
+  if (state.press_kept === true) {
+    throw new CliExit(
+      `Session "${id}" was kept only for its press record, so nothing runs on it. Close it with browser_session(action: "close") to see the presses.`,
+    );
+  }
   getContext().log = state.log;
   return state;
 }
@@ -44,5 +49,22 @@ export function savePressLedger(sid: string, state: session.State): boolean {
     return reloaded?.plan?.press_ledger?.nextSeq === want && want !== undefined;
   } catch {
     return false;
+  }
+}
+
+/**
+ * A request seen between calls: marks that one record a commit in the session as it is saved now,
+ * so a later call's state is not overwritten with the ended call's copy.
+ */
+export function savePressUpgrade(sid: string, seq: number): void {
+  if (closingSessionIds.has(sid)) return;
+  try {
+    const latest = session.load(sid);
+    const entry = latest?.plan?.press_ledger?.entries.find((e: { seq: number }) => e.seq === seq);
+    if (!latest || !entry) return;
+    entry.effect = "commit";
+    session.save(latest, sid);
+  } catch {
+    // The upgrade stays in memory; the running call's next save carries it.
   }
 }

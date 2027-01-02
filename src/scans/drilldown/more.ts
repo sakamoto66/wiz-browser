@@ -108,7 +108,9 @@ export function drilldownLoadMore(
     try {
       await browser.act(chosen, page, null, ticket?.token);
     } catch (error) {
-      if (ticket) gate?.unknown(ticket.seq);
+      // The freshness check refused: nothing ran.
+      if (ticket && error instanceof StalePage) gate?.fail(ticket.seq, ticket.token);
+      else if (ticket) gate?.unknown(ticket.seq);
       throw error;
     }
     if (ticket) gate?.after(ticket.seq, Boolean(await browser.sentRequest?.().catch(() => false)));

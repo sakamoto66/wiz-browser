@@ -48,6 +48,7 @@ export async function pressAsAsked(
       String(run.page.url ?? "").split("#")[0],
       goalHashOf(run.plan.goal),
       askedCount,
+      (run.page.actions ?? []) as Action[],
     );
   }
   const asked = kind === "click" ? (state.pressCounts.get(label) ?? 0) : 0;
