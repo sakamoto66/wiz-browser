@@ -5,6 +5,7 @@
  */
 
 import { type Actor, READ_ONLY } from "../agent/outcomes.ts";
+import type { ScanPressGate } from "../agent/press-scan.ts";
 import { sleep } from "../core/format.ts";
 import type { Action, Plan, ScannedListSummary } from "../core/types.ts";
 import {
@@ -67,13 +68,19 @@ export async function hasScannableList(browser: Actor, goal?: string): Promise<b
   return Boolean(info.hasRepeatedCards) && (goal === undefined || LIST_GOAL_CUE_RE.test(goal));
 }
 
-async function goAndScroll(browser: Actor, url: string, y: number, refuse: RefuseFn | null): Promise<ActStepResult> {
+async function goAndScroll(
+  browser: Actor,
+  url: string,
+  y: number,
+  refuse: RefuseFn | null,
+  gate?: ScanPressGate,
+): Promise<ActStepResult> {
   const page = await browser.observe();
   if (url && page.url !== url && browser.goto) {
     await browser.goto(url);
     await sleep(80);
   }
-  return await scrollToTargetY(browser, y, refuse);
+  return await scrollToTargetY(browser, y, refuse, gate);
 }
 
 /** Solves "choose the plan with the lowest monthly price" deterministically over the full scanned list. */
@@ -81,9 +88,9 @@ export async function solveLowestPrice(
   browser: Actor,
   refuse: RefuseFn | null = null,
   goal = "",
-  opts: { plan?: Plan | null } = {},
+  opts: { plan?: Plan | null; gate?: ScanPressGate } = {},
 ): Promise<SolveLowestResult> {
-  const scan = await scanEntireList(browser, 15, refuse, { plan: opts.plan, goal, requiresAll: true });
+  const scan = await scanEntireList(browser, 15, refuse, { plan: opts.plan, goal, requiresAll: true, gate: opts.gate });
   if (scan.outcome === READ_ONLY) return { ok: false, chosen: null, scan, outcome: READ_ONLY, detail: scan.detail };
   if (!scan.complete) return { ok: false, chosen: null, scan };
   const nonFeatured = scan.rows.filter((r) => !r.inFeatured && r.price !== null);
@@ -93,7 +100,7 @@ export async function solveLowestPrice(
   if (scan.rows.some((r) => r.priceUnread)) return { ok: false, chosen: null, scan };
   pool.sort((a, b) => (a.price ?? Number.POSITIVE_INFINITY) - (b.price ?? Number.POSITIVE_INFINITY));
   const best = pool[0];
-  const scrollRes = await goAndScroll(browser, best.pageUrl, best.scrollY, refuse);
+  const scrollRes = await goAndScroll(browser, best.pageUrl, best.scrollY, refuse, opts.gate);
   if (!scrollRes.ok && scrollRes.outcome === READ_ONLY) return { ok: false, chosen: best, scan, ...roExtra(scrollRes) };
   const page = await browser.observe();
   // The browser may be on another list page, or another part of a virtual list: only the row itself is acted in.
@@ -101,7 +108,7 @@ export async function solveLowestPrice(
   const row = shown?.rows.find((r) => r.key === best.key);
   const target = row && findLowestAction((page.actions ?? []) as Action[], row, goal);
   if (!target) return { ok: false, chosen: best, scan };
-  const actRes = await safeAct(browser, page, target, null, refuse);
+  const actRes = await safeAct(browser, page, target, null, refuse, opts.gate);
   return actRes.ok ? { ok: true, chosen: best, scan } : { ok: false, chosen: best, scan, ...roExtra(actRes) };
 }
 
@@ -110,14 +117,14 @@ export async function solveCollectList(
   browser: Actor,
   goal: string,
   refuse: RefuseFn | null = null,
-  opts: { plan?: Plan | null } = {},
+  opts: { plan?: Plan | null; gate?: ScanPressGate } = {},
 ): Promise<SolveCollectResult> {
-  const scan = await scanEntireList(browser, 15, refuse, { plan: opts.plan, goal, requiresAll: true });
+  const scan = await scanEntireList(browser, 15, refuse, { plan: opts.plan, goal, requiresAll: true, gate: opts.gate });
   if (scan.outcome === READ_ONLY) return { ok: false, matches: [], scan, outcome: READ_ONLY, detail: scan.detail };
   if (!scan.complete || scan.rows.some((r) => r.priceUnread)) return { ok: false, matches: [], scan };
   const nonFeatured = scan.rows.filter((r) => !r.inFeatured);
   const matches = filterCollectMatches(nonFeatured.length ? nonFeatured : scan.rows, goal);
-  const topRes = await goAndScroll(browser, scan.startUrl, 0, refuse);
+  const topRes = await goAndScroll(browser, scan.startUrl, 0, refuse, opts.gate);
   if (!topRes.ok && topRes.outcome === READ_ONLY) return { ok: false, matches, scan, ...roExtra(topRes) };
 
   const page = await browser.observe();
@@ -125,13 +132,13 @@ export async function solveCollectList(
   const input = findAct(page, (a) => a.kind === "fill");
   // An empty answer is never sent: no match can also mean the condition was not understood.
   if (!matches.length || !input || !findAct(page, isSubmit)) return { ok: false, matches, scan };
-  const fillRes = await safeAct(browser, page, input, matches.join(", "), refuse);
+  const fillRes = await safeAct(browser, page, input, matches.join(", "), refuse, opts.gate);
   if (!fillRes.ok) return { ok: false, matches, scan, ...roExtra(fillRes) };
 
   const page2 = await browser.observe();
   const submit = findAct(page2, isSubmit);
   if (!submit) return { ok: false, matches, scan };
-  const submitRes = await safeAct(browser, page2, submit, null, refuse);
+  const submitRes = await safeAct(browser, page2, submit, null, refuse, opts.gate);
   return submitRes.ok ? { ok: true, matches, scan } : { ok: false, matches, scan, ...roExtra(submitRes) };
 }
 
@@ -142,12 +149,12 @@ export async function readEntireList(
   browser: Actor,
   refuse: RefuseFn | null = null,
   maxMs = READ_LIST_MAX_MS,
-  opts: { plan?: Plan | null; goal?: string } = {},
+  opts: { plan?: Plan | null; goal?: string; gate?: ScanPressGate } = {},
 ): Promise<ReadListResult> {
   const initial = await browser.observe();
   const bigger = findLargerPageSizeSelect(((initial.actions ?? []) as Action[]).filter((a) => !a.frame));
   if (bigger) {
-    const res = await safeAct(browser, initial, bigger, null, refuse);
+    const res = await safeAct(browser, initial, bigger, null, refuse, opts.gate);
     if (res.ok) await sleep(150);
   }
   const scan = await scanEntireList(browser, 30, refuse, {
@@ -156,9 +163,10 @@ export async function readEntireList(
     maxMs,
     plan: opts.plan,
     goal: opts.goal ?? "",
+    gate: opts.gate,
   });
   if (scan.outcome === READ_ONLY) return { ok: false, list: null, scan, outcome: READ_ONLY, detail: scan.detail };
-  const topRes = await goAndScroll(browser, scan.startUrl, 0, refuse);
+  const topRes = await goAndScroll(browser, scan.startUrl, 0, refuse, opts.gate);
   if (!topRes.ok && topRes.outcome === READ_ONLY) return { ok: false, list: null, scan, ...roExtra(topRes) };
   if (!scan.rows.length) return { ok: false, list: null, scan };
   return {

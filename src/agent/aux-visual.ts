@@ -9,7 +9,7 @@ import type { Page } from "../core/types.ts";
 import type { Attempt } from "./attempt.ts";
 import { type AuxOptions, callAuxVisionLlm, isAuxVisionEnabled, parseJsonObject } from "./aux-client.ts";
 import { type AuxReplanState, maybeAuxReplan } from "./aux-luna.ts";
-import { noteVisionActed } from "./execute.ts";
+import { noteVisionActed } from "./execute-notes.ts";
 import { asksChange } from "./goal-intent.ts";
 import { actionsIn } from "./guards.ts";
 import { type AgentOptions, type AgentResult, ESCALATE, NEEDS_HUMAN, STUCK } from "./outcomes.ts";
@@ -173,6 +173,7 @@ async function runDirectedVisionLocate(
     screenshots: ctx.screenshots,
     wanted: target,
     fillText: fillText ?? null,
+    gate: state.gate,
     barred: (label) => state.barred(label, String(run.page.url ?? "")),
   });
   if (res.result) return { done: res.result };

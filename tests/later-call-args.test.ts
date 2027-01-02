@@ -210,7 +210,7 @@ describe("same_only arguments on an open session", () => {
 });
 
 describe("session state version", () => {
-  test.each([undefined, 0, 2])("a state with version %s is refused", (version) => {
+  test.each([undefined, 0, 3])("a state with version %s is refused", (version) => {
     const state = makeState();
     if (version === undefined) delete state.state_version;
     else state.state_version = version;

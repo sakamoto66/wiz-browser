@@ -69,10 +69,17 @@ export async function complete(claim: CompletionClaim): Promise<CompletionOutcom
     beforePage,
   });
 
-  // Obligation 1: no change of unknown result in this attempt. Until the press ledger lands
-  // this is the plan's `uncertain_attempt` mark, judged as at session entry: a mark from an
-  // earlier attempt was already answered by a restart.
-  if (run.plan.uncertain_attempt !== undefined && run.plan.uncertain_attempt === run.number) {
+  // Obligation 1: no change of unknown result in this attempt. The plan's `uncertain_attempt` mark
+  // (judged as at session entry) and the press ledger both count; a mark from an earlier attempt
+  // was already answered by a restart.
+  const uncertainEntry = (e: { state?: string; attempt?: number; step?: number }): boolean =>
+    e.attempt === run.number &&
+    (e.state === "unknown" || e.state === "pending") &&
+    // A playbook step the cursor has passed will not be pressed again; its trace already records it.
+    !(e.step !== undefined && e.step < (run.plan.step_cursor ?? 0));
+  const ledgerUncertain =
+    (run.plan.press_ledger?.entries ?? []).some(uncertainEntry) || (state.ledger?.entries ?? []).some(uncertainEntry);
+  if (ledgerUncertain || (run.plan.uncertain_attempt !== undefined && run.plan.uncertain_attempt === run.number)) {
     return done(
       run.finish(
         UNCERTAIN,

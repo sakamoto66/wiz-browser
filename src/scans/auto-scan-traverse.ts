@@ -1,6 +1,7 @@
 /** Traverses a whole list page by page (scroll, load-more, next) and reports its Coverage. */
 
 import { type Actor, READ_ONLY } from "../agent/outcomes.ts";
+import type { ScanPressGate } from "../agent/press-scan.ts";
 import { sleep } from "../core/format.ts";
 import type { Coverage, Plan } from "../core/types.ts";
 import {
@@ -31,7 +32,6 @@ export interface ScanResult extends ReadOnlyOutcome {
   complete: boolean;
   coverage: Coverage;
 }
-
 /** The words that name a next-page control in `auto-scan`: English, plus the Japanese forms. */
 const NEXT_PAGE_RE = /^(?:(?:page\s+)?next(?:\s+page)?|次のページ|次へ|次)(?:\s*[→>»›])?$/i;
 const LOAD_MORE_RE = /^(show more|load more|view more|もっと見る|さらに表示)/i;
@@ -39,7 +39,6 @@ const LOAD_MORE_RE = /^(show more|load more|view more|もっと見る|さらに�
 const LOAD_MORE_WAIT_MS = 3000;
 /** While the control stays off or loading after the press, the wait may stretch to this. */
 const LOAD_MORE_EXTENDED_MS = 10_000;
-
 export interface ScanEntireListOptions {
   requireMetric?: boolean;
   maxRows?: number;
@@ -51,6 +50,7 @@ export interface ScanEntireListOptions {
   requiresAll?: boolean;
   /** Test seam for the load-more growth wait. */
   loadMoreWaitMs?: number;
+  gate?: ScanPressGate;
 }
 
 /** Deterministically traverses all rows across scrolls, virtualized lists, load-more buttons, and pagination. */
@@ -145,7 +145,7 @@ export async function scanEntireList(
       break;
     }
     pagesVisited += 1;
-    const topRes = await scrollToTargetY(browser, 0, refuse);
+    const topRes = await scrollToTargetY(browser, 0, refuse, options.gate);
     if (!topRes.ok && topRes.outcome === READ_ONLY) return finishRes(topRes);
     const reset = await resetInnerScroll(browser);
     if (reset?.found && !reset.atTop) reasons.add("not_from_start");
@@ -224,7 +224,7 @@ export async function scanEntireList(
             break;
           }
           const beforeSize = rowsByKey.size;
-          const clickRes = await safeAct(browser, page, moreAction, null, refuse);
+          const clickRes = await safeAct(browser, page, moreAction, null, refuse, options.gate);
           if (!clickRes.ok && !clickRes.stale) return finishRes(clickRes);
           if (!clickRes.ok) continue;
           loadMoreClicks += 1;
@@ -263,7 +263,7 @@ export async function scanEntireList(
       }
 
       const delta = Math.max(320, Math.floor(snap.innerHeight * 0.7));
-      const scrollRes = await safeAct(browser, page, scrollAct(delta), null, refuse);
+      const scrollRes = await safeAct(browser, page, scrollAct(delta), null, refuse, options.gate);
       if (!scrollRes.ok && !scrollRes.stale) return finishRes(scrollRes);
       scrollSteps += 1;
       await sleep(45);
@@ -335,7 +335,7 @@ export async function scanEntireList(
       break;
     }
     const before = await readListPage(browser, extractJs);
-    const nextRes = await safeAct(browser, pageNow, nextAction, null, refuse);
+    const nextRes = await safeAct(browser, pageNow, nextAction, null, refuse, options.gate);
     if (!nextRes.ok) return finishRes(nextRes);
     // A list that never changes was not read to its end. Next is not pressed again.
     if (!(await waitForPageTurn(browser, extractJs, before))) {

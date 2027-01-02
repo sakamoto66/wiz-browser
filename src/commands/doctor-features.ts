@@ -35,7 +35,7 @@ export async function checkUpload(driver: Driver, dir: string): Promise<string> 
   const page = await driver.observe();
   const action = page.actions.find((candidate: { kind?: string }) => candidate.kind === "upload");
   if (!action) throw new Error("the page does not show its file input");
-  await driver.act(action, page, path);
+  await driver.act(action, page, path, driver.mintPressToken?.());
   if (!(await until(async () => (await driver.evaluate("document.title")) === CONTENT))) {
     throw new Error("the page could not read the uploaded file");
   }
@@ -56,7 +56,7 @@ export async function checkDownload(driver: Driver, dir: string): Promise<string
   const page = await driver.observe();
   const action = page.actions.find((candidate: { label?: string }) => candidate.label === SAVE);
   if (!action) throw new Error("the test page could not be operated");
-  await driver.act(action, page);
+  await driver.act(action, page, null, driver.mintPressToken?.());
   const saved = join(dir, "download.txt");
   if (!(await until(async () => existsSync(saved) && readFileSync(saved, "utf8") === CONTENT))) {
     throw new Error(`the file was not saved within ${WAIT_MS / 1000} seconds`);

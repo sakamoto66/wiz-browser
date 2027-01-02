@@ -37,7 +37,7 @@ async function cleanUp(sessions: Set<string>, pid: number | undefined): Promise<
       const state = session.load(sid);
       if (!state) continue;
       await session.stopChrome(state).catch(() => {});
-      session.clear(sid);
+      session.clear(sid, { keepLedger: true });
     } finally {
       release();
     }

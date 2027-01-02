@@ -124,9 +124,9 @@ async function observed(driver: Driver, label: string) {
   return { page, action };
 }
 
-/** The button made by MAKE_PAGE, pressed, with the change read back. */
+/** The button made by MAKE_PAGE, pressed, with the change read back. Doctor has no ledger, so it mints its own token. */
 async function clickButton(driver: Driver, read: Awaited<ReturnType<typeof observed>>) {
-  await driver.act(read.action, read.page);
+  await driver.act(read.action, read.page, null, driver.mintPressToken?.());
   await observed(driver, CLICKED);
 }
 
@@ -140,7 +140,7 @@ async function checkWindowOpen(driver: Driver): Promise<void> {
   await driver.evaluate(MAKE_OPENER);
   const { page, action } = await observed(driver, OPENER);
   const before = page.tabs?.count ?? 1;
-  await driver.act(action, page);
+  await driver.act(action, page, null, driver.mintPressToken?.());
   const after = (await driver.observe()).tabs?.count ?? 1;
   if (after <= before) throw new Error("no new tab that can be switched to was opened");
 }
@@ -220,6 +220,7 @@ export async function checkLiveBrowser(asked: string): Promise<DoctorCheck[]> {
         undefined,
         engine.capabilities.sharedContext,
       );
+      connected.requirePressGate?.();
       await connected.evaluate(MAKE_PAGE);
       return ["connected", connected];
     });

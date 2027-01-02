@@ -3,6 +3,7 @@
 import type { LastActionDiff } from "../core/types.ts";
 import { CycleMemory } from "./cycles.ts";
 import type { ScanMode } from "./goal-intent.ts";
+import type { PressGate, PressLedger } from "./press-gate.ts";
 
 const SORT_URL_PARAMS = new Set(["product_list_dir", "product_list_order", "dir", "sort", "order"]);
 const SORT_DIR_SIG_RE = /^click:set (ascending|descending) direction$/i;
@@ -31,6 +32,9 @@ export class AgentState {
   /** Presses the goal asks of a control, by label (goal-intent.ts), and every click made, by signature. */
   readonly pressCounts = new Map<string, number>();
   readonly presses = new Map<string, number>();
+  /** Cross-call press record and its gate (press-gate.ts); set when the loop opens. */
+  ledger!: PressLedger;
+  gate!: PressGate;
   readonly valueCache = new Map<string, string>();
   private readonly urlValueKeys = new Map<string, Set<string>>();
   readonly revertedFillLabels = new Set<string>();

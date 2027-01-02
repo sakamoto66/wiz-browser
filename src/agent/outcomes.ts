@@ -74,7 +74,13 @@ export interface Actor {
   fresh(page: Page, action?: Page | null): Promise<boolean>;
   /** The names of the parts that differ from the observation, for the run log. */
   staleParts?(page: Page): Promise<string[]>;
-  act(action: Page, page: Page, text?: string | null): Promise<void>;
+  act(action: Page, page: Page, text?: string | null, token?: unknown): Promise<void>;
+  /** PressGate token mouths (press-safety section 5); absent on browsers with no gate. */
+  mintPressToken?(): unknown;
+  requirePressGate?(): void;
+  dropPressToken?(token: unknown): void;
+  /** Told of each non-read request as it is observed; absent on browsers with no sent tracking. */
+  watchSent?(callback: () => void): void;
   screenshot?(): Promise<Buffer>;
   screenshotJpeg?(quality?: number): Promise<string>;
   inspectPoint?(x: number, y: number): Promise<PointInfo | null>;
@@ -140,6 +146,14 @@ export interface AgentOptions {
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   /** Session-scoped completed downloads accumulated across acts. */
   downloads?: Downloaded[];
+  /** Called before a press runs: persist the pending press record; false means the press must not run. */
+  savePress?: () => boolean;
+  /** Saves the commit upgrade of one record seen sending, without rewriting the rest of the session. */
+  savePressUpgrade?: (seq: number) => void;
+  /** This call restarts the attempt (browser_do `restart: true`). */
+  restart?: boolean;
+  /** The host's note for this call (browser_do `note`), kept apart from page text in confirmations. */
+  note?: string;
   /** Persistent step traces carried across session pauses/resumes. */
   stepTraces?: PlaybookStepTrace[];
   /** Persistent check items carried across session pauses/resumes. */
@@ -173,4 +187,6 @@ export interface AgentResult {
   stopped_by?: StoppedByInfo;
   /** Completed downloads captured during this attempt/session. */
   downloads?: Downloaded[];
+  /** Committed presses recorded in the ledger (press-safety section 4), for the host. */
+  presses?: import("../core/types.ts").PressSummary[];
 }

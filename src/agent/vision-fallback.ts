@@ -8,10 +8,12 @@
 
 import type { Action, NormalizedBox, Page } from "../core/types.ts";
 import { type Attempt, pauseForHumanGate } from "./attempt.ts";
-import { execute, noteVisionActed } from "./execute.ts";
+import { execute } from "./execute.ts";
+import { noteVisionActed } from "./execute-notes.ts";
 import { DO_NOT_SUBMIT_RE } from "./goal-intent.ts";
 import { crossesHumanBoundary, pendingHumanStep } from "./human-gate.ts";
 import { type AgentOptions, type AgentResult, ESCALATE, NEEDS_HUMAN, READ_ONLY } from "./outcomes.ts";
+import { GateRefused, type PressGate } from "./press-gate.ts";
 import { type ReadOnly, refusal } from "./readonly.ts";
 import type { AgentState } from "./state.ts";
 import { findNumericMismatch, formatMismatchDetail, isFinalizingClick } from "./value-guard.ts";
@@ -55,6 +57,7 @@ export class VisionFallback {
       fillText?: string | null;
       screenshots?: boolean;
       barred?: (label: string) => boolean;
+      gate?: PressGate;
     },
   ): Promise<{ handled: boolean; result?: AgentResult; beforePage?: Page; action?: Action }> {
     if (!this.canTry(run)) return { handled: false };
@@ -104,6 +107,8 @@ export class VisionFallback {
     run.throwIfAborted();
     const label = pointInfo?.label || options.wanted || `visual(${cx},${cy})`;
     const change = pointInfo?.change ?? (pointInfo?.tag === "a" ? null : "visual");
+    // A canvas or a frame we cannot see into is one element for many targets, and no name says nothing.
+    const unidentified = !pointInfo?.label || /^(canvas|iframe|frame)$/.test(pointInfo.tag);
     if (options.barred?.(label)) {
       run.recorder.event("vision_barred", { attempt: run.number, target: label });
       this.missedStates.add(this.stateKey(run));
@@ -167,22 +172,51 @@ export class VisionFallback {
     }
 
     const beforePage = run.page;
-    run.page = await execute(
-      run.browser,
-      beforePage,
-      { operation: isFill ? "FILL" : "CLICK", action, text: isFill ? fillText : null, confidence: located.confidence },
-      run.history,
-      run.recorder,
-      {
-        decidedBy: `${run.policy.name}:vision`,
-        attempt: run.number,
-        onChange: run.onChange,
-        values: [...plan.values, ...(plan.files ?? [])],
-        memory: options.memory,
-        screenshots: options.screenshots,
-        downloads: run.downloads,
-      },
-    );
+    try {
+      run.page = await execute(
+        run.browser,
+        beforePage,
+        {
+          operation: isFill ? "FILL" : "CLICK",
+          action,
+          text: isFill ? fillText : null,
+          confidence: located.confidence,
+          gate: {
+            vision: true,
+            score: located.confidence * 4,
+            ...(unidentified
+              ? {
+                  visionTarget: {
+                    askedFor: targetDesc,
+                    element: pointInfo?.tag || "unknown",
+                    ...(hints.length ? { hints: hints.join(" | ") } : {}),
+                  },
+                }
+              : {}),
+            boxTarget: pointInfo ? pointInfo.tag || pointInfo.role : null,
+          },
+        },
+        run.history,
+        run.recorder,
+        {
+          decidedBy: `${run.policy.name}:vision`,
+          attempt: run.number,
+          onChange: run.onChange,
+          values: [...plan.values, ...(plan.files ?? [])],
+          memory: options.memory,
+          screenshots: options.screenshots,
+          downloads: run.downloads,
+          gate: options.gate,
+          run,
+        },
+      );
+    } catch (error) {
+      if (error instanceof GateRefused) {
+        this.missedStates.add(this.stateKey(run));
+        return { handled: true, result: run.finish(error.outcome, error.detail) };
+      }
+      throw error;
+    }
     run.throwIfAborted();
 
     const ran = run.history[run.history.length - 1];
@@ -201,6 +235,7 @@ export class VisionFallback {
     if (!this.canTry(run)) return null;
     const visual = await this.tryLocateAndAct(run, {
       ...options,
+      gate: state.gate,
       barred: (label) => state.barred(label, String(run.page.url ?? "")),
     });
     run.throwIfAborted();

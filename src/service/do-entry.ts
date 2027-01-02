@@ -87,7 +87,19 @@ export function laterCall(loaded: session.State, input: DoInput): session.State 
     );
   }
   const plan = loaded.plan;
-  if (plan?.uncertain_attempt !== undefined && plan.uncertain_attempt === (plan.attempt ?? 1) && !input.restart) {
+  const ledgerUncertain = (
+    (plan?.press_ledger?.entries ?? []) as { attempt?: number; state?: string; step?: number }[]
+  ).some(
+    (e) =>
+      e.attempt === (plan?.attempt ?? 1) &&
+      (e.state === "unknown" || e.state === "pending") &&
+      // A playbook step the cursor has passed will not be pressed again; its trace already records it.
+      !(e.step !== undefined && e.step < (plan?.step_cursor ?? 0)),
+  );
+  if (
+    !input.restart &&
+    ((plan?.uncertain_attempt !== undefined && plan.uncertain_attempt === (plan.attempt ?? 1)) || ledgerUncertain)
+  ) {
     throw new CliExit(
       'The last change may or may not have happened (`uncertain`), and going on could make it twice. Check in the page or the service whether it went through, then close with `browser_session(action: "close", status: "abandoned")`. Pass `restart: true` only when it did not happen or repeating it is safe.',
     );

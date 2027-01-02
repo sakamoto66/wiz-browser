@@ -579,6 +579,8 @@ describe("aux-drilldown, aux-visual, and do-extract (opt-in Aux LLM)", () => {
         locatedTargets.push(target);
         return { visible: 0.95, box: { left: 0.5, right: 0.6, top: 0.4, bottom: 0.5 }, confidence: 0.85 };
       },
+      scoreNoul: async (_state: Record<string, unknown>, items: { key: string }[]) =>
+        new Map(items.map((i) => [i.key, i.key === "commit_ok" ? 0.95 : 0])),
     } as unknown as Policy;
 
     // Without needing external fetch (tryVision succeeds before aux_visual_read), the click lands cleanly.

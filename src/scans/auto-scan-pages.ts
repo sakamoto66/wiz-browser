@@ -1,10 +1,11 @@
 /** Tells which page of a paginated list is showing, and whether a press of Next turned it. */
 
 import { type Actor, READ_ONLY } from "../agent/outcomes.ts";
+import type { ScanPressGate } from "../agent/press-scan.ts";
 import { becameOther } from "../browser/freshness.ts";
 import { sleep } from "../core/format.ts";
 import type { Action, Page } from "../core/types.ts";
-import { StalePage } from "../core/types.ts";
+import { MUTATING_PRESS_KINDS, StalePage } from "../core/types.ts";
 import type { ScannedRow } from "./auto-scan-rows.ts";
 
 /** How long to wait for the rows of the next page after pressing Next. */
@@ -80,17 +81,23 @@ export const scrollAct = (delta: number): Action => ({
   delta,
   scan: true,
 });
-export type ActStepResult = { ok: true } | ({ ok: false; stale?: boolean } & ReadOnlyOutcome);
+export type ActStepResult = { ok: true } | ({ ok: false; stale?: boolean; gateDetail?: string } & ReadOnlyOutcome);
 
 export const roExtra = (res: ActStepResult): ReadOnlyOutcome =>
   !res.ok && res.outcome === READ_ONLY ? { outcome: READ_ONLY, detail: res.detail } : {};
 
 const roFail = (reason: string): ActStepResult => ({ ok: false, outcome: READ_ONLY, detail: `read-only: ${reason}` });
 
-async function runFreshAct(browser: Actor, page: Page, action: Action, text: string | null): Promise<ActStepResult> {
+async function runFreshAct(
+  browser: Actor,
+  page: Page,
+  action: Action,
+  text: string | null,
+  token?: unknown,
+): Promise<ActStepResult> {
   if (!(await browser.fresh(page, action))) return { ok: false, stale: true };
   try {
-    await browser.act(action, page, text);
+    await browser.act(action, page, text, token);
     return { ok: true };
   } catch (error) {
     if (error instanceof StalePage) return { ok: false, stale: true };
@@ -105,6 +112,7 @@ export async function safeAct(
   target: Action,
   text: string | null,
   refuse: RefuseFn | null | undefined,
+  gate?: ScanPressGate,
 ): Promise<ActStepResult> {
   const refusedInitial = refuse?.(target) ?? null;
   if (refusedInitial) return roFail(refusedInitial);
@@ -126,6 +134,20 @@ export async function safeAct(
     if (refusedRefound) return roFail(refusedRefound);
     action = refound;
   }
+  if (gate && MUTATING_PRESS_KINDS.has(String(action.kind ?? ""))) {
+    const ticket = await gate.before(action, page, text);
+    if ("refused" in ticket) return { ok: false, gateDetail: ticket.refused };
+    let res: ActStepResult;
+    try {
+      res = await runFreshAct(browser, page, action, text, ticket.token);
+    } catch (error) {
+      gate.unknown(ticket.seq);
+      throw error;
+    }
+    if (!res.ok) gate.fail(ticket.seq, ticket.token);
+    else gate.after(ticket.seq, Boolean(await browser.sentRequest?.().catch(() => false)));
+    return res;
+  }
   return await runFreshAct(browser, page, action, text);
 }
 
@@ -133,13 +155,14 @@ export async function scrollToTargetY(
   browser: Actor,
   targetY: number,
   refuse?: RefuseFn | null,
+  gate?: ScanPressGate,
 ): Promise<ActStepResult> {
   for (let i = 0; i < 6; i++) {
     const page = await browser.observe();
     const currentY = Number(page.scroll?.y ?? 0);
     const delta = Math.round(targetY - currentY);
     if (Math.abs(delta) <= 24) return { ok: true };
-    const res = await safeAct(browser, page, scrollAct(delta), null, refuse);
+    const res = await safeAct(browser, page, scrollAct(delta), null, refuse, gate);
     if (!res.ok) return res;
     if (Number((await browser.observe()).scroll?.y ?? 0) === currentY) return { ok: true };
   }
@@ -164,27 +187,31 @@ interface ListSize {
  * The second half of the "no pager parts" evidence: the window is at its bottom and nothing more
  * arrives there. False when it cannot be told. The window is put back where it was.
  */
-export async function bottomStaysPut(browser: Actor, refuse: RefuseFn | null = null): Promise<boolean> {
+export async function bottomStaysPut(
+  browser: Actor,
+  refuse: RefuseFn | null = null,
+  gate?: ScanPressGate,
+): Promise<boolean> {
   try {
-    return await checkBottom(browser, refuse);
+    return await checkBottom(browser, refuse, gate);
   } catch (error) {
     if (error instanceof StalePage) return false; // The page moved: nothing is proven, and what was read stays.
     throw error;
   }
 }
 
-async function checkBottom(browser: Actor, refuse: RefuseFn | null): Promise<boolean> {
+async function checkBottom(browser: Actor, refuse: RefuseFn | null, gate?: ScanPressGate): Promise<boolean> {
   const read = async () => (await browser.evaluate?.(LIST_SIZE_JS)) as ListSize | null | undefined;
   const before = await read();
   if (!before) return false;
   const atBottom = before.y + before.vh >= before.h - 4;
-  if (!atBottom && !(await scrollToTargetY(browser, before.h - before.vh, refuse)).ok) return false;
+  if (!atBottom && !(await scrollToTargetY(browser, before.h - before.vh, refuse, gate)).ok) return false;
   let grew = false;
   for (let i = 0; i < 3 && !grew; i++) {
     await sleep(260);
     const now = await read();
     grew = !now || now.h > before.h + 4 || now.rows > before.rows;
   }
-  if (!atBottom) await scrollToTargetY(browser, before.y, refuse);
+  if (!atBottom) await scrollToTargetY(browser, before.y, refuse, gate);
   return !grew;
 }

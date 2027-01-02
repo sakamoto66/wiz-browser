@@ -7,7 +7,9 @@
 import { randomBytes } from "node:crypto";
 import { CliExit } from "../commands/context.ts";
 import { listPlaybooks, loadPlaybook } from "../storage/playbook.ts";
+import * as sessionStore from "../storage/session.ts";
 import { executeDo } from "./do.ts";
+import { pressSummaryFor } from "./press-summary.ts";
 import { registerInteractiveAbort } from "./runtime.ts";
 import { executeSession } from "./session.ts";
 import type {
@@ -120,6 +122,7 @@ function countResult(res: DoResult, index: number, playbook: string, tally: Tall
     status,
     ...(res.verified !== undefined ? { verified: res.verified } : {}),
     ...(res.regression ? { regression: res.regression } : {}),
+    ...(res.presses?.length ? { presses: res.presses } : {}),
   });
 
   if (res.status === "done" && res.verified !== false && res.verified !== null && !isReg) {
@@ -191,11 +194,19 @@ export async function handleRunBatch(input: PlaybookInput): Promise<PlaybookResu
       stoppedEarly = stopReasonFor(counted, input);
     } catch (error) {
       tally.exec_failed += 1;
+      const why = error instanceof Error ? error.message : String(error);
+      const leftover = sessionStore.load(sid);
+      const presses = leftover ? pressSummaryFor(leftover) : [];
       await executeSession({ action: "close", session: sid, status: "error", reason: "batch error cleanup" }).catch(
         () => {},
       );
-      const why = error instanceof Error ? error.message : String(error);
-      results.push({ index: i, playbook: target.id, status: "error", why });
+      results.push({
+        index: i,
+        playbook: target.id,
+        status: "error",
+        why,
+        ...(presses.length ? { presses } : {}),
+      });
       if (input.stop_on_error) stoppedEarly = "error";
     }
     if (shuttingDown && i + 1 < targets.length) stoppedEarly ??= "shutdown";

@@ -5,6 +5,9 @@
 
 import { mkdirSync, readdirSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
+import type { Attempt } from "../agent/attempt.ts";
+import { PressGate, PressLedger } from "../agent/press-gate.ts";
+import { scanPressGate } from "../agent/press-scan.ts";
 import type { Driver } from "../browser/driver.ts";
 import { CliExit, EXTRACT_PARTIAL, OK } from "../commands/context.ts";
 import { writeFileAtomic } from "../core/fs.ts";
@@ -24,6 +27,8 @@ import {
   requireActiveSession,
   runSessionOp,
   saveActiveSession,
+  savePressLedger,
+  savePressUpgrade,
   throwIfOpAborted,
   useSession,
   withPolicyRecorder,
@@ -163,9 +168,38 @@ async function readDrilldown({ state, sid, driver, input, signal, base }: ReadCo
   return await withPolicyRecorder(
     state.log,
     async (policy, recorder) => {
-      const more = input.more
-        ? drilldownLoadMore(driver, policy, state.plan, input.more, recorder, state.plan.attempt ?? 1)
-        : null;
+      let more = null;
+      if (input.more) {
+        // The load-more press goes through the same gate as every other press (section 5).
+        const ledger = new PressLedger(state.plan);
+        ledger.beginCall();
+        const gate = new PressGate({
+          ledger,
+          save: () => savePressLedger(sid, state),
+          saveUpgrade: (seq) => savePressUpgrade(sid, seq),
+          watchSent: (cb) => driver.watchSent?.(cb),
+        });
+        driver.requirePressGate?.();
+        const runLike = {
+          policy,
+          plan: state.plan,
+          recorder,
+          browser: driver,
+          number: state.plan.attempt ?? 1,
+          throwIfAborted: () => throwIfOpAborted(signal),
+          flushCalls: () => recorder.flushCalls(policy),
+        } as unknown as Attempt;
+        more = drilldownLoadMore(
+          driver,
+          policy,
+          state.plan,
+          input.more,
+          recorder,
+          state.plan.attempt ?? 1,
+          null,
+          scanPressGate(runLike, gate),
+        );
+      }
       const { linkChooser, fieldJudge } = drilldownJudges(policy);
       const maxItems = Math.min(HARD_MAX_ITEMS, Math.max(1, input.max_items ?? DEFAULT_MAX_ITEMS));
       const res = await drilldownScan(

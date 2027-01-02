@@ -4,7 +4,7 @@
  * search & ascending boosts, Vision trigger, viability floor, and fill value resolution.
  */
 
-import type { ActionCandidate, ArbiterDecision, PerceptionResult, Plan, StepFacts } from "../core/types.ts";
+import type { ActionCandidate, ArbiterDecision, Page, PerceptionResult, Plan, StepFacts } from "../core/types.ts";
 import {
   COMMIT_AUTO_SCORE,
   COMMIT_MARGIN_MIN,
@@ -17,6 +17,7 @@ import { type ArbiterOptions, type ArbiterStateView, adjustedScore, type ScoreCo
 import { resolveFillText } from "./fill-resolve.ts";
 import { readsReviews } from "./goal-intent.ts";
 import { REPEATED_CLICK } from "./outcomes.ts";
+import { compareControlRef, controlRefOf } from "./press-gate.ts";
 import { findNumericMismatch } from "./value-guard.ts";
 
 export type { ArbiterOptions, ArbiterStateView };
@@ -88,18 +89,26 @@ function refuseToAct(candidates: ActionCandidate[], ranking: Ranking, ctx: Score
   return { kind, score, margin, reason, rankedPreview };
 }
 
-/** The other Tier 2 commits that score too close to the chosen one. */
-function competingCommitsOf(chosen: Ranked, ranked: Ranked[]): string[] {
-  if (chosen.tier !== 2) return [];
-  return ranked
-    .filter(
-      (r) =>
-        r.tier === 2 &&
-        r.candidate.sig !== chosen.candidate.sig &&
-        r.score >= tierScoreFloor(2) &&
-        chosen.score - r.score < COMMIT_MARGIN_MIN,
-    )
-    .map((r) => String(r.candidate.raw.label ?? r.candidate.key));
+/**
+ * The other Tier 2 commits that score too close to the chosen one, by ControlRef: another row's
+ * same-named control is a different control and competes; the same control does not (section 5).
+ */
+function competingCommitsOf(
+  chosen: Ranked,
+  ranked: Ranked[],
+  pageActions: ActionCandidate["raw"][],
+): { labels: string[]; refs: ReturnType<typeof controlRefOf>[] } {
+  if (chosen.tier !== 2) return { labels: [], refs: [] };
+  const page = { actions: pageActions } as Page;
+  const chosenRef = controlRefOf(chosen.candidate.raw, page);
+  const hits = ranked.filter((r) => {
+    if (r.tier !== 2 || r.score < tierScoreFloor(2) || chosen.score - r.score >= COMMIT_MARGIN_MIN) return false;
+    return compareControlRef(chosenRef, controlRefOf(r.candidate.raw, page), pageActions) !== "same";
+  });
+  return {
+    labels: hits.map((r) => String(r.candidate.raw.label ?? r.candidate.key)),
+    refs: hits.map((r) => controlRefOf(r.candidate.raw, page)),
+  };
 }
 
 function decisionFor(chosen: Ranked, ranking: Ranking, ctx: ScoreContext): ArbiterDecision {
@@ -123,7 +132,8 @@ function decisionFor(chosen: Ranked, ranking: Ranking, ctx: ScoreContext): Arbit
     return valued(file, "upload candidate lacks resolved file", "top scored upload candidate");
   }
 
-  const competingCommits = competingCommitsOf(chosen, ranking.ranked);
+  const competing = competingCommitsOf(chosen, ranking.ranked, actionPool);
+  const competingCommits = competing.labels;
   const needsCommitCheck = chosen.tier === 2 && (chosen.score < COMMIT_AUTO_SCORE || competingCommits.length > 0);
   const needsExternalCheck = isUnrequestedExternal(chosen.candidate.raw, plan.goal, options.allowedDomains);
   return {
@@ -134,6 +144,7 @@ function decisionFor(chosen: Ranked, ranking: Ranking, ctx: ScoreContext): Arbit
     ...tail,
     ...(needsCommitCheck ? { needsCommitCheck: true } : {}),
     ...(competingCommits.length ? { competingCommits } : {}),
+    ...(competing.refs.length ? { competingRefs: competing.refs } : {}),
     ...(needsExternalCheck ? { needsExternalCheck: true } : {}),
   };
 }

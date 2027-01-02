@@ -52,7 +52,7 @@ export async function checkDomainGuard(driver: Driver): Promise<GuardResult> {
     const page = await driver.observe();
     const action = page.actions.find((candidate: { label?: string }) => candidate.label === OPENER);
     if (!action) return { status: "WARN", detail: "not verified: the test page could not be operated" };
-    await driver.act(action, page).catch(() => {});
+    await driver.act(action, page, null, driver.mintPressToken?.()).catch(() => {});
     await pause();
     const passed = [
       ...(received.has("redirected") ? ["a redirect"] : []),

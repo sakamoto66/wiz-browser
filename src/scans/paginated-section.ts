@@ -4,9 +4,11 @@
  */
 
 import type { Actor } from "../agent/outcomes.ts";
+import { READ_ONLY } from "../agent/outcomes.ts";
+import type { ScanPressGate } from "../agent/press-scan.ts";
 import { sleep } from "../core/format.ts";
 import { type Action, type Coverage, type CoverageReason, type Page, type Plan, StalePage } from "../core/types.ts";
-import { bottomStaysPut } from "./auto-scan-pages.ts";
+import { bottomStaysPut, safeAct } from "./auto-scan-pages.ts";
 import { boxUnread, buildCoverage, endEvidence, saveCoverage } from "./coverage.ts";
 import { readPagerFacts } from "./pager-facts.ts";
 
@@ -133,46 +135,19 @@ function matchNextAction(actions: Action[], hint: { label: string; title: string
 
 type ClickOutcome = { ok: true } | { ok: false; readOnlyDetail?: string };
 
+/** One pagination press through the shared safe path: refuse -> reveal -> fresh -> gate -> act. */
 async function actClickSafe(
   browser: Actor,
   observed: Page,
   target: Action,
   refuse: ((action: Action) => string | null) | null | undefined,
+  gate?: ScanPressGate,
 ): Promise<ClickOutcome> {
-  const refusedInitial = refuse?.(target) ?? null;
-  if (refusedInitial) return { ok: false, readOnlyDetail: `read-only: ${refusedInitial}` };
-
-  let page = observed;
-  let action = target;
-  if (target.offscreen && Number.isInteger(target.node)) {
-    const revealAction: Action = { kind: "reveal", node: target.node, label: target.label };
-    const refusedReveal = refuse?.(revealAction) ?? null;
-    if (refusedReveal) return { ok: false, readOnlyDetail: `read-only: ${refusedReveal}` };
-    if (!(await browser.fresh(page, revealAction))) return { ok: false };
-    try {
-      await browser.act(revealAction, page);
-    } catch (error) {
-      if (error instanceof StalePage) return { ok: false };
-      throw error;
-    }
-    page = await browser.observe();
-    const refound = ((page.actions ?? []) as Action[]).find(
-      (a) => a.node === target.node && a.kind === target.kind && (a.value ?? null) === (target.value ?? null),
-    );
-    if (!refound) return { ok: false };
-    const refusedRefound = refuse?.(refound) ?? null;
-    if (refusedRefound) return { ok: false, readOnlyDetail: `read-only: ${refusedRefound}` };
-    action = refound;
-  }
-
-  if (!(await browser.fresh(page, action))) return { ok: false };
-  try {
-    await browser.act(action, page, null);
-    return { ok: true };
-  } catch (error) {
-    if (error instanceof StalePage) return { ok: false };
-    throw error;
-  }
+  const res = await safeAct(browser, observed, target, null, refuse, gate);
+  if (res.ok) return { ok: true };
+  if (res.outcome === READ_ONLY) return { ok: false, readOnlyDetail: res.detail };
+  if (res.gateDetail) return { ok: false, readOnlyDetail: res.gateDetail };
+  return { ok: false };
 }
 
 async function returnToPageOne(
@@ -180,6 +155,7 @@ async function returnToPageOne(
   startUrl: string,
   kind: SectionKind,
   refuse: ((action: Action) => string | null) | null | undefined,
+  gate?: ScanPressGate,
 ): Promise<void> {
   const page = await browser.observe();
   if (kind === "orders" || (startUrl && page.url !== startUrl)) {
@@ -196,7 +172,7 @@ async function returnToPageOne(
       /page|review|order/i.test(`${String(a.label ?? "")} ${String(a.context ?? "")}`),
   );
   if (page1Action) {
-    const res = await actClickSafe(browser, page, page1Action, refuse);
+    const res = await actClickSafe(browser, page, page1Action, refuse, gate);
     if (res.ok) await sleep(300);
     return;
   }
@@ -212,7 +188,7 @@ export async function scanPaginatedSectionIfPresent(
   kind: SectionKind,
   refuse: ((action: Action) => string | null) | null = null,
   maxWaitMs = 4000,
-  opts: { plan?: Plan | null; goal?: string } = {},
+  opts: { plan?: Plan | null; goal?: string; gate?: ScanPressGate } = {},
 ): Promise<PaginatedSectionResult> {
   if (!browser.evaluate) {
     return { scanned: false, kind, rows: 0, pages: 0 };
@@ -310,7 +286,7 @@ export async function scanPaginatedSectionIfPresent(
       break;
     }
 
-    const clicked = await actClickSafe(browser, page, nextAction, refuse);
+    const clicked = await actClickSafe(browser, page, nextAction, refuse, opts.gate);
     if (!clicked.ok) {
       if (clicked.readOnlyDetail) {
         const coverage = buildCoverage({ reasons: ["read_only"], pages, rows: seen.size });
@@ -335,7 +311,7 @@ export async function scanPaginatedSectionIfPresent(
   if (!finished) reasons.add("page_limit");
   if (statedTotal !== undefined && statedTotal !== seen.size) reasons.add("total_mismatch");
 
-  if (pages > 1) await returnToPageOne(browser, startUrl, kind, refuse);
+  if (pages > 1) await returnToPageOne(browser, startUrl, kind, refuse, opts.gate);
 
   const coverage = buildCoverage({
     reasons: [...reasons],

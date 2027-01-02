@@ -12,6 +12,7 @@ import { type LoopContext, recoverStuck, type StepSignal } from "./loop-context.
 import { judgeStep, prepareJudgement } from "./loop-judge.ts";
 import { observeStep, runShortcuts } from "./loop-observe.ts";
 import { type Actor, type AgentOptions, type AgentResult, ATTEMPT_BUDGET, Budget, STUCK } from "./outcomes.ts";
+import { PressGate, PressLedger } from "./press-gate.ts";
 import { refusal } from "./readonly.ts";
 import { AgentState } from "./state.ts";
 import { evaluateGlobalStopIf } from "./stop-if.ts";
@@ -100,6 +101,32 @@ async function openLoop(
     decisions: options.decisions ?? 0,
   });
   const ro = options.readOnly ?? null;
+  // The press ledger lives in the plan, so a press record survives into the next call (section 4).
+  const ledger = new PressLedger(plan);
+  ledger.beginCall();
+  const gate = new PressGate({
+    ledger,
+    save: options.savePress,
+    saveUpgrade: options.savePressUpgrade,
+    restart: options.restart,
+    note: options.note,
+    watchSent: (cb) => browser.watchSent?.(cb),
+  });
+  const state = new AgentState();
+  state.ledger = ledger;
+  state.gate = gate;
+  // Counts are per goal (section 4): a new goal asking for more presses starts from zero.
+  for (const entry of ledger.entries) {
+    if (entry.goalHash !== ledger.goalHash) continue;
+    if (entry.state === "not_sent" || (entry.ref.kind !== "click" && entry.ref.kind !== "click_box")) continue;
+    const sig = `click:${entry.ref.label}`;
+    state.presses.set(sig, (state.presses.get(sig) ?? 0) + 1);
+  }
+  for (const count of ledger.counts) {
+    if (count.goalHash === ledger.goalHash && count.ref.kind === "click")
+      state.pressCounts.set(count.ref.label, count.asked);
+  }
+  if (options.savePress) browser.requirePressGate?.();
   return {
     started,
     browser,
@@ -108,7 +135,7 @@ async function openLoop(
     budget,
     options,
     run,
-    state: new AgentState(),
+    state,
     decline: new Decline(run),
     valueGuard: new ValueGuard(),
     auxTriedFields: new Set<string>(),

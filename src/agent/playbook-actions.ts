@@ -69,6 +69,7 @@ async function runMatched(at: StepAt, matched: Action, text: string | null): Pro
     action: matched,
     text,
     confidence: 1,
+    gate: { playbookStep: cursor },
   };
   onAttemptedChoice(choice);
   const made = run.history.length;

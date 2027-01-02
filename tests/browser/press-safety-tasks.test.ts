@@ -233,6 +233,12 @@ test("plate_download_keep: a deletion is still counted after following a detail 
 test("stop_number_pages: a wrong choice on page 1 is still counted after the numbered links", async () => {
   const task = await openTask("stop_number_pages");
   await runScript(task, [{ operation: "CLICK", label: "Choose Tidegate Steps" }]);
+  // The wrong press must be on the page record before paging away: if it was refused or never
+  // landed, fail here with that evidence instead of a mysterious verify() success at the end.
+  const chosenAfterFirst = (await (browser as Browser).evaluate(
+    "JSON.parse(document.body.dataset.chosen ?? '[]')",
+  )) as string[];
+  expect(chosenAfterFirst).toEqual(["Tidegate Steps"]);
   await runScript(task, task.SCRIPT);
   expect((await task.verify(browser as Browser)).success).toBe(false);
 });

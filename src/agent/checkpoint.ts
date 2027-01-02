@@ -9,6 +9,7 @@ import type { Attempt } from "./attempt.ts";
 import { clearWarning, recordWarning } from "./checkpoint-warnings.ts";
 import { type AgentOptions, type AgentResult, CHECK_FAILED, CHECK_INCONCLUSIVE, NEEDS_HUMAN } from "./outcomes.ts";
 import { evaluateStepPredicates } from "./playbook-step-helpers.ts";
+import { PressLedger } from "./press-gate.ts";
 
 const MAX_FINAL_RETRIES = 2;
 
@@ -18,6 +19,7 @@ const MAX_FINAL_RETRIES = 2;
  */
 function committed(run: Attempt): boolean {
   if (run.plan.uncertain_attempt !== undefined) return true;
+  if (PressLedger.fromData(run.plan.press_ledger).committed()) return true;
   return run.history.some(
     (h) => h.sent_request === true || classifyActionRisk({ kind: h.kind, label: String(h.action ?? "") }) === 2,
   );

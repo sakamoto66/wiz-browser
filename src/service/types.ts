@@ -148,6 +148,8 @@ export interface DoTrialDiagnostics {
 }
 
 export interface DoResult {
+  /** Committed presses recorded in this session (press-safety section 4); a re-run may repeat them. */
+  presses?: import("../core/types.ts").PressSummary[];
   /** A playbook run that reported `done` with no final checkpoint: nothing checked that it completed. */
   unconfirmed?: string;
   /** Playbooks and site profiles left out of this run because they cannot be read, `allowed_domains` included. */

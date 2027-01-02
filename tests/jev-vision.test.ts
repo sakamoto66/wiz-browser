@@ -174,6 +174,8 @@ test("runAgent triggers VisionFallback on unseen canvas with low DOM confidence,
       box: { top: 0.2, bottom: 0.4, left: 0.4, right: 0.6 },
       confidence: 0.9,
     }),
+    // A Jev stand-in can be asked commit_check (press-safety: without it the press is refused).
+    scoreNoul: async (_state, items) => new Map(items.map((i) => [i.key, i.key === "commit_ok" ? 0.95 : 0])),
   };
 
   const plan: Plan = { goal: "Select seat B4", values: [] };
@@ -183,6 +185,79 @@ test("runAgent triggers VisionFallback on unseen canvas with low DOM confidence,
   expect(result.outcome).toBe("GOAL_REPORTED");
   expect(clicked).toMatchObject({ kind: "click_box", x: 500, y: 150 });
   expect(memory.landmarks("https://seats.test/map/99")).toHaveLength(1);
+});
+
+test("a vision click on an unnamed canvas is confirmed with the locate instruction", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "wiz-browser-vision-"));
+  const recorder = new Recorder(join(dir, "run.jsonl"));
+  const memory = new SiteMemory(join(dir, "mem"));
+  let clicked: Record<string, unknown> | null = null;
+  let stateText = "Seat map (canvas)";
+  let done = false;
+
+  const browser: Actor = {
+    observe: async () =>
+      ({
+        url: "https://seats.test/map/42",
+        title: "Seats",
+        text: stateText,
+        marker: [stateText],
+        w: 1000,
+        h: 500,
+        status: { kind: "ready", unseen: { canvases: done ? 0 : 1, frames: 0, objects: 0 } },
+        actions: [],
+      }) as Page,
+    fresh: async () => true,
+    act: async (action) => {
+      clicked = action;
+      stateText = "Seat B4 selected";
+      done = true;
+    },
+    screenshotJpeg: async () => "FAKE_JPEG",
+    inspectPoint: async () => ({ tag: "canvas", role: "", label: "", change: null }),
+  };
+
+  const asked: Record<string, unknown>[] = [];
+  let calls = 0;
+  const policy: Policy = {
+    name: "stub",
+    calls: [],
+    config: () => ({ chooser: "stub" }),
+    perceive: async (req: PerceptionRequest) => {
+      calls++;
+      return {
+        goalDone: calls === 1 ? 0 : 0.95,
+        hasBlocker: 0,
+        scores: new Map(req.candidates.map((c) => [c.key, 0])),
+        destructive: new Map(),
+        fillValue: null,
+        confidence: 0.9,
+      };
+    },
+    locateBox: async () => ({
+      visible: 0.95,
+      box: { top: 0.2, bottom: 0.4, left: 0.4, right: 0.6 },
+      confidence: 0.9,
+    }),
+    // A Jev stand-in can be asked commit_check (press-safety: without it the press is refused).
+    scoreNoul: async (state, items) => {
+      asked.push(state);
+      return new Map(items.map((i) => [i.key, i.key === "commit_ok" ? 0.95 : 0]));
+    },
+  };
+
+  const plan: Plan = { goal: "Select seat B4", values: [] };
+  const result = await runAgent(browser, policy, plan, recorder, new Budget(), { memory });
+  recorder.close();
+
+  expect(result.outcome).toBe("GOAL_REPORTED");
+  expect(clicked).toMatchObject({ kind: "click_box", x: 500, y: 150 });
+  const checks = asked.filter((state) => "proposed_action" in state);
+  expect(checks).toHaveLength(1);
+  expect(checks[0].vision_target).toMatchObject({
+    element: "canvas",
+    asked_for: expect.stringContaining("Select seat B4"),
+  });
 });
 
 test("VisionFallback enforces read-only refusal when inspectPoint finds a mutating form button", async () => {

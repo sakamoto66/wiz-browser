@@ -9,6 +9,8 @@ import { resolveViewport, type Viewport } from "../browser/index.ts";
 import { SessionError } from "../core/errors.ts";
 import { quote, sleepAbortable } from "../core/format.ts";
 import { writeFileAtomic } from "../core/fs.ts";
+import { Redactor } from "../core/redactor.ts";
+import type { PressEntry } from "../core/types.ts";
 import { PROFILE_NAME } from "../engines/chrome.ts";
 import { engineFor } from "../engines/index.ts";
 import { alive, childExited, reachable } from "../engines/process.ts";
@@ -103,16 +105,71 @@ export function save(state: State, sid?: string): void {
   writeFileAtomic(path(sid), JSON.stringify(state), { mode: 0o600 });
 }
 
-export function clear(sid?: string, options?: { keepResults?: boolean }): void {
-  if (!options?.keepResults) {
+/** The press ledger of a loaded state, wherever it is kept (plan, or a kept session's top level). */
+function ledgerOf(state: State): { entries?: { effect?: string; state?: string }[] } | undefined {
+  return state.press_ledger ?? state.plan?.press_ledger;
+}
+
+/**
+ * The record's labels, scopes and URLs with the entered values masked: a kept session drops the values,
+ * so nothing could mask them when the record is reported.
+ */
+function maskEntered(state: State, entries: object[]): object[] {
+  const redactor = new Redactor();
+  const params = Object.entries(state.first_call_args?.params ?? {}).map(([label, value]) => ({ label, value }));
+  for (const list of [params, state.plan?.values, state.plan?.files, state.retired_values]) {
+    for (const { label, value } of list ?? []) redactor.addValue(label, String(value));
+  }
+  return (entries as PressEntry[]).map((e) => ({
+    ...e,
+    url: redactor.url(String(e.url ?? "")),
+    ref: {
+      ...e.ref,
+      label: redactor.label(String(e.ref?.label ?? "")),
+      scope: redactor.text(String(e.ref?.scope ?? "")),
+    },
+  }));
+}
+
+/**
+ * Clears a session. Callers ending abnormally (shutdown, a dead process) pass `keepLedger`: then a
+ * session whose press ledger holds a commit or upload keeps only the ledger, the format version and
+ * the kept mark (press-safety section 4). An explicit host close always deletes.
+ */
+export function clear(sid?: string, options?: { keepResults?: boolean; force?: boolean; keepLedger?: boolean }): void {
+  let state: State | null = null;
+  try {
+    state = load(sid);
+  } catch {
+    state = null;
+  }
+  const entries = state ? ledgerOf(state)?.entries : undefined;
+  const keepLedger =
+    !options?.force &&
+    options?.keepLedger === true &&
+    Boolean(state) &&
+    entries?.some((e) => e.effect === "commit" && e.state !== "not_sent");
+  if (state && !options?.keepResults) {
     try {
-      const state = load(sid);
-      if (state) removeResultDir(state);
+      removeResultDir(state);
     } catch {
       // An unreadable state names no folder; the session is cleared all the same.
     }
   }
-  rmSync(path(sid), { force: true });
+  if (keepLedger && state && entries) {
+    const stripped: State = {
+      state_version: STATE_VERSION,
+      press_kept: true,
+      press_ledger: {
+        ...(ledgerOf(state) as Record<string, unknown>),
+        counts: [],
+        entries: maskEntered(state, entries).map((e) => ({ ...e, inputsHash: null, valueHash: undefined })),
+      },
+    };
+    save(stripped, sid);
+  } else {
+    rmSync(path(sid), { force: true });
+  }
   rmSync(sid !== undefined ? tabPathFor(sid) : tabPath(), { force: true });
 }
 

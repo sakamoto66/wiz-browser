@@ -109,6 +109,8 @@ test("an uncertain press is kept on the session: going on is refused, and nothin
       name: "uncertain-stub",
       calls: [],
       config: () => ({}),
+      scoreNoul: async (_state: Record<string, unknown>, items: { key: string }[]) =>
+        new Map(items.map((i) => [i.key, i.key === "commit_ok" ? 0.95 : 0])),
       perceive: async (req: PerceptionRequest) => ({
         goalDone: 0,
         hasBlocker: 0,

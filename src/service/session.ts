@@ -11,6 +11,7 @@ import { Recorder, safeUrl } from "../core/metrics.ts";
 import { memoryEnabled, memoryUseEnabled, SiteMemory } from "../storage/memory.ts";
 import * as session from "../storage/session.ts";
 import { redactorForState } from "./do-log.ts";
+import { pressSummaryFor } from "./press-summary.ts";
 import { reviewRun } from "./review.ts";
 import * as rt from "./runtime.ts";
 import {
@@ -65,6 +66,19 @@ async function performClose(
   if (!state) {
     rt.forgetAllPagesClosed(sid);
     return { action: "close", session: sid, status: "already_closed", note: `No active session "${sid}".` };
+  }
+  if (state.press_kept === true) {
+    // The call that ended abnormally may never have replied, so the record is reported before it goes.
+    const presses = pressSummaryFor(state);
+    session.clear(sid, { force: true });
+    rt.forgetAllPagesClosed(sid);
+    return {
+      action: "close",
+      session: sid,
+      status: input.status ?? "done",
+      ...(presses.length ? { presses } : {}),
+      note: "Kept press record discarded.",
+    };
   }
   rt.markSessionClosing(sid, true);
   try {
@@ -142,11 +156,13 @@ async function performClose(
       } finally {
         recorder.close();
       }
+      const presses = pressSummaryFor(state);
       return {
         action: "close",
         session: sid,
         status,
         attempts: state.plan?.attempt ?? 1,
+        ...(presses.length ? { presses } : {}),
         log: state.log,
         ...rt.sessionArtifacts(state),
         ...(verified !== null && !hooks.hideVerified ? { verified } : {}),
@@ -156,7 +172,7 @@ async function performClose(
     } finally {
       await rt.detachPersistentDriver(sid).catch(() => {});
       await session.stopChrome(state).catch(() => {});
-      session.clear(sid, { keepResults: Boolean(input.keep_results) });
+      session.clear(sid, { keepResults: Boolean(input.keep_results), keepLedger: internal?.shutdownFallback === true });
       rt.forgetAllPagesClosed(sid);
     }
   } finally {
@@ -248,6 +264,12 @@ export async function closeOpenSessionsForShutdown(
       if (opReport.abortedInFlight) abortedInFlight = true;
 
       const state = session.load(sid);
+      // A kept record is deleted only by the host's close (section 4).
+      if (state?.press_kept === true) {
+        await rt.detachPersistentDriver(sid).catch(() => {});
+        rt.forgetAllPagesClosed(sid);
+        return;
+      }
       if (!state) {
         const inProgress = closingSessions.get(sid);
         if (inProgress) {
@@ -285,7 +307,7 @@ export async function closeOpenSessionsForShutdown(
           if (latest) {
             await rt.detachPersistentDriver(sid).catch(() => {});
             await session.stopChrome(latest).catch(() => {});
-            session.clear(sid);
+            session.clear(sid, { keepLedger: true });
           } else {
             await rt.detachPersistentDriver(sid).catch(() => {});
           }
