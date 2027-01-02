@@ -21,6 +21,7 @@ export type CollectNotSentReason =
   | "mixed_currencies"
   | "unreadable_rows"
   | "leftover_numbers"
+  | "unread_wording"
   | "no_matches"
   | "row_not_found"
   | "no_form"
@@ -32,7 +33,7 @@ export const SYMBOL = "[$€£¥]";
 const EN_WORD_OP = String.raw`at\s+least|no\s+less\s+than|minimum\s+of|at\s+most|no\s+more\s+than|up\s+to|maximum\s+of|less\s+than|more\s+than|greater\s+than|cheaper\s+than|less\s+expensive\s+than|more\s+expensive\s+than|exactly|equal\s+to|under|below|over|above`;
 const SYM_OP = ">=|<=|>|<|=";
 const JA_AFTER_OP =
-  "以上|以下|未満|を超える|を超え|に等しい|等しい|より安い|より安く|より高い|より高く|より大きい|より小さい|より上|より下|超";
+  "以上|以下|未満|より多い|より多く|より少ない|より少なく|を超える|を超え|に等しい|等しい|より安い|より安く|より高い|より高く|より大きい|より小さい|より上|より下|超";
 
 function enOp(word: string): NumericOp {
   const w = word.trim().toLowerCase().replace(/\s+/g, " ");
@@ -60,7 +61,8 @@ function jaOp(word: string): NumericOp {
     word.includes("より安い") ||
     word.includes("より安く") ||
     word.includes("より小さい") ||
-    word.includes("より下")
+    word.includes("より下") ||
+    word.includes("より少な")
   )
     return "<";
   if (word.includes("等しい")) return "=";
@@ -223,20 +225,14 @@ function patterns(): Pattern[] {
 
 const CLAUSE_DELIM_RE = /[.!?;。！？\n,]/;
 const NEGATION_RE =
-  /\b(not|never|no|cannot|exclude|excludes|excluded|excluding|except|without)\b|n't|other\s+than|ではな|じゃな|以外|を除/i;
-const JA_NEG_PREFIXES = [
-  "ではな",
-  "ではあ",
-  "じゃな",
-  "じゃあ",
-  "でもな",
-  "でもあ",
-  "でも無く",
-  "ではなく",
-  "以外",
-  "を除",
-];
-const EN_FORWARD_EXCLUSIONS = new Set(["exclude", "excludes", "excluded", "excluding", "except"]);
+  /\b(not|never|no|cannot|exclude|excludes|excluded|excluding|except|without)\b|n't|other\s+than|ではな|じゃな|以外|(?<!削)除/i;
+// After a condition, Japanese puts the negation at the end of the phrase ("以下でない", "は除く").
+// "少ない" is a comparison, not a negation.
+const JA_LATE_NEGATION_RE = /(?<!少)ない|無い|ません|なく[、て]|ではなく|じゃなく|でなく|不要|対象外/;
+/** The fixed bounds, which are not a negation of the condition before them. */
+const EN_NEGATED_BOUND_RE = /\b(?:no|not)\s+(?:more|less)\s+than\b/gi;
+/** Where another part of an English sentence starts, ending what a later negation can reach. */
+const EN_NEXT_PART_RE = /\b(?:but|and)\b/i;
 
 /** The fixed comparison idioms, read as written: "no/not more than" is an upper bound and
  *  "no/not less than" a lower one. A negation anywhere else near a condition is never flipped
@@ -280,16 +276,14 @@ function parseFound(text: string): Found[] {
         // A negation or exclusion scoping this condition drops it outright: its amount then
         // stays unparsed and blocks the send as a leftover, instead of being read in the wrong
         // direction. Scoping is checked backward over the clause before the match ("exclude
-        // plans under $40", "don't cost more than $40") and immediately after it ("100GB超では
-        // ない", "under $40 excluded"); a negation in another sentence is cut off by the clause
+        // plans under $40", "don't cost more than $40") and over the rest of the clause after it,
+        // up to "and"/"but" ("100GB超ではない", "200 GB plans are excluded"); a negation in another sentence is cut off by the clause
         // bounds, and one governing a later condition does not drop an earlier clean one.
         const [cs, ce] = clauseBounds(text, start, end);
-        const after = text.slice(end, ce).trimStart();
-        const forwardWords = after.toLowerCase().split(/\s+/).slice(0, 2);
+        const after = text.slice(end, ce);
+        const reach = after.split(EN_NEXT_PART_RE)[0].replace(EN_NEGATED_BOUND_RE, " ");
         const negated =
-          NEGATION_RE.test(text.slice(cs, start)) ||
-          JA_NEG_PREFIXES.some((s) => after.startsWith(s)) ||
-          forwardWords.some((w) => EN_FORWARD_EXCLUSIONS.has(w));
+          NEGATION_RE.test(text.slice(cs, start)) || NEGATION_RE.test(reach) || JA_LATE_NEGATION_RE.test(after);
         if (negated) {
           blocked.push({ start, end });
           continue;
@@ -323,6 +317,6 @@ export function parseNumericConditions(goal: string): NumericCondition[] {
 }
 
 /** Spans of the conditions code read from `goal`, for the leftover-amount check in collect-judge. */
-export function parsedConditionSpans(goal: string): { start: number; end: number }[] {
+export function parsedConditionSpans(goal: string): (NumericCondition & { start: number; end: number })[] {
   return parseFound(goal.normalize("NFKC"));
 }

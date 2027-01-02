@@ -596,6 +596,149 @@ describe("solveCollectList stage 2", () => {
   });
 });
 
+describe("conditions code cannot read are held even when Jev always approves", () => {
+  async function run(goal: string, specs: RowSpec[] = baseRows) {
+    const { browser, sent } = collectHarness(specs);
+    const res = await solveCollectList(browser, goal, null, { policy: policy(0.99) });
+    return { res, sent };
+  }
+
+  test.each([
+    // A negation or exclusion after the condition, past the first two words.
+    "Find plans under €40; 200 GB plans are excluded and submit",
+    "Find plans under €40, 200 GB is not wanted and submit",
+    "200GBのプランは除く。€40未満のプランを送信",
+    "€40未満のものは除く。全プラン送信",
+    "40ユーロを超えない価格のものを全部送信",
+    "40ユーロ以下でない プランを全部送信",
+    // Comparisons after or before an amount that code does not read.
+    "200GBまでのプランを送信",
+    "200GB以内のプランを送信",
+    "List every plan with 200 GB or fewer and submit",
+    "List every plan with 200 GB or larger and submit",
+    "List every plan with 200 GB of storage or more and submit",
+    "List every plan with 200GB+ and submit",
+    "List every plan with about 200 GB and submit",
+    "約200GBのプランを送信",
+    // Wording that narrows or widens the conditions.
+    "Find the cheapest 200 GB plan and submit its name",
+    "200GBで一番安いプランを送信",
+    "List plans with at least two hundred GB that cost less than €40 and submit",
+    "List plans with at least a terabyte under €40 and submit",
+    "List every plan that costs under €40 or has 200 GB and submit",
+    "200GB以上または€40未満のプランを送信",
+    "List every plan with at least 2 GB of RAM under €40 and submit",
+    "List every plan with 200 GB of bandwidth under €40 and submit",
+    // Exclusions worded without a negation.
+    "List plans under €40 apart from the 200 GB ones and submit",
+    "List plans under €40 and submit. Skip plans over 100 GB.",
+    // European number writing.
+    "List every plan that costs at least €1.500 and submit",
+    "List every plan with at least 1,5 TB and submit",
+  ])("%s", async (goal) => {
+    const { res, sent } = await run(goal);
+    expect(res.ok).toBe(false);
+    expect(sent.fills).toEqual([]);
+    expect(sent.submits).toBe(0);
+  });
+
+  test("より多い is read as more than, not as equality", async () => {
+    expect(parseNumericConditions("50GBより多いプラン")).toEqual([{ field: "storageGb", op: ">", value: 50 }]);
+    expect(parseNumericConditions("€40より少ない")).toEqual([{ field: "price", op: "<", value: 40, currency: "€" }]);
+  });
+
+  test.each([
+    [
+      "a row with several storage figures that judge differently",
+      "Alpha 1 TB bandwidth, 200 GB storage $10",
+      "List every plan with at least 400 GB under $40 and submit",
+      "amount_ambiguous",
+    ],
+    [
+      "a monthly row against a yearly limit",
+      "Alpha 200 GB $9.99/month",
+      "List every 200 GB plan under $100 per year and submit",
+      "amount_ambiguous",
+    ],
+    [
+      "an Australian dollar row",
+      "Alpha 200 GB A$30",
+      "List every 200 GB plan under $40 and submit",
+      "mixed_currencies",
+    ],
+    [
+      "a rupee amount beside a dollar one",
+      "Alpha 200 GB ₹500 ($6)",
+      "List every 200 GB plan under $40 and submit",
+      "mixed_currencies",
+    ],
+    [
+      "a lowercase code",
+      "Alpha 200 GB $30 (45 eur)",
+      "List every 200 GB plan under $40 and submit",
+      "mixed_currencies",
+    ],
+    [
+      "a currency word before the amount",
+      "Alpha 200 GB $30 · euro 25",
+      "List every 200 GB plan under $40 and submit",
+      "mixed_currencies",
+    ],
+  ])("%s is not sent", async (_name, text, goal, notSent) => {
+    const gb = text.includes("TB") ? 1024 : 200;
+    const { res, sent } = await run(goal, [{ name: "Alpha", gb, price: 9, cur: "$", text }]);
+    expect(res).toMatchObject({ ok: false, notSent });
+    expect(sent.submits).toBe(0);
+  });
+
+  test("a row whose storage is written 1,5 TB is not sent", async () => {
+    const { res, sent } = await run("List every plan with at least 2 TB under $40 and submit", [
+      { name: "Alpha", gb: 5120, price: 10, cur: "$", text: "Alpha 1,5 TB $10" },
+    ]);
+    expect(res).toMatchObject({ ok: false, notSent: "unreadable_rows" });
+    expect(sent.submits).toBe(0);
+  });
+
+  test("the words of a normal instruction do not hold the send", async () => {
+    expect((await run("以下の手順で、200GBで€40未満のプランをすべて送信")).res.ok).toBe(true);
+    expect((await run("List every 200 GB plan under €40 and press Submit at most once")).res.ok).toBe(true);
+  });
+
+  test("product abbreviations before a number are not currency codes", async () => {
+    const { res, sent } = await run("List every 200 GB plan under $40 and submit", [
+      { name: "Alpha", gb: 200, price: 30, cur: "$", text: "Alpha SSD 200 GB USB 3.0 RAM 16 DDR4 $30" },
+    ]);
+    expect(res.ok).toBe(true);
+    expect(sent.submits).toBe(1);
+  });
+
+  test("two answer fields are not guessed between", async () => {
+    const { browser, sent } = collectHarness(baseRows);
+    const observe = browser.observe;
+    browser.observe = async () => {
+      const page = await observe();
+      return { ...page, actions: [{ id: "q", kind: "fill", node: 80, label: "Search" }, ...(page.actions ?? [])] };
+    };
+    const res = await solveCollectList(browser, "List every 200 GB plan under €40 and submit", null, {
+      policy: policy(0.99),
+    });
+    expect(res).toMatchObject({ ok: false, notSent: "no_form" });
+    expect(sent.fills).toEqual([]);
+  });
+
+  test("a submit a read-only session refuses leaves the field untouched", async () => {
+    const { browser, sent } = collectHarness(baseRows);
+    const res = await solveCollectList(
+      browser,
+      "List every 200 GB plan under €40 and submit",
+      (a) => (a.label === "Submit" ? "submits a form" : null),
+      { policy: policy(0.99) },
+    );
+    expect(res).toMatchObject({ ok: false, outcome: "READ_ONLY" });
+    expect(sent.fills).toEqual([]);
+  });
+});
+
 describe("scans hand-off", () => {
   function scanRun(goal: string, scoreNoul: (key: string) => number, withPagerParts = false) {
     const specs: RowSpec[] = [

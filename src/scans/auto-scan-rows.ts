@@ -136,7 +136,9 @@ export function extractRowsScript(options: { requireMetric?: boolean; nodesOf?: 
     return pm ? pm[1].replace(/[.,]+$/, '') : null;
   };
   const parsePrice = (written) =>
-    written !== null && /^(?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d+)?$/.test(written) ? Number(written.replace(/,/g, '')) : null;
+    // 1.100 is eleven hundred where the point groups thousands, so it is not read at all.
+    written !== null && /^(?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d+)?$/.test(written) && !/^[1-9]\\d{0,2}\\.\\d{3}$/.test(written)
+      ? Number(written.replace(/,/g, '')) : null;
   // A free plan among priced ones: the lowest price, though it is not written as one.
   const saysFree = (el) => [...el.querySelectorAll('*')].some((node) =>
     !node.children.length && /^(?:free|無料)$/i.test(node.textContent.trim()) && node.getClientRects().length);
@@ -182,7 +184,7 @@ export function extractRowsScript(options: { requireMetric?: boolean; nodesOf?: 
     const price = parsePrice(written);
     const priceUnread = price === null && /[€$£¥]\\s*\\d/.test(text);
     if (REQUIRE_METRIC && price === null && !priceUnread && saysFree(el)) unread.push(el);
-    const sm = /(\\d+(?:\\.\\d+)?)\\s*(GB|TB)\\b/i.exec(text);
+    const sm = /(\\d{1,3}(?:,\\d{3})+(?:\\.\\d+)?|\\d+(?:\\.\\d+)?)\\s*(GB|TB)\\b/i.exec(text);
     const unmeasured = price === null && !priceUnread && !sm;
     if (REQUIRE_METRIC && unmeasured) return null;
     // One cell across a table of columns, with nothing to open or buy, is a notice such as a loading row.
@@ -197,7 +199,7 @@ export function extractRowsScript(options: { requireMetric?: boolean; nodesOf?: 
     const inFeatured = Boolean(el.closest('.featured, [data-featured]')) || /\\(featured\\)|^featured:/i.test((buttonText || '') + ' ' + text);
     let name = pickName(el, text).replace(/^Featured:\\s*/i, '').trim();
     if (!name || /^(plan|name|storage|monthly price)$/i.test(name)) return null;
-    const storageGb = sm ? Number(sm[1]) * (sm[2].toUpperCase() === 'TB' ? 1024 : 1) : null;
+    const storageGb = sm ? Number(sm[1].replace(/,/g, '')) * (sm[2].toUpperCase() === 'TB' ? 1024 : 1) : null;
     const key = price !== null || priceUnread || storageGb !== null
       ? name.toLowerCase() + '|' + storageGb + '|' + (priceUnread ? written : price)
       : name.toLowerCase() + '|' + text.slice(0, 80).toLowerCase();

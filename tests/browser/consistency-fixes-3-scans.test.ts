@@ -104,7 +104,7 @@ test("a price written 1.299,00 stops the choice and the answer, and the list is 
           new Map(items.map((i) => [i.key, 0.95])),
       },
     }),
-  ).toMatchObject({ ok: false, matches: [] });
+  ).toMatchObject({ ok: false, matches: [], notSent: "unreadable_rows" });
   expect(await chosen()).toBeNull();
   expect(await page.evaluate("document.body.dataset.sent ?? null")).toBeNull();
   expect((await readEntireList(page)).list?.count).toBe(3);

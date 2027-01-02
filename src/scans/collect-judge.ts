@@ -41,10 +41,17 @@ interface RowAmount {
   currency: string;
 }
 
+// ISO 4217. Only these are read as currency codes, so "SSD 256" or "USB 3.0" is not an amount.
+const CURRENCY_CODES =
+  "AED|AFN|ALL|AMD|ANG|AOA|ARS|AUD|AWG|AZN|BAM|BBD|BDT|BGN|BHD|BIF|BMD|BND|BOB|BRL|BSD|BTN|BWP|BYN|BZD|CAD|CDF|CHF|CLP|CNY|COP|CRC|CUP|CVE|CZK|DJF|DKK|DOP|DZD|EGP|ERN|ETB|EUR|FJD|FKP|GBP|GEL|GHS|GIP|GMD|GNF|GTQ|GYD|HKD|HNL|HTG|HUF|IDR|ILS|INR|IQD|IRR|ISK|JMD|JOD|JPY|KES|KGS|KHR|KMF|KPW|KRW|KWD|KYD|KZT|LAK|LBP|LKR|LRD|LSL|LYD|MAD|MDL|MGA|MKD|MMK|MNT|MOP|MRU|MUR|MVR|MWK|MXN|MYR|MZN|NAD|NGN|NIO|NOK|NPR|NZD|OMR|PAB|PEN|PGK|PHP|PKR|PLN|PYG|QAR|RON|RSD|RUB|RWF|SAR|SBD|SCR|SDG|SEK|SGD|SHP|SLE|SOS|SRD|SSP|STN|SVC|SYP|SZL|THB|TJS|TMT|TND|TOP|TRY|TTD|TWD|TZS|UAH|UGX|USD|UYU|UZS|VES|VND|VUV|WST|XAF|XCD|XOF|XPF|YER|ZAR|ZMW|ZWL";
+// The four canonicalised codes are read in lower case too.
+const CODE = `${CURRENCY_CODES}|usd|eur|gbp|jpy`;
+const WORD = "ドル|ユーロ|ポンド|dollars?|euros?|pounds?|yen";
+// A number before a storage unit is not the amount of the word or code in front of it.
+const NOT_STORAGE = String.raw`(?![\d.,]*\s*(?:GB|TB)\b)`;
+
 // Each reading is its own pass over the text: a single combined regex would let one reading
-// ("55 $" in "USD 55 $30") consume the symbol another reading needs ("$30"). Currency codes are
-// matched case-sensitively, before or after the amount, so ordinary words in a row ("30 items")
-// are not read as one. Codes outside USD/EUR/GBP/JPY stay as themselves.
+// ("55 $" in "USD 55 $30") consume the symbol another reading needs ("$30").
 const AMOUNT_PATTERNS: { re: RegExp; currencyOf: (m: RegExpMatchArray) => string }[] = [
   {
     re: new RegExp(String.raw`(?<cur>${SYMBOL})\s*(?<num>${NUM})`, "gi"),
@@ -55,18 +62,33 @@ const AMOUNT_PATTERNS: { re: RegExp; currencyOf: (m: RegExpMatchArray) => string
     currencyOf: (m) => canonCurrency(m.groups?.cur ?? ""),
   },
   {
-    re: new RegExp(String.raw`(?<num>${NUM})\s*(?<curword>ドル|ユーロ|ポンド|円|dollars?|euros?|pounds?|yen)`, "gi"),
+    re: new RegExp(String.raw`(?<num>${NUM})\s*(?<curword>円|${WORD})`, "gi"),
     currencyOf: (m) => canonCurrency(m.groups?.curword ?? ""),
   },
   {
-    re: new RegExp(String.raw`\b(?<code>[A-Z]{3})\s*(?<num>${NUM})`, "g"),
+    re: new RegExp(String.raw`(?<![A-Za-z])(?<curword>${WORD})\s*(?<num>${NUM})${NOT_STORAGE}`, "gi"),
+    currencyOf: (m) => canonCurrency(m.groups?.curword ?? ""),
+  },
+  {
+    re: new RegExp(String.raw`\b(?<code>${CODE})\s*(?<num>${NUM})${NOT_STORAGE}`, "g"),
     currencyOf: (m) => canonCurrency(m.groups?.code ?? ""),
   },
   {
-    re: new RegExp(String.raw`\b(?<num>${NUM})\s*(?<code>[A-Z]{3})\b`, "g"),
+    re: new RegExp(String.raw`\b(?<num>${NUM})\s*(?<code>${CODE})\b`, "g"),
     currencyOf: (m) => canonCurrency(m.groups?.code ?? ""),
   },
 ];
+
+/** A currency these readings cannot compare: another symbol (₹), or a dollar that is not US$ (A$). */
+const FOREIGN_CURRENCY_RE = /(?![$€£¥])\p{Sc}|(?<![A-Za-z])(?!US\$)[A-Z]{1,3}\$/u;
+
+const STORAGE_FIGURE_RE = new RegExp(String.raw`(?<num>${NUM})\s*(?<unit>GB|TB)\b`, "gi");
+
+/** A storage figure written the European way (1,5 TB or 1.500 GB), which would be misread. */
+const EUROPEAN_STORAGE_RE = /(?:\d,\d{1,2}|(?<![\d.,])[1-9]\d{0,2}\.\d{3})\s*(?:GB|TB)\b/i;
+
+const PER_MONTH_RE = /\bmonth(?:ly)?\b|\/\s*mo\b|月/i;
+const PER_YEAR_RE = /\b(?:year(?:ly)?|annual(?:ly)?)\b|\/\s*yr\b|年/i;
 
 /** Every currency amount that can be read in a row's text, in order of appearance: symbol before
  *  or after the number, a currency word or code on either side. Overlapping readings are all kept
@@ -109,6 +131,7 @@ export interface CollectBlock {
 export function collectSendBlock(
   pool: readonly ScannedRow[],
   conditions: readonly NumericCondition[],
+  goal = "",
 ): CollectBlock | null {
   const judgedFields = new Set(conditions.map((c) => c.field));
   for (const row of pool) {
@@ -122,6 +145,13 @@ export function collectSendBlock(
   const currencies = new Set<string>(
     conditions.flatMap((c) => (c.field === "price" && c.currency ? [c.currency] : [])),
   );
+  const foreign = pool.find((row) => FOREIGN_CURRENCY_RE.test(row.text.normalize("NFKC")));
+  if (foreign) {
+    return {
+      notSent: "mixed_currencies",
+      detail: `row "${foreign.name}" uses a currency whose amounts cannot be compared`,
+    };
+  }
   const amountsByRow = pool.map((row) => amountsInText(row.text));
   // A three-letter code that is not one of the canonicalised currencies cannot be compared at all.
   for (let i = 0; i < pool.length; i++) {
@@ -141,8 +171,39 @@ export function collectSendBlock(
       detail: `amounts use more than one currency (${[...currencies].join(", ")}), so their prices cannot be compared`,
     };
   }
+  const storageConditions = conditions.filter((c) => c.field === "storageGb");
+  for (const row of pool) {
+    if (storageConditions.length && EUROPEAN_STORAGE_RE.test(row.text.normalize("NFKC"))) {
+      const detail = `row "${row.name}" has a storage figure that cannot be read for certain`;
+      return { notSent: "unreadable_rows", detail };
+    }
+    const figures = [...row.text.normalize("NFKC").matchAll(STORAGE_FIGURE_RE)].map(
+      (m) => numberValue(m.groups?.num ?? "") * (m.groups?.unit.toUpperCase() === "TB" ? 1024 : 1),
+    );
+    const judgements = figures.map((v) => storageConditions.every((c) => COMPARE[c.op](v, c.value)));
+    if (!judgements.every((j) => j === judgements[0])) {
+      return {
+        notSent: "amount_ambiguous",
+        detail: `row "${row.name}" has storage figures that judge differently against the storage condition, so which one it means is undecidable`,
+      };
+    }
+  }
   const priceConditions = conditions.filter((c) => c.field === "price");
   if (priceConditions.length) {
+    const asked = goal.normalize("NFKC");
+    const perYear = PER_YEAR_RE.test(asked);
+    const perMonth = PER_MONTH_RE.test(asked);
+    const otherPeriod = pool.find((row) => {
+      const year = PER_YEAR_RE.test(row.text);
+      const month = PER_MONTH_RE.test(row.text);
+      return (perYear && !perMonth && month && !year) || (perMonth && !perYear && year && !month);
+    });
+    if (otherPeriod) {
+      return {
+        notSent: "amount_ambiguous",
+        detail: `row "${otherPeriod.name}" prices a different period than the goal asks, so its price cannot be compared`,
+      };
+    }
     for (let i = 0; i < pool.length; i++) {
       const values = [...new Set(amountsByRow[i].map((a) => a.value))];
       if (values.length < 2) continue;
@@ -158,29 +219,17 @@ export function collectSendBlock(
   return null;
 }
 
-const LEFTOVER_MONEY_RE = new RegExp(
-  `${SYMBOL}\\s*${NUM}|${NUM}\\s*${SYMBOL}|${NUM}\\s*(?:ドル|ユーロ|ポンド|円|dollars?|euros?|pounds?|yen)`,
-  "gi",
-);
-const LEFTOVER_CODE_RE = new RegExp(`\\b[A-Z]{3}\\s*${NUM}|${NUM}\\s*[A-Z]{3}\\b`, "g");
-const LEFTOVER_STORAGE_RE = new RegExp(`${NUM}\\s*(?:GB|TB)\\b`, "gi");
-
 /**
- * Whether the goal mentions a currency amount or a storage figure that no parsed condition used.
- * Such a figure may be a condition code did not read (a range, a saving, a negated equality), so
- * the caller must not send on the conditions alone; this is stricter than design section 6.
+ * Whether the goal has a number that no parsed condition used. Such a figure may be a condition code
+ * did not read (a range, a unitless bound, a saving, a negated equality), so the caller must not
+ * send on the conditions alone; this is stricter than design section 6.
  */
 export function hasUnparsedAmount(goal: string): boolean {
   const text = goal.normalize("NFKC");
   const found = parsedConditionSpans(goal);
-  const overlaps = (start: number, end: number) => found.some((f) => start < f.end && f.start < end);
-  for (const re of [LEFTOVER_MONEY_RE, LEFTOVER_CODE_RE, LEFTOVER_STORAGE_RE]) {
-    for (const m of text.matchAll(re)) {
-      const start = m.index ?? 0;
-      if (!overlaps(start, start + m[0].length)) return true;
-    }
-  }
-  return false;
+  return [...text.matchAll(/\d+/g)].some(
+    (m) => !found.some((f) => (m.index ?? 0) >= f.start && (m.index ?? 0) < f.end),
+  );
 }
 
 const OP_WORDS: Record<NumericOp, string> = {

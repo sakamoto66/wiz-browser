@@ -12,6 +12,7 @@ afterEach(async () => {
 });
 
 const open = async (html: string): Promise<Browser> => {
+  await browser?.close();
   browser = await Browser.open(`data:text/html;charset=utf-8,${encodeURIComponent(`<!doctype html>${html}`)}`);
   return browser;
 };
@@ -163,3 +164,29 @@ test("rows in mixed currencies are not sent", async () => {
   expect(await sent()).toBeNull();
   expect(await fieldValue()).toBe("");
 }, 60_000);
+
+test.each([
+  [
+    "1,000 GB is a thousand, not zero",
+    "1,000 GB",
+    "€20",
+    "List every plan with at most 500 GB and submit",
+    "no_matches",
+  ],
+  [
+    "€1.100 under €1,200 is not judged as 1.1",
+    "200 GB",
+    "€1.299",
+    "List every 200 GB plan under €40 and submit",
+    "unreadable_rows",
+  ],
+])(
+  "%s",
+  async (_name, gb, price, goal, notSent) => {
+    const page = await open(plans([["Alpha", gb, price]]));
+    const res = await solveCollectList(page, goal, null, { policy: policy(0.99) });
+    expect(res).toMatchObject({ ok: false, notSent });
+    expect(await sent()).toBeNull();
+  },
+  60_000,
+);

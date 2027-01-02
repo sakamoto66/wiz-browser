@@ -18,6 +18,7 @@ import {
   hasUnparsedAmount,
   rowMatchesConditions,
 } from "./collect-judge.ts";
+import { hasUnreadWording } from "./collect-wording.ts";
 
 export interface SolveCollectResult extends ReadOnlyOutcome {
   ok: boolean;
@@ -31,23 +32,26 @@ export interface SolveCollectResult extends ReadOnlyOutcome {
 
 /** Best-effort clearing of the answer field when the submit is known not to have run (the gate
  *  refused it before pressing, the page went stale so nothing ran, or no submit control remained),
- *  so no filled-but-unsent answer remains. */
+ *  so no filled-but-unsent answer remains. Only the field that was filled is touched. Returns whether
+ *  it was cleared. */
 async function clearAnswerFill(
   browser: Actor,
   refuse: RefuseFn | null,
   gate: ScanPressGate | undefined,
   input: Action,
-): Promise<void> {
+): Promise<boolean> {
   try {
     const page = await browser.observe();
-    const target =
-      findAct(page, (a) => a.kind === "fill" && (input.id ? a.id === input.id : a.node === input.node)) ??
-      findAct(page, (a) => a.kind === "fill");
-    if (target) await safeAct(browser, page, target, "", refuse, gate);
+    const target = findAct(page, (a) => a.kind === "fill" && (input.id ? a.id === input.id : a.node === input.node));
+    return Boolean(target) && (await safeAct(browser, page, target as Action, "", refuse, gate)).ok;
   } catch {
     // Clearing must not turn a refused press into a retry or mask its outcome.
+    return false;
   }
 }
+
+const clearedNote = (cleared: boolean) =>
+  cleared ? "the filled answer was cleared" : "the filled answer could not be cleared and may still be in the field";
 
 /**
  * Collect-and-send (press-safety section 6): code reads the goal's numeric conditions, Jev confirms
@@ -87,6 +91,17 @@ export async function solveCollectList(
         "the goal mentions an amount or storage figure that no read condition uses, so it may state a condition code did not read; nothing is submitted automatically",
     };
   }
+  if (conditions.length && hasUnreadWording(goal)) {
+    return {
+      ok: false,
+      matches: [],
+      scan,
+      conditions,
+      notSent: "unread_wording",
+      detail:
+        "the goal has wording that the read conditions do not carry (such as a superlative, an alternative or an unread comparison), so nothing is submitted automatically",
+    };
+  }
   if (!conditions.length) {
     return {
       ok: false,
@@ -97,7 +112,7 @@ export async function solveCollectList(
       detail: "the goal states no numeric condition code can read, so nothing is submitted automatically",
     };
   }
-  const block = collectSendBlock(pool, conditions);
+  const block = collectSendBlock(pool, conditions, goal);
   if (block) return { ok: false, matches: [], scan, conditions, notSent: block.notSent, detail: block.detail };
   if (!(await confirmNumericConditions(opts.policy, goal, conditions))) {
     return {
@@ -160,7 +175,9 @@ export async function solveCollectList(
 
   const page = await browser.observe();
   const isSubmit = (a: Action) => a.kind === "click" && /submit|send/i.test(String(a.label ?? ""));
-  const input = findAct(page, (a) => a.kind === "fill");
+  // With several fields (a search box beside the answer box) code cannot tell which takes the answer.
+  const fills = ((page.actions ?? []) as Action[]).filter((a) => a.kind === "fill");
+  const input = fills.length === 1 ? fills[0] : undefined;
   const submitBefore = findAct(page, isSubmit);
   if (!input || !submitBefore) {
     return {
@@ -169,8 +186,13 @@ export async function solveCollectList(
       scan,
       conditions,
       notSent: "no_form",
-      detail: "no answer field with a submit control was found, so nothing is filled or submitted",
+      detail: "no single answer field with a submit control was found, so nothing is filled or submitted",
     };
+  }
+  // A submit this session refuses leaves nothing to fill for.
+  const refused = refuse?.(submitBefore);
+  if (refused) {
+    return { ok: false, matches, scan, conditions, outcome: READ_ONLY, detail: `read-only: ${refused}` };
   }
   const fillRes = await safeAct(browser, page, input, matches.join(", "), refuse, opts.gate);
   if (!fillRes.ok) {
@@ -195,14 +217,14 @@ export async function solveCollectList(
     findAct(page2, (a) => isSubmit(a) && (submitBefore.id ? a.id === submitBefore.id : a.node === submitBefore.node)) ??
     findAct(page2, isSubmit);
   if (!submit) {
-    await clearAnswerFill(browser, refuse, opts.gate, input);
+    const cleared = await clearAnswerFill(browser, refuse, opts.gate, input);
     return {
       ok: false,
       matches,
       scan,
       conditions,
       notSent: "press_failed",
-      detail: "the submit control disappeared after filling",
+      detail: `the submit control disappeared after filling; ${clearedNote(cleared)}`,
     };
   }
   const submitRes = await safeAct(browser, page2, submit, null, refuse, opts.gate);
@@ -211,20 +233,18 @@ export async function solveCollectList(
   // (StalePage means nothing was executed): in both cases nothing was submitted, so the filled
   // answer is cleared.
   if (submitRes.gateDetail || submitRes.stale) {
-    await clearAnswerFill(browser, refuse, opts.gate, input);
+    const cleared = await clearAnswerFill(browser, refuse, opts.gate, input);
+    const why = submitRes.stale
+      ? "the submit did not run because the page went stale"
+      : "the gate refused the submit before pressing";
     return {
       ok: false,
       matches,
       scan,
       conditions,
       notSent: "press_failed",
-      detail: submitRes.stale
-        ? "the submit did not run because the page went stale, so nothing was submitted and the filled answer was cleared"
-        : "the gate refused the submit before pressing, so nothing was submitted and the filled answer was cleared",
+      detail: `${why}, so nothing was submitted; ${clearedNote(cleared)}`,
     };
-  }
-  if (submitRes.outcome === READ_ONLY) {
-    return { ok: false, matches, scan, conditions, notSent: "press_failed", ...roExtra(submitRes) };
   }
   return { ok: false, matches, scan, conditions, notSent: "press_failed", ...roExtra(submitRes) };
 }
