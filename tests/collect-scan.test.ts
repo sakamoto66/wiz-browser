@@ -109,7 +109,7 @@ function scanRun(specs: RowSpec[], withPagerParts = false) {
   });
   const state = new AgentState();
   state.scanMode = "collect";
-  return { run, state, recorder, sent, plan };
+  return { run, state, recorder, sent, plan, rows };
 }
 
 const doneOf = (out: Awaited<ReturnType<typeof runPrePerceptionScans>>) => {
@@ -237,6 +237,58 @@ test("after a list could not be handed over whole, a held answer does not skip t
     next.scanMode = "collect";
     const again = doneOf(await runPrePerceptionScans(run, next, 1, {}, null));
     expect(again.outcome).toBe(ESCALATE);
+    expect(sent).toEqual({ fills: 0, submits: 0 });
+  } finally {
+    recorder.close();
+  }
+});
+
+const PLANS = (count: number): RowSpec[] =>
+  Array.from({ length: count }, (_, i) => ({
+    name: `Plan${i}`,
+    text: `Plan${i} 200 GB €${10 + i} in stock`,
+    price: 10 + i,
+    storageGb: 200,
+  }));
+
+/** One more collect call on the same session, worded with `goal` and holding an answer. */
+async function callAgain(run: Attempt, plan: Plan, goal: string) {
+  applySessionUpdates({ plan, check_items: [] } as unknown as Parameters<typeof applySessionUpdates>[0], {
+    goal,
+    values: { "Plan names": "Plan0" },
+  });
+  const state = new AgentState();
+  state.scanMode = "collect";
+  return runPrePerceptionScans(run, state, 1, {}, null);
+}
+
+test("once the list is handed over whole, a held answer skips the scan there again", async () => {
+  const { run, state, recorder, plan, rows } = scanRun(PLANS(501));
+  try {
+    expect(doneOf(await runPrePerceptionScans(run, state, 1, {}, null)).outcome).toBe(ESCALATE);
+    rows.splice(1);
+    expect(doneOf(await callAgain(run, plan, "Send these plan names")).outcome).toBe(NEEDS_VALUE);
+    expect(await callAgain(run, plan, "Send the chosen plan names")).toBeNull();
+  } finally {
+    recorder.close();
+  }
+});
+
+test("a scan kept for an earlier goal does not skip a list that could not be handed over since", async () => {
+  const all = PLANS(501);
+  const { run, state, recorder, sent, plan, rows } = scanRun(all);
+  const first = plan.goal;
+  try {
+    const grown = rows.splice(1);
+    expect(doneOf(await runPrePerceptionScans(run, state, 1, {}, null)).outcome).toBe(NEEDS_VALUE);
+    rows.push(...grown);
+    applySessionUpdates({ plan, check_items: [] } as unknown as Parameters<typeof applySessionUpdates>[0], {
+      goal: "Collect every plan again",
+    });
+    const next = new AgentState();
+    next.scanMode = "collect";
+    expect(doneOf(await runPrePerceptionScans(run, next, 1, {}, null)).outcome).toBe(ESCALATE);
+    expect(doneOf(await callAgain(run, plan, first)).outcome).toBe(ESCALATE);
     expect(sent).toEqual({ fills: 0, submits: 0 });
   } finally {
     recorder.close();

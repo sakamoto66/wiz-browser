@@ -119,10 +119,12 @@ async function executeListScanMode(
       reasons: scan.coverage.reasons,
       failed_details: scan.coverage.failed_details ?? [],
     });
-    /** Nothing was submitted: forget the scan and remember where it began and ended. */
+    // Where this scan began and ended. Nothing is submitted, so an unread list also forgets the
+    // collect scans kept for earlier goals: none of them may skip the next scan.
+    const here = [pageUrl, String(run.page.url ?? "")];
     const markUnread = () => {
-      plan.scanned = plan.scanned?.filter((done) => done !== key);
-      plan.unread_lists = [...new Set([...(plan.unread_lists ?? []), pageUrl, String(run.page.url ?? "")])];
+      plan.scanned = plan.scanned?.filter((done) => !done.startsWith("collect\n"));
+      plan.unread_lists = [...new Set([...(plan.unread_lists ?? []), ...here])];
     };
     if (!scan.coverage.complete) {
       markUnread();
@@ -152,6 +154,7 @@ async function executeListScanMode(
         ),
       };
     }
+    plan.unread_lists = plan.unread_lists?.filter((url) => !here.includes(url)); // Handed over whole.
     const actions = (run.page.actions ?? []) as Action[];
     const target = collectAnswerField(actions);
     if (!target) {
